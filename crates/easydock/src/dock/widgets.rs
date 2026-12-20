@@ -20,8 +20,8 @@ use rf_win::sysstatus::{audio, media::{self, Transport}};
 
 use super::host;
 use super::plan;
-use super::widgets_clocks::{clock_size, render_clock};
-use super::widgets_weather::{render_weather, weather_size};
+use super::widgets_clocks::{ClockLayerCache, clock_size, render_clock};
+use super::widgets_weather::{WeatherLayerCache, render_weather, weather_size};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum WidgetKind {
@@ -251,6 +251,8 @@ struct WidgetView {
     art: Option<(u64, Arc<RenderImage>)>,
     shuffle_ui: bool,
     repeat_ui: bool,
+    clock_cache: ClockLayerCache,
+    weather_cache: WeatherLayerCache,
 }
 
 impl WidgetView {
@@ -264,6 +266,8 @@ impl WidgetView {
             art: None,
             shuffle_ui: false,
             repeat_ui: false,
+            clock_cache: ClockLayerCache::default(),
+            weather_cache: WeatherLayerCache::default(),
         }
     }
 
@@ -882,6 +886,7 @@ impl Render for WidgetView {
         let temp_f = s.is_some_and(|st| st.temp_unit_fahrenheit);
         let city = s.map(|st| st.dock_weather_city.clone()).unwrap_or_default();
         let elapsed_s = self.t0.elapsed().as_secs_f32();
+        let scale = window.scale_factor();
         let lt = clock::local_time();
 
         let body: AnyElement = match self.kind {
@@ -894,7 +899,7 @@ impl Render for WidgetView {
                 let bat_pct = cx
                     .try_global::<super::sysstate::SysState>()
                     .and_then(|st| st.battery.percent);
-                render_clock(cfg.clock_style, lt, elapsed_s, temp_str, bat_pct)
+                render_clock(&mut self.clock_cache, cfg.clock_style, scale, lt, elapsed_s, &temp_str, bat_pct)
             }
             WidgetKind::Weather => {
                 let ws = cx.try_global::<super::weather_state::WeatherState>();
@@ -906,7 +911,7 @@ impl Render for WidgetView {
                     .map(|w| w.city.clone())
                     .filter(|c| !c.is_empty())
                     .unwrap_or(city);
-                render_weather(cfg.weather_style, obs, ext, coords, updated, &resolved_city, temp_f, lt, elapsed_s)
+                render_weather(&mut self.weather_cache, cfg.weather_style, scale, obs, ext, coords, updated, &resolved_city, temp_f, lt, elapsed_s)
             }
             WidgetKind::NowPlaying => self.render_now_playing(elapsed_s, cx),
         };

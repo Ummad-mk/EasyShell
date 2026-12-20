@@ -33,6 +33,27 @@ pub fn code_label(code: u8) -> Option<&'static str> {
     condition_label(condition(code))
 }
 
+/// English WMO weather description (used inside instrument widgets).
+pub fn code_label_en(code: u8) -> &'static str {
+    match condition(code) {
+        Condition::Clear => "Clear",
+        Condition::MainlyClear => "Mainly Clear",
+        Condition::PartlyCloudy => "Partly Cloudy",
+        Condition::Overcast => "Overcast",
+        Condition::Fog => "Foggy",
+        Condition::Drizzle => "Drizzle",
+        Condition::Rain => "Rain",
+        Condition::FreezingRain => "Freezing Rain",
+        Condition::RainShowers => "Rain Showers",
+        Condition::Snow => "Snow",
+        Condition::SnowGrains => "Snow Grains",
+        Condition::SnowShowers => "Snow Showers",
+        Condition::Thunderstorm => "Thunderstorm",
+        Condition::ThunderstormHail => "Thunderstorm & Hail",
+        Condition::Unknown => "Partly Cloudy",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
