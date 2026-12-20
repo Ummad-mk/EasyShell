@@ -126,6 +126,9 @@ pub fn panel_fill(dark: bool, fallback: bool) -> gpui_kit::Hsla {
 /// [`panel_fill`] for the dock's popups: with Settings > Dock > "Flat background" a popup that has no glass is a solid panel, not
 /// the dense see-through one (there is nothing blurred behind it, and the switch asks for no glass at all).
 pub fn dock_panel_fill(dark: bool, fallback: bool) -> gpui_kit::Hsla {
+    if crate::dock::look::emperor() {
+        return gpui_kit::rgb(0xFFFFFF).into();
+    }
     flat_panel_fill(dark, fallback, crate::dock::look::plain())
 }
 

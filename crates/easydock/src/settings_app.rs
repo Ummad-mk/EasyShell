@@ -68,6 +68,18 @@ impl Category {
         }
     }
 
+    fn tab_label(self) -> &'static str {
+        match self {
+            Category::Layout => "Layout",
+            Category::Appearance => "Appearance",
+            Category::EdgePanel => "Edge Panel",
+            Category::TopPill => "EasyBar & Pill",
+            Category::PowerStats => "Power & Stats",
+            Category::System => "System",
+            Category::Help => "Help",
+        }
+    }
+
     fn title(self) -> &'static str {
         match self {
             Category::Layout => "Layout & Mode",
@@ -105,34 +117,385 @@ impl Category {
     }
 }
 
-struct SearchHit {
-    category: Category,
-    title: &'static str,
-    desc: &'static str,
-    keywords: &'static str,
-    icon: L,
-}
+/// Builds LIVE interactive setting cards matching `query` across every Hub tab —
+/// giving direct toggle/dropdown/slider access right inside search results without page-jumping.
+fn build_live_search_cards(
+    query: &str,
+    p: &Palette,
+    s: &Settings,
+    run_at_startup: bool,
+    on_startup_toggle: impl Fn(&mut Window, &mut App) + 'static,
+    cons: rf_win::dock::sysmon::ConservationState,
+    view: WeakEntity<SettingsAppView>,
+    cx: &mut App,
+) -> Vec<AnyElement> {
+    let words: Vec<&str> = query.split_whitespace().collect();
+    let matches_q = |hay: &str| words.iter().all(|w| hay.contains(w));
+    let mut out: Vec<AnyElement> = Vec::new();
+    let ep = s.dock_edge_panel;
+    let tp = s.dock_top_pill;
 
-const SEARCH_INDEX: &[SearchHit] = &[
-    SearchHit { category: Category::Layout, title: "Layout Mode", desc: "Switch between Classic Dock and Edge Panel + Top Pill.", keywords: "layout mode classic split edge panel top pill", icon: L::LayoutGrid },
-    SearchHit { category: Category::Layout, title: "Edge Panel Handle Visibility & Width (1-24 px)", desc: "Make the collapsed Edge Panel handle invisible or shrink it down to 1 px (default 4 px).", keywords: "invisible hide handle width 1px 4px edge panel strip trigger", icon: L::PanelRight },
-    SearchHit { category: Category::Layout, title: "Edge Panel Side & Position", desc: "Place the dock on Left, Right, Top, or Bottom edge.", keywords: "position side left right bottom top edge monitor", icon: L::SlidersHorizontal },
-    SearchHit { category: Category::Appearance, title: "Theme & Translucent Glass", desc: "Dark, Light, System theme, Translucent/Acrylic/Solid backdrop, and opacity.", keywords: "theme dark light translucent acrylic solid glass opacity backdrop", icon: L::Palette },
-    SearchHit { category: Category::Appearance, title: "Seasonal Snow Theme", desc: "Enable or disable the seasonal snow cap decorations on dock islands.", keywords: "snow seasonal winter theme decorations cap frost", icon: L::CloudSnow },
-    SearchHit { category: Category::Appearance, title: "Icon Size & Magnification", desc: "Adjust dock icon size and hover magnification scale.", keywords: "icon size magnify magnification zoom scale hover", icon: L::SlidersHorizontal },
-    SearchHit { category: Category::EdgePanel, title: "Running Apps & Hover Previews", desc: "Show running windows, live window previews, and pinned places.", keywords: "apps previews hover window places folders trash downloads", icon: L::AppWindow },
-    SearchHit { category: Category::TopPill, title: "EasyBar (Edge-to-Edge Menu Bar) & EasyBar Theme", desc: "Replace the floating Top Pill with a sharp edge-to-edge EasyBar with its own theme and separate CPU/Memory/Sensors/Battery icons.", keywords: "easybar macos menu bar top bar appbar reserve space separate icons theme", icon: L::Monitor },
-    SearchHit { category: Category::PowerStats, title: "Temperature Unit (°C / °F)", desc: "Switch temperature readouts between Celsius (°C) and Fahrenheit (°F) across EasyStats Menus and EasyBattery.", keywords: "temperature unit celsius fahrenheit c f temp degree", icon: L::Thermometer },
-    SearchHit { category: Category::TopPill, title: "Top Pill Idle Style & Clock", desc: "Configure compact/medium/strip idle pill, clock, and notification dot.", keywords: "top pill island idle strip clock notification dot", icon: L::Clock },
-    SearchHit { category: Category::TopPill, title: "Search Bar & EasyShell Start Menu", desc: "Configure search field/icon mode and EasyShell Start flyout.", keywords: "search bar start menu flyout tray icons", icon: L::Search },
-    SearchHit { category: Category::PowerStats, title: "EasyBattery: Bypass / Conservation Mode (80%)", desc: "Enable or disable Lenovo Conservation / Bypass Charging directly without Lenovo Vantage.", keywords: "battery easybattery bypass conservation lenovo vantage charge limit 80 power heat protection 40", icon: L::ShieldCheck },
-    SearchHit { category: Category::PowerStats, title: "EasyBattery: Rapid Charge & Top Up", desc: "Toggle Lenovo Rapid Charge mode or force-charge to 100%.", keywords: "rapid charge top up force charging battery lenovo", icon: L::Zap },
-    SearchHit { category: Category::PowerStats, title: "EasyAwake (Keep Screen Awake)", desc: "Prevent Windows display sleep and screen timeout.", keywords: "awake easyawake keep screen display sleep coffee", icon: L::Coffee },
-    SearchHit { category: Category::PowerStats, title: "Show EasyStats Menus in Idle Pill", desc: "Display the EasyStats Menus performance monitor icon inside the idle Top Pill.", keywords: "easystats sysmon system monitor cpu gpu ram sensors idle pill", icon: L::Gauge },
-    SearchHit { category: Category::System, title: "Start EasyShell at Windows Startup", desc: "Automatically launch EasyShell when you sign in to Windows.", keywords: "startup autostart boot login windows launch", icon: L::Power },
-    SearchHit { category: Category::System, title: "Windows Taskbar & Animations", desc: "Hide native Windows taskbar, multi-monitor mode, and motion settings.", keywords: "taskbar hide multi monitor animations motion reset defaults", icon: L::Settings },
-    SearchHit { category: Category::Help, title: "Help & Complete Feature Guide", desc: "Detailed guide covering EasyShell, macOS Menu Bar, EasyStats Menus, EasyBattery, and EasyAwake.", keywords: "help guide manual documentation tutorial how to faq", icon: L::Info },
-];
+    if matches_q("surface preset theme liquid glass translucent acrylic solid emperor white gold") {
+        out.push(surface_preset_row("sa-srch-surface", p, s));
+    }
+    if matches_q("dock pill theme system light dark black oled translucent acrylic emperor white gold") {
+        out.push(card(
+            p,
+            L::Palette,
+            "Dock & Pill Theme",
+            Some("Applies to Dock, Edge Panel, Top Pill, and flyouts."),
+            dropdown(
+                "sa-srch-dock-theme",
+                p,
+                s.dock_theme,
+                vec![
+                    (ThemePref::System, "System".into()),
+                    (ThemePref::Light, "Light".into()),
+                    (ThemePref::Dark, "Dark".into()),
+                    (ThemePref::Black, "Black (OLED)".into()),
+                    (ThemePref::Emperor, "Emperor (White & Gold)".into()),
+                    (ThemePref::Translucent, "Translucent (No Edge Bending)".into()),
+                    (ThemePref::Acrylic, "Acrylic".into()),
+                ],
+                |st, v| {
+                    st.dock_theme = v;
+                    st.dock_opaque = matches!(v, ThemePref::Black | ThemePref::Emperor);
+                },
+            ),
+        ));
+    }
+    if matches_q("hub theme easyshell window system light dark black oled translucent acrylic emperor white gold") {
+        out.push(card(
+            p,
+            L::Palette,
+            "EasyShell Hub Theme",
+            Some("Applies only to the EasyShell Hub window."),
+            dropdown(
+                "sa-srch-hub-theme",
+                p,
+                s.theme,
+                vec![
+                    (ThemePref::System, "System".into()),
+                    (ThemePref::Light, "Light".into()),
+                    (ThemePref::Dark, "Dark".into()),
+                    (ThemePref::Black, "Black (OLED)".into()),
+                    (ThemePref::Emperor, "Emperor (White & Gold)".into()),
+                    (ThemePref::Translucent, "Translucent".into()),
+                    (ThemePref::Acrylic, "Acrylic".into()),
+                ],
+                |st, v| {
+                    st.theme = v;
+                    st.backdrop = match v {
+                        ThemePref::Translucent | ThemePref::Acrylic => BackdropPref::Acrylic,
+                        ThemePref::Black | ThemePref::Emperor => BackdropPref::Solid,
+                        ThemePref::System | ThemePref::Light | ThemePref::Dark => BackdropPref::Glass,
+                    };
+                },
+            ),
+        ));
+    }
+    if matches_q("easybar macos menu bar top bar edge to edge reserve space") {
+        out.push(card(
+            p,
+            L::Monitor,
+            "EasyBar (Edge-to-Edge Top Bar)",
+            Some("Replace the floating Top Pill with a sharp, edge-to-edge EasyBar that reserves top screen space."),
+            sw("sa-srch-menubar", p, tp.menu_bar_mode, |st, v| st.dock_top_pill.menu_bar_mode = v),
+        ));
+    }
+    if matches_q("easybar theme menu bar top bar dark light black oled translucent acrylic emperor white gold") {
+        out.push(card(
+            p,
+            L::Palette,
+            "EasyBar Theme",
+            Some("Independent theme for EasyBar without changing the dock or Hub."),
+            dropdown(
+                "sa-srch-bar-theme",
+                p,
+                tp.menu_bar_theme,
+                vec![
+                    (None, "Follow Shell Theme".into()),
+                    (Some(ThemePref::Dark), "Dark".into()),
+                    (Some(ThemePref::Light), "Light".into()),
+                    (Some(ThemePref::Black), "Black (OLED)".into()),
+                    (Some(ThemePref::Emperor), "Emperor (White & Gold)".into()),
+                    (Some(ThemePref::Translucent), "Translucent".into()),
+                    (Some(ThemePref::Acrylic), "Acrylic".into()),
+                ],
+                |st, v| st.dock_top_pill.menu_bar_theme = v,
+            ),
+        ));
+    }
+    if matches_q("layout mode classic dock edge panel top pill split") {
+        out.push(card(
+            p,
+            L::LayoutGrid,
+            "Layout Mode",
+            Some("Switch between Classic Dock and Edge Panel + Top Pill / EasyBar."),
+            dropdown(
+                "sa-srch-layout-mode",
+                p,
+                s.dock_layout_mode,
+                vec![
+                    (DockLayoutMode::EdgeAndTopPill, "Edge Panel + Top Pill".into()),
+                    (DockLayoutMode::Classic, "Classic Dock".into()),
+                ],
+                |st, v| st.dock_layout_mode = v,
+            ),
+        ));
+    }
+    if matches_q("edge panel side left right handle") {
+        out.push(card(
+            p,
+            L::PanelRight,
+            "Edge Panel Side",
+            Some("Move the Apps Edge Panel handle to the Left or Right screen edge."),
+            dropdown(
+                "sa-srch-edge-side",
+                p,
+                ep.side,
+                vec![(EdgePanelSide::Left, "Left Edge".into()), (EdgePanelSide::Right, "Right Edge".into())],
+                |st, v| st.dock_edge_panel.side = v,
+            ),
+        ));
+    }
+    if matches_q("edge panel handle visible invisible hide strip trigger") {
+        out.push(card(
+            p,
+            L::EyeOff,
+            "Show Edge Panel Handle",
+            Some("Turn off to make the collapsed Edge Panel trigger strip completely invisible."),
+            sw("sa-srch-handle-vis", p, ep.handle_visible, |st, v| st.dock_edge_panel.handle_visible = v),
+        ));
+    }
+    if matches_q("edge handle width 1px 4px thickness size slider") {
+        let hw = (ep.handle_width.round().clamp(1.0, 24.0) - 1.0) as u8;
+        out.push(live_slider_row(
+            p,
+            90,
+            L::SlidersHorizontal,
+            "Edge Handle Width",
+            "Thickness of the collapsed edge trigger strip (1 to 24 px, default 4 px).",
+            format!("{} px", ep.handle_width.round() as u32),
+            hw,
+            23,
+            3,
+            Rc::new(|cx| (cx.global::<Settings>().dock_edge_panel.handle_width.round().clamp(1.0, 24.0) - 1.0) as u8),
+            Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_edge_panel.handle_width = f32::from(pos) + 1.0)),
+            cx,
+        ));
+    }
+    if matches_q("snow seasonal winter theme decorations cap") {
+        out.push(card(
+            p,
+            L::CloudSnow,
+            "Seasonal Snow Theme",
+            Some("Show or hide the seasonal snow cap decorations on dock islands."),
+            sw("sa-srch-snow", p, s.seasonal_decor, |st, v| st.seasonal_decor = v),
+        ));
+    }
+    if matches_q("translucent opacity transparency slider glass acrylic") {
+        let op_pos = (((s.translucent_opacity.clamp(0.15, 0.85) * 100.0 - 15.0) / 5.0).round()) as u8;
+        let op_pct = (s.translucent_opacity.clamp(0.15, 0.85) * 100.0).round() as u32;
+        out.push(live_slider_row(
+            p,
+            91,
+            L::SlidersHorizontal,
+            "Translucent Opacity",
+            "Adjust glass surface opacity (15% to 85%).",
+            format!("{op_pct}%"),
+            op_pos,
+            14,
+            2,
+            Rc::new(|cx| (((cx.global::<Settings>().translucent_opacity.clamp(0.15, 0.85) * 100.0 - 15.0) / 5.0).round()) as u8),
+            Rc::new(|pos, cx| settings::update_live(cx, |st| st.translucent_opacity = (f32::from(pos) * 5.0 + 15.0) / 100.0)),
+            cx,
+        ));
+    }
+    if matches_q("temperature unit celsius fahrenheit temp degree c f") {
+        out.push(card(
+            p,
+            L::Thermometer,
+            "Temperature Unit",
+            Some("Display CPU, GPU, sensor, and battery temperatures in Celsius (°C) or Fahrenheit (°F)."),
+            dropdown(
+                "sa-srch-temp-unit",
+                p,
+                s.temp_unit_fahrenheit,
+                vec![(false, "Celsius (°C)".into()), (true, "Fahrenheit (°F)".into())],
+                |st, v| st.temp_unit_fahrenheit = v,
+            ),
+        ));
+    }
+    if matches_q("battery easybattery bypass conservation lenovo 80 limit charge") {
+        let v_cons = view.clone();
+        out.push(card(
+            p,
+            L::ShieldCheck,
+            "Bypass / Conservation Mode (80% Limit)",
+            Some("Limit battery charging to ~80% directly without Lenovo Vantage."),
+            switch("sa-srch-bypass", p, cons.conservation_on, move |_, cx| {
+                let target = !cons.conservation_on;
+                let v = v_cons.clone();
+                cx.spawn(async move |cx| {
+                    let next = cx
+                        .background_executor()
+                        .spawn(async move {
+                            rf_win::dock::sysmon::set_conservation(target)
+                                .unwrap_or_else(|_| rf_win::dock::sysmon::query_conservation())
+                        })
+                        .await;
+                    let _ = cx.update(|cx| {
+                        let _ = v.update(cx, |me, cx| {
+                            me.conservation = next;
+                            cx.notify();
+                        });
+                    });
+                })
+                .detach();
+            }),
+        ));
+    }
+    if matches_q("rapid charge fast charging battery lenovo") {
+        let v_rapid = view;
+        out.push(card(
+            p,
+            L::Zap,
+            "Rapid Charge Mode",
+            Some("Enable Lenovo Rapid Charge when Conservation Mode is off."),
+            switch("sa-srch-rapid", p, cons.rapid_charge_on, move |_, cx| {
+                let target = !cons.rapid_charge_on;
+                let v = v_rapid.clone();
+                cx.spawn(async move |cx| {
+                    let next = cx
+                        .background_executor()
+                        .spawn(async move {
+                            rf_win::dock::sysmon::set_rapid_charge(target)
+                                .unwrap_or_else(|_| rf_win::dock::sysmon::query_conservation())
+                        })
+                        .await;
+                    let _ = cx.update(|cx| {
+                        let _ = v.update(cx, |me, cx| {
+                            me.conservation = next;
+                            cx.notify();
+                        });
+                    });
+                })
+                .detach();
+            }),
+        ));
+    }
+    if matches_q("easyawake awake keep screen display sleep coffee") {
+        let awake = rf_win::sysstatus::toggles::is_awake();
+        out.push(card(
+            p,
+            L::Coffee,
+            "EasyAwake (Keep Screen Awake)",
+            Some("Prevent Windows display timeout and system sleep."),
+            switch("sa-srch-awake", p, awake, move |_, cx| {
+                rf_win::sysstatus::toggles::set_awake(!awake);
+                cx.refresh_windows();
+            }),
+        ));
+    }
+    if matches_q("clock seconds time timestamp show") {
+        out.push(card(
+            p,
+            L::Clock,
+            "Show Seconds in Clock",
+            Some("Display live seconds in EasyBar, Top Pill, and Classic Dock clock."),
+            sw("sa-srch-clock-sec", p, s.dock_clock_seconds, |st, v| st.dock_clock_seconds = v),
+        ));
+    }
+    if matches_q("enable easyshell start stop overlay power") {
+        out.push(card(
+            p,
+            L::Power,
+            "Enable EasyShell",
+            Some("Start or stop the EasyShell overlay process."),
+            sw("sa-srch-enable", p, s.dock_enabled, |st, v| {
+                st.dock_enabled = v;
+                if !v {
+                    std::thread::spawn(|| {
+                        std::thread::sleep(std::time::Duration::from_millis(1200));
+                        crate::shell::taskbar_hide::emergency_restore_now();
+                    });
+                }
+            }),
+        ));
+    }
+    if matches_q("startup autostart windows login boot launch") {
+        out.push(card(
+            p,
+            L::Play,
+            "Start EasyShell at Windows Startup",
+            Some("Automatically launch EasyShell when you sign in to Windows."),
+            switch("sa-srch-startup", p, run_at_startup, on_startup_toggle),
+        ));
+    }
+    if matches_q("hide windows taskbar restore show") {
+        out.push(card(
+            p,
+            L::EyeOff,
+            "Hide Windows Taskbar",
+            Some("Hide the built-in Windows taskbar while EasyShell is running."),
+            sw("sa-srch-hide-tb", p, s.shell_hide_taskbar, |st, v| st.shell_hide_taskbar = v),
+        ));
+    }
+    if matches_q("restore windows taskbar fix recovery emergency") {
+        out.push(card(
+            p,
+            L::RotateCcw,
+            "Restore Windows Taskbar",
+            Some("Immediately show the Windows taskbar, restore work areas, and reset Explorer auto-hide."),
+            div()
+                .id("sa-srch-restore-tb")
+                .px(px(12.0))
+                .py(px(6.0))
+                .rounded(px(8.0))
+                .bg(p.content_bg)
+                .border_1()
+                .border_color(p.border)
+                .text_size(px(12.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.text)
+                .cursor_pointer()
+                .hover(move |s| s.bg(p.hover))
+                .on_click(|_, _, _| crate::shell::taskbar_hide::emergency_restore_now())
+                .child("Restore Now")
+                .into_any_element(),
+        ));
+    }
+    if matches_q("hover previews window thumbnails apps") {
+        out.push(card(
+            p,
+            L::AppWindow,
+            "Hover Previews",
+            Some("Show live window thumbnails when hovering apps on the Edge Panel or Dock."),
+            sw("sa-srch-previews", p, s.dock_hover_previews, |st, v| st.dock_hover_previews = v),
+        ));
+    }
+    if matches_q("magnify magnification hover zoom icon") {
+        out.push(card(
+            p,
+            L::Maximize,
+            "Icon Magnification",
+            Some("Control hover magnification on Dock and Edge Panel app icons."),
+            dropdown(
+                "sa-srch-magnify",
+                p,
+                s.dock_magnify,
+                vec![
+                    (DockMagnify::Full, "Full (1.55x)".into()),
+                    (DockMagnify::Subtle, "Subtle (1.25x)".into()),
+                    (DockMagnify::Off, "Off".into()),
+                ],
+                |st, v| st.dock_magnify = v,
+            ),
+        ));
+    }
+    out
+}
 
 pub struct SettingsAppView {
     category: Category,
@@ -176,7 +539,13 @@ impl SettingsAppView {
 
 pub fn open_window(cx: &mut App) {
     if let Some(handle) = cx.windows().into_iter().find_map(|h| h.downcast::<SettingsAppView>()) {
-        let _ = handle.update(cx, |_, window, _| window.activate_window());
+        let _ = handle.update(cx, |_, window, _| {
+            let hwnd = crate::look::window::hwnd_of(window);
+            if hwnd != 0 {
+                rf_win::window::bring_to_front(hwnd);
+            }
+            window.activate_window();
+        });
         return;
     }
     let bounds = Bounds::centered(None, size(px(940.), px(720.)), cx);
@@ -281,8 +650,11 @@ fn surface_preset_row(id_prefix: &'static str, p: &Palette, s: &Settings) -> Any
         Translucent,
         Acrylic,
         Solid,
+        Emperor,
     }
-    let active = if s.dock_opaque {
+    let active = if s.dock_theme == ThemePref::Emperor {
+        Surface::Emperor
+    } else if s.dock_opaque {
         Surface::Solid
     } else if s.dock_theme == ThemePref::Acrylic {
         Surface::Acrylic
@@ -296,6 +668,7 @@ fn surface_preset_row(id_prefix: &'static str, p: &Palette, s: &Settings) -> Any
         (Surface::Translucent, "Translucent"),
         (Surface::Acrylic, "Acrylic"),
         (Surface::Solid, "Solid"),
+        (Surface::Emperor, "Emperor"),
     ];
     let row = h_flex().gap_1p5().flex_wrap().children(pills.into_iter().enumerate().map(|(ix, (mode, label))| {
         let on = mode == active;
@@ -323,7 +696,7 @@ fn surface_preset_row(id_prefix: &'static str, p: &Palette, s: &Settings) -> Any
                 settings::update(cx, |st| match mode {
                     Surface::Glass => {
                         st.dock_opaque = false;
-                        if matches!(st.dock_theme, ThemePref::Translucent | ThemePref::Acrylic | ThemePref::Black) {
+                        if matches!(st.dock_theme, ThemePref::Translucent | ThemePref::Acrylic | ThemePref::Black | ThemePref::Emperor) {
                             st.dock_theme = ThemePref::System;
                         }
                     }
@@ -337,6 +710,16 @@ fn surface_preset_row(id_prefix: &'static str, p: &Palette, s: &Settings) -> Any
                     }
                     Surface::Solid => {
                         st.dock_opaque = true;
+                        if st.dock_theme == ThemePref::Emperor {
+                            st.dock_theme = ThemePref::Dark;
+                        }
+                    }
+                    Surface::Emperor => {
+                        st.dock_theme = ThemePref::Emperor;
+                        st.dock_opaque = true;
+                        st.theme = ThemePref::Emperor;
+                        st.backdrop = BackdropPref::Solid;
+                        st.dock_top_pill.menu_bar_theme = Some(ThemePref::Emperor);
                     }
                 });
             })
@@ -514,12 +897,13 @@ fn build_category(
                             (ThemePref::Light, "Light".into()),
                             (ThemePref::Dark, "Dark".into()),
                             (ThemePref::Black, "Black (OLED)".into()),
+                            (ThemePref::Emperor, "Emperor (White & Gold)".into()),
                             (ThemePref::Translucent, "Translucent (No Edge Bending)".into()),
                             (ThemePref::Acrylic, "Acrylic".into()),
                         ],
                         |st, v| {
                             st.dock_theme = v;
-                            st.dock_opaque = matches!(v, ThemePref::Black);
+                            st.dock_opaque = matches!(v, ThemePref::Black | ThemePref::Emperor);
                         },
                     ),
                 ),
@@ -537,6 +921,7 @@ fn build_category(
                             (ThemePref::Light, "Light".into()),
                             (ThemePref::Dark, "Dark".into()),
                             (ThemePref::Black, "Black (OLED)".into()),
+                            (ThemePref::Emperor, "Emperor (White & Gold)".into()),
                             (ThemePref::Translucent, "Translucent".into()),
                             (ThemePref::Acrylic, "Acrylic".into()),
                         ],
@@ -544,7 +929,7 @@ fn build_category(
                             st.theme = v;
                             st.backdrop = match v {
                                 ThemePref::Translucent | ThemePref::Acrylic => BackdropPref::Acrylic,
-                                ThemePref::Black => BackdropPref::Solid,
+                                ThemePref::Black | ThemePref::Emperor => BackdropPref::Solid,
                                 ThemePref::System | ThemePref::Light | ThemePref::Dark => BackdropPref::Glass,
                             };
                         },
@@ -676,6 +1061,7 @@ fn build_category(
                             (Some(ThemePref::Dark), "Dark".into()),
                             (Some(ThemePref::Light), "Light".into()),
                             (Some(ThemePref::Black), "Black (OLED)".into()),
+                            (Some(ThemePref::Emperor), "Emperor (White & Gold)".into()),
                             (Some(ThemePref::Translucent), "Translucent".into()),
                             (Some(ThemePref::Acrylic), "Acrylic".into()),
                         ],
@@ -1120,49 +1506,58 @@ impl Render for SettingsAppView {
         };
         let query_trimmed = self.search_query.trim().to_lowercase();
         let searching = !query_trimmed.is_empty();
-        let search_matches: Vec<&SearchHit> = if searching {
-            SEARCH_INDEX
-                .iter()
-                .filter(|h| {
-                    h.title.to_lowercase().contains(&query_trimmed)
-                        || h.desc.to_lowercase().contains(&query_trimmed)
-                        || h.keywords.to_lowercase().contains(&query_trimmed)
-                        || h.category.title().to_lowercase().contains(&query_trimmed)
-                })
-                .collect()
+        let search_cards: Vec<AnyElement> = if searching {
+            build_live_search_cards(
+                &query_trimmed,
+                &p,
+                &s,
+                run_at_startup,
+                on_startup_toggle,
+                self.conservation,
+                cx.entity().downgrade(),
+                cx,
+            )
+        } else {
+            Vec::new()
+        };
+        let items: Vec<AnyElement> = if !searching {
+            build_category(
+                active,
+                &p,
+                &s,
+                run_at_startup,
+                {
+                    let view_handle = cx.entity().downgrade();
+                    move |_, cx| {
+                        let target = !rf_win::startup::autostart::is_enabled();
+                        let _ = rf_win::startup::autostart::set_enabled(target);
+                        let actual = rf_win::startup::autostart::is_enabled();
+                        if let Some(view) = view_handle.upgrade() {
+                            view.update(cx, |me, cx| {
+                                me.run_at_startup = actual;
+                                cx.notify();
+                            });
+                        }
+                    }
+                },
+                self.conservation,
+                cx.entity().downgrade(),
+                cx,
+            )
         } else {
             Vec::new()
         };
 
-        let items = build_category(active, &p, &s, run_at_startup, on_startup_toggle, self.conservation, cx.entity().downgrade(), cx);
-
-        let mut nav_elements: Vec<AnyElement> = Vec::new();
-        let mut last_group: Option<&str> = None;
+        let mut tab_elements: Vec<AnyElement> = Vec::new();
         for cat in Category::ALL {
-            let grp = cat.group();
-            if last_group != Some(grp) {
-                last_group = Some(grp);
-                nav_elements.push(
-                    div()
-                        .px_2()
-                        .pt_2()
-                        .pb_0p5()
-                        .text_size(px(10.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(p.text_secondary)
-                        .child(grp)
-                        .into_any_element(),
-                );
-            }
             let selected = !searching && cat == active;
-            nav_elements.push(
+            tab_elements.push(
                 h_flex()
-                    .id(("sa-nav", cat as usize))
+                    .id(("sa-tab", cat as usize))
                     .relative()
-                    .w_full()
                     .h(px(36.))
                     .px_3()
-                    .gap_2p5()
+                    .gap_2()
                     .items_center()
                     .rounded(px(9.))
                     .cursor_pointer()
@@ -1173,17 +1568,23 @@ impl Render for SettingsAppView {
                             .child(
                                 div()
                                     .absolute()
-                                    .left(px(0.))
-                                    .top(px(8.))
-                                    .bottom(px(8.))
-                                    .w(px(3.))
+                                    .left(px(10.))
+                                    .right(px(10.))
+                                    .bottom(px(0.))
+                                    .h(px(2.5))
                                     .rounded_full()
                                     .bg(p.accent),
                             )
                     })
                     .when(!selected, |d| d.hover(|st| st.bg(p.hover)))
-                    .child(Icon::new(cat.icon()).size(px(15.5)).text_color(if selected { p.accent } else { p.text_secondary }))
-                    .child(div().text_sm().font_weight(if selected { FontWeight::SEMIBOLD } else { FontWeight::NORMAL }).child(cat.title()))
+                    .child(Icon::new(cat.icon()).size(px(14.5)).text_color(if selected { p.accent } else { p.text_secondary }))
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(if selected { FontWeight::BOLD } else { FontWeight::MEDIUM })
+                            .text_color(if selected { p.text } else { p.text_secondary })
+                            .child(cat.tab_label()),
+                    )
                     .on_click(cx.listener(move |me, _, window, cx| {
                         me.category = cat;
                         if !me.search_query.is_empty() {
@@ -1198,13 +1599,12 @@ impl Render for SettingsAppView {
         }
 
         let search_bar = h_flex()
-            .w_full()
-            .h(px(36.))
+            .w(px(260.))
+            .h(px(34.))
             .px_3()
-            .mb_2()
             .gap_2()
             .items_center()
-            .rounded(px(10.))
+            .rounded(px(9.))
             .bg(p.content_bg)
             .border_1()
             .border_color(p.border)
@@ -1336,34 +1736,27 @@ impl Render for SettingsAppView {
                 ),
             )
             .child(
-                h_flex()
+                v_flex()
                     .flex_1()
                     .min_h_0()
                     .child(
-                        v_flex()
-                            .w(px(256.))
-                            .h_full()
-                            .flex_shrink_0()
-                            .p_3()
-                            .gap_1()
+                        // Top Header Bar: Brand + Live Search + Quick Launch & Taskbar Restore
+                        h_flex()
+                            .w_full()
+                            .px_5()
+                            .py_3()
+                            .gap_3()
+                            .items_center()
                             .bg(p.sidebar_bg)
-                            .border_r_1()
+                            .border_b_1()
                             .border_color(p.divider)
                             .child(
                                 h_flex()
-                                    .p_2p5()
-                                    .mb_1()
-                                    .gap_3()
+                                    .gap_2p5()
                                     .items_center()
-                                    .rounded(px(11.))
-                                    .bg(p.content_bg)
-                                    .border_1()
-                                    .border_color(p.divider)
                                     .children(logo_hero)
                                     .child(
                                         v_flex()
-                                            .flex_1()
-                                            .min_w_0()
                                             .gap_0p5()
                                             .child(div().text_sm().font_weight(FontWeight::BOLD).child("EasyShell Hub"))
                                             .child(
@@ -1386,144 +1779,103 @@ impl Render for SettingsAppView {
                                             ),
                                     ),
                             )
-                            .child(search_bar)
-                            .children(nav_elements)
                             .child(div().flex_1())
+                            .child(search_bar)
                             .child(
-                                v_flex()
-                                    .pt_2p5()
+                                h_flex()
+                                    .id("sa-launch-dock")
+                                    .h(px(34.))
+                                    .px_3()
                                     .gap_1p5()
-                                    .border_t_1()
-                                    .border_color(p.divider)
-                                    .child(
-                                        h_flex()
-                                            .id("sa-launch-dock")
-                                            .w_full()
-                                            .h(px(36.))
-                                            .px_3()
-                                            .gap_2()
-                                            .items_center()
-                                            .justify_center()
-                                            .rounded(px(9.))
-                                            .bg(p.selection)
-                                            .border_1()
-                                            .border_color(p.selection_border)
-                                            .hover(|st| st.bg(p.pressed))
-                                            .cursor_pointer()
-                                            .child(Icon::new(L::Power).size(px(14.)).text_color(p.accent))
-                                            .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child("Launch / Restart EasyShell"))
-                                            .on_click(|_, _, cx| {
-                                                if !cx.global::<Settings>().dock_enabled {
-                                                    settings::update(cx, |st| st.dock_enabled = true);
-                                                }
-                                                crate::dock::control::launch_or_restart_dock();
-                                            }),
-                                    )
-                                    .child(
-                                        h_flex()
-                                            .id("sa-sidebar-restore-tb")
-                                            .w_full()
-                                            .h(px(30.))
-                                            .px_3()
-                                            .gap_2()
-                                            .items_center()
-                                            .justify_center()
-                                            .rounded(px(8.))
-                                            .bg(p.content_bg)
-                                            .border_1()
-                                            .border_color(p.divider)
-                                            .hover(|st| st.bg(p.hover))
-                                            .cursor_pointer()
-                                            .child(Icon::new(L::RotateCcw).size(px(12.5)).text_color(p.text_secondary))
-                                            .child(div().text_size(px(11.5)).font_weight(FontWeight::MEDIUM).text_color(p.text_secondary).child("Restore Windows Taskbar"))
-                                            .on_click(|_, _, _| {
-                                                crate::shell::taskbar_hide::emergency_restore_now();
-                                            }),
-                                    ),
+                                    .items_center()
+                                    .rounded(px(9.))
+                                    .bg(p.selection)
+                                    .border_1()
+                                    .border_color(p.selection_border)
+                                    .hover(|st| st.bg(p.pressed))
+                                    .cursor_pointer()
+                                    .child(Icon::new(L::Power).size(px(13.5)).text_color(p.accent))
+                                    .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child("Restart"))
+                                    .on_click(|_, _, cx| {
+                                        if !cx.global::<Settings>().dock_enabled {
+                                            settings::update(cx, |st| st.dock_enabled = true);
+                                        }
+                                        crate::dock::control::launch_or_restart_dock();
+                                    }),
+                            )
+                            .child(
+                                h_flex()
+                                    .id("sa-sidebar-restore-tb")
+                                    .h(px(34.))
+                                    .px_3()
+                                    .gap_1p5()
+                                    .items_center()
+                                    .rounded(px(9.))
+                                    .bg(p.content_bg)
+                                    .border_1()
+                                    .border_color(p.border)
+                                    .hover(|st| st.bg(p.hover))
+                                    .cursor_pointer()
+                                    .child(Icon::new(L::RotateCcw).size(px(13.)).text_color(p.text_secondary))
+                                    .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.text).child("Taskbar"))
+                                    .on_click(|_, _, _| {
+                                        crate::shell::taskbar_hide::emergency_restore_now();
+                                    }),
                             ),
+                    )
+                    .child(
+                        // Proper Horizontal Tab Bar
+                        h_flex()
+                            .w_full()
+                            .px_5()
+                            .py_2()
+                            .gap_1p5()
+                            .flex_wrap()
+                            .items_center()
+                            .bg(p.sidebar_bg)
+                            .border_b_1()
+                            .border_color(p.divider)
+                            .children(tab_elements),
                     )
                     .child(
                         div()
                             .id("sa-content-scroll")
                             .flex_1()
-                            .h_full()
+                            .w_full()
                             .overflow_y_scroll()
                             .track_scroll(&self.scroll)
                             .px_7()
                             .py_5()
                             .child(
                                 v_flex()
-                                    .max_w(px(760.))
+                                    .mx_auto()
+                                    .w_full()
+                                    .max_w(px(820.))
                                     .gap_3()
                                     .when(!searching, |d| d.child(quick_strip))
                                     .when(searching, |d| {
+                                        let count = search_cards.len();
                                         d.child(
                                             v_flex()
                                                 .pb_2()
                                                 .gap_1()
-                                                .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child(format!("Search results for \"{}\"", self.search_query.trim())))
-                                                .child(div().text_sm().text_color(p.text_secondary).child(format!("{} matching setting(s) — click any item to jump straight there.", search_matches.len()))),
+                                                .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child(format!("Search: \"{}\"", self.search_query.trim())))
+                                                .child(div().text_sm().text_color(p.text_secondary).child(format!("{count} live setting(s) found — toggle or change them directly below."))),
                                         )
-                                        .when(search_matches.is_empty(), |d| {
+                                        .when(count == 0, |d| {
                                             d.child(
                                                 div()
                                                     .p_5()
-                                                    .rounded(px(8.))
+                                                    .rounded(px(10.))
                                                     .bg(p.content_bg)
                                                     .border_1()
-                                                    .border_color(p.divider)
+                                                    .border_color(p.border)
                                                     .text_sm()
                                                     .text_color(p.text_secondary)
-                                                    .child("No matching settings found. Try searching for \"bypass\", \"battery\", \"awake\", \"translucent\", \"clock\", or \"startup\"."),
+                                                    .child("No matching settings found. Try \"emperor\", \"translucent\", \"easybar\", \"bypass\", \"fahrenheit\", \"snow\", \"width\", or \"taskbar\"."),
                                             )
                                         })
-                                        .children(search_matches.into_iter().enumerate().map(|(i, hit)| {
-                                            let target_cat = hit.category;
-                                            h_flex()
-                                                .id(("sa-search-hit", i))
-                                                .w_full()
-                                                .p_3p5()
-                                                .gap_3()
-                                                .items_center()
-                                                .justify_between()
-                                                .rounded(px(8.))
-                                                .bg(p.content_bg)
-                                                .border_1()
-                                                .border_color(p.divider)
-                                                .hover(|st| st.bg(p.hover))
-                                                .cursor_pointer()
-                                                .on_click(cx.listener(move |me, _, window, cx| {
-                                                    me.category = target_cat;
-                                                    me.search_query.clear();
-                                                    me.search_input.update(cx, |st, cx| st.set_value("", window, cx));
-                                                    me.scroll.scroll_to_item(0);
-                                                    cx.notify();
-                                                }))
-                                                .child(
-                                                    h_flex()
-                                                        .flex_1()
-                                                        .gap_3()
-                                                        .items_center()
-                                                        .child(Icon::new(hit.icon).size(px(16.)).text_color(p.accent))
-                                                        .child(
-                                                            v_flex()
-                                                                .gap_0p5()
-                                                                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(hit.title))
-                                                                .child(div().text_xs().text_color(p.text_secondary).child(hit.desc)),
-                                                        ),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .px_2()
-                                                        .py_1()
-                                                        .rounded(theme::RADIUS_SM)
-                                                        .bg(p.hover)
-                                                        .text_xs()
-                                                        .font_weight(FontWeight::MEDIUM)
-                                                        .text_color(p.text_secondary)
-                                                        .child(hit.category.title()),
-                                                )
-                                        }))
+                                        .children(search_cards)
                                     })
                                     .when(!searching, |d| {
                                         d.child(

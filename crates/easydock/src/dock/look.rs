@@ -149,6 +149,19 @@ pub fn acrylic() -> bool {
     ACRYLIC.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// Royal golden outline color for the Emperor theme (#D4AF37).
+pub const EMPEROR_GOLD: u32 = 0xD4AF37;
+
+static EMPEROR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn emperor() -> bool {
+    EMPEROR.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn set_emperor(on: bool) {
+    EMPEROR.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 pub fn set_acrylic(on: bool) {
     ACRYLIC.store(on, std::sync::atomic::Ordering::Relaxed);
 }
@@ -209,6 +222,9 @@ pub fn glass_wash(dark: bool) -> Option<Tint> {
 /// The island's own fill, painted only while the glass is not running (starting, failed): dark 0x1C1C1E at 72 %, light 0xF5F5F7 at
 /// 78 %, so the dock is never invisible.
 pub fn fallback_fill(dark: bool) -> Tint {
+    if emperor() {
+        return Tint::new(0xFFFFFF, 1.0);
+    }
     // (when glass is turned off via `RUSTYFILES_NO_BACKDROP` or the "solid background" switch this fill is the island's look for good,
     // so make it opaque)
     let plain = !crate::settings::glass_available() || plain();
@@ -259,6 +275,9 @@ pub fn press_plate(dark: bool) -> Tint {
 
 /// The thin separator of the middle and the right island.
 pub fn separator(dark: bool) -> Tint {
+    if emperor() {
+        return Tint::new(EMPEROR_GOLD, 0.85);
+    }
     if dark { Tint::new(0xFFFFFF, 0.22) } else { Tint::new(0x000000, 0.20) }
 }
 

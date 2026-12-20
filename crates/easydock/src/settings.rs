@@ -23,6 +23,8 @@ pub enum ThemePref {
     Translucent,
     /// Frosted Acrylic blur with micro-grain texture for dock, Top Pill, and flyout panels.
     Acrylic,
+    /// Emperor theme: 100% pure white (#FFFFFF) surfaces with royal golden (#D4AF37) outlines on everything.
+    Emperor,
 }
 
 impl ThemePref {
@@ -35,6 +37,7 @@ impl ThemePref {
             ThemePref::Black => "black",
             ThemePref::Translucent => "translucent",
             ThemePref::Acrylic => "acrylic",
+            ThemePref::Emperor => "emperor",
         }
     }
 }
@@ -2405,6 +2408,7 @@ pub fn theme_override() -> ThemePref {
         3 => ThemePref::Black,
         4 => ThemePref::Translucent,
         5 => ThemePref::Acrylic,
+        6 => ThemePref::Emperor,
         _ => ThemePref::System,
     }
 }
@@ -2455,7 +2459,7 @@ pub fn effective_dark() -> bool {
 
 fn compute_effective_dark() -> bool {
     match theme_override() {
-        ThemePref::Light => false,
+        ThemePref::Light | ThemePref::Emperor => false,
         ThemePref::Dark | ThemePref::Black => true,
         ThemePref::System | ThemePref::Translucent | ThemePref::Acrylic => rf_win::accent::system_is_dark(),
     }
@@ -2750,12 +2754,12 @@ impl Settings {
         TILE_SIZE_LINE.store(self.tile_size_line, Ordering::Relaxed);
         rf_win::menu_theme::set_wanted(match self.theme {
             ThemePref::System | ThemePref::Translucent | ThemePref::Acrylic => None,
-            ThemePref::Light => Some(false),
+            ThemePref::Light | ThemePref::Emperor => Some(false),
             ThemePref::Dark | ThemePref::Black => Some(true),
         });
         gpui_windows::set_frame_dark(match self.theme {
             ThemePref::System | ThemePref::Translucent | ThemePref::Acrylic => None,
-            ThemePref::Light => Some(false),
+            ThemePref::Light | ThemePref::Emperor => Some(false),
             ThemePref::Dark | ThemePref::Black => Some(true),
         });
         THEME.store(
@@ -2766,6 +2770,7 @@ impl Settings {
                 ThemePref::Black => 3,
                 ThemePref::Translucent => 4,
                 ThemePref::Acrylic => 5,
+                ThemePref::Emperor => 6,
             },
             Ordering::Relaxed,
         );
@@ -2819,7 +2824,7 @@ pub fn follow_system_appearance(cx: &mut App) {
 pub fn apply_component_theme(cx: &mut App) {
     use gpui_kit::component::theme::{Theme, ThemeMode};
     match cx.global::<Settings>().theme {
-        ThemePref::Light => Theme::change(ThemeMode::Light, None, cx),
+        ThemePref::Light | ThemePref::Emperor => Theme::change(ThemeMode::Light, None, cx),
         ThemePref::Dark | ThemePref::Black => Theme::change(ThemeMode::Dark, None, cx),
         ThemePref::System | ThemePref::Translucent | ThemePref::Acrylic => Theme::sync_system_appearance(None, cx),
     }

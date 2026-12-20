@@ -184,9 +184,13 @@ impl Prefs {
             )
     }
 
+    pub fn is_emperor(&self) -> bool {
+        self.theme == crate::settings::ThemePref::Emperor
+    }
+
     /// Whether `Kind::Right` should detach `rf_glass` (`plain` mode).
     pub fn right_is_plain(&self) -> bool {
-        self.opaque || (self.menu_bar_mode() && !self.menu_bar_uses_glass())
+        self.opaque || self.is_emperor() || (self.menu_bar_mode() && !self.menu_bar_uses_glass())
     }
 
     /// Whether the dock keeps windows from going under it: never while it hides itself or in split Edge+TopPill mode
@@ -234,8 +238,8 @@ pub fn changes(old: &Prefs, new: &Prefs) -> Changes {
         status: old.status != new.status || old.position != new.position || split,
         search: old.search != new.search || old.start_main_only != new.start_main_only || old.position != new.position || split,
         autohide: old.autohide != new.autohide || split,
-        opaque: old.opaque != new.opaque,
-        theme_fx: old.theme != new.theme || old.opacity_pct != new.opacity_pct,
+        opaque: old.opaque != new.opaque || old.is_emperor() != new.is_emperor() || old.right_is_plain() != new.right_is_plain(),
+        theme_fx: old.theme != new.theme || old.opacity_pct != new.opacity_pct || old.top_pill.menu_bar_theme != new.top_pill.menu_bar_theme,
     }
 }
 
@@ -1234,6 +1238,17 @@ pub(super) fn force_active(mon: MonId, cx: &mut App) {
 /// rounded translucent fill, so the dock is never invisible. The colours are the island's palette at this moment (see `tone.rs`);
 /// `size` is the dock's size factor (the lengths here are dock units).
 pub fn island_box(pal: Palette, fallback: bool, size: f32) -> Div {
+    if super::look::emperor() {
+        let emp_pal = Palette { mix: 1.0 };
+        return div()
+            .size_full()
+            .text_size(px(13. * size))
+            .text_color(emp_pal.text().hsla())
+            .bg(rgb(0xFFFFFF))
+            .border_1()
+            .border_color(rgb(super::look::EMPEROR_GOLD))
+            .rounded(px(radius() * size));
+    }
     let wash = (!fallback).then(|| super::look::glass_wash(pal.mix < 0.5)).flatten();
     div()
         .size_full()
@@ -2781,7 +2796,14 @@ fn wake_glass_poll(cx: &mut App) {
 /// (PR 1423); both from a task of the message loop, as every glass call here is made (see the module docs: letting go of the glass
 /// engine and attaching it again restyle the window, and inside an update of the app GPUI could not take the messages that brings).
 fn apply_glass_refraction(s: &Settings) {
-    let flat_frosted = matches!(s.dock_theme, crate::settings::ThemePref::Translucent | crate::settings::ThemePref::Acrylic);
+    let bar_flat = s.dock_layout_mode == crate::settings::DockLayoutMode::EdgeAndTopPill
+        && s.dock_top_pill.menu_bar_mode
+        && matches!(
+            s.dock_top_pill.menu_bar_theme,
+            Some(crate::settings::ThemePref::Translucent | crate::settings::ThemePref::Acrylic)
+        );
+    let flat_frosted = bar_flat
+        || matches!(s.dock_theme, crate::settings::ThemePref::Translucent | crate::settings::ThemePref::Acrylic);
     let look = rf_win::glass::LookParams {
         frost: f32::from(s.hg_frost),
         tint: f32::from(s.hg_tint),
@@ -2793,9 +2815,14 @@ fn apply_glass_refraction(s: &Settings) {
 
 fn apply_theme_effects(cx: &mut App) {
     let Some(host) = cx.try_global::<Host>() else { return };
-    let acrylic = host.prefs.theme == crate::settings::ThemePref::Acrylic;
-    let translucent = host.prefs.theme == crate::settings::ThemePref::Translucent;
+    let bar_theme = if host.prefs.menu_bar_mode() { host.prefs.top_pill.menu_bar_theme } else { None };
+    let acrylic = host.prefs.theme == crate::settings::ThemePref::Acrylic
+        || bar_theme == Some(crate::settings::ThemePref::Acrylic);
+    let translucent = host.prefs.theme == crate::settings::ThemePref::Translucent
+        || bar_theme == Some(crate::settings::ThemePref::Translucent);
+    let emperor = host.prefs.is_emperor();
     let opacity = f32::from(host.prefs.opacity_pct.clamp(15, 85)) / 100.0;
+    super::look::set_emperor(emperor);
     super::look::set_acrylic(acrylic);
     super::look::set_translucent(translucent);
     super::look::set_translucent_opacity(opacity);
@@ -2817,8 +2844,9 @@ fn apply_theme_effects(cx: &mut App) {
 
 fn apply_opaque(cx: &mut App) {
     let Some(host) = cx.try_global::<Host>() else { return };
-    let on = host.prefs.opaque;
+    let on = host.prefs.opaque || host.prefs.is_emperor();
     let right_plain = host.prefs.right_is_plain();
+    super::look::set_emperor(host.prefs.is_emperor());
     super::look::set_plain(on);
     let glasses: Vec<(Kind, Rc<RefCell<IslandGlass>>)> = host.docks.iter().flat_map(|d| d.placed.iter().map(|p| (p.kind, p.glass.clone()))).collect();
     cx.spawn(async move |cx| {
@@ -2827,7 +2855,7 @@ fn apply_opaque(cx: &mut App) {
         }
         let _ = cx.update(|cx| {
             crate::shell::cover::refresh_dock_windows(cx);
-            if !on {
+            if !on || !right_plain {
                 wake_glass_poll(cx);
             }
         });
@@ -3315,9 +3343,11 @@ fn open_island<V: Render + 'static>(
 pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
     let prefs = Prefs::of(cx.global::<Settings>());
     // (before the islands are made: each glass takes the switch when it is made)
-    super::look::set_plain(prefs.opaque);
-    super::look::set_acrylic(prefs.theme == crate::settings::ThemePref::Acrylic);
-    super::look::set_translucent(prefs.theme == crate::settings::ThemePref::Translucent);
+    super::look::set_emperor(prefs.is_emperor());
+    super::look::set_plain(prefs.opaque || prefs.is_emperor());
+    let bar_theme = if prefs.menu_bar_mode() { prefs.top_pill.menu_bar_theme } else { None };
+    super::look::set_acrylic(prefs.theme == crate::settings::ThemePref::Acrylic || bar_theme == Some(crate::settings::ThemePref::Acrylic));
+    super::look::set_translucent(prefs.theme == crate::settings::ThemePref::Translucent || bar_theme == Some(crate::settings::ThemePref::Translucent));
     super::look::set_translucent_opacity(f32::from(prefs.opacity_pct.clamp(15, 85)) / 100.0);
     apply_glass_refraction(cx.global::<Settings>());
     super::backdrop::set_adaptive(cx.global::<Settings>().dock_adaptive_tone);

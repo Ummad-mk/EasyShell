@@ -1210,14 +1210,18 @@ impl Render for RightIsland {
         } else {
             None
         };
+        let bar_emperor = bar_theme_override == Some(crate::settings::ThemePref::Emperor)
+            || (bar_theme_override.is_none() && super::look::emperor());
         let (pal, bar_bg_override): (super::look::Palette, Option<Hsla>) = if menu_bar {
             match bar_theme_override {
                 Some(crate::settings::ThemePref::Light) => (super::look::Palette { mix: 1.0, ..pal }, Some(rgba(0xF5F5F7FF).into())),
                 Some(crate::settings::ThemePref::Dark) => (super::look::Palette { mix: 0.0, ..pal }, Some(rgba(0x18181BFF).into())),
                 Some(crate::settings::ThemePref::Black) => (super::look::Palette { mix: 0.0, ..pal }, Some(rgba(0x000000FF).into())),
+                Some(crate::settings::ThemePref::Emperor) => (super::look::Palette { mix: 1.0, ..pal }, Some(rgb(0xFFFFFF).into())),
                 Some(crate::settings::ThemePref::Translucent) => (pal, Some(if pal.mix < 0.5 { rgba(0x14141888).into() } else { rgba(0xF5F5F788).into() })),
                 Some(crate::settings::ThemePref::Acrylic) => (pal, Some(if pal.mix < 0.5 { rgba(0x1C1C22B8).into() } else { rgba(0xF5F5F7B8).into() })),
                 // Solid by default for best performance (rf_glass detached on EasyBar unless Translucent/Acrylic is selected).
+                _ if super::look::emperor() => (super::look::Palette { mix: 1.0, ..pal }, Some(rgb(0xFFFFFF).into())),
                 _ => (pal, Some(if pal.mix < 0.5 { rgba(0x141418FF).into() } else { rgba(0xF5F5F7FF).into() })),
             }
         } else {
@@ -1229,19 +1233,35 @@ impl Render for RightIsland {
         // the island's own buttons, in the user's order (none on a secondary monitor's island, and none when the user hid them all)
         let buttons = self.status_buttons(cx);
         let clock = if menu_bar {
+            // Fixed-width timestamp box so changing seconds/minutes NEVER shifts other icons on EasyBar.
+            let time_w = if self.seconds { 76.0 } else { 56.0 };
+            let total_w = if self.seconds { 160.0 } else { 140.0 };
             h_flex()
                 .id("dock-clock")
                 .ml(px(plan::RIGHT_SEP_GAP * k))
+                .w(px(total_w))
+                .flex_shrink_0()
                 .h(px(24.0))
-                .px(px(8.0))
+                .px(px(6.0))
                 .gap(px(6.0))
                 .items_center()
+                .justify_end()
                 .rounded(px(5.0))
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
                 .active(move |s| s.bg(pressed))
-                .child(div().text_size(px(12.0)).text_color(pal.text_secondary().hsla()).child(self.lines.date.clone()))
-                .child(div().text_size(px(12.0)).font_weight(FontWeight::MEDIUM).text_color(pal.text().hsla()).child(self.lines.time.clone()))
+                .child(div().flex_shrink_0().text_size(px(12.0)).text_color(pal.text_secondary().hsla()).child(self.lines.date.clone()))
+                .child(
+                    div()
+                        .w(px(time_w))
+                        .flex_shrink_0()
+                        .flex()
+                        .justify_end()
+                        .text_size(px(12.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(pal.text().hsla())
+                        .child(self.lines.time.clone()),
+                )
                 .on_hover(cx.listener(|me, on: &bool, _, cx| me.own_hover(OwnTip::Clock, *on, cx)))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| super::tray_tip::press(cx))
                 .on_click(move |_, _, cx| open_calendar(mon, cx))
@@ -1428,15 +1448,14 @@ impl Render for RightIsland {
                 .child(Icon::new(L::Gauge).size(px(16.0 * k)).text_color(fg))
         });
 
-        // In EasyBar mode: separate dedicated icons for CPU, Memory, Sensors, and Battery!
+        // In EasyBar mode: crisp, color-accented dedicated icons for CPU, Memory, Sensors, and Battery!
         let easybar_stats_btns = menu_bar.then(|| {
-            let fg = pal.text().hsla();
-            let mk = |id: &'static str, icon: L, tab: super::sysmon_panel::Tab| {
+            let mk = |id: &'static str, icon: L, tint: Hsla, tab: super::sysmon_panel::Tab| {
                 div()
                     .id(id)
-                    .w(px(26.0))
+                    .w(px(28.0))
                     .h(px(24.0))
-                    .rounded(px(5.0))
+                    .rounded(px(6.0))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -1447,16 +1466,21 @@ impl Render for RightIsland {
                         cx.stop_propagation();
                         super::sysmon_panel::open_tab(mon, tab, cx);
                     })
-                    .child(Icon::new(icon).size(px(14.5)).text_color(fg))
+                    .child(Icon::new(icon).size(px(15.0)).text_color(tint))
             };
+            let dark_bar = pal.mix < 0.5;
+            let c_cpu: Hsla = if bar_emperor { rgb(0xB8860B).into() } else if dark_bar { rgb(0x38BDF8).into() } else { rgb(0x0284C7).into() };
+            let c_mem: Hsla = if bar_emperor { rgb(0xB8860B).into() } else if dark_bar { rgb(0xA78BFA).into() } else { rgb(0x7C3AED).into() };
+            let c_sens: Hsla = if bar_emperor { rgb(0xB8860B).into() } else if dark_bar { rgb(0xFB923C).into() } else { rgb(0xEA580C).into() };
+            let c_bat: Hsla = if bar_emperor { rgb(0xB8860B).into() } else if dark_bar { rgb(0x34D399).into() } else { rgb(0x059669).into() };
             h_flex()
                 .mr(px(plan::RIGHT_GAP * k))
                 .gap(px(2.0))
                 .items_center()
-                .child(mk("easybar-cpu-btn", L::Cpu, super::sysmon_panel::Tab::Cpu))
-                .child(mk("easybar-mem-btn", L::Layers, super::sysmon_panel::Tab::Memory))
-                .child(mk("easybar-sens-btn", L::Thermometer, super::sysmon_panel::Tab::Sensors))
-                .child(mk("easybar-bat-btn", L::BatteryCharging, super::sysmon_panel::Tab::EasyBattery))
+                .child(mk("easybar-cpu-btn", L::Activity, c_cpu, super::sysmon_panel::Tab::Cpu))
+                .child(mk("easybar-mem-btn", L::HardDrive, c_mem, super::sysmon_panel::Tab::Memory))
+                .child(mk("easybar-sens-btn", L::Thermometer, c_sens, super::sysmon_panel::Tab::Sensors))
+                .child(mk("easybar-bat-btn", L::Zap, c_bat, super::sysmon_panel::Tab::EasyBattery))
         });
 
         let awake_btn = top_pill.is_some().then(|| {
@@ -1558,10 +1582,16 @@ impl Render for RightIsland {
             .relative()
             .when(top_pill.is_some() && !menu_bar, |d| d.rounded_full())
             .when(menu_bar, |d| {
+                let border_col: Hsla = if bar_emperor {
+                    rgb(super::look::EMPEROR_GOLD).into()
+                } else {
+                    pal.separator().hsla()
+                };
                 d.rounded_none()
+                    .border_0()
                     .when_some(bar_bg_override, |el, col| el.bg(col))
                     .border_b_1()
-                    .border_color(pal.separator().hsla())
+                    .border_color(border_col)
             })
             .children(snow)
             // a right click: the island's menu for what is under the pointer (`island_menu`; Shift+Right-click always opens the full

@@ -269,6 +269,37 @@ impl Palette {
         }
     }
 
+    /// Emperor theme: 100% pure white (#FFFFFF) surfaces with royal golden (#D4AF37) outlines on everything.
+    pub fn emperor() -> Self {
+        Self {
+            dark: false,
+            window_bg: hex(0xFFFFFF),
+            titlebar_bg: hex(0xFFFFFF),
+            sidebar_bg: hex(0xFFFFFF),
+            content_bg: hex(0xFFFFFF),
+            address_bg: hex(0xFFFFFF),
+            toolbar_bg: hex(0xFFFFFF),
+            card_bg: hex(0xFFFFFF),
+            bar_bg: hex(0xFFFFFF),
+            tile_bg: hex(0xFFFFFF),
+            tile_hover: hex(0xFFFDF5),
+            border: hex(0xD4AF37),
+            divider: hex(0xD4AF37),
+            text: hex(0x1A1A1A),
+            text_secondary: hex(0x5C5035),
+            text_tertiary: hex(0x8C7B53),
+            accent: hex(0xC59B27),
+            accent_text: hex(0xFFFFFF),
+            hover: hexa(0xD4AF37, 0.11),
+            pressed: hexa(0xD4AF37, 0.20),
+            selection: hexa(0xD4AF37, 0.15),
+            selection_border: hex(0xD4AF37),
+            tab_active: hex(0xFFFFFF),
+            danger: hex(0xC42B1C),
+            liquid: false,
+        }
+    }
+
     /// The shade of every other row with Settings → "Alternating row colors": a faint wash of the text color, so it shows on any
     /// theme, light, dark or the user's own.
     pub fn stripe(&self) -> Hsla {
@@ -286,6 +317,7 @@ impl Palette {
             crate::settings::ThemePref::Light => Self::light(),
             crate::settings::ThemePref::Dark => Self::dark(),
             crate::settings::ThemePref::Black => Self::black(),
+            crate::settings::ThemePref::Emperor => Self::emperor(),
             crate::settings::ThemePref::Translucent => {
                 let dark = matches!(window.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark);
                 Self::translucent(dark, crate::settings::translucent_opacity())
@@ -312,8 +344,8 @@ impl Palette {
             // "Solid" material: Windows 11's plain window color instead of Mica
             p.window_bg = if p.dark { hex(0x202020) } else { hex(0xF3F3F3) };
         }
-        if crate::settings::theme_override() == crate::settings::ThemePref::Black {
-            // (opaque black whatever the material: no glass, no washes)
+        if matches!(crate::settings::theme_override(), crate::settings::ThemePref::Black | crate::settings::ThemePref::Emperor) {
+            // (opaque black or pure-white Emperor whatever the material: no glass, no washes)
             return p;
         }
         let hwnd = crate::look::window::hwnd_of(window);

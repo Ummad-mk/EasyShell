@@ -654,7 +654,7 @@ fn sync_popups(view: &Entity<MenuView>, cx: &mut App) -> bool {
         )
     };
     let dark = match crate::settings::theme_override() {
-        crate::settings::ThemePref::Light => false,
+        crate::settings::ThemePref::Light | crate::settings::ThemePref::Emperor => false,
         crate::settings::ThemePref::Dark | crate::settings::ThemePref::Black => true,
         crate::settings::ThemePref::System | crate::settings::ThemePref::Translucent | crate::settings::ThemePref::Acrylic => dark,
     };

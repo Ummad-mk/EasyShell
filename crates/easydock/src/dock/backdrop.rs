@@ -183,11 +183,9 @@ impl IslandGlass {
         let theme_fx = super::look::glass_effects_for_active();
         base.acrylic = theme_fx.acrylic;
         base.opacity = theme_fx.opacity;
-        if base == self.effects {
-            return;
-        }
         self.effects = base;
         if self.attached {
+            rf_win::glass::set_options(self.hwnd, self.engine_options());
             rf_win::glass::set_effects(self.hwnd, base);
         }
     }
@@ -340,10 +338,14 @@ impl IslandGlass {
             return;
         }
         let dark = self.tone.glass_dark();
-        if rf_win::glass::attach_with(self.hwnd, options(dark, self.scale, if self.hidden || self.plain || self.merged { NO_SHAPE } else { self.shape })) {
-            self.sent_dark = dark;
+        self.sent_dark = dark;
+        let opts = self.engine_options();
+        if rf_win::glass::attach_with(self.hwnd, opts) {
             self.sent_radius = rf_win::dock::layout::radius();
             self.attached = true;
+            let want = Self::effective_effects(self.effects);
+            self.effects = want;
+            rf_win::glass::set_effects(self.hwnd, self.effects);
             let fx = Self::effective_effects(self.effects);
             self.effects = fx;
             if fx != GlassEffects::default() {
