@@ -192,6 +192,23 @@ pub fn end_task_processes(windows: &[WinRef]) -> Vec<u32> {
 /// Ends the processes behind these windows, without asking them: what Windows' "End task" does, for a program that does not answer
 /// its close button. Unsaved work in them is lost; the user chose the row that says so. Returns how many were ended and how many
 /// could not be (a program running with administrator rights cannot be ended by this process).
+/// Ends a single process by `pid` (ignoring system/own/shell PIDs).
+pub fn end_pid(pid: u32) -> bool {
+    if pid <= 4 || pid == unsafe { GetCurrentProcessId() } || Some(pid) == shell_pid() {
+        return false;
+    }
+    unsafe {
+        match OpenProcess(PROCESS_TERMINATE, false, pid) {
+            Ok(handle) => {
+                let ok = TerminateProcess(handle, 1).is_ok();
+                let _ = CloseHandle(handle);
+                ok
+            }
+            Err(_) => false,
+        }
+    }
+}
+
 pub fn end_task(windows: &[WinRef]) -> (usize, usize) {
     let (mut ended, mut refused) = (0, 0);
     for pid in end_task_processes(windows) {

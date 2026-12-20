@@ -327,6 +327,20 @@ fn apply_mixer_level(name: &str, volume: f32) {
     }
 }
 
+/// Toggles mute on all active audio sessions belonging to `name`.
+pub fn set_mixer_muted(name: &str, muted: bool) {
+    let name = name.to_string();
+    std::thread::Builder::new().name("rf-mixer-mute".into()).spawn(move || {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+        for (_, s) in named_sessions().iter().filter(|(n, _)| *n == name) {
+            // SAFETY: plain COM setter on an active session.
+            unsafe {
+                let _ = s.volume.SetMute(muted, std::ptr::null());
+            }
+        }
+    }).ok();
+}
+
 /// The user dragged a program's slider in the mixer: every session of that program gets the level. Returns at once: a thread of its
 /// own applies the NEWEST level asked for each program (a drag asks for one at every pixel).
 pub fn set_mixer_level(name: &str, volume: f32) {

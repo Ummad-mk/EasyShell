@@ -388,6 +388,40 @@ pub struct TopPillSettings {
     /// Optional independent theme for EasyBar (`None` = follow Shell theme).
     #[serde(default)]
     pub menu_bar_theme: Option<ThemePref>,
+    /// Show the active foreground app name & Window Actions menu on the left of EasyBar.
+    #[serde(default = "default_true")]
+    pub bar_show_app_name: bool,
+    /// Show the centered Now Playing media pill in EasyBar.
+    #[serde(default = "default_true")]
+    pub bar_show_media: bool,
+    /// Show live numeric readouts next to the 4 EasyBar EasyStats icons.
+    #[serde(default)]
+    pub bar_show_stats_numbers: bool,
+    /// Show an inline weather chip on EasyBar.
+    #[serde(default = "default_true")]
+    pub bar_show_weather: bool,
+    /// Show a Mic / Camera active privacy indicator on EasyBar.
+    #[serde(default = "default_true")]
+    pub bar_show_privacy: bool,
+    /// Show remaining minutes next to the Coffee icon when timed EasyAwake is active.
+    #[serde(default = "default_true")]
+    pub bar_show_awake_timer: bool,
+    /// Show a quick Screen Snip button on EasyBar.
+    #[serde(default)]
+    pub bar_show_quick_snip: bool,
+    /// Show a quick Light/Dark theme toggle button on EasyBar.
+    #[serde(default)]
+    pub bar_show_quick_dark: bool,
+    /// Middle-click Battery on EasyBar to cycle Power Mode (Balanced / Performance / Efficiency).
+    #[serde(default = "default_true")]
+    pub bar_show_power_cycler: bool,
+    /// Hover/middle-click Clock on EasyBar for system uptime & week number.
+    #[serde(default = "default_true")]
+    pub bar_show_clock_details: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// User-tunable Apple HIG spring motion parameters for the dock, Edge Panel, and Top Pill.
@@ -428,6 +462,16 @@ impl Default for TopPillSettings {
             show_sysmon_in_idle: false,
             menu_bar_mode: false,
             menu_bar_theme: None,
+            bar_show_app_name: true,
+            bar_show_media: true,
+            bar_show_stats_numbers: false,
+            bar_show_weather: true,
+            bar_show_privacy: true,
+            bar_show_awake_timer: true,
+            bar_show_quick_snip: false,
+            bar_show_quick_dark: false,
+            bar_show_power_cycler: true,
+            bar_show_clock_details: true,
         }
     }
 }
@@ -1763,6 +1807,33 @@ pub struct Settings {
     pub dock_all_monitors: bool,
     /// With a dock on every monitor: whether every dock shows every running app, or an app only where its window is.
     pub dock_apps_where: DockAppsWhere,
+    /// Persistent Do Not Disturb mode across EasyBar/Dock bell, Notifications header, and Control Centre Focus.
+    #[serde(default)]
+    pub dock_dnd: bool,
+    /// Per-app mute toggle button in Control Centre App Mixer.
+    #[serde(default = "default_true")]
+    pub dock_mixer_mute: bool,
+    /// Show NVIDIA GPU fan percentage in EasyStats Menus.
+    #[serde(default = "default_true")]
+    pub dock_sysmon_gpu_fan: bool,
+    /// Show all fixed drives in EasyStats Menus instead of C:\ only.
+    #[serde(default = "default_true")]
+    pub dock_sysmon_all_drives: bool,
+    /// Show an inline End Task button on top CPU/Memory processes in EasyStats Menus.
+    #[serde(default = "default_true")]
+    pub dock_sysmon_end_task: bool,
+    /// Sample and show live Rx/Tx network speed in EasyStats Menus and Control Centre.
+    #[serde(default = "default_true")]
+    pub dock_sysmon_net_speed: bool,
+    /// Allow clicking the Control Centre media progress bar to scrub playback position.
+    #[serde(default = "default_true")]
+    pub dock_media_scrub: bool,
+    /// Show Quick Window Snap & Move-to-Monitor actions in dock app menus / hover previews.
+    #[serde(default = "default_true")]
+    pub dock_win_snap_actions: bool,
+    /// Show the Focus / Pomodoro countdown timer inside Calendar.
+    #[serde(default = "default_true")]
+    pub dock_cal_timer: bool,
 
     // ---- The dock's parts (shell/: `rustyfiles --shell`, the dock's process). ONE switch starts them all: `dock_enabled` (Settings ->
     // Dock). These five are the parts' own values, kept in the file under their old names as TROUBLESHOOTING OVERRIDES that the page
@@ -2227,6 +2298,15 @@ impl Default for Settings {
             dock_size: Default::default(),
             dock_all_monitors: true,
             dock_apps_where: DockAppsWhere::All,
+            dock_dnd: false,
+            dock_mixer_mute: true,
+            dock_sysmon_gpu_fan: true,
+            dock_sysmon_all_drives: true,
+            dock_sysmon_end_task: true,
+            dock_sysmon_net_speed: true,
+            dock_media_scrub: true,
+            dock_win_snap_actions: true,
+            dock_cal_timer: true,
             // (the parts' own values: true, so the one switch `dock_enabled` brings them all; see `dock/parts.rs`)
             shell_desktop_cover: true,
             shell_win_key: true,

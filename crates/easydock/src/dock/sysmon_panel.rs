@@ -862,13 +862,35 @@ fn render_cpu_tab(s: &Snapshot, hist: &VecDeque<(u8, u8)>, fahrenheit: bool, fg:
                 .w_full()
                 .gap(px(3.0))
                 .child(div().text_size(px(9.5)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.62, ..fg }).child("PROCESSES"))
-                .children(s.top_cpu_procs.iter().take(5).map(|p| {
+                .children(s.top_cpu_procs.iter().take(5).enumerate().map(|(ix, p)| {
+                    let pid = p.pid;
+                    let allow_end = crate::settings::Settings::default().dock_sysmon_end_task;
                     h_flex()
                         .w_full()
+                        .gap(px(4.0))
                         .items_center()
                         .justify_between()
                         .child(div().flex_1().overflow_hidden().text_size(px(11.0)).text_color(Hsla { a: 0.90, ..fg }).child(p.name.clone()))
                         .child(div().text_size(px(11.0)).font_weight(FontWeight::MEDIUM).text_color(Hsla { a: 0.85, ..fg }).child(format!("{:.1}%", p.cpu_pct)))
+                        .when(allow_end && pid > 4, |d| {
+                            d.child(
+                                div()
+                                    .id(("sysmon-end-cpu", ix))
+                                    .w(px(16.0))
+                                    .h(px(16.0))
+                                    .rounded(px(4.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .hover(|st| st.bg(rgba(0xEF444433)))
+                                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                        cx.stop_propagation();
+                                        rf_win::dock::winops::end_pid(pid);
+                                    })
+                                    .child(Icon::new(L::X).size(px(10.0)).text_color(Hsla { a: 0.65, ..fg })),
+                            )
+                        })
                 })),
         )
         .child(section_divider(sep))
@@ -1044,7 +1066,8 @@ fn render_sensors_tab(s: &Snapshot, fahrenheit: bool, fg: Hsla, track: Hsla, sep
                 .gap(px(3.0))
                 .child(div().text_size(px(9.5)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.62, ..fg }).child("POWER"))
                 .child(kv_row("Battery", if b.present { format!("{:+.1} W", b.power_w) } else { "--".into() }, fg))
-                .when_some(s.gpu_power_w, |d, gw| d.child(kv_row("Graphics", format!("{gw:.1} W"), fg))),
+                .when_some(s.gpu_power_w, |d, gw| d.child(kv_row("Graphics", format!("{gw:.1} W"), fg)))
+                .when_some(s.gpu_fan_pct, |d, fan| d.child(kv_row("GPU Fan", format!("{fan}%"), fg))),
         )
         .child(section_divider(sep))
         .child(

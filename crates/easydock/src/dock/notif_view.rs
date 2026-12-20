@@ -531,13 +531,38 @@ impl NotifView {
 
     fn render_header(&self, look: &Look, show_clear: bool, cx: &mut Context<Self>) -> AnyElement {
         let focus = self.stop("notif-clear", 0, cx);
+        let dnd = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_dnd) || super::right::is_dnd();
         let (hover, pressed, ring) = (look.pal.hover_fill().hsla(), look.pal.pressed_fill().hsla(), look.accent);
         h_flex()
             .h(px(notif_model::HEADER_H))
             .flex_shrink_0()
             .items_center()
+            .gap(px(6.))
             .px(px(4.))
             .child(div().flex_1().min_w_0().truncate().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child(t!("Bildirimler")))
+            .child(
+                div()
+                    .id("notif-dnd")
+                    .h(px(28.))
+                    .px(px(8.))
+                    .gap(px(5.))
+                    .flex()
+                    .items_center()
+                    .rounded(px(8.))
+                    .cursor_pointer()
+                    .text_xs()
+                    .font_weight(FontWeight::MEDIUM)
+                    .when(dnd, |d| d.bg(look.accent).text_color(look.on_accent))
+                    .when(!dnd, |d| d.hover(move |s| s.bg(hover)).active(move |s| s.bg(pressed)))
+                    .child(Icon::new(if dnd { L::BellOff } else { L::Bell }).size(px(13.)).text_color(if dnd { look.on_accent } else { look.pal.text().hsla() }))
+                    .child("DND")
+                    .on_click(move |_, _, cx| {
+                        let next = !dnd;
+                        super::right::set_dnd(next);
+                        crate::settings::update(cx, |st| st.dock_dnd = next);
+                        cx.refresh_windows();
+                    }),
+            )
             .when(show_clear, |d| {
                 d.child(
                     div()

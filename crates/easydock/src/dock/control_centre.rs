@@ -1792,7 +1792,12 @@ impl CcView {
         if self.mixer.is_empty() {
             rows.push(self.detail_line(t!("Şu an ses çalan uygulama yok"), look));
         }
+        let show_mute = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_mixer_mute);
         for (i, app) in self.mixer.iter().enumerate() {
+            let muted = app.level.muted;
+            let app_name = app.name.clone();
+            let slider_w = if show_mute { (MIXER_SLIDER_W - 34.0).max(80.0) } else { MIXER_SLIDER_W };
+            let (hover, pressed) = (look.pal.hover_fill().hsla(), look.pal.pressed_fill().hsla());
             rows.push(
                 h_flex()
                     .h(px(cc_model::DETAIL_ROW_H))
@@ -1802,7 +1807,35 @@ impl CcView {
                     .items_center()
                     .text_sm()
                     .child(div().w(px(MIXER_NAME_W)).flex_shrink_0().truncate().child(app.name.clone()))
-                    .child(self.slider_of(SL_APP + i, self.mixer_level(app), MIXER_SLIDER_W, look, cx))
+                    .when(show_mute, |d| {
+                        d.child(
+                            div()
+                                .id(("cc-mixer-mute", i))
+                                .size(px(26.))
+                                .flex_shrink_0()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded_full()
+                                .cursor_pointer()
+                                .when(muted, |b| b.bg(look.accent))
+                                .hover(move |s| s.bg(hover))
+                                .active(move |s| s.bg(pressed))
+                                .child(
+                                    Icon::new(if muted { L::VolumeX } else { L::Volume2 })
+                                        .size(px(14.))
+                                        .text_color(if muted { look.on_accent } else { look.pal.text().hsla() }),
+                                )
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    rf_win::appvolume::set_mixer_muted(&app_name, !muted);
+                                    if let Some(a) = this.mixer.get_mut(i) {
+                                        a.level.muted = !muted;
+                                    }
+                                    cx.notify();
+                                })),
+                        )
+                    })
+                    .child(self.slider_of(SL_APP + i, self.mixer_level(app), slider_w, look, cx))
                     .into_any_element(),
             );
         }

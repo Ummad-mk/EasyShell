@@ -205,6 +205,57 @@ fn build_live_search_cards(
             sw("sa-srch-menubar", p, tp.menu_bar_mode, |st, v| st.dock_top_pill.menu_bar_mode = v),
         ));
     }
+    if matches_q("easybar active app name window menu foreground") {
+        out.push(card(p, L::AppWindow, "EasyBar: Active App & Window Menu", Some("Show the focused app name & quick window actions on EasyBar."), sw("sa-srch-bar-app", p, tp.bar_show_app_name, |st, v| st.dock_top_pill.bar_show_app_name = v)));
+    }
+    if matches_q("easybar now playing media music play pause center") {
+        out.push(card(p, L::Music, "EasyBar: Now Playing Media Pill", Some("Show a centered Now Playing track pill with play/pause & skip on EasyBar."), sw("sa-srch-bar-media", p, tp.bar_show_media, |st, v| st.dock_top_pill.bar_show_media = v)));
+    }
+    if matches_q("easybar live stats numbers cpu ram temperature power") {
+        out.push(card(p, L::Activity, "EasyBar: Live Stats Numbers", Some("Show live numeric CPU %, RAM %, temp, and power next to EasyBar stats icons."), sw("sa-srch-bar-stats-num", p, tp.bar_show_stats_numbers, |st, v| st.dock_top_pill.bar_show_stats_numbers = v)));
+    }
+    if matches_q("easybar weather temperature chip") {
+        out.push(card(p, L::Sun, "EasyBar: Weather Chip", Some("Show an inline weather icon & temperature on EasyBar."), sw("sa-srch-bar-weather", p, tp.bar_show_weather, |st, v| st.dock_top_pill.bar_show_weather = v)));
+    }
+    if matches_q("easybar privacy mic camera indicator") {
+        out.push(card(p, L::Mic, "EasyBar: Mic & Camera Privacy Indicator", Some("Show a live indicator on EasyBar when an app uses your microphone or camera."), sw("sa-srch-bar-privacy", p, tp.bar_show_privacy, |st, v| st.dock_top_pill.bar_show_privacy = v)));
+    }
+    if matches_q("easybar awake countdown timer coffee") {
+        out.push(card(p, L::Coffee, "EasyBar: Keep-Awake Timer Readout", Some("Show remaining minutes next to the Coffee icon when timed EasyAwake is active."), sw("sa-srch-bar-awake", p, tp.bar_show_awake_timer, |st, v| st.dock_top_pill.bar_show_awake_timer = v)));
+    }
+    if matches_q("easybar quick snip screenshot button") {
+        out.push(card(p, L::Scissors, "EasyBar: Quick Screen Snip Button", Some("Add a 1-click Screen Snip button to EasyBar."), sw("sa-srch-bar-snip", p, tp.bar_show_quick_snip, |st, v| st.dock_top_pill.bar_show_quick_snip = v)));
+    }
+    if matches_q("easybar quick dark light theme toggle") {
+        out.push(card(p, L::Moon, "EasyBar: Quick Dark/Light Toggle", Some("Add a 1-click Windows Dark/Light mode toggle button to EasyBar."), sw("sa-srch-bar-dark", p, tp.bar_show_quick_dark, |st, v| st.dock_top_pill.bar_show_quick_dark = v)));
+    }
+    if matches_q("easybar battery power mode cycler balanced performance") {
+        out.push(card(p, L::Zap, "EasyBar: Battery Power Mode Cycler", Some("Middle-click the Battery icon on EasyBar to cycle Balanced / Performance / Efficiency."), sw("sa-srch-bar-pwr", p, tp.bar_show_power_cycler, |st, v| st.dock_top_pill.bar_show_power_cycler = v)));
+    }
+    if matches_q("easybar clock details uptime week") {
+        out.push(card(p, L::Clock, "EasyBar: Clock Uptime & Week Tooltip", Some("Show system uptime and week number when hovering or middle-clicking the clock."), sw("sa-srch-bar-clk", p, tp.bar_show_clock_details, |st, v| st.dock_top_pill.bar_show_clock_details = v)));
+    }
+    if matches_q("do not disturb dnd focus notifications mute") {
+        out.push(card(p, L::BellOff, "Do Not Disturb (DND)", Some("Mute notification badges across EasyBar, Notifications panel, and Control Centre Focus."), sw("sa-srch-dnd", p, s.dock_dnd, |st, v| st.dock_dnd = v)));
+    }
+    if matches_q("app mixer mute per app audio control centre") {
+        out.push(card(p, L::VolumeX, "Per-App Mute in Control Centre Mixer", Some("Show a 1-click mute toggle next to each app in Control Centre's App Mixer."), sw("sa-srch-mixer-mute", p, s.dock_mixer_mute, |st, v| st.dock_mixer_mute = v)));
+    }
+    if matches_q("easystats gpu fan multi drive end task network speed") {
+        out.push(card(p, L::Fan, "EasyStats: GPU Fan %", Some("Show NVIDIA GPU fan percentage in EasyStats Menus Sensors tab."), sw("sa-srch-gpu-fan", p, s.dock_sysmon_gpu_fan, |st, v| st.dock_sysmon_gpu_fan = v)));
+        out.push(card(p, L::HardDrive, "EasyStats: Show All Drives", Some("Show all fixed drives instead of C:\\ only in EasyStats Menus."), sw("sa-srch-all-drives", p, s.dock_sysmon_all_drives, |st, v| st.dock_sysmon_all_drives = v)));
+        out.push(card(p, L::X, "EasyStats: End Task on Process Rows", Some("Show an End Task button on top CPU/Memory process rows."), sw("sa-srch-end-task", p, s.dock_sysmon_end_task, |st, v| st.dock_sysmon_end_task = v)));
+        out.push(card(p, L::Wifi, "EasyStats & CC: Live Network Rx/Tx Speed", Some("Display real-time download/upload throughput in EasyStats and Control Centre."), sw("sa-srch-net-speed", p, s.dock_sysmon_net_speed, |st, v| st.dock_sysmon_net_speed = v)));
+    }
+    if matches_q("media scrub seek timeline control centre") {
+        out.push(card(p, L::Play, "Interactive Media Timeline Scrubbing", Some("Click the Control Centre media progress bar to seek playback position."), sw("sa-srch-media-scrub", p, s.dock_media_scrub, |st, v| st.dock_media_scrub = v)));
+    }
+    if matches_q("window snap move monitor fit screen hover preview app menu") {
+        out.push(card(p, L::Maximize2, "Quick Window Snap & Move Actions", Some("Add Snap Left/Right, Fit to Screen, and Move to Monitor to dock app menus."), sw("sa-srch-win-snap", p, s.dock_win_snap_actions, |st, v| st.dock_win_snap_actions = v)));
+    }
+    if matches_q("calendar focus timer pomodoro countdown") {
+        out.push(card(p, L::Timer, "Calendar Focus / Pomodoro Timer", Some("Add a quick countdown / Pomodoro timer inside the Calendar flyout."), sw("sa-srch-cal-timer", p, s.dock_cal_timer, |st, v| st.dock_cal_timer = v)));
+    }
     if matches_q("easybar theme menu bar top bar dark light black oled translucent acrylic emperor obsidian white gold") {
         out.push(card(
             p,
@@ -1187,6 +1238,17 @@ fn build_category(
                 card(p, L::BatteryCharging, "Show Battery Percentage", Some("Show numeric battery percentage next to the battery icon."), sw("sa-batt-pct", p, s.dock_battery_level, |st, v| st.dock_battery_level = v)),
                 card(p, L::ChevronUp, "Compact System Tray", Some("Move extra tray icons into the overflow flyout."), sw("sa-tray-compact", p, s.dock_tray_compact, |st, v| st.dock_tray_compact = v)),
                 card(p, L::Rows2, "Two-Row System Tray", Some("Stack tray icons across two compact rows."), sw("sa-tray-2row", p, s.dock_tray_two_rows, |st, v| st.dock_tray_two_rows = v)),
+                section(p, "EASYBAR WIDGETS & MODULES (ADD / REMOVE)"),
+                card(p, L::AppWindow, "Active App Name & Window Menu", Some("Show the focused app name on EasyBar with quick window actions."), sw("sa-bar-app", p, tp.bar_show_app_name, |st, v| st.dock_top_pill.bar_show_app_name = v)),
+                card(p, L::Music, "Centered Now Playing Pill", Some("Show a compact Now Playing track pill with Play/Pause & Next in the center of EasyBar."), sw("sa-bar-media", p, tp.bar_show_media, |st, v| st.dock_top_pill.bar_show_media = v)),
+                card(p, L::Activity, "Live Telemetry Numbers on Stats Icons", Some("Display fixed-width CPU %, RAM %, temp, and wattage next to EasyBar's stats icons."), sw("sa-bar-stats-num", p, tp.bar_show_stats_numbers, |st, v| st.dock_top_pill.bar_show_stats_numbers = v)),
+                card(p, L::Sun, "Inline Weather Chip", Some("Show weather icon & temperature on EasyBar (hover for full forecast text)."), sw("sa-bar-weather", p, tp.bar_show_weather, |st, v| st.dock_top_pill.bar_show_weather = v)),
+                card(p, L::Mic, "Mic & Camera Privacy Indicator", Some("Show an indicator on EasyBar whenever an app accesses your microphone or webcam."), sw("sa-bar-privacy", p, tp.bar_show_privacy, |st, v| st.dock_top_pill.bar_show_privacy = v)),
+                card(p, L::Coffee, "Keep-Awake Countdown Badge", Some("Show remaining minutes next to the Coffee icon when timed EasyAwake is active."), sw("sa-bar-awake", p, tp.bar_show_awake_timer, |st, v| st.dock_top_pill.bar_show_awake_timer = v)),
+                card(p, L::Scissors, "Quick Screen Snip Button", Some("Add a 1-click Screen Snip icon to EasyBar."), sw("sa-bar-snip", p, tp.bar_show_quick_snip, |st, v| st.dock_top_pill.bar_show_quick_snip = v)),
+                card(p, L::Moon, "Quick Dark / Light Mode Button", Some("Add a 1-click Windows Dark/Light appearance toggle icon to EasyBar."), sw("sa-bar-dark", p, tp.bar_show_quick_dark, |st, v| st.dock_top_pill.bar_show_quick_dark = v)),
+                card(p, L::Zap, "Middle-Click Battery Power Mode Cycler", Some("Middle-click the EasyBar Battery icon to cycle Balanced / Performance / Efficiency."), sw("sa-bar-pwr-cyc", p, tp.bar_show_power_cycler, |st, v| st.dock_top_pill.bar_show_power_cycler = v)),
+                card(p, L::Clock, "Clock Uptime & Week Details", Some("Hover or middle-click the EasyBar clock for uptime & week number."), sw("sa-bar-clk-det", p, tp.bar_show_clock_details, |st, v| st.dock_top_pill.bar_show_clock_details = v)),
             ]
         }
         Category::PowerStats => {
@@ -1289,6 +1351,19 @@ fn build_category(
                     Some("Display the EasyStats Menus icon inside the unhovered medium Top Pill."),
                     sw("sa-idle-sysmon-power", p, tp.show_sysmon_in_idle, |st, v| st.dock_top_pill.show_sysmon_in_idle = v),
                 ),
+                section(p, "EASYSTATS, CONTROL CENTRE & SHELL MODULES"),
+                card(p, L::BellOff, "Do Not Disturb (DND)", Some("Suppress notification badges across EasyBar, Notifications header, and Control Centre Focus."), sw("sa-dnd", p, s.dock_dnd, |st, v| st.dock_dnd = v)),
+                card(p, L::VolumeX, "Per-App Mute in Control Centre Mixer", Some("Show a 1-click mute button next to each app slider in Control Centre App Mixer."), sw("sa-mixer-mute", p, s.dock_mixer_mute, |st, v| st.dock_mixer_mute = v)),
+                card(p, L::Fan, "GPU Fan % in EasyStats Menus", Some("Display NVIDIA GPU fan percentage in the EasyStats Sensors tab."), sw("sa-sysmon-fan", p, s.dock_sysmon_gpu_fan, |st, v| st.dock_sysmon_gpu_fan = v)),
+                card(p, L::HardDrive, "All Fixed Drives in EasyStats Menus", Some("Show all fixed drives instead of C:\\ only in EasyStats Menus."), sw("sa-sysmon-drives", p, s.dock_sysmon_all_drives, |st, v| st.dock_sysmon_all_drives = v)),
+                card(p, L::X, "End Task Button on Top Processes", Some("Allow ending high-CPU or high-memory processes directly from EasyStats Menus."), sw("sa-sysmon-end", p, s.dock_sysmon_end_task, |st, v| st.dock_sysmon_end_task = v)),
+                card(p, L::Wifi, "Live Network Rx/Tx Throughput", Some("Display live download/upload speeds in EasyStats Menus and Control Centre Network."), sw("sa-sysmon-net", p, s.dock_sysmon_net_speed, |st, v| st.dock_sysmon_net_speed = v)),
+                card(p, L::Play, "Interactive Media Timeline Scrubbing", Some("Click the Control Centre media progress bar to seek playback position."), sw("sa-media-scrub", p, s.dock_media_scrub, |st, v| st.dock_media_scrub = v)),
+                card(p, L::Maximize2, "Quick Window Snap & Move Actions", Some("Add Snap Left/Right, Fit to Screen, and Move to Monitor to dock app menus."), sw("sa-win-snap", p, s.dock_win_snap_actions, |st, v| st.dock_win_snap_actions = v)),
+                card(p, L::Timer, "Calendar Focus / Pomodoro Timer", Some("Show a built-in Focus / Pomodoro countdown timer inside the Calendar flyout."), sw("sa-cal-timer", p, s.dock_cal_timer, |st, v| st.dock_cal_timer = v)),
+                card(p, L::Volume2, "Scroll App Icon for Volume", Some("Scroll the mouse wheel over a running dock app icon to adjust its volume."), sw("sa-scroll-vol", p, s.dock_scroll_volume, |st, v| st.dock_scroll_volume = v)),
+                card(p, L::Monitor, "Show Desktop Strip", Some("Show the thin Show Desktop strip at the far end of the bar/dock."), sw("sa-show-desk", p, s.dock_show_desktop, |st, v| st.dock_show_desktop = v)),
+                card(p, L::Sparkles, "Start Menu Recommended Files", Some("Show recent documents in the Start & Search flyout."), sw("sa-start-rec", p, s.dock_start_recommended, |st, v| st.dock_start_recommended = v)),
             ]
         }
         Category::System => {

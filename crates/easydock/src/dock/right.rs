@@ -742,8 +742,12 @@ fn paint_awake(cx: &mut App) {
 
 /// The keep-awake coffee button. A click holds the screen on for the duration chosen last (indefinitely until one is chosen).
 /// A right click opens that list. Shift+right click falls through to the island's own menu.
-fn awake_button(pal: Palette, emperor: bool, k: f32, vertical: bool, mon: MonId, glass: Rc<RefCell<IslandGlass>>, cx: &mut Context<RightIsland>) -> impl IntoElement {
+fn awake_button(pal: Palette, emperor: bool, show_timer: bool, k: f32, vertical: bool, mon: MonId, glass: Rc<RefCell<IslandGlass>>, cx: &mut Context<RightIsland>) -> impl IntoElement {
     let on = rf_win::sysstatus::toggles::is_awake();
+    let rem_min = (on && show_timer && !vertical)
+        .then(|| rf_win::sysstatus::toggles::remaining_ms())
+        .flatten()
+        .map(|ms| (ms / 60_000).max(1));
     let (hover, pressed) = (pal.hover_fill().hsla(), pal.press_plate().hsla());
     let accent: Hsla = if emperor {
         gpui_kit::rgb(0xC59B27).into()
@@ -757,7 +761,9 @@ fn awake_button(pal: Palette, emperor: bool, k: f32, vertical: bool, mon: MonId,
         .id("dock-awake")
         .when(!vertical, |d| d.mr(px(plan::RIGHT_GAP * k)))
         .when(vertical, |d| d.mb(px(plan::RIGHT_GAP * k)))
-        .size(px(plan::BUTTON * k))
+        .h(px(plan::BUTTON * k))
+        .when(rem_min.is_none(), |d| d.w(px(plan::BUTTON * k)))
+        .when(rem_min.is_some(), |d| d.px(px(6. * k)).gap(px(4. * k)))
         .flex_shrink_0()
         .flex()
         .items_center()
@@ -768,6 +774,9 @@ fn awake_button(pal: Palette, emperor: bool, k: f32, vertical: bool, mon: MonId,
         .hover(move |s| s.bg(hover))
         .active(move |s| s.bg(pressed))
         .child(Icon::new(L::Coffee).size(px(STATUS_GLYPH * k)).text_color(icon))
+        .when_some(rem_min, |d, mins| {
+            d.child(div().text_size(px(10.5 * k)).font_weight(FontWeight::SEMIBOLD).text_color(icon).child(SharedString::from(format!("{mins}m"))))
+        })
         .on_mouse_down(MouseButton::Left, cx.listener(move |_, _: &MouseDownEvent, _, cx| {
             cx.stop_propagation();
             super::tray_tip::press(cx);
@@ -816,9 +825,9 @@ fn icon_button_tinted(id: &'static str, icon: L, pal: Palette, emperor: bool, k:
         .child(Icon::new(icon).size(px(STATUS_GLYPH * k)).text_color(col))
 }
 
-/// The battery button: its symbol alone, or (`dock_battery_level`) a smaller symbol over the percentage, both coloured when the
-/// battery charges or runs low (see `cc_model::battery_tone`). The same 32 px square either way, so the island keeps its width.
-fn battery_button_tinted(cx: &App, pal: Palette, emperor: bool, k: f32) -> gpui::AnyElement {
+/// The battery button: its symbol alone, or (`dock_battery_level`) a symbol with the percentage — side-by-side in EasyBar
+/// (`side_by_side = true`), or stacked in the compact island. Coloured when charging or low (`cc_model::battery_tone`).
+fn battery_button_tinted(cx: &App, pal: Palette, emperor: bool, side_by_side: bool, k: f32) -> gpui::AnyElement {
     let icon = super::sysstate::battery_icon(cx);
     let level = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_battery_level);
     let snap = cx.try_global::<super::sysstate::SysState>().map(|s| s.battery);
@@ -834,6 +843,29 @@ fn battery_button_tinted(cx: &App, pal: Palette, emperor: bool, k: f32) -> gpui:
         }
     };
     let (hover, pressed) = (pal.hover_fill().hsla(), pal.press_plate().hsla());
+    if side_by_side {
+        let mut b = div()
+            .id("dock-battery")
+            .h(px(plan::BUTTON * k))
+            .w(px(54. * k))
+            .px(px(4. * k))
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_center()
+            .gap(px(3. * k))
+            .rounded(px(8. * k))
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .active(move |s| s.bg(pressed))
+            .child(Icon::new(icon).size(px(15. * k)).text_color(color));
+        if let Some(p) = snap.percent {
+            b = b.child(
+                div().text_size(px(11. * k)).line_height(px(12. * k)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(color).child(SharedString::from(format!("{p}%"))),
+            );
+        }
+        return b.into_any_element();
+    }
     let mut b = div()
         .id("dock-battery")
         .size(px(plan::BUTTON * k))
@@ -995,11 +1027,16 @@ pub fn is_dnd() -> bool {
     DND_ACTIVE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+pub fn set_dnd(on: bool) {
+    DND_ACTIVE.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// The bell, wearing its badge while there are notifications (suppressed while Do Not Disturb is active).
 /// Right-click toggles Do Not Disturb (`BellOff`) without interfering with Shift+Right-click island menu.
-fn bell_button(pal: Palette, emperor: bool, badge: Option<usize>, k: f32, on_click: impl Fn(&mut App) + 'static) -> impl IntoElement {
+fn bell_button(pal: Palette, emperor: bool, dnd_pref: bool, badge: Option<usize>, k: f32, on_click: impl Fn(&mut App) + 'static) -> impl IntoElement {
     let (hover, pressed) = (pal.hover_fill().hsla(), pal.press_plate().hsla());
-    let dnd = is_dnd();
+    let dnd = dnd_pref || is_dnd();
+    DND_ACTIVE.store(dnd, std::sync::atomic::Ordering::Relaxed);
     let badge = if dnd { None } else { badge };
     // the accent the app wears (Settings > Appearance moves it, and the Windows accent is the default) with the colour that goes on
     // it, as the dock's panels take their pair: `Look`'s two colours.
@@ -1047,7 +1084,8 @@ fn bell_button(pal: Palette, emperor: bool, badge: Option<usize>, k: f32, on_cli
             }
             cx.stop_propagation();
             let next = !is_dnd();
-            DND_ACTIVE.store(next, std::sync::atomic::Ordering::Relaxed);
+            set_dnd(next);
+            crate::settings::update(cx, |st| st.dock_dnd = next);
             cx.refresh_windows();
         })
 }
@@ -1340,7 +1378,7 @@ impl Render for RightIsland {
                     Status::ImeMode => lang_button("dock-ime-mode", &self.lang.ime, pal, k),
                     Status::Network => icon_button_tinted("dock-network", network_icon, pal, bar_emperor, k).into_any_element(),
                     Status::Volume => icon_button_tinted("dock-volume", volume_icon, pal, bar_emperor, k).into_any_element(),
-                    Status::Battery => battery_button_tinted(cx, pal, bar_emperor, k),
+                    Status::Battery => battery_button_tinted(cx, pal, bar_emperor, menu_bar && !vertical, k),
                 };
                 row = row.child(
                     div()
@@ -1485,16 +1523,20 @@ impl Render for RightIsland {
 
         // In EasyBar mode: single-color icons (white on dark, black on light, royal gold on Emperor).
         let bar_icon_col: Hsla = if bar_emperor { rgb(0xC59B27).into() } else { pal.text().hsla() };
+        let tp_cfg = cx.try_global::<crate::settings::Settings>().map(|s| s.dock_top_pill).unwrap_or_default();
+        let dnd_pref = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_dnd);
+        let temp_f = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.temp_unit_fahrenheit);
+        let bar_stats = tp_cfg.bar_show_stats_numbers.then(|| cx.try_global::<super::sysstate::SysState>().and_then(|s| s.stats)).flatten();
         let easybar_stats_btns = menu_bar.then(|| {
-            let mk = |id: &'static str, icon: L, tab: super::sysmon_panel::Tab| {
+            let mk = |id: &'static str, icon: L, label: Option<String>, tab: super::sysmon_panel::Tab| {
                 div()
                     .id(id)
-                    .w(px(28.0))
                     .h(px(24.0))
+                    .when(label.is_none(), |d| d.w(px(28.0)).justify_center())
+                    .when(label.is_some(), |d| d.px(px(6.0)).gap(px(4.0)))
                     .rounded(px(6.0))
                     .flex()
                     .items_center()
-                    .justify_center()
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover))
                     .active(move |s| s.bg(pressed))
@@ -1503,20 +1545,182 @@ impl Render for RightIsland {
                         super::sysmon_panel::open_tab(mon, tab, cx);
                     })
                     .child(Icon::new(icon).size(px(15.0)).text_color(bar_icon_col))
+                    .when_some(label, |d, txt| {
+                        d.child(div().text_size(px(11.0)).font_weight(FontWeight::MEDIUM).text_color(bar_icon_col).child(txt))
+                    })
             };
+            let cpu_lbl = bar_stats.map(|st| format!("{}%", st.cpu_pct));
+            let mem_lbl = bar_stats.map(|st| format!("{}%", st.ram_pct));
+            let sens_lbl = bar_stats.and_then(|st| st.temp_c.map(|c| {
+                if temp_f { format!("{:.0}°", c * 9.0 / 5.0 + 32.0) } else { format!("{:.0}°", c) }
+            }));
+            let bat_lbl = bar_stats.and_then(|st| st.power_w.map(|w| format!("{:.0}W", w)));
             h_flex()
                 .mr(px(plan::RIGHT_GAP * k))
                 .gap(px(2.0))
                 .items_center()
-                .child(mk("easybar-cpu-btn", L::Activity, super::sysmon_panel::Tab::Cpu))
-                .child(mk("easybar-mem-btn", L::HardDrive, super::sysmon_panel::Tab::Memory))
-                .child(mk("easybar-sens-btn", L::Thermometer, super::sysmon_panel::Tab::Sensors))
-                .child(mk("easybar-bat-btn", L::Zap, super::sysmon_panel::Tab::EasyBattery))
+                .child(mk("easybar-cpu-btn", L::Activity, cpu_lbl, super::sysmon_panel::Tab::Cpu))
+                .child(mk("easybar-mem-btn", L::HardDrive, mem_lbl, super::sysmon_panel::Tab::Memory))
+                .child(mk("easybar-sens-btn", L::Thermometer, sens_lbl, super::sysmon_panel::Tab::Sensors))
+                .child(mk("easybar-bat-btn", L::Zap, bat_lbl, super::sysmon_panel::Tab::EasyBattery))
         });
+
+        let easybar_privacy_pill = (menu_bar && tp_cfg.bar_show_privacy).then(|| {
+            let iu = cx.try_global::<super::sysstate::SysState>().map(|s| s.inuse.clone()).unwrap_or_default();
+            iu.any().then(|| {
+                let icon = if !iu.camera.is_empty() { L::Video } else { L::Mic };
+                div()
+                    .id("easybar-privacy-btn")
+                    .mr(px(4.0))
+                    .px(px(6.0))
+                    .h(px(22.0))
+                    .rounded(px(6.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.0))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                        cx.stop_propagation();
+                        super::panel::toggle_control_centre_on(mon, cx);
+                    })
+                    .child(div().size(px(6.0)).rounded_full().bg(rgb(if bar_emperor { 0xC59B27 } else { 0xF59E0B })))
+                    .child(Icon::new(icon).size(px(13.0)).text_color(bar_icon_col))
+            })
+        }).flatten();
+
+        let easybar_quick_utils = menu_bar.then(|| {
+            let mut row = h_flex().gap(px(2.0)).items_center();
+            let mut any = false;
+            if tp_cfg.bar_show_quick_snip {
+                any = true;
+                row = row.child(
+                    div()
+                        .id("easybar-snip-btn")
+                        .w(px(26.0))
+                        .h(px(22.0))
+                        .rounded(px(5.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover))
+                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                            cx.stop_propagation();
+                            super::panel_parts::open_uri("ms-screenclip:");
+                        })
+                        .child(Icon::new(L::Scissors).size(px(14.0)).text_color(bar_icon_col)),
+                );
+            }
+            if tp_cfg.bar_show_quick_dark {
+                any = true;
+                let sys_dark = rf_win::sysstatus::toggles::is_dark();
+                row = row.child(
+                    div()
+                        .id("easybar-dark-btn")
+                        .w(px(26.0))
+                        .h(px(22.0))
+                        .rounded(px(5.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover))
+                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                            cx.stop_propagation();
+                            rf_win::sysstatus::toggles::set_dark(!sys_dark);
+                            cx.refresh_windows();
+                        })
+                        .child(Icon::new(if sys_dark { L::Sun } else { L::Moon }).size(px(14.0)).text_color(bar_icon_col)),
+                );
+            }
+            any.then_some(row.mr(px(4.0)))
+        }).flatten();
+
+        let easybar_center_media = (menu_bar && tp_cfg.bar_show_media).then(|| {
+            let sess = cx.try_global::<super::sysstate::SysState>().and_then(|s| s.media.as_ref()?.session.clone());
+            sess.filter(|m| !m.title.trim().is_empty()).map(|m| {
+                let label = if m.artist.trim().is_empty() {
+                    m.title.clone()
+                } else {
+                    format!("{} — {}", m.title, m.artist)
+                };
+                h_flex()
+                    .id("easybar-media-pill")
+                    .px(px(8.0))
+                    .h(px(22.0))
+                    .gap(px(5.0))
+                    .rounded(px(6.0))
+                    .items_center()
+                    .hover(move |s| s.bg(hover))
+                    .child(
+                        div()
+                            .id("easybar-media-title")
+                            .max_w(px(210.0))
+                            .flex()
+                            .items_center()
+                            .gap(px(4.0))
+                            .cursor_pointer()
+                            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                cx.stop_propagation();
+                                super::panel::toggle_control_centre_on(mon, cx);
+                            })
+                            .child(Icon::new(L::Music).size(px(12.5)).text_color(bar_icon_col))
+                            .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(11.5)).text_color(bar_icon_col).child(label)),
+                    )
+                    .child(
+                        div()
+                            .id("easybar-media-play")
+                            .w(px(20.0))
+                            .h(px(20.0))
+                            .rounded(px(4.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(pressed))
+                            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                cx.stop_propagation();
+                                super::sysstate::media_transport(rf_win::sysstatus::media::Transport::PlayPause, cx);
+                            })
+                            .child(Icon::new(if m.playing { L::Pause } else { L::Play }).size(px(12.0)).text_color(bar_icon_col)),
+                    )
+                    .child(
+                        div()
+                            .id("easybar-media-next")
+                            .w(px(20.0))
+                            .h(px(20.0))
+                            .rounded(px(4.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(pressed))
+                            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                cx.stop_propagation();
+                                super::sysstate::media_transport(rf_win::sysstatus::media::Transport::Next, cx);
+                            })
+                            .child(Icon::new(L::SkipForward).size(px(12.0)).text_color(bar_icon_col)),
+                    )
+            })
+        }).flatten();
 
         let menu_bar_left = menu_bar.then(|| {
             let fg = if bar_emperor { rgb(0xC59B27).into() } else { pal.text().hsla() };
             let brand_fg = pal.text().hsla();
+            let fg_app = tp_cfg.bar_show_app_name.then(|| {
+                let hwnd = rf_win::dock::foreground_root();
+                if hwnd == 0 {
+                    return None;
+                }
+                let title = rf_win::dock::winops::window_title(hwnd);
+                let t = title.trim();
+                if t.is_empty() || t == "EasyShell" || t == "EasyShell Hub" {
+                    None
+                } else {
+                    Some((hwnd, t.to_string()))
+                }
+            }).flatten();
             h_flex()
                 .h_full()
                 .pl(px(10.0))
@@ -1558,6 +1762,28 @@ impl Render for RightIsland {
                         })
                         .child("EasyShell"),
                 )
+                .when_some(fg_app, |d, (_hwnd, title)| {
+                    d.child(
+                        div()
+                            .id("menubar-fg-app")
+                            .max_w(px(150.0))
+                            .px(px(7.0))
+                            .h(px(22.0))
+                            .rounded(px(5.0))
+                            .flex()
+                            .items_center()
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(hover))
+                            .text_size(px(11.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(brand_fg)
+                            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                cx.stop_propagation();
+                                crate::shell::switcher::open_preview(cx);
+                            })
+                            .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(title)),
+                    )
+                })
                 .child(
                     div()
                         .id("menubar-search-btn")
@@ -1619,11 +1845,13 @@ impl Render for RightIsland {
                 .items_center()
                 .when(!menu_bar, |d| d.children(unified_left))
                 .children(menu_bar_left)
-                .when(menu_bar, |d| d.child(div().flex_1()))
+                .when(menu_bar, |d| d.child(div().flex_1().flex().items_center().justify_center().children(easybar_center_media)))
+                .children(easybar_privacy_pill)
+                .children(easybar_quick_utils)
                 .children(sysmon_btn)
                 .children(easybar_stats_btns)
                 .children(tray)
-                .child(awake_button(pal, bar_emperor, k, vertical, mon, self.glass.clone(), cx))
+                .child(awake_button(pal, bar_emperor, tp_cfg.bar_show_awake_timer, k, vertical, mon, self.glass.clone(), cx))
                 // the island's own buttons (`status_row` above), then the separator the coffee button sits in front of
                 .children(status_row)
                 .child(div().when(!vertical, |d| d.ml(px(plan::RIGHT_SEP_GAP * k)).w(px(rf_win::dock::layout::SEPARATOR_WIDTH * k)).h(px(plan::RIGHT_SEP_HEIGHT * k))).when(vertical, |d| d.mt(px(plan::RIGHT_SEP_GAP * k)).h(px(rf_win::dock::layout::SEPARATOR_WIDTH * k)).w(px(plan::RIGHT_SEP_HEIGHT * k))).bg(pal.separator().hsla()))
@@ -1635,7 +1863,7 @@ impl Render for RightIsland {
                             .when(!vertical, |d| d.ml(px(plan::RIGHT_GAP * k))).when(vertical, |d| d.mt(px(plan::RIGHT_GAP * k)))
                             .on_hover(cx.listener(|me, on: &bool, _, cx| me.own_hover(OwnTip::Bell, *on, cx)))
                             .on_mouse_down(MouseButton::Left, |_, _, cx| super::tray_tip::press(cx))
-                            .child(bell_button(pal, bar_emperor, badge, k, move |cx| open_notifications(mon, cx))),
+                            .child(bell_button(pal, bar_emperor, dnd_pref, badge, k, move |cx| open_notifications(mon, cx))),
                     )
                 })
                 .when(home && show_desktop_on(cx), |d| {

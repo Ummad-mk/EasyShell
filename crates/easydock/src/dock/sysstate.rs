@@ -11,16 +11,31 @@ use gpui_kit::assets::IconName as L;
 use gpui_kit::*;
 use rf_win::sysstatus::Subscription;
 use rf_win::sysstatus::audio::{self, AudioSnapshot};
+use rf_win::sysstatus::inuse::InUse;
+use rf_win::sysstatus::media::{self, MediaSnapshot};
 use rf_win::sysstatus::network::{self, NetworkSnapshot};
 
 use super::cc_model;
 use super::right::RightIsland;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BarStatsSummary {
+    pub cpu_pct: u8,
+    pub ram_pct: u8,
+    pub temp_c: Option<f32>,
+    pub power_w: Option<f32>,
+    pub uptime_secs: u64,
+}
 
 pub struct SysState {
     pub audio: Option<AudioSnapshot>,
     pub network: Option<NetworkSnapshot>,
     /// The battery as last read (issue 149: the dock had no battery symbol, and Windows' own is not shown while it runs).
     pub battery: rf_win::sysstatus::power::BatterySnapshot,
+    pub media: Option<MediaSnapshot>,
+    pub stats: Option<BarStatsSummary>,
+    pub inuse: InUse,
+    _media: Option<media::Media>,
     _subs: Vec<Subscription>,
 }
 
@@ -30,6 +45,7 @@ enum Event {
     Audio(AudioSnapshot),
     Network(NetworkSnapshot),
     Power(rf_win::sysstatus::power::BatterySnapshot),
+    Media(Option<MediaSnapshot>),
 }
 
 /// Starts following the sound, network, and battery. Called once, when the dock's islands exist.
@@ -43,6 +59,10 @@ pub fn start(right: Entity<RightIsland>, cx: &mut App) {
     let n = network::subscribe(move |s| {
         let _ = to_net.unbounded_send(Event::Network(s.clone()));
     });
+    let to_media = tx.clone();
+    let m = media::subscribe(move |s| {
+        let _ = to_media.unbounded_send(Event::Media(Some(s.clone())));
+    });
     let battery = rf_win::sysstatus::power::read();
     let laptop = battery.present;
     let mut subs = vec![a, n];
@@ -52,7 +72,67 @@ pub fn start(right: Entity<RightIsland>, cx: &mut App) {
             let _ = to_power.unbounded_send(Event::Power(b));
         }));
     }
-    cx.set_global(SysState { audio: audio::snapshot(), network: network::snapshot(), battery, _subs: subs });
+    cx.set_global(SysState {
+        audio: audio::snapshot(),
+        network: network::snapshot(),
+        battery,
+        media: Some(media::read_once()),
+        stats: None,
+        inuse: InUse::default(),
+        _media: Some(m),
+        _subs: subs,
+    });
+    // Lightweight EasyBar telemetry + mic/camera privacy sampler (active only when EasyBar widgets are enabled).
+    cx.spawn(async move |cx| {
+        let mut sampler: Option<rf_win::dock::sysmon::Sampler> = None;
+        loop {
+            let (want_stats, want_inuse) = cx.update(|cx| {
+                let s = cx.try_global::<crate::settings::Settings>();
+                let bar = s.is_some_and(|st| st.dock_layout_mode == crate::settings::DockLayoutMode::EdgeAndTopPill && st.dock_top_pill.menu_bar_mode);
+                let ws = bar && s.is_some_and(|st| st.dock_top_pill.bar_show_stats_numbers || st.dock_top_pill.bar_show_clock_details);
+                let wi = bar && s.is_some_and(|st| st.dock_top_pill.bar_show_privacy);
+                (ws, wi)
+            });
+            if want_stats || want_inuse {
+                let mut smp_in = sampler.take();
+                let (next_stats, next_inuse, smp_out) = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let st = if want_stats {
+                            let smp = smp_in.get_or_insert_with(rf_win::dock::sysmon::Sampler::new);
+                            let snap = smp.sample();
+                            Some(BarStatsSummary {
+                                cpu_pct: snap.cpu_pct,
+                                ram_pct: snap.ram_pct,
+                                temp_c: snap.cpu_temp_c,
+                                power_w: Some(snap.battery.power_w),
+                                uptime_secs: snap.uptime_secs,
+                            })
+                        } else {
+                            smp_in = None;
+                            None
+                        };
+                        let iu = if want_inuse { rf_win::sysstatus::inuse::read() } else { InUse::default() };
+                        (st, iu, smp_in)
+                    })
+                    .await;
+                sampler = smp_out;
+                let _ = cx.update(|cx| {
+                    let changed = cx.try_global::<SysState>().is_some_and(|s| s.stats != next_stats || s.inuse != next_inuse);
+                    if changed {
+                        cx.update_global::<SysState, _>(|s, _| {
+                            s.stats = next_stats;
+                            s.inuse = next_inuse;
+                        });
+                    }
+                });
+            } else {
+                sampler = None;
+            }
+            cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
+        }
+    })
+    .detach();
     // fallback poll every 30 s in case firmware delays updating BatteryFlag without another power event
     if laptop {
         cx.spawn(async move |cx| {
@@ -82,11 +162,18 @@ pub fn start(right: Entity<RightIsland>, cx: &mut App) {
                     Event::Audio(a) => s.audio = Some(a),
                     Event::Network(n) => s.network = Some(n),
                     Event::Power(b) => s.battery = b,
+                    Event::Media(m) => s.media = m,
                 });
             });
         }
     })
     .detach();
+}
+
+pub fn media_transport(t: media::Transport, cx: &App) {
+    if let Some(m) = cx.try_global::<SysState>().and_then(|s| s._media.as_ref()) {
+        m.transport(t);
+    }
 }
 
 pub fn audio(cx: &App) -> Option<AudioSnapshot> {
