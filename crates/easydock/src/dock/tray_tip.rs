@@ -16,6 +16,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::*;
+use gpui_kit::prelude::FluentBuilder;
 use rf_win::dock::island;
 use rf_win::dock::layout::Rect;
 use rf_win::dock::panel as geo;
@@ -421,6 +422,7 @@ impl Render for TipView {
         div()
             .size_full()
             .bg(fill)
+            .when(super::look::emperor(), |d| d.border_1().border_color(rgb(super::look::EMPEROR_GOLD)).rounded(px(6.0)))
             .text_color(pal.text().hsla())
             .text_size(px(TEXT_PX))
             .px(px(rules::PAD_X))

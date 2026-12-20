@@ -1584,6 +1584,7 @@ impl Render for StartView {
             .relative()
             .size_full()
             .when(grown.is_none(), |d| d.bg(fill))
+            .when(super::look::emperor(), |d| d.border_1().border_color(rgb(super::look::EMPEROR_GOLD)).rounded(crate::theme::RADIUS))
             .text_color(pal.text().hsla())
             .text_size(px(13.))
             .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| this.on_key(ev, window, cx)))

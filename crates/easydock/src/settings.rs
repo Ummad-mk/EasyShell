@@ -3628,6 +3628,7 @@ dock_own_notifications = 3
                 handle_offset_y: 40.0,
                 hover_open_ms: 60,
                 hover_close_ms: 300,
+                ..Default::default()
             },
             dock_top_pill: super::TopPillSettings {
                 idle_style: super::TopPillIdleStyle::ClockPill,
@@ -3638,6 +3639,7 @@ dock_own_notifications = 3
                 show_clock_in_idle: false,
                 show_notif_dot_in_idle: true,
                 show_sysmon_in_idle: true,
+                ..Default::default()
             },
             ..Default::default()
         };

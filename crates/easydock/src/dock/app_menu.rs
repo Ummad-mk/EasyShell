@@ -863,6 +863,7 @@ impl Render for MenuView {
             .relative()
             .size_full()
             .bg(fill)
+            .when(super::look::emperor(), |d| d.border_1().border_color(rgb(super::look::EMPEROR_GOLD)).rounded(px(8.0)))
             .text_color(pal.text().hsla())
             .text_size(px(13.))
             .track_focus(&self.focus)

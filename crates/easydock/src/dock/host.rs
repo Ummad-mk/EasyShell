@@ -849,7 +849,7 @@ fn animate_split_spring(mon: MonId, target_kind: Kind, open: bool, cx: &mut App)
     }
     cx.spawn(async move |cx| {
         loop {
-            cx.background_executor().timer(Duration::from_millis(7)).await;
+            cx.background_executor().timer(Duration::from_millis(16)).await;
             let keep_going = cx.update(|cx| {
                 let t = backdrop::now_ms();
                 let Some(host) = host_mut(cx) else { return false };
@@ -925,7 +925,7 @@ fn animate_top_compact(mon: MonId, to: f32, cx: &mut App) {
     }
     cx.spawn(async move |cx| {
         loop {
-            cx.background_executor().timer(Duration::from_millis(7)).await;
+            cx.background_executor().timer(Duration::from_millis(16)).await;
             let keep_going = cx.update(|cx| {
                 let t = backdrop::now_ms();
                 let Some(host) = host_mut(cx) else { return false };
@@ -1261,6 +1261,9 @@ pub fn island_box(pal: Palette, fallback: bool, size: f32) -> Div {
 /// What a view needs of its island's glass for one frame: the palette now, and a request for another frame while the foreground is
 /// still turning from one look to the other.
 pub fn frame_palette(glass: &RefCell<IslandGlass>, window: &mut Window) -> (Palette, bool) {
+    if super::look::emperor() {
+        return (Palette { mix: 1.0 }, true);
+    }
     let now = backdrop::now_ms();
     let (pal, settled, fallback) = {
         let g = glass.borrow();
@@ -1522,14 +1525,14 @@ pub fn set_middle_frame(mon: MonId, glass: &Rc<RefCell<IslandGlass>>, shape: [f3
     }
     if region_moved {
         dock.region = Some(parts.clone());
-    }
-    let glass = glass.clone();
-    on_message_loop(cx, move || {
-        if region_moved {
+        let glass = glass.clone();
+        on_message_loop(cx, move || {
             hit::set_region(hwnd, &parts);
-        }
+            glass.borrow_mut().set_shape(shape);
+        });
+    } else {
         glass.borrow_mut().set_shape(shape);
-    });
+    }
 }
 
 /// Whether the region the window was last given (`None`: none, or forgotten because the window was placed again) is not the one these

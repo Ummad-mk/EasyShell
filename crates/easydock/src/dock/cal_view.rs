@@ -543,6 +543,7 @@ impl Render for CalView {
             .relative()
             .size_full()
             .when(grown.is_none(), |d| d.bg(fill))
+            .when(super::look::emperor(), |d| d.border_1().border_color(rgb(super::look::EMPEROR_GOLD)).rounded(crate::theme::RADIUS))
             .children(grown.map(|g| super::grow_view::wash(&g, fill)))
             .children(grown.and_then(|g| super::grow_view::hairline(&g, look.pal)))
             .text_color(look.pal.text().hsla())

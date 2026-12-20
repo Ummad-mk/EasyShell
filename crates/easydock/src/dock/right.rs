@@ -742,11 +742,15 @@ fn paint_awake(cx: &mut App) {
 
 /// The keep-awake coffee button. A click holds the screen on for the duration chosen last (indefinitely until one is chosen).
 /// A right click opens that list. Shift+right click falls through to the island's own menu.
-fn awake_button(pal: Palette, k: f32, vertical: bool, mon: MonId, glass: Rc<RefCell<IslandGlass>>, cx: &mut Context<RightIsland>) -> impl IntoElement {
+fn awake_button(pal: Palette, emperor: bool, k: f32, vertical: bool, mon: MonId, glass: Rc<RefCell<IslandGlass>>, cx: &mut Context<RightIsland>) -> impl IntoElement {
     let on = rf_win::sysstatus::toggles::is_awake();
     let (hover, pressed) = (pal.hover_fill().hsla(), pal.press_plate().hsla());
-    let accent: Hsla = gpui_kit::rgb(super::host::env_on(mon, cx).accent).into();
-    let icon = if on { accent } else { pal.text().hsla() };
+    let accent: Hsla = if emperor {
+        gpui_kit::rgb(0xC59B27).into()
+    } else {
+        gpui_kit::rgb(super::host::env_on(mon, cx).accent).into()
+    };
+    let icon = if emperor || on { accent } else { pal.text().hsla() };
     let mut wash = accent;
     wash.a = 0.22;
     div()
@@ -795,8 +799,9 @@ fn awake_button(pal: Palette, k: f32, vertical: bool, mon: MonId, glass: Rc<RefC
 /// One of the island's own buttons as it looks; what it does is `run_status`, started by the island when a press ends on it
 /// (`RightIsland::status_poll`), because the same press may turn into a drag. (`k` is the dock's size factor: the lengths are dock
 /// units.)
-fn icon_button(id: &'static str, icon: L, pal: Palette, k: f32) -> impl IntoElement {
+fn icon_button_tinted(id: &'static str, icon: L, pal: Palette, emperor: bool, k: f32) -> impl IntoElement {
     let (hover, pressed) = (pal.hover_fill().hsla(), pal.press_plate().hsla());
+    let col: Hsla = if emperor { rgb(0xC59B27).into() } else { pal.text().hsla() };
     div()
         .id(id)
         .size(px(plan::BUTTON * k))
@@ -808,21 +813,25 @@ fn icon_button(id: &'static str, icon: L, pal: Palette, k: f32) -> impl IntoElem
         .hover(move |s| s.bg(hover))
         .active(move |s| s.bg(pressed))
         // (18, not 16: the island's symbols looked small for its height, issue 455)
-        .child(Icon::new(icon).size(px(STATUS_GLYPH * k)).text_color(pal.text().hsla()))
+        .child(Icon::new(icon).size(px(STATUS_GLYPH * k)).text_color(col))
 }
 
 /// The battery button: its symbol alone, or (`dock_battery_level`) a smaller symbol over the percentage, both coloured when the
 /// battery charges or runs low (see `cc_model::battery_tone`). The same 32 px square either way, so the island keeps its width.
-fn battery_button(cx: &App, pal: Palette, k: f32) -> gpui::AnyElement {
+fn battery_button_tinted(cx: &App, pal: Palette, emperor: bool, k: f32) -> gpui::AnyElement {
     let icon = super::sysstate::battery_icon(cx);
     let level = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_battery_level);
     let snap = cx.try_global::<super::sysstate::SysState>().map(|s| s.battery);
-    let Some(snap) = snap.filter(|_| level) else { return icon_button("dock-battery", icon, pal, k).into_any_element() };
-    let color: gpui::Hsla = match super::cc_model::battery_tone(&snap) {
-        super::cc_model::BatteryTone::Plain => pal.text().hsla(),
-        super::cc_model::BatteryTone::Charging => gpui::rgb(0x3fb950).into(),
-        super::cc_model::BatteryTone::Low => gpui::rgb(0xf0a030).into(),
-        super::cc_model::BatteryTone::Critical => gpui::rgb(0xf0504a).into(),
+    let Some(snap) = snap.filter(|_| level) else { return icon_button_tinted("dock-battery", icon, pal, emperor, k).into_any_element() };
+    let color: gpui::Hsla = if emperor {
+        rgb(0xC59B27).into()
+    } else {
+        match super::cc_model::battery_tone(&snap) {
+            super::cc_model::BatteryTone::Plain => pal.text().hsla(),
+            super::cc_model::BatteryTone::Charging => gpui::rgb(0x3fb950).into(),
+            super::cc_model::BatteryTone::Low => gpui::rgb(0xf0a030).into(),
+            super::cc_model::BatteryTone::Critical => gpui::rgb(0xf0504a).into(),
+        }
     };
     let (hover, pressed) = (pal.hover_fill().hsla(), pal.press_plate().hsla());
     let mut b = div()
@@ -860,7 +869,7 @@ fn read_language() -> rf_win::inputlang::Current {
 /// Before the first reading with a window in front there is no name yet: the symbol stands in.
 fn lang_button(id: &'static str, code: &str, pal: Palette, k: f32) -> gpui::AnyElement {
     if code.is_empty() {
-        return icon_button(id, L::Languages, pal, k).into_any_element();
+        return icon_button_tinted(id, L::Languages, pal, super::look::emperor(), k).into_any_element();
     }
     let (hover, pressed) = (pal.hover_fill().hsla(), pal.press_plate().hsla());
     let (size, line) = if code.chars().count() == 1 { (14., 18.) } else { (11., 14.) };
@@ -884,7 +893,7 @@ fn lang_button(id: &'static str, code: &str, pal: Palette, k: f32) -> gpui::AnyE
 /// shows it (`rf_win::inputlang::active_tool`); a keyboard while the IME in use cannot be told (with "a different input method for
 /// each app window" on) or its icon is not read yet.
 fn ime_button(icon: Option<std::sync::Arc<RenderImage>>, pal: Palette, k: f32) -> gpui::AnyElement {
-    let Some(icon) = icon else { return icon_button("dock-ime", L::Keyboard, pal, k).into_any_element() };
+    let Some(icon) = icon else { return icon_button_tinted("dock-ime", L::Keyboard, pal, super::look::emperor(), k).into_any_element() };
     let (hover, pressed) = (pal.hover_fill().hsla(), pal.press_plate().hsla());
     div()
         .id("dock-ime")
@@ -982,11 +991,14 @@ impl OwnTip {
 
 /// The bell, wearing its badge while there are notifications: the count on an accent pill at the glyph's top-right corner, in the
 /// colour that goes on the accent, as macOS' dock badge (issue 1953, where it was an 8-unit dot and easy to miss).
-fn bell_button(pal: Palette, badge: Option<usize>, k: f32, on_click: impl Fn(&mut App) + 'static) -> impl IntoElement {
+fn bell_button(pal: Palette, emperor: bool, badge: Option<usize>, k: f32, on_click: impl Fn(&mut App) + 'static) -> impl IntoElement {
     let (hover, pressed) = (pal.hover_fill().hsla(), pal.press_plate().hsla());
     // the accent the app wears (Settings > Appearance moves it, and the Windows accent is the default) with the colour that goes on
     // it, as the dock's panels take their pair: `Look`'s two colours.
     let look = super::panel_parts::Look::of(pal);
+    let bell_col: Hsla = if emperor { rgb(0xC59B27).into() } else { pal.text().hsla() };
+    let badge_bg: Hsla = if emperor { rgb(0xC59B27).into() } else { look.accent };
+    let badge_fg: Hsla = if emperor { rgb(0xFFFFFF).into() } else { look.on_accent };
     div()
         .id("dock-bell")
         .relative()
@@ -998,7 +1010,7 @@ fn bell_button(pal: Palette, badge: Option<usize>, k: f32, on_click: impl Fn(&mu
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
         .active(move |s| s.bg(pressed))
-        .child(Icon::new(L::Bell).size(px(STATUS_GLYPH * k)).text_color(pal.text().hsla()))
+        .child(Icon::new(L::Bell).size(px(STATUS_GLYPH * k)).text_color(bell_col))
         .when_some(badge, |d, count| {
             d.child(
                 div()
@@ -1012,8 +1024,8 @@ fn bell_button(pal: Palette, badge: Option<usize>, k: f32, on_click: impl Fn(&mu
                     .items_center()
                     .justify_center()
                     .rounded_full()
-                    .bg(look.accent)
-                    .text_color(look.on_accent)
+                    .bg(badge_bg)
+                    .text_color(badge_fg)
                     .text_size(px(BELL_BADGE_TEXT * k))
                     .line_height(px(BELL_BADGE_TEXT * 1.2 * k))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
@@ -1295,17 +1307,17 @@ impl Render for RightIsland {
             let mut row = h_flex().relative().flex_shrink_0().items_center().when(vertical, |d| d.flex_col());
             for (i, which) in buttons.iter().copied().enumerate() {
                 let button = match which {
-                    Status::Eject => icon_button("dock-eject", L::Eject, pal, k).into_any_element(),
-                    Status::Security => icon_button("dock-security", L::ShieldCheck, pal, k).into_any_element(),
+                    Status::Eject => icon_button_tinted("dock-eject", L::Eject, pal, bar_emperor, k).into_any_element(),
+                    Status::Security => icon_button_tinted("dock-security", L::ShieldCheck, pal, bar_emperor, k).into_any_element(),
                     // (as Windows' taskbar: the IME in use by its icon while the window in front types through one, else the language)
                     Status::Language if self.lang.ime_layout => ime_button(self.lang_icon(), pal, k),
                     Status::Language => lang_button("dock-language", &self.lang.code, pal, k),
                     // (nothing to type in: a cross drawn as the other symbols are, as Windows' taskbar draws its own, not the letter)
-                    Status::ImeMode if self.ime_off() => icon_button("dock-ime-mode", L::X, pal, k).into_any_element(),
+                    Status::ImeMode if self.ime_off() => icon_button_tinted("dock-ime-mode", L::X, pal, bar_emperor, k).into_any_element(),
                     Status::ImeMode => lang_button("dock-ime-mode", &self.lang.ime, pal, k),
-                    Status::Network => icon_button("dock-network", network_icon, pal, k).into_any_element(),
-                    Status::Volume => icon_button("dock-volume", volume_icon, pal, k).into_any_element(),
-                    Status::Battery => battery_button(cx, pal, k),
+                    Status::Network => icon_button_tinted("dock-network", network_icon, pal, bar_emperor, k).into_any_element(),
+                    Status::Volume => icon_button_tinted("dock-volume", volume_icon, pal, bar_emperor, k).into_any_element(),
+                    Status::Battery => battery_button_tinted(cx, pal, bar_emperor, k),
                 };
                 row = row.child(
                     div()
@@ -1448,9 +1460,10 @@ impl Render for RightIsland {
                 .child(Icon::new(L::Gauge).size(px(16.0 * k)).text_color(fg))
         });
 
-        // In EasyBar mode: crisp, color-accented dedicated icons for CPU, Memory, Sensors, and Battery!
+        // In EasyBar mode: single-color icons (white on dark, black on light, royal gold on Emperor).
+        let bar_icon_col: Hsla = if bar_emperor { rgb(0xC59B27).into() } else { pal.text().hsla() };
         let easybar_stats_btns = menu_bar.then(|| {
-            let mk = |id: &'static str, icon: L, tint: Hsla, tab: super::sysmon_panel::Tab| {
+            let mk = |id: &'static str, icon: L, tab: super::sysmon_panel::Tab| {
                 div()
                     .id(id)
                     .w(px(28.0))
@@ -1466,55 +1479,21 @@ impl Render for RightIsland {
                         cx.stop_propagation();
                         super::sysmon_panel::open_tab(mon, tab, cx);
                     })
-                    .child(Icon::new(icon).size(px(15.0)).text_color(tint))
+                    .child(Icon::new(icon).size(px(15.0)).text_color(bar_icon_col))
             };
-            let dark_bar = pal.mix < 0.5;
-            let c_cpu: Hsla = if bar_emperor { rgb(0xB8860B).into() } else if dark_bar { rgb(0x38BDF8).into() } else { rgb(0x0284C7).into() };
-            let c_mem: Hsla = if bar_emperor { rgb(0xB8860B).into() } else if dark_bar { rgb(0xA78BFA).into() } else { rgb(0x7C3AED).into() };
-            let c_sens: Hsla = if bar_emperor { rgb(0xB8860B).into() } else if dark_bar { rgb(0xFB923C).into() } else { rgb(0xEA580C).into() };
-            let c_bat: Hsla = if bar_emperor { rgb(0xB8860B).into() } else if dark_bar { rgb(0x34D399).into() } else { rgb(0x059669).into() };
             h_flex()
                 .mr(px(plan::RIGHT_GAP * k))
                 .gap(px(2.0))
                 .items_center()
-                .child(mk("easybar-cpu-btn", L::Activity, c_cpu, super::sysmon_panel::Tab::Cpu))
-                .child(mk("easybar-mem-btn", L::HardDrive, c_mem, super::sysmon_panel::Tab::Memory))
-                .child(mk("easybar-sens-btn", L::Thermometer, c_sens, super::sysmon_panel::Tab::Sensors))
-                .child(mk("easybar-bat-btn", L::Zap, c_bat, super::sysmon_panel::Tab::EasyBattery))
-        });
-
-        let awake_btn = top_pill.is_some().then(|| {
-            let awake_on = rf_win::sysstatus::toggles::is_awake();
-            let fg = pal.text().hsla();
-            let icon_col: Hsla = if awake_on { rgb(0xF59E0B).into() } else { fg };
-            let active_bg: Hsla = if awake_on { rgba(0xF59E0B30).into() } else { rgba(0x00000000).into() };
-            div()
-                .id("top-pill-easyawake-btn")
-                .mr(px(plan::RIGHT_GAP * k))
-                .w(px(if menu_bar { 26.0 } else { plan::BUTTON * k }))
-                .h(px(if menu_bar { 24.0 } else { plan::BUTTON * k }))
-                .rounded_full()
-                .bg(active_bg)
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .hover(move |s| s.bg(if awake_on { active_bg } else { hover }))
-                .active(move |s| s.bg(pressed))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |_, _, _, cx| {
-                        cx.stop_propagation();
-                        let next = !rf_win::sysstatus::toggles::is_awake();
-                        rf_win::sysstatus::toggles::set_awake(next);
-                        cx.notify();
-                    }),
-                )
-                .child(Icon::new(L::Coffee).size(px(if menu_bar { 14.0 } else { 15.5 * k })).text_color(icon_col))
+                .child(mk("easybar-cpu-btn", L::Activity, super::sysmon_panel::Tab::Cpu))
+                .child(mk("easybar-mem-btn", L::HardDrive, super::sysmon_panel::Tab::Memory))
+                .child(mk("easybar-sens-btn", L::Thermometer, super::sysmon_panel::Tab::Sensors))
+                .child(mk("easybar-bat-btn", L::Zap, super::sysmon_panel::Tab::EasyBattery))
         });
 
         let menu_bar_left = menu_bar.then(|| {
-            let fg = pal.text().hsla();
+            let fg = if bar_emperor { rgb(0xC59B27).into() } else { pal.text().hsla() };
+            let brand_fg = pal.text().hsla();
             h_flex()
                 .h_full()
                 .pl(px(10.0))
@@ -1549,7 +1528,7 @@ impl Render for RightIsland {
                         .hover(move |s| s.bg(hover))
                         .text_size(px(12.0))
                         .font_weight(FontWeight::BOLD)
-                        .text_color(fg)
+                        .text_color(brand_fg)
                         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                             cx.stop_propagation();
                             super::actions::open_dock_settings_app(cx);
@@ -1571,8 +1550,8 @@ impl Render for RightIsland {
                             cx.stop_propagation();
                             super::left::press_start(mon, cx);
                         })
-                        .child(Icon::new(L::Search).size(px(13.0)).text_color(Hsla { a: 0.80, ..fg }))
-                        .child(div().text_size(px(11.5)).text_color(Hsla { a: 0.80, ..fg }).child("Search")),
+                        .child(Icon::new(L::Search).size(px(13.0)).text_color(fg))
+                        .child(div().text_size(px(11.5)).text_color(if bar_emperor { fg } else { Hsla { a: 0.80, ..brand_fg } }).child("Search")),
                 )
         });
 
@@ -1618,11 +1597,10 @@ impl Render for RightIsland {
                 .when(!menu_bar, |d| d.children(unified_left))
                 .children(menu_bar_left)
                 .when(menu_bar, |d| d.child(div().flex_1()))
-                .children(awake_btn)
                 .children(sysmon_btn)
                 .children(easybar_stats_btns)
                 .children(tray)
-                .child(awake_button(pal, k, vertical, mon, self.glass.clone(), cx))
+                .child(awake_button(pal, bar_emperor, k, vertical, mon, self.glass.clone(), cx))
                 // the island's own buttons (`status_row` above), then the separator the coffee button sits in front of
                 .children(status_row)
                 .child(div().when(!vertical, |d| d.ml(px(plan::RIGHT_SEP_GAP * k)).w(px(rf_win::dock::layout::SEPARATOR_WIDTH * k)).h(px(plan::RIGHT_SEP_HEIGHT * k))).when(vertical, |d| d.mt(px(plan::RIGHT_SEP_GAP * k)).h(px(rf_win::dock::layout::SEPARATOR_WIDTH * k)).w(px(plan::RIGHT_SEP_HEIGHT * k))).bg(pal.separator().hsla()))
@@ -1634,7 +1612,7 @@ impl Render for RightIsland {
                             .when(!vertical, |d| d.ml(px(plan::RIGHT_GAP * k))).when(vertical, |d| d.mt(px(plan::RIGHT_GAP * k)))
                             .on_hover(cx.listener(|me, on: &bool, _, cx| me.own_hover(OwnTip::Bell, *on, cx)))
                             .on_mouse_down(MouseButton::Left, |_, _, cx| super::tray_tip::press(cx))
-                            .child(bell_button(pal, badge, k, move |cx| open_notifications(mon, cx))),
+                            .child(bell_button(pal, bar_emperor, badge, k, move |cx| open_notifications(mon, cx))),
                     )
                 })
                 .when(home && show_desktop_on(cx), |d| {

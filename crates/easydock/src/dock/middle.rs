@@ -1434,8 +1434,8 @@ impl Render for MiddleIsland {
             let visible_glass = if ep.handle_visible { glass_px } else { [0.0; 4] };
             host::set_middle_frame(mon, &self.glass, visible_glass, parts, cx);
             let dark = pal.mix < 0.5;
-            let rim = if dark { gpui_kit::rgba(0xFFFFFF42) } else { gpui_kit::rgba(0x0000002C) };
-            let grip = if dark { gpui_kit::rgba(0xFFFFFFB8) } else { gpui_kit::rgba(0x18181BA8) };
+            let rim = if super::look::emperor() { gpui_kit::rgb(super::look::EMPEROR_GOLD).into() } else if dark { gpui_kit::rgba(0xFFFFFF42) } else { gpui_kit::rgba(0x0000002C) };
+            let grip = if super::look::emperor() { gpui_kit::rgb(super::look::EMPEROR_GOLD).into() } else if dark { gpui_kit::rgba(0xFFFFFFB8) } else { gpui_kit::rgba(0x18181BA8) };
             return div()
                 .id("edge-handle-root")
                 .size_full()
@@ -1650,6 +1650,7 @@ impl Render for MiddleIsland {
             glass_px[3] / env.scale
         };
         let physical_glass = mirror_left(physical(glass_px));
+        let full_physical_glass = physical_glass;
         let edge_anim = host::edge_panel_anim(mon, cx);
         let edge_open = host::edge_panel_open(mon, cx);
         let ep_visible = cx.global::<Settings>().dock_edge_panel.handle_visible;
@@ -1699,7 +1700,10 @@ impl Render for MiddleIsland {
         let snow = (crate::seasonal::on(cx) && !self.glass.borrow().merged() && !super::snow_strip::covers(mon, cx))
             .then(|| crate::seasonal::snow_cap(Some(physical_glass.map(|v| v / env.scale)), glass_r / env.scale, pal.mix < 0.5));
         let active_boxes = if edge_anim.is_some_and(|ea| ea < 0.98) { &[][..] } else { &boxes[..] };
-        let parts = hit::parts(physical_glass, glass_r, active_boxes, (physical_w * scale).round() as i32, (physical_h * scale).round() as i32);
+        // Keep a stable Win32 window region (`full_physical_glass`) while animating so DWM never stalls
+        // on per-frame `SetWindowRgn` calls; `glass.set_shape` + `overflow_hidden` clip the growing/shrinking panel.
+        let region_glass = if edge_anim.is_some_and(|ea| ea < 1.0) { full_physical_glass } else { physical_glass };
+        let parts = hit::parts(region_glass, glass_r, active_boxes, (physical_w * scale).round() as i32, (physical_h * scale).round() as i32);
         host::set_middle_frame(mon, &self.glass, physical_glass, parts, cx);
         // side islands that are as tall as the dock (a setting) are as low as it is while it is thin
         host::set_side_squeeze(mon, &sq, cx);
@@ -1910,6 +1914,7 @@ impl Render for MiddleIsland {
                 .when(vertical, |d| d.top(u(pic.glass[0])).left(u(glass_x_phys)).h(u(pic.glass[2])).w(px(glass_h)))
                 .rounded(u(radius()))
                 .bg(pal.fallback_fill().hsla())
+                .when(super::look::emperor(), |d| d.border_1().border_color(rgb(super::look::EMPEROR_GOLD)))
         });
         let handle_grip = (handle_grip_alpha > 0.02).then(|| {
             let dark = pal.mix < 0.5;

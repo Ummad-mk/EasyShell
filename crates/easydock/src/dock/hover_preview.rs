@@ -654,6 +654,7 @@ impl Render for PreviewView {
             .relative()
             .size_full()
             .bg(fill)
+            .when(super::look::emperor(), |d| d.border_1().border_color(rgb(super::look::EMPEROR_GOLD)).rounded(px(10.0)))
             .text_color(text)
             .text_size(px(12.))
             .on_hover(cx.listener(|_, on: &bool, _, cx| preview_hover(*on, cx)));
