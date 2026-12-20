@@ -366,10 +366,28 @@ pub enum TopPillIdleStyle {
 #[serde(rename_all = "kebab-case")]
 pub enum EasyClockStyle {
     #[default]
-    AnalogClassic,
-    AnalogModern,
-    DigitalBold,
-    DigitalFlip,
+    #[serde(alias = "digital-flip")]
+    CyberFlip,
+    BrassFlip,
+    PrismFlip,
+    #[serde(alias = "analog-classic")]
+    CyberAnalog,
+    BrassAnalog,
+    #[serde(alias = "analog-modern")]
+    PrismAnalog,
+    #[serde(alias = "digital-bold")]
+    CyberHud,
+    BrassTelemetry,
+    PrismDigital,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum EasyWeatherStyle {
+    #[default]
+    GlassHorizon,
+    AstrolabeStation,
+    TacticalSys04,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -380,20 +398,28 @@ pub struct EasyWidgetsSettings {
     pub clock_x: i32,
     pub clock_y: i32,
     pub weather_enabled: bool,
+    pub weather_style: EasyWeatherStyle,
     pub weather_x: i32,
     pub weather_y: i32,
+    pub now_playing_enabled: bool,
+    pub now_playing_x: i32,
+    pub now_playing_y: i32,
 }
 
 impl Default for EasyWidgetsSettings {
     fn default() -> Self {
         Self {
             clock_enabled: false,
-            clock_style: EasyClockStyle::AnalogClassic,
+            clock_style: EasyClockStyle::CyberFlip,
             clock_x: 48,
             clock_y: 64,
             weather_enabled: false,
-            weather_x: 48,
-            weather_y: 268,
+            weather_style: EasyWeatherStyle::GlassHorizon,
+            weather_x: 316,
+            weather_y: 64,
+            now_playing_enabled: false,
+            now_playing_x: 48,
+            now_playing_y: 336,
         }
     }
 }

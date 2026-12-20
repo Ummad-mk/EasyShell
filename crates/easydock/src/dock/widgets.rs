@@ -1,8 +1,10 @@
-//! Desktop EasyWidgets: always-on-desktop animated Clock (4 styles: 2 analog, 2 digital) and
-//! animated Weather widgets sitting right above the wallpaper layer and below all normal windows.
-//! Draggable with persistent coordinates and themed for Emperor, Emperor Dark, Dark, Light, and Glass.
+//! Desktop EasyWidgets orchestrator & Resonance Studio (Spotify / Now Playing desktop widget).
+//! Hosts up to 3 independent, replaceable, multi-monitor draggable widgets on the desktop layer:
+//! - Clock (9 separate carbon-copy styles in `widgets_clocks.rs`)
+//! - Weather (3 separate carbon-copy styles in `widgets_weather.rs`)
+//! - Now Playing / Resonance Studio (carbon copy of `72358920`, integrated here)
 
-use std::f32::consts::TAU;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::assets::IconName as L;
@@ -12,16 +14,20 @@ use gpui_kit::*;
 use rf_win::dock::clock;
 use rf_win::dock::island;
 use rf_win::dock::layout::Rect;
+use rf_win::dock::monitors;
 use rf_win::dock::panel as geo;
+use rf_win::sysstatus::{audio, media::{self, Transport}};
 
 use super::host;
-use super::plan::{self, WeatherPicture};
-use crate::settings::EasyClockStyle;
+use super::plan;
+use super::widgets_clocks::{clock_size, render_clock};
+use super::widgets_weather::{render_weather, weather_size};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum WidgetKind {
     Clock,
     Weather,
+    NowPlaying,
 }
 
 struct WidgetSlot {
@@ -29,6 +35,8 @@ struct WidgetSlot {
     handle: WindowHandle<WidgetView>,
     hwnd: isize,
     size: (f32, f32),
+    wx: i32,
+    wy: i32,
 }
 
 struct WidgetsHost {
@@ -37,14 +45,7 @@ struct WidgetsHost {
 }
 impl Global for WidgetsHost {}
 
-fn clock_size(style: EasyClockStyle) -> (f32, f32) {
-    match style {
-        EasyClockStyle::AnalogClassic | EasyClockStyle::AnalogModern => (208.0, 208.0),
-        EasyClockStyle::DigitalBold | EasyClockStyle::DigitalFlip => (256.0, 138.0),
-    }
-}
-
-const WEATHER_SIZE: (f32, f32) = (264.0, 156.0);
+const NOW_PLAYING_SIZE: (f32, f32) = (442.0, 206.0);
 
 pub fn window_ids(cx: &App) -> Vec<WindowId> {
     cx.try_global::<WidgetsHost>()
@@ -70,6 +71,30 @@ pub(super) fn stop(cx: &mut App) {
     }
 }
 
+fn desktop_union(home_work: Rect) -> Rect {
+    let displays = monitors::displays();
+    if displays.is_empty() {
+        return home_work;
+    }
+    let mut left = home_work.left;
+    let mut top = home_work.top;
+    let mut right = home_work.right;
+    let mut bottom = home_work.bottom;
+    for d in displays {
+        left = left.min(d.info.rect.left);
+        top = top.min(d.info.rect.top);
+        right = right.max(d.info.rect.right);
+        bottom = bottom.max(d.info.rect.bottom);
+    }
+    Rect::new(left, top, right, bottom)
+}
+
+fn clamp_widget_rect(bounds: Rect, x: i32, y: i32, w: i32, h: i32) -> Rect {
+    let max_x = (bounds.right - w).max(bounds.left);
+    let max_y = (bounds.bottom - h).max(bounds.top);
+    Rect::from_xywh(x.clamp(bounds.left, max_x), y.clamp(bounds.top, max_y), w.max(1), h.max(1))
+}
+
 fn sync(cx: &mut App) {
     let cfg = cx
         .try_global::<crate::settings::Settings>()
@@ -81,7 +106,10 @@ fn sync(cx: &mut App) {
         wanted.push((WidgetKind::Clock, clock_size(cfg.clock_style), cfg.clock_x, cfg.clock_y));
     }
     if cfg.weather_enabled {
-        wanted.push((WidgetKind::Weather, WEATHER_SIZE, cfg.weather_x, cfg.weather_y));
+        wanted.push((WidgetKind::Weather, weather_size(cfg.weather_style), cfg.weather_x, cfg.weather_y));
+    }
+    if cfg.now_playing_enabled {
+        wanted.push((WidgetKind::NowPlaying, NOW_PLAYING_SIZE, cfg.now_playing_x, cfg.now_playing_y));
     }
 
     if wanted.is_empty() {
@@ -93,7 +121,7 @@ fn sync(cx: &mut App) {
         cx.set_global(WidgetsHost { slots: Vec::new(), restack_task: None });
     }
 
-    // Remove disabled slots
+    // Remove disabled slots cleanly without refreshing unrelated windows.
     let mut removed = Vec::new();
     cx.update_global::<WidgetsHost, _>(|h, _| {
         h.slots.retain(|s| {
@@ -109,29 +137,37 @@ fn sync(cx: &mut App) {
     }
 
     let Some((scale, work)) = host::home_work(cx) else { return };
+    let bounds = desktop_union(work);
     let display = cx.primary_display().map(|d| d.id());
 
     for (kind, sz, wx, wy) in wanted {
         let exists = cx.global::<WidgetsHost>().slots.iter().position(|s| s.kind == kind);
         let w_px = (sz.0 * scale).round() as i32;
         let h_px = (sz.1 * scale).round() as i32;
-        let px_x = (work.left + (wx as f32 * scale).round() as i32).clamp(work.left, (work.right - w_px).max(work.left));
-        let px_y = (work.top + (wy as f32 * scale).round() as i32).clamp(work.top, (work.bottom - h_px).max(work.top));
-        let rect = Rect::from_xywh(px_x, px_y, w_px.max(1), h_px.max(1));
+        let raw_x = work.left + (wx as f32 * scale).round() as i32;
+        let raw_y = work.top + (wy as f32 * scale).round() as i32;
+        let rect = clamp_widget_rect(bounds, raw_x, raw_y, w_px, h_px);
 
         match exists {
             Some(idx) => {
-                let slot_hwnd = cx.global::<WidgetsHost>().slots[idx].hwnd;
-                let slot_handle = cx.global::<WidgetsHost>().slots[idx].handle;
-                let size_changed = cx.global::<WidgetsHost>().slots[idx].size != sz;
-                if size_changed {
-                    cx.update_global::<WidgetsHost, _>(|h, _| h.slots[idx].size = sz);
+                let (slot_hwnd, slot_handle, old_sz, old_xy) = {
+                    let s = &cx.global::<WidgetsHost>().slots[idx];
+                    (s.hwnd, s.handle, s.size, (s.wx, s.wy))
+                };
+                let size_changed = old_sz != sz;
+                let pos_changed = old_xy != (wx, wy);
+                if size_changed || pos_changed {
+                    cx.update_global::<WidgetsHost, _>(|h, _| {
+                        h.slots[idx].size = sz;
+                        h.slots[idx].wx = wx;
+                        h.slots[idx].wy = wy;
+                    });
                 }
                 let _ = slot_handle.update(cx, |v, _, cx| {
                     v.size = sz;
                     cx.notify();
                 });
-                if size_changed && slot_hwnd != 0 {
+                if (size_changed || pos_changed) && slot_hwnd != 0 {
                     host::on_message_loop(cx, move || {
                         island::place_desktop(slot_hwnd, rect);
                     });
@@ -145,7 +181,7 @@ fn sync(cx: &mut App) {
                     display_id: display,
                     titlebar: None,
                     focus: false,
-                    show: true,
+                    show: false, // Zero-blink reveal via `island::show_desktop` after desktop-layer placement!
                     kind: WindowKind::PopUp,
                     is_movable: false,
                     is_resizable: false,
@@ -158,25 +194,25 @@ fn sync(cx: &mut App) {
                     let hwnd = crate::look::window::hwnd_of(window);
                     cx.new(|cx| {
                         cx.observe_global::<super::weather_state::WeatherState>(|_, cx| cx.notify()).detach();
+                        cx.observe_global::<super::sysstate::SysState>(|_, cx| cx.notify()).detach();
                         WidgetView::new(kind, hwnd, sz)
                     })
                 }) {
                     let hwnd = handle.update(cx, |v, _, _| v.hwnd).unwrap_or(0);
                     if hwnd != 0 {
                         host::on_message_loop(cx, move || {
-                            let _ = island::make_desktop_widget(hwnd);
-                            island::place_desktop(hwnd, rect);
+                            island::show_desktop(hwnd, rect);
                         });
                     }
                     cx.update_global::<WidgetsHost, _>(|h, _| {
-                        h.slots.push(WidgetSlot { kind, handle, hwnd, size: sz });
+                        h.slots.push(WidgetSlot { kind, handle, hwnd, size: sz, wx, wy });
                     });
                 }
             }
         }
     }
 
-    // Periodic gentle desktop-layer z-order keepalive (handles Win+D / Progman raise).
+    // Gentle desktop z-order keepalive (restores below apps cleanly after Win+D).
     let needs_watch = cx.global::<WidgetsHost>().restack_task.is_none();
     if needs_watch {
         let task = cx.spawn(async move |cx| loop {
@@ -212,11 +248,23 @@ struct WidgetView {
     size: (f32, f32),
     t0: Instant,
     drag: Option<DragState>,
+    art: Option<(u64, Arc<RenderImage>)>,
+    shuffle_ui: bool,
+    repeat_ui: bool,
 }
 
 impl WidgetView {
     fn new(kind: WidgetKind, hwnd: isize, size: (f32, f32)) -> Self {
-        Self { kind, hwnd, size, t0: Instant::now(), drag: None }
+        Self {
+            kind,
+            hwnd,
+            size,
+            t0: Instant::now(),
+            drag: None,
+            art: None,
+            shuffle_ui: false,
+            repeat_ui: false,
+        }
     }
 
     fn begin_drag(&mut self, cx: &mut Context<Self>) {
@@ -226,6 +274,7 @@ impl WidgetView {
         let (wx, wy) = match self.kind {
             WidgetKind::Clock => (cfg.clock_x, cfg.clock_y),
             WidgetKind::Weather => (cfg.weather_x, cfg.weather_y),
+            WidgetKind::NowPlaying => (cfg.now_playing_x, cfg.now_playing_y),
         };
         let sx = work.left + (wx as f32 * scale).round() as i32;
         let sy = work.top + (wy as f32 * scale).round() as i32;
@@ -241,6 +290,7 @@ impl WidgetView {
                 let cursor = geo::cursor();
                 let cont = cx.update(|cx| {
                     let Some((sc, wk)) = host::home_work(cx) else { return false };
+                    let bounds = desktop_union(wk);
                     let Some((cx0, cy0, sx0, sy0)) = this
                         .update(cx, |v, _| v.drag.as_ref().map(|d| (d.start_cursor.0, d.start_cursor.1, d.start_win_xy.0, d.start_win_xy.1)))
                         .ok()
@@ -251,27 +301,43 @@ impl WidgetView {
                     if !down {
                         let _ = this.update(cx, |v, _| v.drag = None);
                         let (lx, ly) = last_xy;
-                        crate::settings::update(cx, |st| match kind {
-                            WidgetKind::Clock => {
-                                st.dock_widgets.clock_x = lx;
-                                st.dock_widgets.clock_y = ly;
+                        // Persist directly without refreshing windows so dropping a widget never blinks the shell.
+                        if cx.has_global::<crate::settings::Settings>() {
+                            cx.update_global::<crate::settings::Settings, _>(|st, _| match kind {
+                                WidgetKind::Clock => {
+                                    st.dock_widgets.clock_x = lx;
+                                    st.dock_widgets.clock_y = ly;
+                                }
+                                WidgetKind::Weather => {
+                                    st.dock_widgets.weather_x = lx;
+                                    st.dock_widgets.weather_y = ly;
+                                }
+                                WidgetKind::NowPlaying => {
+                                    st.dock_widgets.now_playing_x = lx;
+                                    st.dock_widgets.now_playing_y = ly;
+                                }
+                            });
+                            if let Some(h) = cx.try_global::<WidgetsHost>() {
+                                let _ = h;
+                                cx.update_global::<WidgetsHost, _>(|h, _| {
+                                    if let Some(slot) = h.slots.iter_mut().find(|s| s.kind == kind) {
+                                        slot.wx = lx;
+                                        slot.wy = ly;
+                                    }
+                                });
                             }
-                            WidgetKind::Weather => {
-                                st.dock_widgets.weather_x = lx;
-                                st.dock_widgets.weather_y = ly;
-                            }
-                        });
+                            let snapshot = cx.global::<crate::settings::Settings>().clone();
+                            std::thread::spawn(move || snapshot.save());
+                        }
                         return false;
                     }
                     if let Some((mx, my)) = cursor {
                         let w_px = (sz.0 * sc).round() as i32;
                         let h_px = (sz.1 * sc).round() as i32;
-                        let nx = (sx0 + (mx - cx0)).clamp(wk.left, (wk.right - w_px).max(wk.left));
-                        let ny = (sy0 + (my - cy0)).clamp(wk.top, (wk.bottom - h_px).max(wk.top));
-                        last_xy = (((nx - wk.left) as f32 / sc).round() as i32, ((ny - wk.top) as f32 / sc).round() as i32);
-                        let r = Rect::from_xywh(nx, ny, w_px.max(1), h_px.max(1));
+                        let clamped = clamp_widget_rect(bounds, sx0 + (mx - cx0), sy0 + (my - cy0), w_px, h_px);
+                        last_xy = (((clamped.left - wk.left) as f32 / sc).round() as i32, ((clamped.top - wk.top) as f32 / sc).round() as i32);
                         host::on_message_loop(cx, move || {
-                            island::place_desktop(hwnd, r);
+                            island::place_desktop(hwnd, clamped);
                         });
                     }
                     true
@@ -283,37 +349,528 @@ impl WidgetView {
         })
         .detach();
     }
-}
 
-fn widget_surface(cfg_theme: crate::settings::ThemePref, emp_dark: bool, emperor: bool) -> (Hsla, Hsla, Hsla, Hsla, Hsla) {
-    let dark = match cfg_theme {
-        crate::settings::ThemePref::Light | crate::settings::ThemePref::Emperor => false,
-        crate::settings::ThemePref::Dark | crate::settings::ThemePref::Black | crate::settings::ThemePref::EmperorDark => true,
-        _ => rf_win::accent::system_is_dark(),
-    };
-    if emperor {
-        let gold: Hsla = rgb(super::look::EMPEROR_GOLD).into();
-        if emp_dark {
-            (rgb(0x09090B).into(), gold, rgb(0xFFFFFF).into(), rgba(0xFFFFFFA0).into(), gold)
+    fn render_now_playing(&mut self, elapsed_s: f32, cx: &mut Context<Self>) -> AnyElement {
+        let sys = cx.try_global::<super::sysstate::SysState>();
+        let (session, timeline) = sys
+            .and_then(|s| s.media.clone())
+            .map_or((None, None), |m| (m.session, m.timeline));
+        let playing = session.as_ref().is_some_and(|s| s.playing);
+        let has_track = session.as_ref().is_some_and(|s| !s.title.trim().is_empty());
+
+        if let Some(a) = session.as_ref().and_then(|s| s.artwork.as_ref()) {
+            if self.art.as_ref().map(|(id, _)| *id) != Some(a.id) {
+                let buf = image::RgbaImage::from_raw(a.size, a.size, a.bgra.clone());
+                self.art = buf.map(|b| (a.id, Arc::new(RenderImage::new(vec![image::Frame::new(b)]))));
+            }
         } else {
-            (rgb(0xFFFFFF).into(), gold, rgb(0x18181B).into(), rgba(0x18181BA0).into(), gold)
+            self.art = None;
         }
-    } else if dark {
-        (rgba(0x16171CE0).into(), rgba(0xFFFFFF22).into(), rgb(0xFFFFFF).into(), rgba(0xFFFFFFA8).into(), rgb(0x60A5FA).into())
-    } else {
-        (rgba(0xF8FAFCDE).into(), rgba(0x0F172A1E).into(), rgb(0x0F172A).into(), rgba(0x0F172A99).into(), rgb(0x2563EB).into())
-    }
-}
+        let art = self.art.as_ref().map(|(_, img)| img.clone());
 
-fn clock_hand(cx_px: f32, cy_px: f32, angle_rad: f32, len: f32, back: f32, thickness: f32, color: Hsla, window: &mut Window) {
-    let (dx, dy) = (angle_rad.sin(), -angle_rad.cos());
-    let p0 = point(px(cx_px - dx * back), px(cy_px - dy * back));
-    let p1 = point(px(cx_px + dx * len), px(cy_px + dy * len));
-    let mut b = PathBuilder::stroke(px(thickness));
-    b.move_to(p0);
-    b.line_to(p1);
-    if let Ok(path) = b.build() {
-        window.paint_path(path, color);
+        let title = session
+            .as_ref()
+            .filter(|s| !s.title.trim().is_empty())
+            .map(|s| s.title.clone())
+            .unwrap_or_else(|| String::from("Resonance Studio"));
+        let artist = session
+            .as_ref()
+            .filter(|s| !s.artist.trim().is_empty())
+            .map(|s| s.artist.clone())
+            .unwrap_or_else(|| String::from("Ready for Spotify, YouTube or Music"));
+        let app = session
+            .as_ref()
+            .filter(|s| !s.app.trim().is_empty())
+            .map(|s| s.app.clone())
+            .unwrap_or_else(|| String::from("Desktop Audio"));
+        let can_prev = session.as_ref().is_some_and(|s| s.can_previous);
+        let can_next = session.as_ref().is_some_and(|s| s.can_next);
+
+        let now_inst = Instant::now();
+        let pos_ms = timeline.map(|tl| tl.position_at(now_inst, playing));
+        let dur_ms = timeline.map(|tl| tl.duration_ms);
+        let frac = timeline.map_or(0.0, |tl| tl.fraction_at(now_inst, playing)).clamp(0.0, 1.0);
+
+        let audio_snap = sys.and_then(|s| s.audio.clone()).or_else(audio::snapshot);
+        let vol_frac = audio_snap.as_ref().map_or(0.65, |a| if a.muted { 0.0 } else { audio::volume_to_slider(a.volume) });
+        let is_muted = audio_snap.as_ref().is_some_and(|a| a.muted);
+
+        let cyan: Hsla = rgb(0x67E8F9).into();
+        let deep_cyan: Hsla = rgb(0x38BDF8).into();
+        let phase = elapsed_s * if playing { 5.2 } else { 0.8 };
+        let amp_scale = if playing { 1.0 } else { 0.22 };
+
+        // Live 38-bar cyan spectrum waveform canvas (matching screenshot 72358920)
+        let waveform = canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                let ox = f32::from(bounds.origin.x);
+                let oy = f32::from(bounds.origin.y);
+                let w = f32::from(bounds.size.width);
+                let h = f32::from(bounds.size.height);
+                let mid_y = oy + h * 0.5;
+                let bars = 38usize;
+                let step = w / bars as f32;
+                for i in 0..bars {
+                    let u = i as f32 / (bars - 1) as f32;
+                    let envelope = (u * std::f32::consts::PI).sin().powf(0.65);
+                    let cluster = 0.45 + 0.55 * (u * 15.0 - phase * 0.4).sin().abs();
+                    let motion = (phase + i as f32 * 0.55).sin() * 0.45 + (phase * 1.7 - i as f32 * 0.9).cos() * 0.55;
+                    let h_bar = ((motion.abs() * 0.72 + 0.16) * cluster * envelope * amp_scale * (h - 4.0)).clamp(3.0, h - 3.0);
+                    let bx = ox + i as f32 * step + step * 0.45;
+                    let mut pb = PathBuilder::stroke(px(2.4));
+                    pb.move_to(point(px(bx), px(mid_y - h_bar * 0.5)));
+                    pb.line_to(point(px(bx), px(mid_y + h_bar * 0.5)));
+                    if let Ok(p) = pb.build() {
+                        let col = if i % 4 == 1 { rgb(0xBAE6FD).into() } else { deep_cyan };
+                        window.paint_path(p, Hsla { a: 0.45 + 0.50 * envelope, ..col });
+                    }
+                }
+            },
+        )
+        .w_full()
+        .h(px(34.0));
+
+        // Aurora fallback artwork canvas when no external album cover is active
+        let aurora_art = canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                let ox = f32::from(bounds.origin.x);
+                let oy = f32::from(bounds.origin.y);
+                let w = f32::from(bounds.size.width);
+                let h = f32::from(bounds.size.height);
+                for ribbon in 0..5 {
+                    let mut pb = PathBuilder::stroke(px(14.0));
+                    for step in 0..=14 {
+                        let u = step as f32 / 14.0;
+                        let px_x = ox + u * w;
+                        let px_y = oy + h * (0.28 + ribbon as f32 * 0.12) + (u * 5.0 + elapsed_s * 0.6 + ribbon as f32).sin() * 14.0;
+                        if step == 0 { pb.move_to(point(px(px_x), px(px_y))); } else { pb.line_to(point(px(px_x), px(px_y))); }
+                    }
+                    if let Ok(p) = pb.build() {
+                        let col: Hsla = match ribbon % 3 {
+                            0 => rgba(0x38BDF844).into(),
+                            1 => rgba(0x818CF844).into(),
+                            _ => rgba(0xA855F744).into(),
+                        };
+                        window.paint_path(p, col);
+                    }
+                }
+            },
+        )
+        .size_full();
+
+        let cover = div()
+            .relative()
+            .size(px(130.0))
+            .flex_shrink_0()
+            .rounded(px(14.0))
+            .overflow_hidden()
+            .bg(rgb(0x162238))
+            .border_1()
+            .border_color(rgba(0xA5F3FC44))
+            .when_some(art.clone(), |d, img| d.child(gpui_kit::img(img).size(px(130.0))))
+            .when(art.is_none(), |d| {
+                d.child(div().absolute().inset_0().child(aurora_art))
+                    .child(
+                        v_flex()
+                            .p(px(10.0))
+                            .gap(px(2.0))
+                            .child(div().text_size(px(12.0)).font_weight(FontWeight::BOLD).text_color(rgb(0xF8FAFC)).child("Resonance"))
+                            .child(div().text_size(px(9.5)).text_color(rgba(0xE2E8F0AA)).child(app.clone())),
+                    )
+            })
+            // Bottom-right "HQ • 24-bit" frosted capsule
+            .child(
+                div()
+                    .absolute()
+                    .bottom(px(8.0))
+                    .right(px(8.0))
+                    .px(px(7.0))
+                    .py(px(2.5))
+                    .rounded(px(6.0))
+                    .bg(rgba(0x0B101ACC))
+                    .border_1()
+                    .border_color(rgba(0xFFFFFF2A))
+                    .text_size(px(8.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgb(0xE2E8F0))
+                    .child(if playing { "HQ • 24-bit" } else { "HQ • Standby" }),
+            );
+
+        let shuffle_on = self.shuffle_ui;
+        let repeat_on = self.repeat_ui;
+        let muted_col: Hsla = rgba(0xCBD5E199).into();
+
+        // Shuffle & repeat bespoke vector icons
+        let shuffle_glyph = canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                let ox = f32::from(bounds.origin.x) + 2.0;
+                let oy = f32::from(bounds.origin.y) + 3.0;
+                let w = f32::from(bounds.size.width) - 4.0;
+                let h = f32::from(bounds.size.height) - 6.0;
+                let col = if shuffle_on { cyan } else { muted_col };
+                let mut a = PathBuilder::stroke(px(1.5));
+                a.move_to(point(px(ox), px(oy + h)));
+                a.line_to(point(px(ox + w * 0.45), px(oy)));
+                a.line_to(point(px(ox + w), px(oy)));
+                let mut b = PathBuilder::stroke(px(1.5));
+                b.move_to(point(px(ox), px(oy)));
+                b.line_to(point(px(ox + w * 0.45), px(oy + h)));
+                b.line_to(point(px(ox + w), px(oy + h)));
+                if let Ok(p) = a.build() { window.paint_path(p, col); }
+                if let Ok(p) = b.build() { window.paint_path(p, col); }
+            },
+        )
+        .size(px(14.0));
+
+        let repeat_glyph = canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                let ox = f32::from(bounds.origin.x) + 2.0;
+                let oy = f32::from(bounds.origin.y) + 3.0;
+                let w = f32::from(bounds.size.width) - 4.0;
+                let h = f32::from(bounds.size.height) - 6.0;
+                let col = if repeat_on { cyan } else { muted_col };
+                let mut pb = PathBuilder::stroke(px(1.5));
+                pb.move_to(point(px(ox), px(oy + h * 0.4)));
+                pb.line_to(point(px(ox), px(oy)));
+                pb.line_to(point(px(ox + w), px(oy)));
+                pb.line_to(point(px(ox + w), px(oy + h)));
+                pb.line_to(point(px(ox), px(oy + h)));
+                if let Ok(p) = pb.build() { window.paint_path(p, col); }
+            },
+        )
+        .size(px(14.0));
+
+        div()
+            .size_full()
+            .relative()
+            .rounded(px(22.0))
+            .overflow_hidden()
+            .bg(rgba(0x131924EE))
+            .border_2()
+            .border_color(rgba(0x94A3B855))
+            .p(px(14.0))
+            .flex()
+            .flex_col()
+            .justify_between()
+            // Top & bottom subtle sapphire luminescence rim
+            .child(div().absolute().top(px(0.0)).left(px(54.0)).right(px(54.0)).h(px(2.0)).bg(rgba(0x7DD3FC88)))
+            .child(div().absolute().bottom(px(0.0)).left(px(54.0)).right(px(54.0)).h(px(2.0)).bg(rgba(0x38BDF866)))
+            // Top Main Row: Cover + Metadata/Waveform/Transport
+            .child(
+                h_flex()
+                    .w_full()
+                    .gap(px(15.0))
+                    .items_center()
+                    .child(cover)
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .h(px(136.0))
+                            .justify_between()
+                            // Title + Spatial Audio / App Pill
+                            .child(
+                                h_flex()
+                                    .w_full()
+                                    .items_start()
+                                    .justify_between()
+                                    .gap(px(6.0))
+                                    .child(
+                                        v_flex()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .gap(px(2.0))
+                                            .child(
+                                                div()
+                                                    .w_full()
+                                                    .overflow_hidden()
+                                                    .whitespace_nowrap()
+                                                    .text_ellipsis()
+                                                    .text_size(px(16.0))
+                                                    .font_weight(FontWeight::BOLD)
+                                                    .text_color(rgb(0xFFFFFF))
+                                                    .child(title),
+                                            )
+                                            .child(
+                                                div()
+                                                    .w_full()
+                                                    .overflow_hidden()
+                                                    .whitespace_nowrap()
+                                                    .text_ellipsis()
+                                                    .text_size(px(11.5))
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .text_color(cyan)
+                                                    .child(artist.clone()),
+                                            ),
+                                    )
+                                    .child(
+                                        h_flex()
+                                            .flex_shrink_0()
+                                            .px(px(8.0))
+                                            .py(px(3.5))
+                                            .gap(px(4.0))
+                                            .rounded_full()
+                                            .bg(rgba(0x38BDF81C))
+                                            .border_1()
+                                            .border_color(rgba(0x7DD3FC66))
+                                            .items_center()
+                                            .child(Icon::new(L::Headphones).size(px(10.5)).text_color(cyan))
+                                            .child(div().text_size(px(9.0)).font_weight(FontWeight::MEDIUM).text_color(rgb(0xBAE6FD)).child(format!("{app} • Live"))),
+                                    ),
+                            )
+                            // Spectrum Waveform
+                            .child(waveform)
+                            // Progress Track + Clocks
+                            .child(
+                                v_flex()
+                                    .w_full()
+                                    .gap(px(3.0))
+                                    .child(
+                                        div()
+                                            .relative()
+                                            .w_full()
+                                            .h(px(4.0))
+                                            .rounded_full()
+                                            .bg(rgba(0xFFFFFF1E))
+                                            .child(div().h_full().w(relative(frac)).rounded_full().bg(cyan))
+                                            .child(
+                                                div()
+                                                    .absolute()
+                                                    .top(px(-3.0))
+                                                    .left(relative(frac))
+                                                    .ml(px(-5.0))
+                                                    .size(px(10.0))
+                                                    .rounded_full()
+                                                    .bg(rgb(0xE0F2FE))
+                                                    .border_2()
+                                                    .border_color(cyan),
+                                            ),
+                                    )
+                                    .child(
+                                        h_flex()
+                                            .w_full()
+                                            .justify_between()
+                                            .text_size(px(9.0))
+                                            .text_color(muted_col)
+                                            .child(pos_ms.map_or_else(|| String::from("0:00"), media::clock))
+                                            .child(dur_ms.map_or_else(|| String::from("0:00"), media::clock)),
+                                    ),
+                            )
+                            // Transport Controls + Drag Grip
+                            .child(
+                                h_flex()
+                                    .w_full()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(
+                                        h_flex()
+                                            .items_center()
+                                            .gap(px(8.0))
+                                            .child(
+                                                div()
+                                                    .id("npw-shuffle")
+                                                    .size(px(24.0))
+                                                    .rounded_full()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .cursor_pointer()
+                                                    .hover(|s| s.bg(rgba(0xFFFFFF14)))
+                                                    .on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| {
+                                                        cx.stop_propagation();
+                                                        me.shuffle_ui = !me.shuffle_ui;
+                                                        cx.notify();
+                                                    }))
+                                                    .child(shuffle_glyph),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id("npw-prev")
+                                                    .size(px(26.0))
+                                                    .rounded_full()
+                                                    .bg(rgba(0xFFFFFF12))
+                                                    .border_1()
+                                                    .border_color(rgba(0xFFFFFF22))
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .cursor_pointer()
+                                                    .hover(|s| s.bg(rgba(0xFFFFFF22)))
+                                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                                        cx.stop_propagation();
+                                                        super::sysstate::media_transport(Transport::Previous, cx);
+                                                    })
+                                                    .child(Icon::new(L::SkipBack).size(px(12.0)).text_color(if can_prev { rgb(0xFFFFFF).into() } else { muted_col })),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id("npw-play")
+                                                    .size(px(32.0))
+                                                    .rounded_full()
+                                                    .bg(rgba(0x38BDF82A))
+                                                    .border_2()
+                                                    .border_color(cyan)
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .cursor_pointer()
+                                                    .hover(|s| s.bg(rgba(0x38BDF844)))
+                                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                                        cx.stop_propagation();
+                                                        super::sysstate::media_transport(Transport::PlayPause, cx);
+                                                    })
+                                                    .child(Icon::new(if playing { L::Pause } else { L::Play }).size(px(14.0)).text_color(rgb(0xFFFFFF))),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id("npw-next")
+                                                    .size(px(26.0))
+                                                    .rounded_full()
+                                                    .bg(rgba(0xFFFFFF12))
+                                                    .border_1()
+                                                    .border_color(rgba(0xFFFFFF22))
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .cursor_pointer()
+                                                    .hover(|s| s.bg(rgba(0xFFFFFF22)))
+                                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                                        cx.stop_propagation();
+                                                        super::sysstate::media_transport(Transport::Next, cx);
+                                                    })
+                                                    .child(Icon::new(L::SkipForward).size(px(12.0)).text_color(if can_next { rgb(0xFFFFFF).into() } else { muted_col })),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id("npw-repeat")
+                                                    .size(px(24.0))
+                                                    .rounded_full()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .cursor_pointer()
+                                                    .hover(|s| s.bg(rgba(0xFFFFFF14)))
+                                                    .on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| {
+                                                        cx.stop_propagation();
+                                                        me.repeat_ui = !me.repeat_ui;
+                                                        cx.notify();
+                                                    }))
+                                                    .child(repeat_glyph),
+                                            ),
+                                    )
+                                    .child(
+                                        h_flex()
+                                            .gap(px(5.0))
+                                            .items_center()
+                                            .child(div().text_size(px(9.0)).text_color(muted_col).child("Drag to move"))
+                                            .child(
+                                                v_flex()
+                                                    .gap(px(2.0))
+                                                    .children((0..3).map(move |_| {
+                                                        h_flex()
+                                                            .gap(px(2.0))
+                                                            .child(div().size(px(2.0)).rounded_full().bg(muted_col))
+                                                            .child(div().size(px(2.0)).rounded_full().bg(muted_col))
+                                                    })),
+                                            ),
+                                    ),
+                            ),
+                    ),
+            )
+            // Bottom Divider + Source Note + Interactive Master Volume Slider
+            .child(
+                h_flex()
+                    .w_full()
+                    .pt(px(8.0))
+                    .border_t_1()
+                    .border_color(rgba(0xFFFFFF1E))
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        h_flex()
+                            .gap(px(6.0))
+                            .items_center()
+                            .child(Icon::new(L::Music).size(px(11.0)).text_color(cyan))
+                            .child(
+                                div()
+                                    .max_w(px(265.0))
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .text_size(px(9.5))
+                                    .text_color(muted_col)
+                                    .child(if has_track { format!("Playing via {app}  •  {artist}") } else { String::from("Up Next: Open Spotify or browser audio") }),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .gap(px(6.0))
+                            .items_center()
+                            .child(
+                                div()
+                                    .id("npw-mute")
+                                    .size(px(20.0))
+                                    .rounded(px(4.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(rgba(0xFFFFFF14)))
+                                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                        cx.stop_propagation();
+                                        audio::set_muted(!is_muted);
+                                    })
+                                    .child(Icon::new(if is_muted { L::VolumeX } else { L::Volume2 }).size(px(12.0)).text_color(muted_col)),
+                            )
+                            .child(
+                                div()
+                                    .id("npw-vol-bar")
+                                    .relative()
+                                    .w(px(64.0))
+                                    .h(px(12.0))
+                                    .flex()
+                                    .items_center()
+                                    .cursor_pointer()
+                                    .on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, window, cx| {
+                                        cx.stop_propagation();
+                                        let width_px = f32::from(window.viewport_size().width);
+                                        let bar_right = width_px - 14.0;
+                                        let bar_left = bar_right - 64.0;
+                                        let frac = ((f32::from(ev.position.x) - bar_left) / 64.0).clamp(0.0, 1.0);
+                                        if is_muted && frac > 0.01 {
+                                            audio::set_muted(false);
+                                        }
+                                        audio::set_volume(frac);
+                                    })
+                                    .child(
+                                        div()
+                                            .relative()
+                                            .w_full()
+                                            .h(px(4.0))
+                                            .rounded_full()
+                                            .bg(rgba(0xFFFFFF22))
+                                            .child(div().h_full().w(relative(vol_frac)).rounded_full().bg(cyan))
+                                            .child(
+                                                div()
+                                                    .absolute()
+                                                    .top(px(-2.5))
+                                                    .left(relative(vol_frac))
+                                                    .ml(px(-4.5))
+                                                    .size(px(9.0))
+                                                    .rounded_full()
+                                                    .bg(rgb(0xFFFFFF))
+                                                    .border_1()
+                                                    .border_color(cyan),
+                                            ),
+                                    ),
+                            ),
+                    ),
+            )
+            .into_any_element()
     }
 }
 
@@ -322,313 +879,46 @@ impl Render for WidgetView {
         window.request_animation_frame();
         let s = cx.try_global::<crate::settings::Settings>();
         let cfg = s.map(|st| st.dock_widgets).unwrap_or_default();
-        let theme_pref = s.map(|st| st.dock_theme).unwrap_or_default();
         let temp_f = s.is_some_and(|st| st.temp_unit_fahrenheit);
-        let emperor = matches!(theme_pref, crate::settings::ThemePref::Emperor | crate::settings::ThemePref::EmperorDark);
-        let emp_dark = theme_pref == crate::settings::ThemePref::EmperorDark;
-        let (bg, border, fg, muted, accent) = widget_surface(theme_pref, emp_dark, emperor);
+        let city = s.map(|st| st.dock_weather_city.clone()).unwrap_or_default();
         let elapsed_s = self.t0.elapsed().as_secs_f32();
         let lt = clock::local_time();
 
         let body: AnyElement = match self.kind {
-            WidgetKind::Clock => match cfg.clock_style {
-                EasyClockStyle::AnalogClassic | EasyClockStyle::AnalogModern => {
-                    let classic = cfg.clock_style == EasyClockStyle::AnalogClassic;
-                    let sec_f = f32::from(lt.second) + f32::from(lt.millisecond) / 1000.0;
-                    let min_f = f32::from(lt.minute) + sec_f / 60.0;
-                    let hr_f = f32::from(lt.hour % 12) + min_f / 60.0;
-                    let h_ang = (hr_f / 12.0) * TAU;
-                    let m_ang = (min_f / 60.0) * TAU;
-                    let s_ang = (sec_f / 60.0) * TAU;
-                    let day_num = lt.day;
-                    let dial = canvas(
-                        |_, _, _| {},
-                        move |bounds, _, window, _| {
-                            let c_x = f32::from(bounds.origin.x) + f32::from(bounds.size.width) * 0.5;
-                            let c_y = f32::from(bounds.origin.y) + f32::from(bounds.size.height) * 0.5;
-                            let r = (f32::from(bounds.size.width).min(f32::from(bounds.size.height)) * 0.5) - 10.0;
-                            // Outer subtle dial ring
-                            let mut ring = PathBuilder::stroke(px(if classic { 1.4 } else { 2.0 }));
-                            for i in 0..=64 {
-                                let a = (i as f32 / 64.0) * TAU;
-                                let pt = point(px(c_x + a.cos() * r), px(c_y + a.sin() * r));
-                                if i == 0 { ring.move_to(pt); } else { ring.line_to(pt); }
-                            }
-                            if let Ok(p) = ring.build() {
-                                window.paint_path(p, Hsla { a: 0.25, ..fg });
-                            }
-                            // Tick marks
-                            let ticks = if classic { 60 } else { 12 };
-                            for i in 0..ticks {
-                                let a = (i as f32 / ticks as f32) * TAU;
-                                let major = if classic { i % 5 == 0 } else { i % 3 == 0 };
-                                let inner = r - if major { 10.0 } else { 4.5 };
-                                let mut tick = PathBuilder::stroke(px(if major { 2.2 } else { 1.0 }));
-                                tick.move_to(point(px(c_x + a.sin() * inner), px(c_y - a.cos() * inner)));
-                                tick.line_to(point(px(c_x + a.sin() * (r - 1.5)), px(c_y - a.cos() * (r - 1.5))));
-                                if let Ok(p) = tick.build() {
-                                    window.paint_path(p, if major { fg } else { muted });
-                                }
-                            }
-                            clock_hand(c_x, c_y, h_ang, r * 0.50, 8.0, if classic { 4.0 } else { 4.6 }, fg, window);
-                            clock_hand(c_x, c_y, m_ang, r * 0.74, 10.0, if classic { 2.8 } else { 3.2 }, fg, window);
-                            clock_hand(c_x, c_y, s_ang, r * 0.84, 14.0, 1.5, accent, window);
-                        },
-                    )
-                    .size_full();
-                    div()
-                        .size_full()
-                        .relative()
-                        .rounded_full()
-                        .bg(bg)
-                        .border_1()
-                        .border_color(border)
-                        .child(dial)
-                        .child(
-                            div()
-                                .absolute()
-                                .bottom(px(30.0))
-                                .left(px(82.0))
-                                .w(px(44.0))
-                                .h(px(18.0))
-                                .rounded(px(6.0))
-                                .bg(Hsla { a: 0.14, ..fg })
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .text_size(px(10.0))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(fg)
-                                .child(format!("{day_num}")),
-                        )
-                        .child(
-                            div()
-                                .absolute()
-                                .top(px(100.0))
-                                .left(px(100.0))
-                                .size(px(8.0))
-                                .rounded_full()
-                                .bg(accent),
-                        )
-                        .into_any_element()
-                }
-                EasyClockStyle::DigitalBold => {
-                    let h12 = match lt.hour % 12 { 0 => 12, x => x };
-                    let ampm = if lt.hour < 12 { "AM" } else { "PM" };
-                    let colon_a = if lt.millisecond < 500 { 1.0 } else { 0.35 };
-                    let sec_frac = (f32::from(lt.second) + f32::from(lt.millisecond) / 1000.0) / 60.0;
-                    let date = rf_win::dock::clock::long_date().unwrap_or_default();
-                    v_flex()
-                        .size_full()
-                        .rounded(px(22.0))
-                        .bg(bg)
-                        .border_1()
-                        .border_color(border)
-                        .p(px(16.0))
-                        .justify_between()
-                        .child(
-                            h_flex()
-                                .items_baseline()
-                                .justify_between()
-                                .child(
-                                    h_flex()
-                                        .items_baseline()
-                                        .text_size(px(44.0))
-                                        .line_height(px(48.0))
-                                        .font_weight(FontWeight::BOLD)
-                                        .text_color(fg)
-                                        .child(format!("{h12:02}"))
-                                        .child(div().opacity(colon_a).text_color(accent).child(":"))
-                                        .child(format!("{:02}", lt.minute)),
-                                )
-                                .child(
-                                    v_flex()
-                                        .items_end()
-                                        .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(accent).child(ampm))
-                                        .child(div().text_size(px(13.0)).font_weight(FontWeight::MEDIUM).text_color(muted).child(format!("{:02}", lt.second))),
-                                ),
-                        )
-                        .child(div().w_full().h(px(3.0)).rounded_full().bg(Hsla { a: 0.14, ..fg }).child(div().h_full().w(relative(sec_frac)).rounded_full().bg(accent)))
-                        .child(div().text_size(px(11.5)).text_color(muted).truncate().child(date))
-                        .into_any_element()
-                }
-                EasyClockStyle::DigitalFlip => {
-                    let h12 = match lt.hour % 12 { 0 => 12, x => x };
-                    let ampm = if lt.hour < 12 { "AM" } else { "PM" };
-                    let card_bg = Hsla { a: 0.12, ..fg };
-                    let date = rf_win::dock::clock::long_date().unwrap_or_default();
-                    let flip_box = |val: String, badge: Option<&'static str>| {
-                        div()
-                            .relative()
-                            .flex_1()
-                            .h(px(74.0))
-                            .rounded(px(14.0))
-                            .bg(card_bg)
-                            .border_1()
-                            .border_color(Hsla { a: 0.16, ..border })
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(div().text_size(px(40.0)).font_weight(FontWeight::BOLD).text_color(fg).child(val))
-                            .child(div().absolute().left(px(0.0)).right(px(0.0)).top(px(36.5)).h(px(1.5)).bg(bg))
-                            .when_some(badge, |d, b| {
-                                d.child(div().absolute().top(px(6.0)).left(px(8.0)).text_size(px(9.5)).font_weight(FontWeight::BOLD).text_color(accent).child(b))
-                            })
-                    };
-                    v_flex()
-                        .size_full()
-                        .rounded(px(22.0))
-                        .bg(bg)
-                        .border_1()
-                        .border_color(border)
-                        .p(px(14.0))
-                        .justify_between()
-                        .child(
-                            h_flex()
-                                .gap(px(10.0))
-                                .child(flip_box(format!("{h12:02}"), Some(ampm)))
-                                .child(flip_box(format!("{:02}", lt.minute), None)),
-                        )
-                        .child(
-                            h_flex()
-                                .justify_between()
-                                .items_center()
-                                .child(div().text_size(px(11.0)).text_color(muted).truncate().child(date))
-                                .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(accent).child(format!("{:02}s", lt.second))),
-                        )
-                        .into_any_element()
-                }
-            },
-            WidgetKind::Weather => {
+            WidgetKind::Clock => {
                 let obs = super::weather_state::current(cx);
-                let city = s.map(|st| st.dock_weather_city.trim().to_string()).unwrap_or_default();
-                let pic = obs.map_or(WeatherPicture::Sun, |o| plan::weather_picture(o.code, o.is_day));
-                let cond = obs.map_or_else(
-                    || String::from("Set city or Location in Hub"),
-                    |o| super::weather_text::code_label(o.code).unwrap_or("Clear").to_string(),
-                );
                 let temp_str = obs.map_or_else(|| String::from("--°"), |o| {
                     let t = if temp_f { o.temp_c * 9.0 / 5.0 + 32.0 } else { o.temp_c };
                     format!("{:.0}°{}", t, if temp_f { "F" } else { "C" })
                 });
-                let icon = match pic {
-                    WeatherPicture::Sun => L::Sun,
-                    WeatherPicture::Moon => L::Moon,
-                    WeatherPicture::CloudSun => L::CloudSun,
-                    WeatherPicture::CloudMoon => L::CloudMoon,
-                    WeatherPicture::Cloud => L::Cloud,
-                    WeatherPicture::Fog => L::CloudFog,
-                    WeatherPicture::Drizzle => L::CloudDrizzle,
-                    WeatherPicture::Rain => L::CloudRain,
-                    WeatherPicture::Snow => L::CloudSnow,
-                    WeatherPicture::Thunder => L::CloudLightning,
-                    WeatherPicture::Hail => L::CloudHail,
-                };
-                let anim_sky = canvas(
-                    |_, _, _| {},
-                    move |bounds, _, window, _| {
-                        let w = f32::from(bounds.size.width);
-                        let h = f32::from(bounds.size.height);
-                        let ox = f32::from(bounds.origin.x);
-                        let oy = f32::from(bounds.origin.y);
-                        match pic {
-                            WeatherPicture::Rain | WeatherPicture::Drizzle | WeatherPicture::Thunder | WeatherPicture::Hail => {
-                                let count = 14;
-                                for i in 0..count {
-                                    let seed = (i as f32 * 0.618_034) % 1.0;
-                                    let fall = (elapsed_s * (1.2 + seed * 0.7) + seed) % 1.0;
-                                    let rx = ox + seed * w;
-                                    let ry = oy + fall * h;
-                                    let mut drop = PathBuilder::stroke(px(1.4));
-                                    drop.move_to(point(px(rx), px(ry)));
-                                    drop.line_to(point(px(rx - 3.0), px(ry + 11.0)));
-                                    if let Ok(p) = drop.build() {
-                                        window.paint_path(p, Hsla { a: 0.40, ..accent });
-                                    }
-                                }
-                            }
-                            WeatherPicture::Snow => {
-                                for i in 0..16 {
-                                    let seed = (i as f32 * 0.371) % 1.0;
-                                    let fall = (elapsed_s * (0.28 + seed * 0.2) + seed) % 1.0;
-                                    let sway = (elapsed_s * 1.6 + i as f32).sin() * 6.0;
-                                    let sx = ox + seed * w + sway;
-                                    let sy = oy + fall * h;
-                                    let mut flake = PathBuilder::stroke(px(2.4));
-                                    flake.move_to(point(px(sx), px(sy)));
-                                    flake.line_to(point(px(sx + 0.5), px(sy + 0.5)));
-                                    if let Ok(p) = flake.build() {
-                                        window.paint_path(p, Hsla { a: 0.55, ..fg });
-                                    }
-                                }
-                            }
-                            _ => {
-                                // Animated rotating solar / lunar rays in upper-right corner
-                                let cx_r = ox + w - 42.0;
-                                let cy_r = oy + 40.0;
-                                for i in 0..8 {
-                                    let a = (i as f32 / 8.0) * TAU + elapsed_s * 0.45;
-                                    let r0 = 16.0 + (elapsed_s * 2.0 + i as f32).sin() * 2.0;
-                                    let r1 = 26.0 + (elapsed_s * 2.0 + i as f32).sin() * 2.0;
-                                    let mut ray = PathBuilder::stroke(px(1.8));
-                                    ray.move_to(point(px(cx_r + a.cos() * r0), px(cy_r + a.sin() * r0)));
-                                    ray.line_to(point(px(cx_r + a.cos() * r1), px(cy_r + a.sin() * r1)));
-                                    if let Ok(p) = ray.build() {
-                                        window.paint_path(p, Hsla { a: 0.35, ..accent });
-                                    }
-                                }
-                            }
-                        }
-                    },
-                )
-                .size_full();
-                let cloud_bob = ((elapsed_s * 1.8).sin() * 3.0) as f32;
-                div()
-                    .size_full()
-                    .relative()
-                    .rounded(px(22.0))
-                    .overflow_hidden()
-                    .bg(bg)
-                    .border_1()
-                    .border_color(border)
-                    .child(div().absolute().inset_0().child(anim_sky))
-                    .child(
-                        v_flex()
-                            .size_full()
-                            .p(px(16.0))
-                            .justify_between()
-                            .child(
-                                h_flex()
-                                    .justify_between()
-                                    .items_start()
-                                    .child(
-                                        v_flex()
-                                            .child(div().text_size(px(36.0)).line_height(px(40.0)).font_weight(FontWeight::BOLD).text_color(fg).child(temp_str))
-                                            .child(div().text_size(px(13.0)).font_weight(FontWeight::MEDIUM).text_color(fg).child(cond)),
-                                    )
-                                    .child(div().mt(px(cloud_bob)).child(Icon::new(icon).size(px(34.0)).text_color(accent))),
-                            )
-                            .child(
-                                h_flex()
-                                    .justify_between()
-                                    .items_center()
-                                    .child(div().text_size(px(11.0)).text_color(muted).truncate().child(if city.is_empty() { String::from("Local Weather") } else { city }))
-                                    .child(div().text_size(px(10.0)).text_color(muted).child("Drag to move")),
-                            ),
-                    )
-                    .into_any_element()
+                let bat_pct = cx
+                    .try_global::<super::sysstate::SysState>()
+                    .and_then(|st| st.battery.percent);
+                render_clock(cfg.clock_style, lt, elapsed_s, temp_str, bat_pct)
             }
+            WidgetKind::Weather => {
+                let ws = cx.try_global::<super::weather_state::WeatherState>();
+                let obs = ws.and_then(|w| w.observation);
+                let ext = ws.and_then(|w| w.extended.as_ref());
+                let coords = ws.and_then(|w| w.coords);
+                let updated = ws.and_then(|w| w.updated_at);
+                let resolved_city = ws
+                    .map(|w| w.city.clone())
+                    .filter(|c| !c.is_empty())
+                    .unwrap_or(city);
+                render_weather(cfg.weather_style, obs, ext, coords, updated, &resolved_city, temp_f, lt, elapsed_s)
+            }
+            WidgetKind::NowPlaying => self.render_now_playing(elapsed_s, cx),
         };
 
         div()
-            .id(match self.kind {
-                WidgetKind::Clock => "easywidget-clock",
-                WidgetKind::Weather => "easywidget-weather",
-            })
+            .id("easywidget-root")
             .size_full()
             .cursor_grab()
-            .on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| me.begin_drag(cx)))
+            .on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| {
+                cx.stop_propagation();
+                me.begin_drag(cx);
+            }))
             .child(body)
-            .into_any_element()
     }
 }

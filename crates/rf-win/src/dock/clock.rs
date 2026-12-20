@@ -177,6 +177,18 @@ impl OtherClock {
     }
 }
 
+/// Day of week (`0 = Sunday ..= 6 = Saturday`) via Tomohiko Sakamoto's formula.
+pub fn weekday_index(year: u16, month: u8, day: u8) -> usize {
+    const T: [i32; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
+    let mut y = year as i32;
+    let m = (month as usize).clamp(1, 12);
+    let d = (day as i32).clamp(1, 31);
+    if m < 3 {
+        y -= 1;
+    }
+    ((y + y / 4 - y / 100 + y / 400 + T[m - 1] + d).rem_euclid(7)) as usize
+}
+
 /// The user's local time now.
 pub fn local_time() -> ClockTime {
     use windows::Win32::System::SystemInformation::GetLocalTime;

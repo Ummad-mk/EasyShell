@@ -287,6 +287,13 @@ impl LocatedWeather {
         }
     }
 
+    /// Coordinates resolved by the last poll, if known.
+    pub fn coords(&self) -> Option<(f64, f64)> {
+        self.held
+            .map(|p| (p.latitude(), p.longitude()))
+            .or_else(|| self.feed.place().map(|p| (p.latitude, p.longitude)))
+    }
+
     /// One refresh over the network and Windows' location service. Blocks.
     pub fn poll(&mut self) -> Outcome {
         self.refresh_with(&mut WindowsLocator, &mut |u| weather::http_get(u, weather::TIMEOUT_MS))

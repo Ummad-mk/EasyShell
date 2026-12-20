@@ -41,6 +41,36 @@ pub struct Observation {
     pub is_day: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct HourlyWeather {
+    pub hour_label: String,
+    pub temp_c: f32,
+    pub code: u8,
+}
+
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct DailyWeather {
+    pub day_label: String,
+    pub max_c: f32,
+    pub min_c: f32,
+    pub code: u8,
+}
+
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct ExtendedForecast {
+    pub feels_like_c: Option<f32>,
+    pub humidity_pct: Option<u8>,
+    pub wind_kph: Option<f32>,
+    pub wind_dir_deg: Option<u16>,
+    pub pressure_hpa: Option<f32>,
+    pub precip_prob: Option<u8>,
+    pub uv_index: Option<f32>,
+    pub high_c: Option<f32>,
+    pub low_c: Option<f32>,
+    pub hourly: Vec<HourlyWeather>,
+    pub daily: Vec<DailyWeather>,
+}
+
 impl Observation {
     /// "12°".
     pub fn text(&self) -> String {
@@ -178,6 +208,124 @@ pub fn parse_geocode(json: &str) -> anyhow::Result<Option<Place>> {
     ))
 }
 
+/// Fetches extended current telemetry, next 6 hourly points, and 5-day daily forecast from Open-Meteo.
+pub fn fetch_extended(latitude: f64, longitude: f64) -> Option<ExtendedForecast> {
+    #[derive(Deserialize)]
+    struct ExtResp {
+        current: Option<ExtCur>,
+        hourly: Option<ExtHourly>,
+        daily: Option<ExtDaily>,
+    }
+    #[derive(Deserialize)]
+    struct ExtCur {
+        relative_humidity_2m: Option<f64>,
+        apparent_temperature: Option<f64>,
+        wind_speed_10m: Option<f64>,
+        wind_direction_10m: Option<f64>,
+        surface_pressure: Option<f64>,
+    }
+    #[derive(Deserialize)]
+    struct ExtHourly {
+        time: Option<Vec<String>>,
+        temperature_2m: Option<Vec<f64>>,
+        weather_code: Option<Vec<i64>>,
+        precipitation_probability: Option<Vec<f64>>,
+        uv_index: Option<Vec<f64>>,
+    }
+    #[derive(Deserialize)]
+    struct ExtDaily {
+        time: Option<Vec<String>>,
+        weather_code: Option<Vec<i64>>,
+        temperature_2m_max: Option<Vec<f64>>,
+        temperature_2m_min: Option<Vec<f64>>,
+    }
+
+    let url = format!(
+        "{FORECAST}?latitude={latitude:.4}&longitude={longitude:.4}&current=relative_humidity_2m,apparent_temperature,wind_speed_10m,wind_direction_10m,surface_pressure&hourly=temperature_2m,weather_code,precipitation_probability,uv_index&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=5"
+    );
+    let body = http_get(&url, TIMEOUT_MS).ok()?;
+    let r: ExtResp = serde_json::from_str(&body).ok()?;
+    let cur = r.current;
+    let hr = r.hourly;
+    let dy = r.daily;
+
+    let mut hourly = Vec::new();
+    let mut precip_prob = None;
+    let mut uv_index = None;
+    if let Some(h) = hr {
+        let times = h.time.unwrap_or_default();
+        let temps = h.temperature_2m.unwrap_or_default();
+        let codes = h.weather_code.unwrap_or_default();
+        let probs = h.precipitation_probability.unwrap_or_default();
+        let uvs = h.uv_index.unwrap_or_default();
+        let now_hour = crate::dock::clock::local_time().hour as usize;
+        let start = now_hour.min(times.len().saturating_sub(1));
+        precip_prob = probs.get(start).map(|v| v.round().clamp(0.0, 100.0) as u8);
+        uv_index = uvs.get(start).map(|v| *v as f32);
+        for (idx, i) in (start..(start + 6).min(times.len())).enumerate() {
+            let label = if idx == 0 {
+                "NOW".to_string()
+            } else {
+                times
+                    .get(i)
+                    .and_then(|s| s.split('T').nth(1))
+                    .and_then(|t| t.split(':').next())
+                    .and_then(|hh| hh.parse::<u8>().ok())
+                    .map(|h24| match h24 {
+                        0 => "12 AM".into(),
+                        1..=11 => format!("{h24} AM"),
+                        12 => "12 PM".into(),
+                        _ => format!("{} PM", h24 - 12),
+                    })
+                    .unwrap_or_else(|| format!("+{idx}h"))
+            };
+            hourly.push(HourlyWeather {
+                hour_label: label,
+                temp_c: temps.get(i).copied().unwrap_or(0.0) as f32,
+                code: codes.get(i).copied().unwrap_or(0).clamp(0, 255) as u8,
+            });
+        }
+    }
+
+    let mut daily = Vec::new();
+    let mut high_c = None;
+    let mut low_c = None;
+    if let Some(d) = dy {
+        let times = d.time.unwrap_or_default();
+        let codes = d.weather_code.unwrap_or_default();
+        let maxs = d.temperature_2m_max.unwrap_or_default();
+        let mins = d.temperature_2m_min.unwrap_or_default();
+        high_c = maxs.first().map(|v| *v as f32);
+        low_c = mins.first().map(|v| *v as f32);
+        let lt = crate::dock::clock::local_time();
+        let wd_today = crate::dock::clock::weekday_index(lt.year, lt.month, lt.day);
+        const NAMES: [&str; 7] = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
+        for i in 0..times.len().min(5) {
+            let day_label = NAMES[(wd_today + i) % 7].to_string();
+            daily.push(DailyWeather {
+                day_label,
+                max_c: maxs.get(i).copied().unwrap_or(0.0) as f32,
+                min_c: mins.get(i).copied().unwrap_or(0.0) as f32,
+                code: codes.get(i).copied().unwrap_or(0).clamp(0, 255) as u8,
+            });
+        }
+    }
+
+    Some(ExtendedForecast {
+        feels_like_c: cur.as_ref().and_then(|c| c.apparent_temperature).map(|v| v as f32),
+        humidity_pct: cur.as_ref().and_then(|c| c.relative_humidity_2m).map(|v| v.round().clamp(0.0, 100.0) as u8),
+        wind_kph: cur.as_ref().and_then(|c| c.wind_speed_10m).map(|v| v as f32),
+        wind_dir_deg: cur.as_ref().and_then(|c| c.wind_direction_10m).map(|v| v.round().clamp(0.0, 360.0) as u16),
+        pressure_hpa: cur.as_ref().and_then(|c| c.surface_pressure).map(|v| v as f32),
+        precip_prob,
+        uv_index,
+        high_c,
+        low_c,
+        hourly,
+        daily,
+    })
+}
+
 /// The forecast's `current` block.
 pub fn parse_current(json: &str) -> anyhow::Result<Observation> {
     let r: ForecastResponse = serde_json::from_str(json)?;
@@ -296,6 +444,11 @@ impl WeatherFeed {
 
     pub fn city(&self) -> &str {
         &self.city
+    }
+
+    /// The place resolved by the last geocoding query, if any.
+    pub fn place(&self) -> Option<&Place> {
+        self.place.as_ref()
     }
 
     /// The user changed the city: the old place is forgotten.

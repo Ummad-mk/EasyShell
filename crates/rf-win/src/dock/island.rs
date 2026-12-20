@@ -313,6 +313,17 @@ pub fn restack_desktop(hwnd: isize) {
     }
 }
 
+/// First-time reveal of a widget created hidden (`show: false`): attaches the desktop-layer framing, positions it
+/// under normal windows, and shows it without activating or ever entering `HWND_TOPMOST`.
+pub fn show_desktop(hwnd: isize, r: Rect) {
+    let _ = make_desktop_widget(hwnd);
+    place_desktop(hwnd, r);
+    unsafe {
+        let _ = ShowWindow(hwnd_of(hwnd), SW_SHOWNOACTIVATE);
+    }
+    place_desktop(hwnd, r);
+}
+
 pub fn place(hwnd: isize, r: Rect) -> bool {
     remember(hwnd, r);
     let o = super::panel::outer_for_client(r, super::panel::frame_insets(hwnd));

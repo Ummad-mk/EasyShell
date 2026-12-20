@@ -13,8 +13,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::settings::{
-    self, AnimPref, BackdropPref, DockAppsWhere, DockLayoutMode, DockMagnify, DockPosition, DockSearch, EasyClockStyle, EdgePanelSide,
-    Settings, ThemePref, TopPillIdleStyle,
+    self, AnimPref, BackdropPref, DockAppsWhere, DockLayoutMode, DockMagnify, DockPosition, DockSearch, EasyClockStyle, EasyWeatherStyle,
+    EdgePanelSide, Settings, ThemePref, TopPillIdleStyle,
 };
 use crate::settings_view::{
     SliderSpec, button, card, dropdown, hg_focus, section, shell, slider_dragged, slider_for, sw, switch,
@@ -22,6 +22,28 @@ use crate::settings_view::{
 use crate::theme::{self, Palette};
 
 pub const SETTINGS_APP: &str = "easydock-hub";
+
+fn clock_style_options() -> Vec<(EasyClockStyle, String)> {
+    vec![
+        (EasyClockStyle::CyberFlip, "Nexus Flip — Cyber Steel".into()),
+        (EasyClockStyle::BrassFlip, "Chronos Flip — Brass & Charcoal".into()),
+        (EasyClockStyle::PrismFlip, "Aether Flip — Iridescent Crystal".into()),
+        (EasyClockStyle::CyberAnalog, "Vortex Skeleton — Cyber Dial".into()),
+        (EasyClockStyle::BrassAnalog, "Sovereign Tourbillon — Brass Analog".into()),
+        (EasyClockStyle::PrismAnalog, "Celestial Prism — Crystal Dial".into()),
+        (EasyClockStyle::CyberHud, "Nova HUD — Cyan Telemetry".into()),
+        (EasyClockStyle::BrassTelemetry, "Atelier HUD — Amber Telemetry".into()),
+        (EasyClockStyle::PrismDigital, "Crystal Monolith — Prism Digital".into()),
+    ]
+}
+
+fn weather_style_options() -> Vec<(EasyWeatherStyle, String)> {
+    vec![
+        (EasyWeatherStyle::GlassHorizon, "Horizon Glass Weather".into()),
+        (EasyWeatherStyle::AstrolabeStation, "Aether Celestial Station".into()),
+        (EasyWeatherStyle::TacticalSys04, "Atmos SYS-04 Barometer".into()),
+    ]
+}
 
 fn app_logo_image() -> Option<std::sync::Arc<gpui::RenderImage>> {
     static LOGO: std::sync::OnceLock<Option<std::sync::Arc<gpui::RenderImage>>> = std::sync::OnceLock::new();
@@ -102,7 +124,7 @@ impl Category {
             Category::Appearance => "Theme, Translucent glass opacity, Seasonal Snow theme, icon size, and magnification.",
             Category::EdgePanel => "Configure apps, hover previews, places, and behavior on the Apps Edge Panel.",
             Category::TopPill => "Switch between the floating Top Pill and edge-to-edge EasyBar, customize EasyBar items, Search & Tray.",
-            Category::Widgets => "Pin animated Analog/Digital Clocks and animated Weather widgets directly on your desktop.",
+            Category::Widgets => "Pin replaceable 9 Clocks, 3 Weather Stations, and Resonance Studio Now Playing widgets directly on your desktop.",
             Category::PowerStats => "Control EasyStats Menus, EasyBattery (Lenovo Bypass/Conservation Mode), and EasyAwake.",
             Category::System => "EasyShell lifecycle, Windows Startup auto-launch, taskbar visibility, and animations.",
             Category::Help => "Complete guide to every feature in EasyShell, EasyStats Menus, EasyBattery, EasyWidgets, and EasyAwake.",
@@ -311,28 +333,25 @@ fn build_live_search_cards(
             ),
         ));
     }
-    if matches_q("easywidgets widget desktop clock analog digital flip weather animated") {
+    if matches_q("easywidgets widget desktop clock analog digital flip weather animated spotify now playing resonance music") {
         let wd = s.dock_widgets;
-        out.push(card(p, L::Clock, "EasyWidgets: Desktop Clock Widget", Some("Show a draggable, animated Clock widget on your desktop."), sw("sa-srch-wd-clk", p, wd.clock_enabled, |st, v| st.dock_widgets.clock_enabled = v)));
+        out.push(card(p, L::Clock, "EasyWidgets: Desktop Clock Widget", Some("Show a replaceable, draggable Clock widget on your desktop."), sw("sa-srch-wd-clk", p, wd.clock_enabled, |st, v| st.dock_widgets.clock_enabled = v)));
         out.push(card(
             p,
             L::Palette,
-            "EasyWidgets: Clock Style",
-            Some("Choose from 2 Analog and 2 Digital clock styles."),
-            dropdown(
-                "sa-srch-wd-clk-style",
-                p,
-                wd.clock_style,
-                vec![
-                    (EasyClockStyle::AnalogClassic, "Analog Classic (Sweeping Hand)".into()),
-                    (EasyClockStyle::AnalogModern, "Analog Modern Minimal".into()),
-                    (EasyClockStyle::DigitalBold, "Digital Bold + Progress".into()),
-                    (EasyClockStyle::DigitalFlip, "Digital Flip Card".into()),
-                ],
-                |st, v| st.dock_widgets.clock_style = v,
-            ),
+            "EasyWidgets: Clock Style (9 Designs)",
+            Some("Switch between 3 Flip Clocks, 3 Skeleton Analog dials, and 3 Telemetry HUDs."),
+            dropdown("sa-srch-wd-clk-style", p, wd.clock_style, clock_style_options(), |st, v| st.dock_widgets.clock_style = v),
         ));
-        out.push(card(p, L::Sun, "EasyWidgets: Animated Weather Widget", Some("Show an animated Weather widget on your desktop (drag to place)."), sw("sa-srch-wd-weather", p, wd.weather_enabled, |st, v| st.dock_widgets.weather_enabled = v)));
+        out.push(card(p, L::Sun, "EasyWidgets: Animated Weather Station", Some("Show a live animated Weather Station widget on your desktop."), sw("sa-srch-wd-weather", p, wd.weather_enabled, |st, v| st.dock_widgets.weather_enabled = v)));
+        out.push(card(
+            p,
+            L::CloudSun,
+            "EasyWidgets: Weather Station Style (3 Designs)",
+            Some("Choose Horizon Glass, Aether Celestial Station, or Atmos SYS-04 Barometer."),
+            dropdown("sa-srch-wd-weather-style", p, wd.weather_style, weather_style_options(), |st, v| st.dock_widgets.weather_style = v),
+        ));
+        out.push(card(p, L::Music, "EasyWidgets: Resonance Studio (Spotify / Now Playing)", Some("Show the live audio waveform, album art & volume controller widget on desktop."), sw("sa-srch-wd-np", p, wd.now_playing_enabled, |st, v| st.dock_widgets.now_playing_enabled = v)));
     }
     for (id, icon, title, desc, kw, get, set) in bar_core_items() {
         if matches_q(kw) {
@@ -1327,38 +1346,41 @@ fn build_category(
                 _ => "",
             };
             vec![
-                section(p, "DESKTOP EASYWIDGETS (ALWAYS ON DESKTOP LAYER)"),
+                section(p, "DESKTOP EASYWIDGETS (REPLACEABLE • DRAG ANYWHERE)"),
                 card(
                     p,
                     L::Clock,
                     "Desktop Clock Widget",
-                    Some("Pin an animated, draggable Clock widget directly on your desktop below normal windows."),
+                    Some("Pin an animated, replaceable Clock widget on your desktop (drag anywhere across monitors)."),
                     sw("sa-wd-clk", p, wd.clock_enabled, |st, v| st.dock_widgets.clock_enabled = v),
                 ),
                 card(
                     p,
                     L::Palette,
-                    "Clock Widget Style (4 Styles)",
-                    Some("Switch between 2 smooth sweeping Analog faces and 2 animated Digital styles."),
-                    dropdown(
-                        "sa-wd-clk-style",
-                        p,
-                        wd.clock_style,
-                        vec![
-                            (EasyClockStyle::AnalogClassic, "Analog Classic (mechanical sweep)".into()),
-                            (EasyClockStyle::AnalogModern, "Analog Modern Minimal".into()),
-                            (EasyClockStyle::DigitalBold, "Digital Bold (seconds ring & date)".into()),
-                            (EasyClockStyle::DigitalFlip, "Digital Flip Card".into()),
-                        ],
-                        |st, v| st.dock_widgets.clock_style = v,
-                    ),
+                    "Clock Style (9 Carbon-Copy Designs)",
+                    Some("Replace seamlessly between 3 Flip Clocks, 3 Skeleton Analog dials, and 3 Telemetry HUDs."),
+                    dropdown("sa-wd-clk-style", p, wd.clock_style, clock_style_options(), |st, v| st.dock_widgets.clock_style = v),
                 ),
                 card(
                     p,
                     L::CloudSun,
-                    "Animated Weather Widget",
-                    Some("Show a live, particle-animated Weather widget on your desktop (drag anywhere to position)."),
+                    "Animated Weather Station Widget",
+                    Some("Show a live, particle-animated Weather Station widget on your desktop (drag anywhere)."),
                     sw("sa-wd-weather", p, wd.weather_enabled, |st, v| st.dock_widgets.weather_enabled = v),
+                ),
+                card(
+                    p,
+                    L::Globe,
+                    "Weather Station Style (3 Carbon-Copy Designs)",
+                    Some("Switch between Horizon Glass, Aether Celestial Station, and Atmos SYS-04 Barometer."),
+                    dropdown("sa-wd-weather-style", p, wd.weather_style, weather_style_options(), |st, v| st.dock_widgets.weather_style = v),
+                ),
+                card(
+                    p,
+                    L::Music,
+                    "Resonance Studio — Now Playing / Spotify Widget",
+                    Some("Live album art, animated frequency waveform visualizer, playback controls & master volume bar."),
+                    sw("sa-wd-np", p, wd.now_playing_enabled, |st, v| st.dock_widgets.now_playing_enabled = v),
                 ),
                 section(p, "WEATHER SOURCE & WIDGET POSITIONING"),
                 card(
@@ -1394,13 +1416,15 @@ fn build_category(
                     p,
                     L::RefreshCw,
                     "Reset Widget Positions",
-                    Some("Move Clock and Weather desktop widgets back to their default left-desktop coordinates."),
+                    Some("Move Clock, Weather Station, and Resonance Studio back to their default positions."),
                     button("sa-wd-reset", p, "Reset Positions", |_, cx| {
                         settings::update(cx, |st| {
                             st.dock_widgets.clock_x = 48;
                             st.dock_widgets.clock_y = 64;
-                            st.dock_widgets.weather_x = 48;
-                            st.dock_widgets.weather_y = 268;
+                            st.dock_widgets.weather_x = 316;
+                            st.dock_widgets.weather_y = 64;
+                            st.dock_widgets.now_playing_x = 48;
+                            st.dock_widgets.now_playing_y = 336;
                         });
                     }),
                 ),

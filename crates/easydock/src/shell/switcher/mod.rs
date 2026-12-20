@@ -140,6 +140,9 @@ pub fn open(req: OpenRequest, cx: &mut App) -> bool {
     let took = listing.took;
     // (showing, ordering and focusing a window send it messages: from a task, with nothing borrowed, like the dock's panels)
     cx.spawn(async move |cx| {
+        if !cx.update(|cx| is_open(cx)) {
+            return;
+        }
         rf_win::window::set_dark_mode(hwnd, dark);
         rf_win::switcher::mark_shell_window(hwnd);
         geo::show_at(hwnd, plan.window);
@@ -150,11 +153,17 @@ pub fn open(req: OpenRequest, cx: &mut App) -> bool {
         // (the quiet kind: no tap of the Alt key into the program that is in front)
         rf_win::window::bring_to_front_quietly(hwnd);
         let shown_at = started.elapsed();
-        let (cards, live) = cx.update(|cx| handle.update(cx, |v, window, cx| {
-            v.on_shown(window, cx);
-            v.counts()
-        })
-        .unwrap_or((0, 0)));
+        let (cards, live) = cx.update(|cx| {
+            if !is_open(cx) {
+                return (0, 0);
+            }
+            handle
+                .update(cx, |v, window, cx| {
+                    v.on_shown(window, cx);
+                    v.counts()
+                })
+                .unwrap_or((0, 0))
+        });
         log::info!(
             "switcher: opened in {:?}: listing {:?} (facts {:?}, desktops {:?}, items {:?}; {} windows seen, {} listed, {} minimized, {} suspended, {} on other desktops), window made at {:?}, shown at {:?}, pictures and glass done at {:?}; {cards} cards, {live} live pictures",
             started.elapsed(),

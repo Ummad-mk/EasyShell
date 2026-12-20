@@ -1,16 +1,19 @@
-//! Shared weather observation state for EasyBar's inline weather chip and the Desktop EasyWeather Widget.
-//! Uses `LocatedWeather` on a background thread so LeftIsland, EasyBar, and EasyWidgets share one feed.
+//! Shared weather observation + extended forecast state for EasyBar's weather chip and Desktop EasyWidgets.
+//! Uses `LocatedWeather` + `fetch_extended` on a background thread so LeftIsland, EasyBar, and EasyWidgets share one feed.
 
 use std::time::Instant;
 
 use gpui_kit::*;
-use rf_win::weather::{Observation, Outcome};
+use rf_win::weather::{ExtendedForecast, Observation, Outcome, fetch_extended};
 use rf_win::weather_location::LocatedWeather;
 
 use super::plan;
 
 pub struct WeatherState {
     pub observation: Option<Observation>,
+    pub extended: Option<ExtendedForecast>,
+    pub coords: Option<(f64, f64)>,
+    pub updated_at: Option<Instant>,
     pub city: String,
     pub location: bool,
     gen_id: u64,
@@ -27,13 +30,21 @@ pub fn publish(obs: Option<Observation>, cx: &mut App) {
     if !cx.has_global::<WeatherState>() {
         cx.set_global(WeatherState {
             observation: obs,
+            extended: None,
+            coords: None,
+            updated_at: obs.map(|_| Instant::now()),
             city: String::new(),
             location: false,
             gen_id: 0,
             active: false,
         });
     } else {
-        cx.update_global::<WeatherState, _>(|w, _| w.observation = obs);
+        cx.update_global::<WeatherState, _>(|w, _| {
+            w.observation = obs;
+            if obs.is_some() {
+                w.updated_at = Some(Instant::now());
+            }
+        });
     }
 }
 
@@ -50,6 +61,9 @@ pub fn sync(cx: &mut App) {
     if !cx.has_global::<WeatherState>() {
         cx.set_global(WeatherState {
             observation: None,
+            extended: None,
+            coords: None,
+            updated_at: None,
             city: String::new(),
             location: false,
             gen_id: 0,
@@ -57,11 +71,32 @@ pub fn sync(cx: &mut App) {
         });
     }
 
-    let same = {
+    let prev = {
         let w = cx.global::<WeatherState>();
-        w.active == want && w.city == city && w.location == location
+        (w.active, w.city.clone(), w.location, w.extended.is_some(), w.coords)
     };
+    let same = prev.0 == want && prev.1 == city && prev.2 == location;
     if same {
+        // If Weather Widget was just enabled while the bar was already polling basic observation, fetch extended once.
+        if want && widget_wants && !prev.3 {
+            if let Some((lat, lon)) = prev.4 {
+                let gen_id = cx.global::<WeatherState>().gen_id;
+                cx.spawn(async move |cx| {
+                    let ext = cx.background_executor().spawn(async move { fetch_extended(lat, lon) }).await;
+                    cx.update(|cx| {
+                        if cx.try_global::<WeatherState>().is_some_and(|w| w.active && w.gen_id == gen_id) {
+                            cx.update_global::<WeatherState, _>(|w, _| {
+                                if ext.is_some() {
+                                    w.extended = ext;
+                                    w.updated_at = Some(Instant::now());
+                                }
+                            });
+                        }
+                    });
+                })
+                .detach();
+            }
+        }
         return;
     }
 
@@ -72,6 +107,9 @@ pub fn sync(cx: &mut App) {
         w.active = want;
         if !want {
             w.observation = None;
+            w.extended = None;
+            w.coords = None;
+            w.updated_at = None;
         }
         w.gen_id
     });
@@ -85,17 +123,24 @@ pub fn sync(cx: &mut App) {
         let mut failures = 0u32;
         let mut good_at: Option<Instant> = None;
         loop {
-            let alive = cx.update(|cx| {
-                cx.try_global::<WeatherState>().is_some_and(|w| w.active && w.gen_id == gen_id)
+            let want_ext = cx.update(|cx| {
+                let ok = cx.try_global::<WeatherState>().is_some_and(|w| w.active && w.gen_id == gen_id);
+                let ext = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_widgets.weather_enabled);
+                ok.then_some(ext)
             });
-            if !alive {
-                break;
-            }
-            let (back, outcome) = cx
+            let Some(need_ext) = want_ext else { break };
+
+            let (back, outcome, coords, extended) = cx
                 .background_executor()
                 .spawn(async move {
                     let o = feed.poll();
-                    (feed, o)
+                    let coords = feed.coords();
+                    let ext = if need_ext {
+                        coords.and_then(|(lat, lon)| fetch_extended(lat, lon))
+                    } else {
+                        None
+                    };
+                    (feed, o, coords, ext)
                 })
                 .await;
             feed = back;
@@ -108,7 +153,16 @@ pub fn sync(cx: &mut App) {
             let stay = cx.update(|cx| {
                 let valid = cx.try_global::<WeatherState>().is_some_and(|w| w.active && w.gen_id == gen_id);
                 if valid && !keep {
-                    cx.update_global::<WeatherState, _>(|w, _| w.observation = observation);
+                    cx.update_global::<WeatherState, _>(|w, _| {
+                        w.observation = observation;
+                        w.coords = coords;
+                        if extended.is_some() {
+                            w.extended = extended;
+                        }
+                        if observation.is_some() {
+                            w.updated_at = Some(Instant::now());
+                        }
+                    });
                 }
                 valid
             });

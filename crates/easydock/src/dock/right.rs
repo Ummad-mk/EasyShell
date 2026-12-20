@@ -1687,13 +1687,28 @@ impl Render for RightIsland {
                 }
                 None => (String::from("Now Playing"), false, false),
             };
+            let pill_bg = if bar_emperor {
+                Hsla::transparent_black()
+            } else {
+                pal.field_fill().hsla()
+            };
+            let pill_border: Hsla = if bar_emperor {
+                rgb(super::look::EMPEROR_GOLD).into()
+            } else {
+                pal.separator().hsla()
+            };
+            let pill_border = Hsla { a: (pill_border.a * 0.65).max(0.14), ..pill_border };
+            let pill_accent: Hsla = if bar_emperor { rgb(super::look::EMPEROR_GOLD).into() } else { bar_icon_col };
             h_flex()
                 .id("easybar-media-pill")
                 .w(px(super::now_playing::PILL_W))
-                .px(px(8.0))
+                .px(px(7.0))
                 .h(px(22.0))
                 .gap(px(5.0))
-                .rounded_full()
+                .rounded(px(6.0))
+                .bg(pill_bg)
+                .border_1()
+                .border_color(pill_border)
                 .justify_center()
                 .items_center()
                 .cursor_pointer()
@@ -1702,14 +1717,16 @@ impl Render for RightIsland {
                     cx.stop_propagation();
                     super::now_playing::toggle(mon, cx);
                 })
-                .child(Icon::new(L::Music).size(px(12.5)).text_color(bar_icon_col))
+                .child(Icon::new(L::Music).size(px(12.5)).text_color(pill_accent))
                 .child(
                     div()
-                        .max_w(px(if has_track { 165.0 } else { 120.0 }))
+                        .flex_1()
+                        .min_w_0()
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
                         .text_size(px(11.5))
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(bar_icon_col)
                         .child(label),
                 )
@@ -1718,7 +1735,8 @@ impl Render for RightIsland {
                         div()
                             .id("easybar-media-play")
                             .w(px(20.0))
-                            .h(px(20.0))
+                            .h(px(18.0))
+                            .flex_shrink_0()
                             .rounded(px(4.0))
                             .flex()
                             .items_center()
@@ -1729,13 +1747,14 @@ impl Render for RightIsland {
                                 cx.stop_propagation();
                                 super::sysstate::media_transport(rf_win::sysstatus::media::Transport::PlayPause, cx);
                             })
-                            .child(Icon::new(if playing { L::Pause } else { L::Play }).size(px(12.0)).text_color(bar_icon_col)),
+                            .child(Icon::new(if playing { L::Pause } else { L::Play }).size(px(11.5)).text_color(pill_accent)),
                     )
                     .child(
                         div()
                             .id("easybar-media-next")
                             .w(px(20.0))
-                            .h(px(20.0))
+                            .h(px(18.0))
+                            .flex_shrink_0()
                             .rounded(px(4.0))
                             .flex()
                             .items_center()
@@ -1746,7 +1765,7 @@ impl Render for RightIsland {
                                 cx.stop_propagation();
                                 super::sysstate::media_transport(rf_win::sysstatus::media::Transport::Next, cx);
                             })
-                            .child(Icon::new(L::SkipForward).size(px(12.0)).text_color(bar_icon_col)),
+                            .child(Icon::new(L::SkipForward).size(px(11.5)).text_color(pill_accent)),
                     )
                 })
         });
@@ -1809,10 +1828,12 @@ impl Render for RightIsland {
                         })
                         .child("EasyShell")
                 }))
-                .when_some(fg_app, |d, (_hwnd, title)| {
+                .when_some(fg_app, |d, (hwnd, title)| {
                     d.child(
                         div()
                             .id("menubar-fg-app")
+                            .flex_shrink(1.0)
+                            .min_w_0()
                             .max_w(px(150.0))
                             .px(px(7.0))
                             .h(px(22.0))
@@ -1826,7 +1847,7 @@ impl Render for RightIsland {
                             .text_color(brand_fg)
                             .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                                 cx.stop_propagation();
-                                crate::shell::switcher::open_preview(cx);
+                                rf_win::dock::winops::toggle_minimize_hwnd(hwnd);
                             })
                             .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(title)),
                     )
@@ -1853,6 +1874,51 @@ impl Render for RightIsland {
 
         // the New Year's snow on the island's glass (seasonal.rs; the box is exactly the glass), none while the merged bar has it
         let snow = (top_pill.is_none() && crate::seasonal::on(cx) && !self.glass.borrow().merged() && !super::snow_strip::covers(self.mon, cx)).then(|| crate::seasonal::snow_cap(None, rf_win::dock::layout::radius() * k, pal.mix < 0.5));
+        let awake_btn = if !menu_bar || tp_cfg.bar_show_awake {
+            Some(awake_button(pal, bar_emperor, tp_cfg.bar_show_awake_timer, k, vertical, mon, self.glass.clone(), cx).into_any_element())
+        } else {
+            None
+        };
+        let bell_tile = if self.content.bell && (!menu_bar || tp_cfg.bar_show_bell) {
+            Some(
+                div()
+                    .id("dock-bell-tip")
+                    .when(!vertical, |d| d.ml(px(plan::RIGHT_GAP * k))).when(vertical, |d| d.mt(px(plan::RIGHT_GAP * k)))
+                    .on_hover(cx.listener(|me, on: &bool, _, cx| me.own_hover(OwnTip::Bell, *on, cx)))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| super::tray_tip::press(cx))
+                    .child(bell_button(pal, bar_emperor, dnd_pref, badge, k, move |cx| open_notifications(mon, cx))),
+            )
+        } else {
+            None
+        };
+        let show_desktop_tile = if home && show_desktop_on(cx) {
+            Some(
+                div()
+                    .id("dock-show-desktop-tip")
+                    .on_hover(cx.listener(|me, on: &bool, _, cx| me.own_hover(OwnTip::ShowDesktop, *on, cx)))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| super::tray_tip::press(cx))
+                    .child(show_desktop_strip(pal, k, vertical)),
+            )
+        } else {
+            None
+        };
+
+        let append_right = |d: Div| -> Div {
+            d.children(easybar_weather_chip)
+                .children(easybar_privacy_pill)
+                .children(easybar_quick_utils)
+                .children(sysmon_btn)
+                .children(easybar_stats_btns)
+                .children(tray.filter(|_| !menu_bar || tp_cfg.bar_show_tray))
+                .children(awake_btn)
+                .children(status_row.filter(|_| !menu_bar || tp_cfg.bar_show_status_icons))
+                .child(div().when(!vertical, |d| d.ml(px(plan::RIGHT_SEP_GAP * k)).w(px(rf_win::dock::layout::SEPARATOR_WIDTH * k)).h(px(plan::RIGHT_SEP_HEIGHT * k))).when(vertical, |d| d.mt(px(plan::RIGHT_SEP_GAP * k)).h(px(rf_win::dock::layout::SEPARATOR_WIDTH * k)).w(px(plan::RIGHT_SEP_HEIGHT * k))).bg(pal.separator().hsla()))
+                .when(!menu_bar || tp_cfg.bar_show_clock, |d| d.child(clock))
+                .children(bell_tile)
+                .children(show_desktop_tile)
+        };
+
+        let _ = bar_logical_w;
         super::host::island_box(pal, fallback, k)
             .relative()
             .when(top_pill.is_some() && !menu_bar, |d| d.rounded_full())
@@ -1869,11 +1935,7 @@ impl Render for RightIsland {
                     .border_color(border_col)
             })
             .children(snow)
-            // a right click: the island's menu for what is under the pointer (`island_menu`; Shift+Right-click always opens the full
-            // glass menu; the controls are told from the glass by their boxes, `empty.rs::right_controls`, shifted by the coffee button
-            // (`place_awake`): tray strip, status buttons, separator, clock, bell; change one, change both)
             .on_mouse_up(MouseButton::Right, cx.listener(|me, ev: &MouseUpEvent, _, cx| me.right_click(ev.position, ev.modifiers.shift, cx)))
-            // a double click there: the desktop (`left_down`)
             .on_mouse_down(MouseButton::Left, cx.listener(|me, ev: &MouseDownEvent, _, cx| me.left_down(ev.position, ev.click_count, cx)))
             .when_some(focus, |d, focus| {
                 d.track_focus(&focus).on_key_down(cx.listener(|_, ev: &KeyDownEvent, _, cx| {
@@ -1882,63 +1944,54 @@ impl Render for RightIsland {
                     }
                 }))
             })
-            .child(
-            h_flex()
-                .size_full()
-                .opacity(row_opacity)
-                .when(!vertical && unified_left.is_none(), |d| d.px(px(plan::SIDE_PAD * k)))
-                .when(!vertical && unified_left.is_some(), |d| d.pr(px(plan::SIDE_PAD * k)))
-                .when(vertical, |d| d.flex_col().py(px(plan::SIDE_PAD * k)))
-                .items_center()
-                .when(!menu_bar, |d| d.children(unified_left))
-                .children(menu_bar_left)
-                .when(menu_bar, |d| d.child(div().flex_1()))
-                .children(easybar_weather_chip)
-                .children(easybar_privacy_pill)
-                .children(easybar_quick_utils)
-                .children(sysmon_btn)
-                .children(easybar_stats_btns)
-                .children(tray.filter(|_| !menu_bar || tp_cfg.bar_show_tray))
-                .children((!menu_bar || tp_cfg.bar_show_awake).then(|| awake_button(pal, bar_emperor, tp_cfg.bar_show_awake_timer, k, vertical, mon, self.glass.clone(), cx)))
-                // the island's own buttons (`status_row` above), then the separator the coffee button sits in front of
-                .children(status_row.filter(|_| !menu_bar || tp_cfg.bar_show_status_icons))
-                .child(div().when(!vertical, |d| d.ml(px(plan::RIGHT_SEP_GAP * k)).w(px(rf_win::dock::layout::SEPARATOR_WIDTH * k)).h(px(plan::RIGHT_SEP_HEIGHT * k))).when(vertical, |d| d.mt(px(plan::RIGHT_SEP_GAP * k)).h(px(rf_win::dock::layout::SEPARATOR_WIDTH * k)).w(px(plan::RIGHT_SEP_HEIGHT * k))).bg(pal.separator().hsla()))
-                .when(!menu_bar || tp_cfg.bar_show_clock, |d| d.child(clock))
-                .when(self.content.bell && (!menu_bar || tp_cfg.bar_show_bell), |d| {
-                    d.child(
-                        div()
-                            .id("dock-bell-tip")
-                            .when(!vertical, |d| d.ml(px(plan::RIGHT_GAP * k))).when(vertical, |d| d.mt(px(plan::RIGHT_GAP * k)))
-                            .on_hover(cx.listener(|me, on: &bool, _, cx| me.own_hover(OwnTip::Bell, *on, cx)))
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| super::tray_tip::press(cx))
-                            .child(bell_button(pal, bar_emperor, dnd_pref, badge, k, move |cx| open_notifications(mon, cx))),
-                    )
-                })
-                .when(home && show_desktop_on(cx), |d| {
-                    d.child(
-                        div()
-                            .id("dock-show-desktop-tip")
-                            .on_hover(cx.listener(|me, on: &bool, _, cx| me.own_hover(OwnTip::ShowDesktop, *on, cx)))
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| super::tray_tip::press(cx))
-                            .child(show_desktop_strip(pal, k, vertical)),
-                    )
-                }),
-        )
-        .when_some(easybar_center_media, |d, pill| {
-            let left = ((bar_logical_w - super::now_playing::PILL_W) * 0.5).max(0.0);
-            d.child(
-                div()
-                    .absolute()
-                    .top(px(0.0))
-                    .bottom(px(0.0))
-                    .left(px(left))
-                    .w(px(super::now_playing::PILL_W))
-                    .flex()
+            .child(if let Some(center_pill) = easybar_center_media {
+                // 3-zone symmetric flex layout: equal `flex_1` flanks center Now Playing strictly and prevent telemetry collision.
+                h_flex()
+                    .size_full()
+                    .opacity(row_opacity)
+                    .px(px(plan::SIDE_PAD * k))
                     .items_center()
-                    .justify_center()
-                    .child(pill),
-            )
-        })
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .items_center()
+                            .justify_start()
+                            .children(menu_bar_left),
+                    )
+                    .child(
+                        h_flex()
+                            .flex_shrink_0()
+                            .mx(px(6.0))
+                            .items_center()
+                            .justify_center()
+                            .child(center_pill),
+                    )
+                    .child(append_right(
+                        h_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .items_center()
+                            .justify_end(),
+                    ))
+                    .into_any_element()
+            } else {
+                append_right(
+                    h_flex()
+                        .size_full()
+                        .opacity(row_opacity)
+                        .when(!vertical && unified_left.is_none(), |d| d.px(px(plan::SIDE_PAD * k)))
+                        .when(!vertical && unified_left.is_some(), |d| d.pr(px(plan::SIDE_PAD * k)))
+                        .when(vertical, |d| d.flex_col().py(px(plan::SIDE_PAD * k)))
+                        .items_center()
+                        .when(!menu_bar, |d| d.children(unified_left))
+                        .children(menu_bar_left)
+                        .when(menu_bar, |d| d.child(div().flex_1())),
+                )
+                .into_any_element()
+            })
         .into_any_element()
     }
 }

@@ -192,6 +192,22 @@ pub fn end_task_processes(windows: &[WinRef]) -> Vec<u32> {
 /// Ends the processes behind these windows, without asking them: what Windows' "End task" does, for a program that does not answer
 /// its close button. Unsaved work in them is lost; the user chose the row that says so. Returns how many were ended and how many
 /// could not be (a program running with administrator rights cannot be ended by this process).
+/// Minimizes or restores a single window non-blockingly (`ShowWindowAsync`).
+pub fn toggle_minimize_hwnd(hwnd: isize) {
+    if hwnd == 0 {
+        return;
+    }
+    unsafe {
+        use windows::Win32::UI::WindowsAndMessaging::{IsIconic, SW_MINIMIZE, SW_RESTORE, ShowWindowAsync};
+        let h = HWND(hwnd as *mut _);
+        if !IsWindow(Some(h)).as_bool() {
+            return;
+        }
+        let cmd = if IsIconic(h).as_bool() { SW_RESTORE } else { SW_MINIMIZE };
+        let _ = ShowWindowAsync(h, cmd);
+    }
+}
+
 /// Ends a single process by `pid` (ignoring system/own/shell PIDs).
 pub fn end_pid(pid: u32) -> bool {
     if pid <= 4 || pid == unsafe { GetCurrentProcessId() } || Some(pid) == shell_pid() {

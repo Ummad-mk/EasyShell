@@ -1,10 +1,5 @@
-//! EasyBar's Now Playing, as on macOS: a small pill that always sits at the exact centre of the bar, and (a click on it) a player
-//! card that grows out of it, with a spring, to show ONLY what is playing: the cover, the title, the artist, where the track is
-//! and previous / play-pause / next. It is not the Control Centre.
-//!
-//! The card is a pop-up window made when first needed (`popup_win`), kept afterwards and shown / hidden by `rf_win::dock::island`.
-//! The window is as big as the open card; the growing is drawn inside it (a rounded, clipped box that goes from the pill's size
-//! to the card's), so nothing is resized while it moves. Clicks outside close it (the same watch EasyStats Menus uses).
+//! EasyBar's Now Playing dialog: centered pill in EasyBar opens a dedicated media control card styled identically to Control
+//! Centre & Start Menu (`PopupGlass::start_dock_panel`, `glass_watch::dock_panel_fill`, `crate::theme::RADIUS`, Emperor gold outline).
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -24,14 +19,15 @@ use super::backdrop::IslandGlass;
 use super::host::{self, Kind, MonId};
 use super::popup_win;
 use super::split_motion::SpringTrack;
+use crate::glass_watch::{self, PopupGlass};
 
-/// The pill on the bar (logical px): the same width wherever the track is long or short, so it never moves anything.
-pub const PILL_W: f32 = 250.0;
+/// The pill on the bar (logical px): fixed width so switching tracks never shifts EasyBar controls.
+pub const PILL_W: f32 = 228.0;
 pub const PILL_H: f32 = 22.0;
-const CARD_W: f32 = 340.0;
-const CARD_H: f32 = 176.0;
+const CARD_W: f32 = 348.0;
+const CARD_H: f32 = 186.0;
 const WATCH_EVERY: Duration = Duration::from_millis(45);
-const CLOSE_MS: u64 = 260;
+const CLOSE_MS: u64 = 140;
 
 struct NpHost {
     handle: Option<WindowHandle<NpView>>,
@@ -40,7 +36,6 @@ struct NpHost {
     card_rect: Rect,
     pill_rect: Rect,
     shown: bool,
-    /// Bumped at every open and close, so a hide that waits for the closing motion knows it was opened again meanwhile.
     serial: u64,
     watch: Option<Task<()>>,
 }
@@ -70,7 +65,7 @@ pub fn window_ids(cx: &App) -> Vec<WindowId> {
     cx.try_global::<NpHost>().and_then(|h| h.handle).map(|h| vec![h.window_id()]).unwrap_or_default()
 }
 
-/// The pill was clicked: the card opens out of it, or goes back into it.
+/// The pill was clicked: opens or dismisses the Now Playing popup card.
 pub fn toggle(mon: MonId, cx: &mut App) {
     if is_open(cx) {
         hide(cx);
@@ -97,12 +92,14 @@ pub fn hide(cx: &mut App) {
         });
     }
     if hwnd != 0 {
-        // the window is put away when the card has gone back into the pill (unless it was opened again meanwhile)
         cx.spawn(async move |cx| {
             cx.background_executor().timer(Duration::from_millis(CLOSE_MS)).await;
             cx.update(|cx| {
                 if cx.try_global::<NpHost>().is_some_and(|h| h.serial == serial && !h.shown) {
-                    host::on_message_loop(cx, move || island::set_visible(hwnd, false));
+                    if let Some(handle) = cx.try_global::<NpHost>().and_then(|h| h.handle) {
+                        let _ = handle.update(cx, |v, _, _| v.release_glass());
+                    }
+                    host::on_message_loop(cx, move || geo::hide(hwnd));
                 }
             });
         })
@@ -117,10 +114,10 @@ fn show(mon: MonId, cx: &mut App) {
 
     let (cw, ch) = ((CARD_W * scale).round() as i32, (CARD_H * scale).round() as i32);
     let (pw, ph) = ((PILL_W * scale).round() as i32, (PILL_H * scale).round() as i32);
+    let gap = (8.0 * scale).round() as i32;
     let centre = glass.left + glass.width() / 2;
-    let left = (centre - cw / 2).clamp(work.left, (work.right - cw).max(work.left));
-    // flush with the bar's lower edge: the card grows out of the pill, down
-    let top = glass.bottom.min((work.bottom - ch).max(work.top));
+    let left = (centre - cw / 2).clamp(work.left + gap, (work.right - gap - cw).max(work.left));
+    let top = (glass.bottom + gap).min((work.bottom - gap - ch).max(work.top));
     let card = Rect::from_xywh(left, top, cw.max(1), ch.max(1));
     let pill = Rect::from_xywh(centre - pw / 2, glass.top + (glass.height() - ph) / 2, pw, ph);
 
@@ -161,9 +158,13 @@ fn show(mon: MonId, cx: &mut App) {
         st.pill_rect = pill;
         st.serial += 1;
     }
+
+    let emp = super::look::emperor();
+    let emp_dark = super::look::emperor_dark();
     let _ = handle.update(cx, |v, window, cx| {
         v.island = island_glass;
-        v.open(cx);
+        let dark = if emp { emp_dark } else { v.island.borrow().dark() };
+        v.open(dark, cx);
         window.refresh();
     });
     if hwnd != 0 {
@@ -174,7 +175,6 @@ fn show(mon: MonId, cx: &mut App) {
         });
     }
 
-    // a click anywhere but on the card or the pill puts the card away
     let watch = cx.spawn(async move |cx| {
         let mut was_down = geo::any_button_down();
         loop {
@@ -202,24 +202,16 @@ fn show(mon: MonId, cx: &mut App) {
     host_mut(cx).watch = Some(watch);
 }
 
-/// The cover as a picture GPUI draws.
 fn art_image(a: &media::Artwork) -> Option<Arc<RenderImage>> {
     let buf = image::RgbaImage::from_raw(a.size, a.size, a.bgra.clone())?;
     Some(Arc::new(RenderImage::new(vec![image::Frame::new(buf)])))
 }
 
-fn lerp(a: f32, b: f32, t: f32) -> f32 {
-    a + (b - a) * t
-}
-
-fn smooth(x: f32) -> f32 {
-    let u = x.clamp(0.0, 1.0);
-    u * u * (3.0 - 2.0 * u)
-}
-
 struct NpView {
     hwnd: isize,
     island: Rc<RefCell<IslandGlass>>,
+    popup: Option<PopupGlass>,
+    _watch: Option<Task<()>>,
     spring: SpringTrack,
     spring_gen: u32,
     t0: Instant,
@@ -230,20 +222,38 @@ struct NpView {
 
 impl NpView {
     fn new(hwnd: isize, island: Rc<RefCell<IslandGlass>>) -> Self {
-        NpView { hwnd, island, spring: SpringTrack::settled(0.0), spring_gen: 0, t0: Instant::now(), open: false, art: None, tick: None }
+        NpView {
+            hwnd,
+            island,
+            popup: None,
+            _watch: None,
+            spring: SpringTrack::settled(0.0),
+            spring_gen: 0,
+            t0: Instant::now(),
+            open: false,
+            art: None,
+            tick: None,
+        }
     }
 
     fn now_ms(&self) -> u64 {
         self.t0.elapsed().as_millis() as u64
     }
 
-    fn open(&mut self, cx: &mut Context<Self>) {
+    fn release_glass(&mut self) {
+        self._watch = None;
+        self.popup = None;
+    }
+
+    fn open(&mut self, dark: bool, cx: &mut Context<Self>) {
         self.open = true;
+        if self.popup.is_none() && self.hwnd != 0 {
+            self.popup = Some(PopupGlass::start_dock_panel(self.hwnd, dark));
+            self._watch = Some(glass_watch::watch(cx, |this: &mut Self| this.popup.as_mut()));
+        }
         let now = self.now_ms();
-        // a little bounce on the way out, as the system's own cards have
-        let (g, _, _) = self.spring.retarget(1.0, 380.0, 0.14, crate::settings::animations(), now);
+        let (g, _, _) = self.spring.retarget(1.0, 220.0, 0.08, crate::settings::animations(), now);
         self.spring_gen = g;
-        // the position of the track moves while it plays: look again twice a second while the card is open
         self.tick = Some(cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(Duration::from_millis(500)).await;
             if !matches!(this.update(cx, |v, cx| {
@@ -262,13 +272,23 @@ impl NpView {
         self.open = false;
         self.tick = None;
         let now = self.now_ms();
-        let (g, _, _) = self.spring.retarget(0.0, 240.0, 0.0, crate::settings::animations(), now);
+        let (g, _, _) = self.spring.retarget(0.0, 140.0, 0.0, crate::settings::animations(), now);
         self.spring_gen = g;
         cx.notify();
     }
 }
 
-fn control(id: &'static str, icon: L, size: f32, glyph: f32, fg: Hsla, hover: Hsla, on: impl Fn(&mut App) + 'static) -> impl IntoElement {
+fn control_btn(
+    id: &'static str,
+    icon: L,
+    size: f32,
+    glyph: f32,
+    fg: Hsla,
+    bg: Hsla,
+    hover: Hsla,
+    border: Hsla,
+    on: impl Fn(&mut App) + 'static,
+) -> impl IntoElement {
     div()
         .id(id)
         .size(px(size))
@@ -276,6 +296,9 @@ fn control(id: &'static str, icon: L, size: f32, glyph: f32, fg: Hsla, hover: Hs
         .items_center()
         .justify_center()
         .rounded_full()
+        .bg(bg)
+        .border_1()
+        .border_color(border)
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
@@ -296,20 +319,37 @@ impl Render for NpView {
             return div().size_full().into_any_element();
         }
 
-        let (pal, _) = host::frame_palette(&self.island, window);
-        let dark = pal.mix < 0.5;
+        // Exact same palette & glass computation as Control Centre & Start Menu
         let emperor = super::look::emperor();
+        let emp_dark = super::look::emperor_dark();
+        let (pal, _) = host::frame_palette(&self.island, window);
+        let pal = if emperor {
+            super::look::Palette { mix: if emp_dark { 0.0 } else { 1.0 } }
+        } else {
+            pal
+        };
+        let dark = if emperor { emp_dark } else { pal.mix < 0.5 };
+        let theme = if emperor {
+            if emp_dark { crate::theme::Palette::emperor_dark() } else { crate::theme::Palette::emperor() }
+        } else if dark {
+            crate::theme::Palette::dark()
+        } else {
+            crate::theme::Palette::light()
+        };
+        let fallback = self.popup.as_ref().is_none_or(|g| g.fallback());
+        let fill = glass_watch::dock_panel_fill(dark, fallback);
         let gold: Hsla = gpui_kit::rgb(super::look::EMPEROR_GOLD).into();
-        let fg: Hsla = if emperor { gpui_kit::rgb(0xC59B27).into() } else { pal.text().hsla() };
         let text = pal.text().hsla();
         let secondary = pal.text_secondary().hsla();
         let hover = pal.hover_fill().hsla();
-        let fill: Hsla = if emperor {
-            crate::glass_watch::dock_panel_fill(dark, true)
-        } else if dark {
-            gpui_kit::rgb(0x1C1C1E).into()
+        let field_surface = pal.field_fill().hsla();
+        let card_surface = field_surface;
+        let sep = if emperor { Hsla { a: 0.45, ..gold } } else { pal.separator().hsla() };
+        let accent: Hsla = if emperor { gold } else { theme.accent };
+        let accent_fg: Hsla = if emperor {
+            if emp_dark { gpui_kit::rgb(0x09090B).into() } else { gpui_kit::rgb(0xFFFFFF).into() }
         } else {
-            gpui_kit::rgb(0xF5F5F7).into()
+            theme.accent_text
         };
 
         let (session, timeline) = cx
@@ -325,109 +365,159 @@ impl Render for NpView {
             self.art = None;
         }
 
-        // the card: from the pill's size to the open size
-        let e = smooth(t);
-        let (w, h) = (lerp(PILL_W, CARD_W, e), lerp(0.0, CARD_H, e));
-        let radius = lerp(8.0, 22.0, e);
-        let content_a = smooth((t - 0.40) / 0.60);
-
         let elapsed = timeline.map(|tl| tl.position_at(Instant::now(), playing));
         let total = timeline.map(|tl| tl.duration_ms);
         let frac = timeline.map_or(0.0, |tl| tl.fraction_at(Instant::now(), playing)).clamp(0.0, 1.0);
 
-        let (title, artist, app) = session
-            .as_ref()
-            .map_or((String::from("Nothing playing"), String::new(), String::new()), |s| (s.title.clone(), s.artist.clone(), s.app.clone()));
+        let (title, artist, app) = session.as_ref().map_or(
+            (String::from("Nothing playing"), String::from("Play music or video to control it here"), String::from("Media")),
+            |s| {
+                let app_name = if s.app.trim().is_empty() { String::from("Media") } else { s.app.clone() };
+                (s.title.clone(), s.artist.clone(), app_name)
+            },
+        );
+        let has_track = session.as_ref().is_some_and(|s| !s.title.trim().is_empty());
         let can_prev = session.as_ref().is_some_and(|s| s.can_previous);
         let can_next = session.as_ref().is_some_and(|s| s.can_next);
         let art = self.art.as_ref().map(|(_, img)| img.clone());
 
         let cover = div()
-            .size(px(72.0))
+            .size(px(74.0))
             .flex_shrink_0()
-            .rounded(px(12.0))
+            .rounded(px(11.0))
             .overflow_hidden()
-            .bg(hover)
+            .bg(field_surface)
+            .border_1()
+            .border_color(sep)
             .flex()
             .items_center()
             .justify_center()
-            .when_some(art.clone(), |d, img| d.child(gpui_kit::img(img).size(px(72.0))))
-            .when(art.is_none(), |d| d.child(Icon::new(L::Music).size(px(28.0)).text_color(secondary)));
+            .when_some(art.clone(), |d, img| d.child(gpui_kit::img(img).size(px(74.0))))
+            .when(art.is_none(), |d| d.child(Icon::new(L::Music).size(px(28.0)).text_color(if emperor { gold } else { secondary })));
 
-        let content = v_flex()
-            .absolute()
-            .top(px(0.0))
-            .left(px((w - CARD_W) / 2.0))
-            .w(px(CARD_W))
-            .h(px(CARD_H))
-            .p(px(16.0))
-            .gap(px(12.0))
-            .opacity(content_a)
-            .child(
-                h_flex()
-                    .gap(px(14.0))
-                    .items_center()
-                    .child(cover)
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap(px(2.0))
-                            .child(div().text_size(px(10.5)).text_color(secondary).child(app.to_uppercase()))
-                            .child(div().w_full().overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(15.5)).font_weight(FontWeight::SEMIBOLD).text_color(text).child(title.clone()))
-                            .child(div().w_full().overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(12.5)).text_color(secondary).child(artist.clone())),
-                    ),
-            )
+        let slide_y = (1.0 - t) * -6.0;
+
+        div()
+            .id("now-playing-dialog-card")
+            .size_full()
+            .bg(fill)
+            .when(emperor, |d| d.border_1().border_color(gold).rounded(crate::theme::RADIUS))
             .child(
                 v_flex()
-                    .gap(px(5.0))
+                    .size_full()
+                    .p(px(15.0))
+                    .gap(px(11.0))
+                    .opacity(t)
+                    .mt(px(slide_y))
                     .child(
-                        div().w_full().h(px(4.0)).rounded_full().bg(hover).child(
-                            div().h_full().w(relative(frac)).rounded_full().bg(if emperor { gold } else { fg }),
-                        ),
+                        h_flex()
+                            .gap(px(13.0))
+                            .items_center()
+                            .child(cover)
+                            .child(
+                                v_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .gap(px(3.0))
+                                    .child(
+                                        h_flex()
+                                            .gap(px(5.0))
+                                            .items_center()
+                                            .child(
+                                                div()
+                                                    .px(px(6.0))
+                                                    .py(px(1.5))
+                                                    .rounded_full()
+                                                    .bg(card_surface)
+                                                    .border_1()
+                                                    .border_color(sep)
+                                                    .text_size(px(9.5))
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(if emperor { gold } else { secondary })
+                                                    .child(app.to_uppercase()),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .w_full()
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .text_ellipsis()
+                                            .text_size(px(14.5))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(text)
+                                            .child(title),
+                                    )
+                                    .child(
+                                        div()
+                                            .w_full()
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .text_ellipsis()
+                                            .text_size(px(12.0))
+                                            .text_color(secondary)
+                                            .child(artist),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        v_flex()
+                            .gap(px(5.0))
+                            .child(
+                                div().w_full().h(px(5.0)).rounded_full().bg(field_surface).child(
+                                    div().h_full().w(relative(frac)).rounded_full().bg(accent),
+                                ),
+                            )
+                            .child(
+                                h_flex()
+                                    .w_full()
+                                    .justify_between()
+                                    .text_size(px(10.5))
+                                    .text_color(secondary)
+                                    .child(elapsed.map_or(String::from("-:--"), media::clock))
+                                    .child(total.map_or(String::from("-:--"), media::clock)),
+                            ),
                     )
                     .child(
                         h_flex()
                             .w_full()
-                            .justify_between()
-                            .text_size(px(10.5))
-                            .text_color(secondary)
-                            .child(elapsed.map_or(String::from("-:--"), media::clock))
-                            .child(total.map_or(String::from("-:--"), media::clock)),
+                            .justify_center()
+                            .items_center()
+                            .gap(px(16.0))
+                            .child(control_btn(
+                                "np-prev",
+                                L::SkipBack,
+                                36.0,
+                                16.0,
+                                if can_prev { text } else { secondary },
+                                card_surface,
+                                hover,
+                                sep,
+                                |cx| super::sysstate::media_transport(Transport::Previous, cx),
+                            ))
+                            .child(control_btn(
+                                "np-play",
+                                if playing { L::Pause } else { L::Play },
+                                44.0,
+                                20.0,
+                                if has_track { accent_fg } else { text },
+                                if has_track { accent } else { card_surface },
+                                if has_track { Hsla { a: 0.85, ..accent } } else { hover },
+                                sep,
+                                |cx| super::sysstate::media_transport(Transport::PlayPause, cx),
+                            ))
+                            .child(control_btn(
+                                "np-next",
+                                L::SkipForward,
+                                36.0,
+                                16.0,
+                                if can_next { text } else { secondary },
+                                card_surface,
+                                hover,
+                                sep,
+                                |cx| super::sysstate::media_transport(Transport::Next, cx),
+                            )),
                     ),
-            )
-            .child(
-                h_flex()
-                    .w_full()
-                    .justify_center()
-                    .items_center()
-                    .gap(px(18.0))
-                    .child(control("np-prev", L::SkipBack, 36.0, 18.0, if can_prev { fg } else { secondary }, hover, |cx| {
-                        super::sysstate::media_transport(Transport::Previous, cx)
-                    }))
-                    .child(control("np-play", if playing { L::Pause } else { L::Play }, 44.0, 22.0, fg, hover, |cx| {
-                        super::sysstate::media_transport(Transport::PlayPause, cx)
-                    }))
-                    .child(control("np-next", L::SkipForward, 36.0, 18.0, if can_next { fg } else { secondary }, hover, |cx| {
-                        super::sysstate::media_transport(Transport::Next, cx)
-                    })),
-            );
-
-        div()
-            .size_full()
-            .flex()
-            .justify_center()
-            .items_start()
-            .child(
-                div()
-                    .relative()
-                    .w(px(w))
-                    .h(px(h))
-                    .rounded_b(px(radius))
-                    .overflow_hidden()
-                    .bg(fill)
-                    .when(emperor, |d| d.border_1().border_color(gold))
-                    .child(content),
             )
             .into_any_element()
     }

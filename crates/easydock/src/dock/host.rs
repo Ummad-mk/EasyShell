@@ -228,8 +228,36 @@ pub struct Changes {
     pub theme_fx: bool,
 }
 
+impl Changes {
+    pub const NONE: Self = Self {
+        reserve: false,
+        city: false,
+        size: false,
+        monitors: false,
+        apps: false,
+        side: false,
+        side_size: false,
+        status: false,
+        search: false,
+        autohide: false,
+        opaque: false,
+        theme_fx: false,
+    };
+}
+
 pub fn changes(old: &Prefs, new: &Prefs) -> Changes {
-    let split = old.layout_mode != new.layout_mode || old.edge_panel != new.edge_panel || old.top_pill != new.top_pill;
+    let split = old.layout_mode != new.layout_mode
+        || old.edge_panel != new.edge_panel
+        || old.top_pill.idle_style != new.top_pill.idle_style
+        || old.top_pill.idle_width != new.top_pill.idle_width
+        || old.top_pill.idle_height != new.top_pill.idle_height
+        || old.top_pill.edge_strip_width != new.top_pill.edge_strip_width
+        || old.top_pill.edge_strip_height != new.top_pill.edge_strip_height
+        || old.top_pill.show_clock_in_idle != new.top_pill.show_clock_in_idle
+        || old.top_pill.show_notif_dot_in_idle != new.top_pill.show_notif_dot_in_idle
+        || old.top_pill.show_sysmon_in_idle != new.top_pill.show_sysmon_in_idle
+        || old.top_pill.menu_bar_mode != new.top_pill.menu_bar_mode;
+    let bar_items = old.top_pill != new.top_pill;
     Changes {
         reserve: old.reserve != new.reserve || old.position != new.position || split,
         city: old.city != new.city || old.location != new.location,
@@ -239,7 +267,7 @@ pub fn changes(old: &Prefs, new: &Prefs) -> Changes {
         // (a new corner radius: the islands' windows take new regions and their glass new corners, as when their height changes)
         side: old.side_tall != new.side_tall || old.radius != new.radius || old.position != new.position || old.apps_left != new.apps_left || split,
         side_size: old.side_same != new.side_same || old.side_size != new.side_size,
-        status: old.status != new.status || old.position != new.position || split,
+        status: old.status != new.status || old.position != new.position || split || bar_items,
         search: old.search != new.search || old.start_main_only != new.start_main_only || old.position != new.position || split,
         autohide: old.autohide != new.autohide || split,
         opaque: old.opaque != new.opaque || old.is_emperor() != new.is_emperor() || old.right_is_plain() != new.right_is_plain(),
@@ -3042,6 +3070,36 @@ fn apply_reloaded(fresh: Option<Settings>, stamp: Option<SystemTime>, cx: &mut A
         }
     }
     fresh.apply_side_effects();
+    let prev_widgets = cx.try_global::<Settings>().map(|s| s.dock_widgets);
+    let prev_parts = cx.try_global::<Settings>().map(super::parts::run_flags);
+    let prev_temp = cx.try_global::<Settings>().map(|s| s.temp_unit_fahrenheit);
+    let prev_city = cx.try_global::<Settings>().map(|s| (s.dock_weather_city.clone(), s.dock_weather_location));
+    let prev_tray = cx.try_global::<Settings>().map(|s| (s.dock_tray_compact, s.dock_tray_two_rows));
+    let new = Prefs::of(&fresh);
+    let same_core = size_verdict.is_none()
+        && prev_parts == Some(super::parts::run_flags(&fresh))
+        && prev_temp == Some(fresh.temp_unit_fahrenheit)
+        && prev_tray == Some((fresh.dock_tray_compact, fresh.dock_tray_two_rows))
+        && prev_city.as_ref().is_some_and(|(c, l)| *c == fresh.dock_weather_city && *l == fresh.dock_weather_location)
+        && cx.try_global::<Host>().is_some_and(|h| changes(&h.prefs, &new) == Changes::NONE);
+    if same_core && prev_widgets == Some(fresh.dock_widgets) {
+        cx.set_global(fresh);
+        if let Some(host) = host_mut(cx) {
+            host.settings_stamp = stamp;
+        }
+        return;
+    }
+    let widgets_only = same_core && prev_widgets.is_some_and(|w| w != fresh.dock_widgets);
+    if widgets_only {
+        cx.set_global(fresh);
+        if let Some(host) = host_mut(cx) {
+            host.settings_stamp = stamp;
+            host.prefs = new;
+        }
+        super::weather_state::sync(cx);
+        super::widgets::on_settings(cx);
+        return;
+    }
     crate::settings::apply_component_theme(cx);
     let new = Prefs::of(&fresh);
     cx.set_global(fresh);
