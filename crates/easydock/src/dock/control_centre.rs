@@ -1956,9 +1956,18 @@ impl CcView {
         let n = sysstate::network(cx).unwrap_or_default();
         let mut rows = Vec::new();
         for (i, r) in cc_model::network_rows(&n, words).into_iter().enumerate() {
-            // (the modem's row is a way to its own pages: a click opens them in the browser)
+            // (the modem's row is a way to its own pages: a click opens them in the browser; other non-empty values copy to clipboard)
             let (mark, click) = match r.open {
                 Some(page) => (Some(L::ExternalLink), Some(Rc::new(move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| this.open_link(page.clone(), cx)) as RowClick)),
+                None if !r.value.trim().is_empty() => {
+                    let val = r.value.clone();
+                    (
+                        Some(L::Copy),
+                        Some(Rc::new(move |_: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(val.clone()));
+                        }) as RowClick),
+                    )
+                }
                 None => (None, None),
             };
             rows.push(self.detail_row(("cc-net-row", i), None, r.name, Some(r.value), mark, look, click, cx));
@@ -2143,7 +2152,13 @@ impl Render for CcView {
         let (pal, _) = super::host::frame_palette(&self.island, window);
         let dark = pal.mix < 0.5;
         // the app's own palette for the tone: its accent (lifted on dark, as everywhere in the app) and the text colour that goes on it
-        let theme = if dark { ThemePalette::dark() } else { ThemePalette::light() };
+        let theme = if super::look::emperor() {
+            if super::look::emperor_dark() { ThemePalette::emperor_dark() } else { ThemePalette::emperor() }
+        } else if dark {
+            ThemePalette::dark()
+        } else {
+            ThemePalette::light()
+        };
         let look = Look { pal, theme, accent: theme.accent, on_accent: theme.accent_text };
         let words = Words::current();
         // The island's glass is growing into this panel (the setting "Paneller adalardan büyüyerek açılsın"): the motion decides what is

@@ -1619,7 +1619,13 @@ fn placeholder_for(field: FieldAt) -> &'static str {
 
 /// The app's palette for the panel's tone (its selection fill, accent and accent pill are used for the keyboard cursor, like every list).
 fn theme_of(pal: Palette) -> ThemePalette {
-    if pal.mix < 0.5 { ThemePalette::dark() } else { ThemePalette::light() }
+    if super::look::emperor() {
+        if super::look::emperor_dark() { ThemePalette::emperor_dark() } else { ThemePalette::emperor() }
+    } else if pal.mix < 0.5 {
+        ThemePalette::dark()
+    } else {
+        ThemePalette::light()
+    }
 }
 
 impl StartView {

@@ -127,7 +127,7 @@ pub fn panel_fill(dark: bool, fallback: bool) -> gpui_kit::Hsla {
 /// the dense see-through one (there is nothing blurred behind it, and the switch asks for no glass at all).
 pub fn dock_panel_fill(dark: bool, fallback: bool) -> gpui_kit::Hsla {
     if crate::dock::look::emperor() {
-        return gpui_kit::rgb(0xFFFFFF).into();
+        return if crate::dock::look::emperor_dark() { gpui_kit::rgb(0x09090B).into() } else { gpui_kit::rgb(0xFFFFFF).into() };
     }
     flat_panel_fill(dark, fallback, crate::dock::look::plain())
 }

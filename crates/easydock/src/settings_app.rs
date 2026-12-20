@@ -135,10 +135,10 @@ fn build_live_search_cards(
     let ep = s.dock_edge_panel;
     let tp = s.dock_top_pill;
 
-    if matches_q("surface preset theme liquid glass translucent acrylic solid emperor white gold") {
+    if matches_q("surface preset theme liquid glass translucent acrylic solid emperor dark obsidian white gold") {
         out.push(surface_preset_row("sa-srch-surface", p, s));
     }
-    if matches_q("dock pill theme system light dark black oled translucent acrylic emperor white gold") {
+    if matches_q("dock pill theme system light dark black oled translucent acrylic emperor obsidian white gold") {
         out.push(card(
             p,
             L::Palette,
@@ -154,17 +154,18 @@ fn build_live_search_cards(
                     (ThemePref::Dark, "Dark".into()),
                     (ThemePref::Black, "Black (OLED)".into()),
                     (ThemePref::Emperor, "Emperor (White & Gold)".into()),
+                    (ThemePref::EmperorDark, "Emperor Dark (Obsidian & Gold)".into()),
                     (ThemePref::Translucent, "Translucent (No Edge Bending)".into()),
                     (ThemePref::Acrylic, "Acrylic".into()),
                 ],
                 |st, v| {
                     st.dock_theme = v;
-                    st.dock_opaque = matches!(v, ThemePref::Black | ThemePref::Emperor);
+                    st.dock_opaque = matches!(v, ThemePref::Black | ThemePref::Emperor | ThemePref::EmperorDark);
                 },
             ),
         ));
     }
-    if matches_q("hub theme easyshell window system light dark black oled translucent acrylic emperor white gold") {
+    if matches_q("hub theme easyshell window system light dark black oled translucent acrylic emperor obsidian white gold") {
         out.push(card(
             p,
             L::Palette,
@@ -180,6 +181,7 @@ fn build_live_search_cards(
                     (ThemePref::Dark, "Dark".into()),
                     (ThemePref::Black, "Black (OLED)".into()),
                     (ThemePref::Emperor, "Emperor (White & Gold)".into()),
+                    (ThemePref::EmperorDark, "Emperor Dark (Obsidian & Gold)".into()),
                     (ThemePref::Translucent, "Translucent".into()),
                     (ThemePref::Acrylic, "Acrylic".into()),
                 ],
@@ -187,7 +189,7 @@ fn build_live_search_cards(
                     st.theme = v;
                     st.backdrop = match v {
                         ThemePref::Translucent | ThemePref::Acrylic => BackdropPref::Acrylic,
-                        ThemePref::Black | ThemePref::Emperor => BackdropPref::Solid,
+                        ThemePref::Black | ThemePref::Emperor | ThemePref::EmperorDark => BackdropPref::Solid,
                         ThemePref::System | ThemePref::Light | ThemePref::Dark => BackdropPref::Glass,
                     };
                 },
@@ -203,7 +205,7 @@ fn build_live_search_cards(
             sw("sa-srch-menubar", p, tp.menu_bar_mode, |st, v| st.dock_top_pill.menu_bar_mode = v),
         ));
     }
-    if matches_q("easybar theme menu bar top bar dark light black oled translucent acrylic emperor white gold") {
+    if matches_q("easybar theme menu bar top bar dark light black oled translucent acrylic emperor obsidian white gold") {
         out.push(card(
             p,
             L::Palette,
@@ -219,6 +221,7 @@ fn build_live_search_cards(
                     (Some(ThemePref::Light), "Light".into()),
                     (Some(ThemePref::Black), "Black (OLED)".into()),
                     (Some(ThemePref::Emperor), "Emperor (White & Gold)".into()),
+                    (Some(ThemePref::EmperorDark), "Emperor Dark (Obsidian & Gold)".into()),
                     (Some(ThemePref::Translucent), "Translucent".into()),
                     (Some(ThemePref::Acrylic), "Acrylic".into()),
                 ],
@@ -651,8 +654,11 @@ fn surface_preset_row(id_prefix: &'static str, p: &Palette, s: &Settings) -> Any
         Acrylic,
         Solid,
         Emperor,
+        EmperorDark,
     }
-    let active = if s.dock_theme == ThemePref::Emperor {
+    let active = if s.dock_theme == ThemePref::EmperorDark {
+        Surface::EmperorDark
+    } else if s.dock_theme == ThemePref::Emperor {
         Surface::Emperor
     } else if s.dock_opaque {
         Surface::Solid
@@ -669,6 +675,7 @@ fn surface_preset_row(id_prefix: &'static str, p: &Palette, s: &Settings) -> Any
         (Surface::Acrylic, "Acrylic"),
         (Surface::Solid, "Solid"),
         (Surface::Emperor, "Emperor"),
+        (Surface::EmperorDark, "Emperor Dark"),
     ];
     let row = h_flex().gap_1p5().flex_wrap().children(pills.into_iter().enumerate().map(|(ix, (mode, label))| {
         let on = mode == active;
@@ -696,7 +703,7 @@ fn surface_preset_row(id_prefix: &'static str, p: &Palette, s: &Settings) -> Any
                 settings::update(cx, |st| match mode {
                     Surface::Glass => {
                         st.dock_opaque = false;
-                        if matches!(st.dock_theme, ThemePref::Translucent | ThemePref::Acrylic | ThemePref::Black | ThemePref::Emperor) {
+                        if matches!(st.dock_theme, ThemePref::Translucent | ThemePref::Acrylic | ThemePref::Black | ThemePref::Emperor | ThemePref::EmperorDark) {
                             st.dock_theme = ThemePref::System;
                         }
                     }
@@ -710,7 +717,7 @@ fn surface_preset_row(id_prefix: &'static str, p: &Palette, s: &Settings) -> Any
                     }
                     Surface::Solid => {
                         st.dock_opaque = true;
-                        if st.dock_theme == ThemePref::Emperor {
+                        if matches!(st.dock_theme, ThemePref::Emperor | ThemePref::EmperorDark) {
                             st.dock_theme = ThemePref::Dark;
                         }
                     }
@@ -720,6 +727,13 @@ fn surface_preset_row(id_prefix: &'static str, p: &Palette, s: &Settings) -> Any
                         st.theme = ThemePref::Emperor;
                         st.backdrop = BackdropPref::Solid;
                         st.dock_top_pill.menu_bar_theme = Some(ThemePref::Emperor);
+                    }
+                    Surface::EmperorDark => {
+                        st.dock_theme = ThemePref::EmperorDark;
+                        st.dock_opaque = true;
+                        st.theme = ThemePref::EmperorDark;
+                        st.backdrop = BackdropPref::Solid;
+                        st.dock_top_pill.menu_bar_theme = Some(ThemePref::EmperorDark);
                     }
                 });
             })
@@ -898,12 +912,13 @@ fn build_category(
                             (ThemePref::Dark, "Dark".into()),
                             (ThemePref::Black, "Black (OLED)".into()),
                             (ThemePref::Emperor, "Emperor (White & Gold)".into()),
+                            (ThemePref::EmperorDark, "Emperor Dark (Obsidian & Gold)".into()),
                             (ThemePref::Translucent, "Translucent (No Edge Bending)".into()),
                             (ThemePref::Acrylic, "Acrylic".into()),
                         ],
                         |st, v| {
                             st.dock_theme = v;
-                            st.dock_opaque = matches!(v, ThemePref::Black | ThemePref::Emperor);
+                            st.dock_opaque = matches!(v, ThemePref::Black | ThemePref::Emperor | ThemePref::EmperorDark);
                         },
                     ),
                 ),
@@ -922,6 +937,7 @@ fn build_category(
                             (ThemePref::Dark, "Dark".into()),
                             (ThemePref::Black, "Black (OLED)".into()),
                             (ThemePref::Emperor, "Emperor (White & Gold)".into()),
+                            (ThemePref::EmperorDark, "Emperor Dark (Obsidian & Gold)".into()),
                             (ThemePref::Translucent, "Translucent".into()),
                             (ThemePref::Acrylic, "Acrylic".into()),
                         ],
@@ -929,7 +945,7 @@ fn build_category(
                             st.theme = v;
                             st.backdrop = match v {
                                 ThemePref::Translucent | ThemePref::Acrylic => BackdropPref::Acrylic,
-                                ThemePref::Black | ThemePref::Emperor => BackdropPref::Solid,
+                                ThemePref::Black | ThemePref::Emperor | ThemePref::EmperorDark => BackdropPref::Solid,
                                 ThemePref::System | ThemePref::Light | ThemePref::Dark => BackdropPref::Glass,
                             };
                         },
@@ -1062,6 +1078,7 @@ fn build_category(
                             (Some(ThemePref::Light), "Light".into()),
                             (Some(ThemePref::Black), "Black (OLED)".into()),
                             (Some(ThemePref::Emperor), "Emperor (White & Gold)".into()),
+                            (Some(ThemePref::EmperorDark), "Emperor Dark (Obsidian & Gold)".into()),
                             (Some(ThemePref::Translucent), "Translucent".into()),
                             (Some(ThemePref::Acrylic), "Acrylic".into()),
                         ],

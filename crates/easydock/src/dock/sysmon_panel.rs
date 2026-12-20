@@ -1122,10 +1122,11 @@ impl Render for SysMonView {
         let slide_y = (1.0 - open_t) * -7.0;
 
         let emperor = super::look::emperor();
+        let emp_dark = super::look::emperor_dark();
         let (pal, _) = host::frame_palette(&self.island, window);
-        let pal = if emperor { super::look::Palette { mix: 1.0 } } else { pal };
+        let pal = if emperor { super::look::Palette { mix: if emp_dark { 0.0 } else { 1.0 } } } else { pal };
         let fallback = self.glass.as_ref().is_none_or(|g| g.fallback());
-        let dark = !emperor && pal.mix < 0.5;
+        let dark = if emperor { emp_dark } else { pal.mix < 0.5 };
         let bg = glass_watch::dock_panel_fill(dark, fallback);
         let track: Hsla = if emperor { rgba(0xD4AF3726).into() } else if dark { rgba(0xFFFFFF1C).into() } else { rgba(0x00000016).into() };
         let sep: Hsla = if emperor { rgba(0xD4AF3780).into() } else if dark { rgba(0xFFFFFF14).into() } else { rgba(0x00000012).into() };

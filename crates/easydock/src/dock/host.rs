@@ -185,7 +185,11 @@ impl Prefs {
     }
 
     pub fn is_emperor(&self) -> bool {
-        self.theme == crate::settings::ThemePref::Emperor
+        matches!(self.theme, crate::settings::ThemePref::Emperor | crate::settings::ThemePref::EmperorDark)
+    }
+
+    pub fn is_emperor_dark(&self) -> bool {
+        self.theme == crate::settings::ThemePref::EmperorDark
     }
 
     /// Whether `Kind::Right` should detach `rf_glass` (`plain` mode).
@@ -1239,12 +1243,13 @@ pub(super) fn force_active(mon: MonId, cx: &mut App) {
 /// `size` is the dock's size factor (the lengths here are dock units).
 pub fn island_box(pal: Palette, fallback: bool, size: f32) -> Div {
     if super::look::emperor() {
-        let emp_pal = Palette { mix: 1.0 };
+        let dark = super::look::emperor_dark();
+        let emp_pal = Palette { mix: if dark { 0.0 } else { 1.0 } };
         return div()
             .size_full()
             .text_size(px(13. * size))
             .text_color(emp_pal.text().hsla())
-            .bg(rgb(0xFFFFFF))
+            .bg(rgb(if dark { 0x09090B } else { 0xFFFFFF }))
             .border_1()
             .border_color(rgb(super::look::EMPEROR_GOLD))
             .rounded(px(radius() * size));
@@ -1262,7 +1267,7 @@ pub fn island_box(pal: Palette, fallback: bool, size: f32) -> Div {
 /// still turning from one look to the other.
 pub fn frame_palette(glass: &RefCell<IslandGlass>, window: &mut Window) -> (Palette, bool) {
     if super::look::emperor() {
-        return (Palette { mix: 1.0 }, true);
+        return (Palette { mix: if super::look::emperor_dark() { 0.0 } else { 1.0 } }, true);
     }
     let now = backdrop::now_ms();
     let (pal, settled, fallback) = {
@@ -2824,8 +2829,10 @@ fn apply_theme_effects(cx: &mut App) {
     let translucent = host.prefs.theme == crate::settings::ThemePref::Translucent
         || bar_theme == Some(crate::settings::ThemePref::Translucent);
     let emperor = host.prefs.is_emperor();
+    let emperor_dark = host.prefs.is_emperor_dark();
     let opacity = f32::from(host.prefs.opacity_pct.clamp(15, 85)) / 100.0;
     super::look::set_emperor(emperor);
+    super::look::set_emperor_dark(emperor_dark);
     super::look::set_acrylic(acrylic);
     super::look::set_translucent(translucent);
     super::look::set_translucent_opacity(opacity);
@@ -2850,6 +2857,7 @@ fn apply_opaque(cx: &mut App) {
     let on = host.prefs.opaque || host.prefs.is_emperor();
     let right_plain = host.prefs.right_is_plain();
     super::look::set_emperor(host.prefs.is_emperor());
+    super::look::set_emperor_dark(host.prefs.is_emperor_dark());
     super::look::set_plain(on);
     let glasses: Vec<(Kind, Rc<RefCell<IslandGlass>>)> = host.docks.iter().flat_map(|d| d.placed.iter().map(|p| (p.kind, p.glass.clone()))).collect();
     cx.spawn(async move |cx| {
@@ -3347,6 +3355,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
     let prefs = Prefs::of(cx.global::<Settings>());
     // (before the islands are made: each glass takes the switch when it is made)
     super::look::set_emperor(prefs.is_emperor());
+    super::look::set_emperor_dark(prefs.is_emperor_dark());
     super::look::set_plain(prefs.opaque || prefs.is_emperor());
     let bar_theme = if prefs.menu_bar_mode() { prefs.top_pill.menu_bar_theme } else { None };
     super::look::set_acrylic(prefs.theme == crate::settings::ThemePref::Acrylic || bar_theme == Some(crate::settings::ThemePref::Acrylic));

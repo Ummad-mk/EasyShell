@@ -25,6 +25,8 @@ pub enum ThemePref {
     Acrylic,
     /// Emperor theme: 100% pure white (#FFFFFF) surfaces with royal golden (#D4AF37) outlines on everything.
     Emperor,
+    /// Emperor Dark theme: 100% obsidian black (#09090B) surfaces with royal golden (#D4AF37) outlines & accents.
+    EmperorDark,
 }
 
 impl ThemePref {
@@ -38,6 +40,7 @@ impl ThemePref {
             ThemePref::Translucent => "translucent",
             ThemePref::Acrylic => "acrylic",
             ThemePref::Emperor => "emperor",
+            ThemePref::EmperorDark => "emperor_dark",
         }
     }
 }
@@ -2409,6 +2412,7 @@ pub fn theme_override() -> ThemePref {
         4 => ThemePref::Translucent,
         5 => ThemePref::Acrylic,
         6 => ThemePref::Emperor,
+        7 => ThemePref::EmperorDark,
         _ => ThemePref::System,
     }
 }
@@ -2460,7 +2464,7 @@ pub fn effective_dark() -> bool {
 fn compute_effective_dark() -> bool {
     match theme_override() {
         ThemePref::Light | ThemePref::Emperor => false,
-        ThemePref::Dark | ThemePref::Black => true,
+        ThemePref::Dark | ThemePref::Black | ThemePref::EmperorDark => true,
         ThemePref::System | ThemePref::Translucent | ThemePref::Acrylic => rf_win::accent::system_is_dark(),
     }
 }
@@ -2755,12 +2759,12 @@ impl Settings {
         rf_win::menu_theme::set_wanted(match self.theme {
             ThemePref::System | ThemePref::Translucent | ThemePref::Acrylic => None,
             ThemePref::Light | ThemePref::Emperor => Some(false),
-            ThemePref::Dark | ThemePref::Black => Some(true),
+            ThemePref::Dark | ThemePref::Black | ThemePref::EmperorDark => Some(true),
         });
         gpui_windows::set_frame_dark(match self.theme {
             ThemePref::System | ThemePref::Translucent | ThemePref::Acrylic => None,
             ThemePref::Light | ThemePref::Emperor => Some(false),
-            ThemePref::Dark | ThemePref::Black => Some(true),
+            ThemePref::Dark | ThemePref::Black | ThemePref::EmperorDark => Some(true),
         });
         THEME.store(
             match self.theme {
@@ -2771,6 +2775,7 @@ impl Settings {
                 ThemePref::Translucent => 4,
                 ThemePref::Acrylic => 5,
                 ThemePref::Emperor => 6,
+                ThemePref::EmperorDark => 7,
             },
             Ordering::Relaxed,
         );
@@ -2823,9 +2828,10 @@ pub fn follow_system_appearance(cx: &mut App) {
 /// Keeps gpui-component widgets (inputs, menus) in the same light/dark mode as our palette.
 pub fn apply_component_theme(cx: &mut App) {
     use gpui_kit::component::theme::{Theme, ThemeMode};
-    match cx.global::<Settings>().theme {
+    let theme_pref = cx.global::<Settings>().theme;
+    match theme_pref {
         ThemePref::Light | ThemePref::Emperor => Theme::change(ThemeMode::Light, None, cx),
-        ThemePref::Dark | ThemePref::Black => Theme::change(ThemeMode::Dark, None, cx),
+        ThemePref::Dark | ThemePref::Black | ThemePref::EmperorDark => Theme::change(ThemeMode::Dark, None, cx),
         ThemePref::System | ThemePref::Translucent | ThemePref::Acrylic => Theme::sync_system_appearance(None, cx),
     }
     // The component root paints the theme background under every window; keep it clear so
@@ -2835,7 +2841,12 @@ pub fn apply_component_theme(cx: &mut App) {
     // invisible on our light surfaces (issue 726).
     Theme::update(cx, |t| {
         let dark = t.mode.is_dark();
-        let p = if dark { crate::theme::Palette::dark() } else { crate::theme::Palette::light() };
+        let p = match theme_pref {
+            ThemePref::Emperor => crate::theme::Palette::emperor(),
+            ThemePref::EmperorDark => crate::theme::Palette::emperor_dark(),
+            _ if dark => crate::theme::Palette::dark(),
+            _ => crate::theme::Palette::light(),
+        };
         t.selection = p.accent.opacity(if dark { 0.45 } else { 0.32 });
         // Match Windows 11's close button (#C42B1C hover, white X): gpui-component's dark default is pastel red-400 / red-600.
         t.danger = gpui_kit::rgb(0xC42B1C).into();

@@ -300,6 +300,37 @@ impl Palette {
         }
     }
 
+    /// Emperor Dark theme: 100% obsidian black (#09090B) surfaces with royal golden (#D4AF37) outlines & accents.
+    pub fn emperor_dark() -> Self {
+        Self {
+            dark: true,
+            window_bg: hex(0x09090B),
+            titlebar_bg: hex(0x09090B),
+            sidebar_bg: hex(0x09090B),
+            content_bg: hex(0x09090B),
+            address_bg: hex(0x09090B),
+            toolbar_bg: hex(0x09090B),
+            card_bg: hex(0x111114),
+            bar_bg: hex(0x09090B),
+            tile_bg: hex(0x111114),
+            tile_hover: hex(0x1A1812),
+            border: hex(0xD4AF37),
+            divider: hex(0xD4AF37),
+            text: hex(0xFFFFFF),
+            text_secondary: hex(0xD4C59A),
+            text_tertiary: hex(0x9E8E63),
+            accent: hex(0xD4AF37),
+            accent_text: hex(0x09090B),
+            hover: hexa(0xD4AF37, 0.14),
+            pressed: hexa(0xD4AF37, 0.24),
+            selection: hexa(0xD4AF37, 0.20),
+            selection_border: hex(0xD4AF37),
+            tab_active: hex(0x111114),
+            danger: hex(0xE84B3C),
+            liquid: false,
+        }
+    }
+
     /// The shade of every other row with Settings → "Alternating row colors": a faint wash of the text color, so it shows on any
     /// theme, light, dark or the user's own.
     pub fn stripe(&self) -> Hsla {
@@ -318,6 +349,7 @@ impl Palette {
             crate::settings::ThemePref::Dark => Self::dark(),
             crate::settings::ThemePref::Black => Self::black(),
             crate::settings::ThemePref::Emperor => Self::emperor(),
+            crate::settings::ThemePref::EmperorDark => Self::emperor_dark(),
             crate::settings::ThemePref::Translucent => {
                 let dark = matches!(window.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark);
                 Self::translucent(dark, crate::settings::translucent_opacity())
@@ -340,12 +372,12 @@ impl Palette {
             let material = light_explorer_uses_material();
             apply_explorer_light(&mut p, window.is_window_active(), material);
         }
-        if crate::settings::solid_backdrop() && !matches!(theme_pref, crate::settings::ThemePref::Translucent | crate::settings::ThemePref::Acrylic) {
+        if crate::settings::solid_backdrop() && !matches!(theme_pref, crate::settings::ThemePref::Translucent | crate::settings::ThemePref::Acrylic | crate::settings::ThemePref::Emperor | crate::settings::ThemePref::EmperorDark) {
             // "Solid" material: Windows 11's plain window color instead of Mica
             p.window_bg = if p.dark { hex(0x202020) } else { hex(0xF3F3F3) };
         }
-        if matches!(crate::settings::theme_override(), crate::settings::ThemePref::Black | crate::settings::ThemePref::Emperor) {
-            // (opaque black or pure-white Emperor whatever the material: no glass, no washes)
+        if matches!(crate::settings::theme_override(), crate::settings::ThemePref::Black | crate::settings::ThemePref::Emperor | crate::settings::ThemePref::EmperorDark) {
+            // (opaque black, pure-white Emperor, or obsidian Emperor Dark whatever the material: no glass, no washes)
             return p;
         }
         let hwnd = crate::look::window::hwnd_of(window);

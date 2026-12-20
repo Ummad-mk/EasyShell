@@ -905,7 +905,7 @@ impl Render for MenuView {
             window.request_animation_frame();
         }
         let (hover, text, secondary, line) = (pal.hover_fill().hsla(), pal.text().hsla(), pal.text_secondary().hsla(), pal.separator().hsla());
-        let accent: Hsla = gpui_kit::rgb(cx.try_global::<super::look::Env>().map_or(0x0078D4, |e| e.accent)).into();
+        let accent: Hsla = gpui_kit::rgb(super::look::effective_accent(cx.try_global::<super::look::Env>().map_or(0x0078D4, |e| e.accent))).into();
         let mut column = v_flex().size_full().p(px(PAD)).opacity(frame.opacity).mt(px(frame.drop_px));
         for item in self.items.clone() {
             column = column.child(match item {

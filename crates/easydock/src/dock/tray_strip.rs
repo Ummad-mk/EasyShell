@@ -575,7 +575,8 @@ pub fn report_rects(cx: &App) {
 // ---------------------------------------------------------------- drawing
 
 fn accent(cx: &App) -> Hsla {
-    gpui_kit::rgb(cx.try_global::<Env>().map_or(0x0078D4, |e| e.accent)).into()
+    let raw = cx.try_global::<Env>().map_or(0x0078D4, |e| e.accent);
+    gpui_kit::rgb(super::look::effective_accent(raw)).into()
 }
 
 fn with_alpha(mut c: Hsla, a: f32) -> Hsla {

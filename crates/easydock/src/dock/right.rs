@@ -989,14 +989,22 @@ impl OwnTip {
     }
 }
 
-/// The bell, wearing its badge while there are notifications: the count on an accent pill at the glyph's top-right corner, in the
-/// colour that goes on the accent, as macOS' dock badge (issue 1953, where it was an 8-unit dot and easy to miss).
+static DND_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn is_dnd() -> bool {
+    DND_ACTIVE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The bell, wearing its badge while there are notifications (suppressed while Do Not Disturb is active).
+/// Right-click toggles Do Not Disturb (`BellOff`) without interfering with Shift+Right-click island menu.
 fn bell_button(pal: Palette, emperor: bool, badge: Option<usize>, k: f32, on_click: impl Fn(&mut App) + 'static) -> impl IntoElement {
     let (hover, pressed) = (pal.hover_fill().hsla(), pal.press_plate().hsla());
+    let dnd = is_dnd();
+    let badge = if dnd { None } else { badge };
     // the accent the app wears (Settings > Appearance moves it, and the Windows accent is the default) with the colour that goes on
     // it, as the dock's panels take their pair: `Look`'s two colours.
     let look = super::panel_parts::Look::of(pal);
-    let bell_col: Hsla = if emperor { rgb(0xC59B27).into() } else { pal.text().hsla() };
+    let bell_col: Hsla = if emperor { rgb(0xC59B27).into() } else if dnd { pal.text_secondary().hsla() } else { pal.text().hsla() };
     let badge_bg: Hsla = if emperor { rgb(0xC59B27).into() } else { look.accent };
     let badge_fg: Hsla = if emperor { rgb(0xFFFFFF).into() } else { look.on_accent };
     div()
@@ -1010,7 +1018,7 @@ fn bell_button(pal: Palette, emperor: bool, badge: Option<usize>, k: f32, on_cli
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
         .active(move |s| s.bg(pressed))
-        .child(Icon::new(L::Bell).size(px(STATUS_GLYPH * k)).text_color(bell_col))
+        .child(Icon::new(if dnd { L::BellOff } else { L::Bell }).size(px(STATUS_GLYPH * k)).text_color(bell_col))
         .when_some(badge, |d, count| {
             d.child(
                 div()
@@ -1033,6 +1041,15 @@ fn bell_button(pal: Palette, emperor: bool, badge: Option<usize>, k: f32, on_cli
             )
         })
         .on_click(move |_, _, cx| on_click(cx))
+        .on_mouse_up(MouseButton::Right, |ev: &MouseUpEvent, _, cx| {
+            if ev.modifiers.shift {
+                return;
+            }
+            cx.stop_propagation();
+            let next = !is_dnd();
+            DND_ACTIVE.store(next, std::sync::atomic::Ordering::Relaxed);
+            cx.refresh_windows();
+        })
 }
 
 /// What the bell's badge says for `count` notifications: the number, and "99+" from [`BELL_BADGE_MAX`] on (as macOS caps a dock badge
@@ -1222,18 +1239,24 @@ impl Render for RightIsland {
         } else {
             None
         };
-        let bar_emperor = bar_theme_override == Some(crate::settings::ThemePref::Emperor)
-            || (bar_theme_override.is_none() && super::look::emperor());
+        let bar_emperor = matches!(
+            bar_theme_override,
+            Some(crate::settings::ThemePref::Emperor | crate::settings::ThemePref::EmperorDark)
+        ) || (bar_theme_override.is_none() && super::look::emperor());
         let (pal, bar_bg_override): (super::look::Palette, Option<Hsla>) = if menu_bar {
             match bar_theme_override {
                 Some(crate::settings::ThemePref::Light) => (super::look::Palette { mix: 1.0, ..pal }, Some(rgba(0xF5F5F7FF).into())),
                 Some(crate::settings::ThemePref::Dark) => (super::look::Palette { mix: 0.0, ..pal }, Some(rgba(0x18181BFF).into())),
                 Some(crate::settings::ThemePref::Black) => (super::look::Palette { mix: 0.0, ..pal }, Some(rgba(0x000000FF).into())),
                 Some(crate::settings::ThemePref::Emperor) => (super::look::Palette { mix: 1.0, ..pal }, Some(rgb(0xFFFFFF).into())),
+                Some(crate::settings::ThemePref::EmperorDark) => (super::look::Palette { mix: 0.0, ..pal }, Some(rgb(0x09090B).into())),
                 Some(crate::settings::ThemePref::Translucent) => (pal, Some(if pal.mix < 0.5 { rgba(0x14141888).into() } else { rgba(0xF5F5F788).into() })),
                 Some(crate::settings::ThemePref::Acrylic) => (pal, Some(if pal.mix < 0.5 { rgba(0x1C1C22B8).into() } else { rgba(0xF5F5F7B8).into() })),
                 // Solid by default for best performance (rf_glass detached on EasyBar unless Translucent/Acrylic is selected).
-                _ if super::look::emperor() => (super::look::Palette { mix: 1.0, ..pal }, Some(rgb(0xFFFFFF).into())),
+                _ if super::look::emperor() => {
+                    let dark = super::look::emperor_dark();
+                    (super::look::Palette { mix: if dark { 0.0 } else { 1.0 }, ..pal }, Some(rgb(if dark { 0x09090B } else { 0xFFFFFF }).into()))
+                }
                 _ => (pal, Some(if pal.mix < 0.5 { rgba(0x141418FF).into() } else { rgba(0xF5F5F7FF).into() })),
             }
         } else {
@@ -1347,7 +1370,7 @@ impl Render for RightIsland {
                 && status_order::drop_moves(at, insert)
             {
                 let x = insert as f32 * (plan::BUTTON + plan::RIGHT_GAP) - plan::RIGHT_GAP / 2.0;
-                let accent: Hsla = gpui_kit::rgb(cx.try_global::<super::look::Env>().map_or(0x0078D4, |e| e.accent)).into();
+                let accent: Hsla = gpui_kit::rgb(super::look::effective_accent(cx.try_global::<super::look::Env>().map_or(0x0078D4, |e| e.accent))).into();
                 row = row.child(div().absolute().when(!vertical, |d| d.left(px(x * k - 1.0)).top(px(4. * k)).w(px(2.)).h(px((plan::BUTTON - 8.) * k))).when(vertical, |d| d.top(px(x * k - 1.0)).left(px(4. * k)).h(px(2.)).w(px((plan::BUTTON - 8.) * k))).rounded_full().bg(accent));
             }
             row

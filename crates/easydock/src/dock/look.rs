@@ -153,6 +153,7 @@ pub fn acrylic() -> bool {
 pub const EMPEROR_GOLD: u32 = 0xD4AF37;
 
 static EMPEROR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static EMPEROR_DARK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn emperor() -> bool {
     EMPEROR.load(std::sync::atomic::Ordering::Relaxed)
@@ -160,6 +161,19 @@ pub fn emperor() -> bool {
 
 pub fn set_emperor(on: bool) {
     EMPEROR.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn emperor_dark() -> bool {
+    EMPEROR_DARK.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn set_emperor_dark(on: bool) {
+    EMPEROR_DARK.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Returns Emperor gold accent (`0xC59B27`) when an Emperor theme is active, otherwise `raw`.
+pub fn effective_accent(raw: u32) -> u32 {
+    if emperor() { 0xC59B27 } else { raw }
 }
 
 pub fn set_acrylic(on: bool) {
@@ -223,7 +237,7 @@ pub fn glass_wash(dark: bool) -> Option<Tint> {
 /// 78 %, so the dock is never invisible.
 pub fn fallback_fill(dark: bool) -> Tint {
     if emperor() {
-        return Tint::new(0xFFFFFF, 1.0);
+        return if emperor_dark() { Tint::new(0x09090B, 1.0) } else { Tint::new(0xFFFFFF, 1.0) };
     }
     // (when glass is turned off via `RUSTYFILES_NO_BACKDROP` or the "solid background" switch this fill is the island's look for good,
     // so make it opaque)
