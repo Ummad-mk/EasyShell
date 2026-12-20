@@ -1508,6 +1508,7 @@ pub fn request_layout(cx: &mut App) {
     super::corners::refresh(cx);
     super::gaps::refresh(cx);
     super::band_backdrop::refresh(cx);
+    super::widgets::refresh(cx);
 }
 
 /// A middle island's frame of the animation: where its glass is inside its window (device px) and which parts of the window take the
@@ -1584,6 +1585,7 @@ fn apply_visibility(mon: MonId, cx: &mut App) {
     super::corners::refresh(cx);
     super::gaps::refresh(cx);
     super::band_backdrop::refresh(cx);
+    super::widgets::refresh(cx);
 }
 
 /// Per-monitor inputs for the maximised-dock backdrop animator (`band_backdrop.rs`).
@@ -2073,6 +2075,7 @@ fn sync_docks(cx: &mut App) -> Vec<MonId> {
     super::corners::refresh(cx);
     super::gaps::refresh(cx);
     super::band_backdrop::refresh(cx);
+    super::widgets::refresh(cx);
     moved
 }
 
@@ -3177,6 +3180,8 @@ fn apply_reloaded(fresh: Option<Settings>, stamp: Option<SystemTime>, cx: &mut A
     super::gaps::on_settings(cx);
     super::bin_feed::on_settings(cx);
     super::band_backdrop::on_settings(cx);
+    super::weather_state::sync(cx);
+    super::widgets::on_settings(cx);
     if ch.size || ch.side || ch.autohide {
         let ids: Vec<MonId> = cx.try_global::<Host>().map(|h| h.docks.iter().map(|d| d.id).collect()).unwrap_or_default();
         for id in ids {
@@ -3275,6 +3280,7 @@ pub fn shutdown(cx: &mut App) {
     super::gaps::stop(cx);
     super::bin_feed::stop(cx);
     super::band_backdrop::stop(cx);
+    super::widgets::stop(cx);
     let mut host = cx.remove_global::<Host>();
     // the news the Settings page read about the parts goes with the dock
     super::parts_status::stop();
@@ -3516,6 +3522,8 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
     super::thin::start(cx);
     // the full-edge backdrop strip behind the Dock (nothing runs while the setting is off)
     super::band_backdrop::start(cx);
+    super::weather_state::sync(cx);
+    super::widgets::on_settings(cx);
     // The other programs' tray icons (nothing at all without a tray source: see tray_source.rs). After the setup job above has been queued:
     // the strip asks for a wider right island at once, and that placement must come after the first one, which was worked out for the
     // island without a strip and would otherwise be the last word.

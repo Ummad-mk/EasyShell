@@ -330,6 +330,7 @@ impl LeftIsland {
                     // a miss of the position-based weather leaves the last reading (and the island's width) as it is
                     if !keep {
                         me.weather = observation;
+                        super::weather_state::publish(observation, cx);
                         me.report_width(cx);
                         cx.notify();
                     }

@@ -1474,7 +1474,7 @@ checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 
 [[package]]
 name = "easydock"
-version = "2.9.0"
+version = "2.11.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -5552,7 +5552,7 @@ dependencies = [
 
 [[package]]
 name = "rf-core"
-version = "2.9.0"
+version = "2.11.0"
 dependencies = [
  "anyhow",
  "chardetng",
@@ -5569,7 +5569,7 @@ dependencies = [
 
 [[package]]
 name = "rf-glass"
-version = "2.9.0"
+version = "2.11.0"
 dependencies = [
  "crossbeam-channel",
  "log",
@@ -5580,7 +5580,7 @@ dependencies = [
 
 [[package]]
 name = "rf-shellguard"
-version = "2.9.0"
+version = "2.11.0"
 dependencies = [
  "embed-resource",
  "windows 0.62.2",
@@ -5588,7 +5588,7 @@ dependencies = [
 
 [[package]]
 name = "rf-win"
-version = "2.9.0"
+version = "2.11.0"
 dependencies = [
  "anyhow",
  "cfb",

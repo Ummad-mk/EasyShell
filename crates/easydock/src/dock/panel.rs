@@ -1068,6 +1068,8 @@ pub fn shutdown(cx: &mut App) {
     super::hover_preview::shutdown(cx);
     super::tray_tip::shutdown(cx);
     super::tray_strip::shutdown(cx);
+    super::now_playing::hide(cx);
+    super::widgets::stop(cx);
     if !cx.has_global::<PanelHost>() {
         return;
     }
@@ -1085,6 +1087,8 @@ pub fn only_panels_left(cx: &App) -> bool {
     mine.extend(super::island_menu::window_ids(cx));
     mine.extend(super::hover_preview::window_ids(cx));
     mine.extend(super::tray_tip::window_ids(cx));
+    mine.extend(super::now_playing::window_ids(cx));
+    mine.extend(super::widgets::window_ids(cx));
     let open: Vec<WindowId> = cx.windows().iter().map(|w| w.window_id()).collect();
     crate::shell::cover::only_these_left(&open, &mine, &crate::shell::cover::window_ids(cx))
 }

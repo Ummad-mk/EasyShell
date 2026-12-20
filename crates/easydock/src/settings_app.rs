@@ -13,7 +13,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::settings::{
-    self, AnimPref, BackdropPref, DockAppsWhere, DockLayoutMode, DockMagnify, DockPosition, DockSearch, EdgePanelSide,
+    self, AnimPref, BackdropPref, DockAppsWhere, DockLayoutMode, DockMagnify, DockPosition, DockSearch, EasyClockStyle, EdgePanelSide,
     Settings, ThemePref, TopPillIdleStyle,
 };
 use crate::settings_view::{
@@ -44,17 +44,19 @@ pub enum Category {
     Appearance,
     EdgePanel,
     TopPill,
+    Widgets,
     PowerStats,
     System,
     Help,
 }
 
 impl Category {
-    const ALL: [Category; 7] = [
+    const ALL: [Category; 8] = [
         Category::Layout,
         Category::Appearance,
         Category::EdgePanel,
         Category::TopPill,
+        Category::Widgets,
         Category::PowerStats,
         Category::System,
         Category::Help,
@@ -62,7 +64,7 @@ impl Category {
 
     fn group(self) -> &'static str {
         match self {
-            Category::Layout | Category::Appearance | Category::EdgePanel | Category::TopPill => "SHELL & INTERFACE",
+            Category::Layout | Category::Appearance | Category::EdgePanel | Category::TopPill | Category::Widgets => "SHELL & INTERFACE",
             Category::PowerStats => "EASYSTATS & POWER",
             Category::System | Category::Help => "SYSTEM & HELP",
         }
@@ -74,6 +76,7 @@ impl Category {
             Category::Appearance => "Appearance",
             Category::EdgePanel => "Edge Panel",
             Category::TopPill => "EasyBar & Pill",
+            Category::Widgets => "EasyWidgets",
             Category::PowerStats => "Power & Stats",
             Category::System => "System",
             Category::Help => "Help",
@@ -86,6 +89,7 @@ impl Category {
             Category::Appearance => "Appearance & Theme",
             Category::EdgePanel => "Apps Edge Panel",
             Category::TopPill => "Top Pill & EasyBar",
+            Category::Widgets => "Desktop EasyWidgets",
             Category::PowerStats => "EasyStats & Power",
             Category::System => "System & Behavior",
             Category::Help => "Help & Guide",
@@ -97,10 +101,11 @@ impl Category {
             Category::Layout => "Choose Classic Dock, Edge Panel + Top Pill, or macOS Menu Bar, and tune edge handle size.",
             Category::Appearance => "Theme, Translucent glass opacity, Seasonal Snow theme, icon size, and magnification.",
             Category::EdgePanel => "Configure apps, hover previews, places, and behavior on the Apps Edge Panel.",
-            Category::TopPill => "Switch between the floating Top Pill and edge-to-edge EasyBar, customize EasyBar theme, Search & Tray.",
+            Category::TopPill => "Switch between the floating Top Pill and edge-to-edge EasyBar, customize EasyBar items, Search & Tray.",
+            Category::Widgets => "Pin animated Analog/Digital Clocks and animated Weather widgets directly on your desktop.",
             Category::PowerStats => "Control EasyStats Menus, EasyBattery (Lenovo Bypass/Conservation Mode), and EasyAwake.",
             Category::System => "EasyShell lifecycle, Windows Startup auto-launch, taskbar visibility, and animations.",
-            Category::Help => "Complete guide to every feature in EasyShell, EasyStats Menus, EasyBattery, and EasyAwake.",
+            Category::Help => "Complete guide to every feature in EasyShell, EasyStats Menus, EasyBattery, EasyWidgets, and EasyAwake.",
         }
     }
 
@@ -110,11 +115,37 @@ impl Category {
             Category::Appearance => L::Palette,
             Category::EdgePanel => L::PanelRight,
             Category::TopPill => L::Search,
+            Category::Widgets => L::Sparkles,
             Category::PowerStats => L::Gauge,
             Category::System => L::Settings,
             Category::Help => L::Info,
         }
     }
+}
+
+fn bar_core_items() -> Vec<(
+    &'static str,
+    L,
+    &'static str,
+    &'static str,
+    &'static str,
+    fn(&crate::settings::TopPillSettings) -> bool,
+    fn(&mut Settings, bool),
+)> {
+    vec![
+        ("sa-bar-c-start", L::LayoutGrid, "EasyBar: Start Grid Icon", "Show or hide the Start menu grid icon on the left of EasyBar.", "easybar start grid left", |t| t.bar_show_start, |s, v| s.dock_top_pill.bar_show_start = v),
+        ("sa-bar-c-brand", L::AppWindow, "EasyBar: EasyShell Title", "Show or hide the bold EasyShell brand button on the left of EasyBar.", "easybar easyshell brand title left", |t| t.bar_show_brand, |s, v| s.dock_top_pill.bar_show_brand = v),
+        ("sa-bar-c-search", L::Search, "EasyBar: Search Button", "Show or hide the quick Search trigger on the left of EasyBar.", "easybar search button left", |t| t.bar_show_search, |s, v| s.dock_top_pill.bar_show_search = v),
+        ("sa-bar-c-cpu", L::Activity, "EasyBar: CPU Stats Button", "Show or hide the CPU icon in EasyBar's EasyStats cluster.", "easybar stats cpu icon", |t| t.bar_show_stats_cpu, |s, v| s.dock_top_pill.bar_show_stats_cpu = v),
+        ("sa-bar-c-mem", L::HardDrive, "EasyBar: Memory Stats Button", "Show or hide the Memory icon in EasyBar's EasyStats cluster.", "easybar stats memory ram icon", |t| t.bar_show_stats_mem, |s, v| s.dock_top_pill.bar_show_stats_mem = v),
+        ("sa-bar-c-sens", L::Thermometer, "EasyBar: Sensors Stats Button", "Show or hide the Sensors temperature icon in EasyBar.", "easybar stats sensors temp icon", |t| t.bar_show_stats_sensors, |s, v| s.dock_top_pill.bar_show_stats_sensors = v),
+        ("sa-bar-c-bat", L::Zap, "EasyBar: EasyBattery Stats Button", "Show or hide the EasyBattery lightning icon in EasyBar.", "easybar stats battery power icon", |t| t.bar_show_stats_battery, |s, v| s.dock_top_pill.bar_show_stats_battery = v),
+        ("sa-bar-c-tray", L::ChevronUp, "EasyBar: System Tray Area", "Show or hide the Windows system tray icons & chevron on EasyBar.", "easybar system tray icons", |t| t.bar_show_tray, |s, v| s.dock_top_pill.bar_show_tray = v),
+        ("sa-bar-c-awake", L::Coffee, "EasyBar: EasyAwake Coffee Button", "Show or hide the EasyAwake keep-screen-awake Coffee icon on EasyBar.", "easybar easyawake coffee icon", |t| t.bar_show_awake, |s, v| s.dock_top_pill.bar_show_awake = v),
+        ("sa-bar-c-status", L::Wifi, "EasyBar: Status Icons (Wi-Fi / Sound / Battery %)", "Show or hide the Wi-Fi, Volume, Battery %, and Language status cluster.", "easybar wifi volume battery status", |t| t.bar_show_status_icons, |s, v| s.dock_top_pill.bar_show_status_icons = v),
+        ("sa-bar-c-clock", L::Clock, "EasyBar: Date & Clock", "Show or hide the inline date & time display on EasyBar.", "easybar clock time date", |t| t.bar_show_clock, |s, v| s.dock_top_pill.bar_show_clock = v),
+        ("sa-bar-c-bell", L::Bell, "EasyBar: Notification Bell", "Show or hide the notification bell & DND badge on EasyBar.", "easybar bell notifications dnd", |t| t.bar_show_bell, |s, v| s.dock_top_pill.bar_show_bell = v),
+    ]
 }
 
 /// Builds LIVE interactive setting cards matching `query` across every Hub tab —
@@ -279,6 +310,34 @@ fn build_live_search_cards(
                 |st, v| st.dock_top_pill.menu_bar_theme = v,
             ),
         ));
+    }
+    if matches_q("easywidgets widget desktop clock analog digital flip weather animated") {
+        let wd = s.dock_widgets;
+        out.push(card(p, L::Clock, "EasyWidgets: Desktop Clock Widget", Some("Show a draggable, animated Clock widget on your desktop."), sw("sa-srch-wd-clk", p, wd.clock_enabled, |st, v| st.dock_widgets.clock_enabled = v)));
+        out.push(card(
+            p,
+            L::Palette,
+            "EasyWidgets: Clock Style",
+            Some("Choose from 2 Analog and 2 Digital clock styles."),
+            dropdown(
+                "sa-srch-wd-clk-style",
+                p,
+                wd.clock_style,
+                vec![
+                    (EasyClockStyle::AnalogClassic, "Analog Classic (Sweeping Hand)".into()),
+                    (EasyClockStyle::AnalogModern, "Analog Modern Minimal".into()),
+                    (EasyClockStyle::DigitalBold, "Digital Bold + Progress".into()),
+                    (EasyClockStyle::DigitalFlip, "Digital Flip Card".into()),
+                ],
+                |st, v| st.dock_widgets.clock_style = v,
+            ),
+        ));
+        out.push(card(p, L::Sun, "EasyWidgets: Animated Weather Widget", Some("Show an animated Weather widget on your desktop (drag to place)."), sw("sa-srch-wd-weather", p, wd.weather_enabled, |st, v| st.dock_widgets.weather_enabled = v)));
+    }
+    for (id, icon, title, desc, kw, get, set) in bar_core_items() {
+        if matches_q(kw) {
+            out.push(card(p, icon, title, Some(desc), sw(id, p, get(&tp), set)));
+        }
     }
     if matches_q("layout mode classic dock edge panel top pill split") {
         out.push(card(
@@ -1238,7 +1297,7 @@ fn build_category(
                 card(p, L::BatteryCharging, "Show Battery Percentage", Some("Show numeric battery percentage next to the battery icon."), sw("sa-batt-pct", p, s.dock_battery_level, |st, v| st.dock_battery_level = v)),
                 card(p, L::ChevronUp, "Compact System Tray", Some("Move extra tray icons into the overflow flyout."), sw("sa-tray-compact", p, s.dock_tray_compact, |st, v| st.dock_tray_compact = v)),
                 card(p, L::Rows2, "Two-Row System Tray", Some("Stack tray icons across two compact rows."), sw("sa-tray-2row", p, s.dock_tray_two_rows, |st, v| st.dock_tray_two_rows = v)),
-                section(p, "EASYBAR WIDGETS & MODULES (ADD / REMOVE)"),
+                section(p, "EASYBAR WIDGETS & MODULES - CHOOSE WHAT SHOWS ON EASYBAR"),
                 card(p, L::AppWindow, "Active App Name & Window Menu", Some("Show the focused app name on EasyBar with quick window actions."), sw("sa-bar-app", p, tp.bar_show_app_name, |st, v| st.dock_top_pill.bar_show_app_name = v)),
                 card(p, L::Music, "Centered Now Playing Pill", Some("Show a compact Now Playing track pill with Play/Pause & Next in the center of EasyBar."), sw("sa-bar-media", p, tp.bar_show_media, |st, v| st.dock_top_pill.bar_show_media = v)),
                 card(p, L::Activity, "Live Telemetry Numbers on Stats Icons", Some("Display fixed-width CPU %, RAM %, temp, and wattage next to EasyBar's stats icons."), sw("sa-bar-stats-num", p, tp.bar_show_stats_numbers, |st, v| st.dock_top_pill.bar_show_stats_numbers = v)),
@@ -1249,6 +1308,102 @@ fn build_category(
                 card(p, L::Moon, "Quick Dark / Light Mode Button", Some("Add a 1-click Windows Dark/Light appearance toggle icon to EasyBar."), sw("sa-bar-dark", p, tp.bar_show_quick_dark, |st, v| st.dock_top_pill.bar_show_quick_dark = v)),
                 card(p, L::Zap, "Middle-Click Battery Power Mode Cycler", Some("Middle-click the EasyBar Battery icon to cycle Balanced / Performance / Efficiency."), sw("sa-bar-pwr-cyc", p, tp.bar_show_power_cycler, |st, v| st.dock_top_pill.bar_show_power_cycler = v)),
                 card(p, L::Clock, "Clock Uptime & Week Details", Some("Hover or middle-click the EasyBar clock for uptime & week number."), sw("sa-bar-clk-det", p, tp.bar_show_clock_details, |st, v| st.dock_top_pill.bar_show_clock_details = v)),
+                section(p, "EASYBAR BUILT-IN ITEMS - SHOW OR HIDE"),
+            ]
+            .into_iter()
+            .chain(bar_core_items().into_iter().map(|it| card(p, it.1, it.2, Some(it.3), sw(it.0, p, (it.5)(&tp), it.6))))
+            .collect::<Vec<_>>()
+        }
+        Category::Widgets => {
+            let wd = s.dock_widgets;
+            let city_choice: &'static str = match s.dock_weather_city.trim() {
+                "London" => "London",
+                "New York" => "New York",
+                "Tokyo" => "Tokyo",
+                "Dubai" => "Dubai",
+                "Lahore" => "Lahore",
+                "Karachi" => "Karachi",
+                "Islamabad" => "Islamabad",
+                _ => "",
+            };
+            vec![
+                section(p, "DESKTOP EASYWIDGETS (ALWAYS ON DESKTOP LAYER)"),
+                card(
+                    p,
+                    L::Clock,
+                    "Desktop Clock Widget",
+                    Some("Pin an animated, draggable Clock widget directly on your desktop below normal windows."),
+                    sw("sa-wd-clk", p, wd.clock_enabled, |st, v| st.dock_widgets.clock_enabled = v),
+                ),
+                card(
+                    p,
+                    L::Palette,
+                    "Clock Widget Style (4 Styles)",
+                    Some("Switch between 2 smooth sweeping Analog faces and 2 animated Digital styles."),
+                    dropdown(
+                        "sa-wd-clk-style",
+                        p,
+                        wd.clock_style,
+                        vec![
+                            (EasyClockStyle::AnalogClassic, "Analog Classic (mechanical sweep)".into()),
+                            (EasyClockStyle::AnalogModern, "Analog Modern Minimal".into()),
+                            (EasyClockStyle::DigitalBold, "Digital Bold (seconds ring & date)".into()),
+                            (EasyClockStyle::DigitalFlip, "Digital Flip Card".into()),
+                        ],
+                        |st, v| st.dock_widgets.clock_style = v,
+                    ),
+                ),
+                card(
+                    p,
+                    L::CloudSun,
+                    "Animated Weather Widget",
+                    Some("Show a live, particle-animated Weather widget on your desktop (drag anywhere to position)."),
+                    sw("sa-wd-weather", p, wd.weather_enabled, |st, v| st.dock_widgets.weather_enabled = v),
+                ),
+                section(p, "WEATHER SOURCE & WIDGET POSITIONING"),
+                card(
+                    p,
+                    L::MapPin,
+                    "Use Windows Location for Weather",
+                    Some("Automatically detect your local city for both EasyWidgets Weather and EasyBar's Weather chip."),
+                    sw("sa-wd-loc", p, s.dock_weather_location, |st, v| st.dock_weather_location = v),
+                ),
+                card(
+                    p,
+                    L::Globe,
+                    "Weather City Preset",
+                    Some("Select a city for both EasyWidgets Weather and EasyBar Weather chip (or Automatic Location)."),
+                    dropdown(
+                        "sa-wd-city",
+                        p,
+                        city_choice,
+                        vec![
+                            ("", "Automatic (Windows Location)".into()),
+                            ("London", "London".into()),
+                            ("New York", "New York".into()),
+                            ("Tokyo", "Tokyo".into()),
+                            ("Dubai", "Dubai".into()),
+                            ("Lahore", "Lahore".into()),
+                            ("Karachi", "Karachi".into()),
+                            ("Islamabad", "Islamabad".into()),
+                        ],
+                        |st, v| st.dock_weather_city = v.to_string(),
+                    ),
+                ),
+                card(
+                    p,
+                    L::RefreshCw,
+                    "Reset Widget Positions",
+                    Some("Move Clock and Weather desktop widgets back to their default left-desktop coordinates."),
+                    button("sa-wd-reset", p, "Reset Positions", |_, cx| {
+                        settings::update(cx, |st| {
+                            st.dock_widgets.clock_x = 48;
+                            st.dock_widgets.clock_y = 64;
+                            st.dock_widgets.weather_x = 48;
+                            st.dock_widgets.weather_y = 268;
+                        });
+                    }),
+                ),
             ]
         }
         Category::PowerStats => {

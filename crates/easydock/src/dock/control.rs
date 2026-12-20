@@ -139,15 +139,15 @@ pub fn launch_or_restart_dock() {
     std::thread::spawn(|| {
         if is_running() {
             let _ = rf_win::single_instance::send_to(APP, "stop");
-            for _ in 0..30 {
+            for _ in 0..40 {
                 std::thread::sleep(Duration::from_millis(50));
-                if !is_running() {
+                if !is_running() && !rf_win::single_instance::is_announced(APP) {
                     break;
                 }
             }
         }
         if let Err(e) = start_process() {
-            log::warn!("dock: cannot launch EasyDock.exe: {e}");
+            log::warn!("dock: cannot launch EasyShell.exe: {e}");
         }
     });
 }
@@ -251,10 +251,45 @@ pub struct Keys {
     pub edge_handle: [u16; 5],
     pub top_pill: [u16; 8],
     pub motion: [u16; 4],
+    pub bar_flags: u32,
+    pub menu_bar_mode: bool,
+    pub menu_bar_theme: Option<crate::settings::ThemePref>,
+    pub handle_visible: bool,
+    pub dnd: bool,
+    pub widgets: crate::settings::EasyWidgetsSettings,
 }
 
 impl Keys {
     pub fn of(s: &Settings) -> Keys {
+        let tp = s.dock_top_pill;
+        let bar_flags = [
+            tp.bar_show_app_name,
+            tp.bar_show_media,
+            tp.bar_show_stats_numbers,
+            tp.bar_show_weather,
+            tp.bar_show_privacy,
+            tp.bar_show_awake_timer,
+            tp.bar_show_quick_snip,
+            tp.bar_show_quick_dark,
+            tp.bar_show_power_cycler,
+            tp.bar_show_clock_details,
+            tp.bar_show_start,
+            tp.bar_show_brand,
+            tp.bar_show_search,
+            tp.bar_show_stats_cpu,
+            tp.bar_show_stats_mem,
+            tp.bar_show_stats_sensors,
+            tp.bar_show_stats_battery,
+            tp.bar_show_tray,
+            tp.bar_show_awake,
+            tp.bar_show_status_icons,
+            tp.bar_show_clock,
+            tp.bar_show_bell,
+            s.temp_unit_fahrenheit,
+        ]
+        .iter()
+        .enumerate()
+        .fold(0u32, |acc, (i, &b)| acc | (u32::from(b) << i));
         Keys {
             reserve: s.dock_reserve,
             position: s.dock_position,
@@ -326,6 +361,12 @@ impl Keys {
                 u16::from(s.dock_motion.spring_bounce_pct.min(25)),
                 s.dock_motion.hover_ms.clamp(80, 360) as u16,
             ],
+            bar_flags,
+            menu_bar_mode: s.dock_top_pill.menu_bar_mode,
+            menu_bar_theme: s.dock_top_pill.menu_bar_theme,
+            handle_visible: s.dock_edge_panel.handle_visible,
+            dnd: s.dock_dnd,
+            widgets: s.dock_widgets,
         }
     }
 }
@@ -569,7 +610,10 @@ mod tests {
     }
 
     fn keys(reserve: bool, city: &str) -> Keys {
-        Keys { reserve, position: crate::settings::DockPosition::Bottom, city: city.into(), weather_location: false, look: [52, 50, 67, 62], magnify: crate::settings::DockMagnify::Full, animations: crate::settings::AnimPref::System, own_start: true, own_control_centre: true, own_calendar: true, own_notifications: true, status: Default::default(), side_tall: false, side_same: true, side_size: 100, tray_compact: false, tray_two_rows: false, show_desktop: false, clock_seconds: false, battery_level: false, labels: false, pins_left: false, apps_left: false, seasonal: true, hover_previews: true, app_menu: true, gap_menu: false, thin_when_maximized: true, compact_when_thin: false, maximized_backdrop: crate::settings::DockMaximizedBackdrop::Off, backdrop_always: false, start_recommended: true, start_grow: true, size: Default::default(), all_monitors: true, apps_where: crate::settings::DockAppsWhere::All, middle_shape: (false, false, false, String::new()), shell: [false; 5], corner_radius: 24, preview_size: 100, desktop_live_wallpaper: false, theme: crate::settings::ThemePref::System, adaptive_tone: true, opaque: false, translucent_opacity_pct: 38, layout_mode: crate::settings::DockLayoutMode::Classic, edge_side: crate::settings::EdgePanelSide::Right, edge_handle: [6, 140, 50, 80, 260], top_pill: [160, 32, 1, 1, 0, 96, 8, 0], motion: [360, 260, 0, 180] }
+        let mut k = Keys::of(&Settings::default());
+        k.reserve = reserve;
+        k.city = city.into();
+        k
     }
 
     #[test]

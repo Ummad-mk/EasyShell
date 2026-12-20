@@ -121,9 +121,11 @@ pub fn run_dock() {
             return;
         }
         if let Ok(exe) = std::env::current_exe() {
-            let hub_exe = exe.with_file_name("EasyDockHub.exe");
-            if hub_exe.is_file() && std::process::Command::new(hub_exe).spawn().is_ok() {
-                return;
+            for candidate in ["EasyShellHub.exe", "EasyDockHub.exe"] {
+                let hub_exe = exe.with_file_name(candidate);
+                if hub_exe.is_file() && std::process::Command::new(&hub_exe).spawn().is_ok() {
+                    return;
+                }
             }
         }
         if rf_win::single_instance::send_to(dock::control::APP, "settings") {

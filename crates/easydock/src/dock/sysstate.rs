@@ -76,7 +76,7 @@ pub fn start(right: Entity<RightIsland>, cx: &mut App) {
         audio: audio::snapshot(),
         network: network::snapshot(),
         battery,
-        media: Some(media::read_once()),
+        media: None,
         stats: None,
         inuse: InUse::default(),
         _media: Some(m),

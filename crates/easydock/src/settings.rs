@@ -362,6 +362,42 @@ pub enum TopPillIdleStyle {
     EdgeStrip,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum EasyClockStyle {
+    #[default]
+    AnalogClassic,
+    AnalogModern,
+    DigitalBold,
+    DigitalFlip,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EasyWidgetsSettings {
+    pub clock_enabled: bool,
+    pub clock_style: EasyClockStyle,
+    pub clock_x: i32,
+    pub clock_y: i32,
+    pub weather_enabled: bool,
+    pub weather_x: i32,
+    pub weather_y: i32,
+}
+
+impl Default for EasyWidgetsSettings {
+    fn default() -> Self {
+        Self {
+            clock_enabled: false,
+            clock_style: EasyClockStyle::AnalogClassic,
+            clock_x: 48,
+            clock_y: 64,
+            weather_enabled: false,
+            weather_x: 48,
+            weather_y: 268,
+        }
+    }
+}
+
 /// Configuration for the Top-Center Dynamic-Island-style hover pill (Search + Tools).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -418,6 +454,31 @@ pub struct TopPillSettings {
     /// Hover/middle-click Clock on EasyBar for system uptime & week number.
     #[serde(default = "default_true")]
     pub bar_show_clock_details: bool,
+    /// EasyBar core items — every one can be shown or hidden from EasyShell Hub (all on by default).
+    #[serde(default = "default_true")]
+    pub bar_show_start: bool,
+    #[serde(default = "default_true")]
+    pub bar_show_brand: bool,
+    #[serde(default = "default_true")]
+    pub bar_show_search: bool,
+    #[serde(default = "default_true")]
+    pub bar_show_stats_cpu: bool,
+    #[serde(default = "default_true")]
+    pub bar_show_stats_mem: bool,
+    #[serde(default = "default_true")]
+    pub bar_show_stats_sensors: bool,
+    #[serde(default = "default_true")]
+    pub bar_show_stats_battery: bool,
+    #[serde(default = "default_true")]
+    pub bar_show_tray: bool,
+    #[serde(default = "default_true")]
+    pub bar_show_awake: bool,
+    #[serde(default = "default_true")]
+    pub bar_show_status_icons: bool,
+    #[serde(default = "default_true")]
+    pub bar_show_clock: bool,
+    #[serde(default = "default_true")]
+    pub bar_show_bell: bool,
 }
 
 fn default_true() -> bool {
@@ -472,6 +533,18 @@ impl Default for TopPillSettings {
             bar_show_quick_dark: false,
             bar_show_power_cycler: true,
             bar_show_clock_details: true,
+            bar_show_start: true,
+            bar_show_brand: true,
+            bar_show_search: true,
+            bar_show_stats_cpu: true,
+            bar_show_stats_mem: true,
+            bar_show_stats_sensors: true,
+            bar_show_stats_battery: true,
+            bar_show_tray: true,
+            bar_show_awake: true,
+            bar_show_status_icons: true,
+            bar_show_clock: true,
+            bar_show_bell: true,
         }
     }
 }
@@ -1834,6 +1907,9 @@ pub struct Settings {
     /// Show the Focus / Pomodoro countdown timer inside Calendar.
     #[serde(default = "default_true")]
     pub dock_cal_timer: bool,
+    /// Desktop EasyWidgets (animated clocks & animated weather widgets pinned to desktop layer).
+    #[serde(default)]
+    pub dock_widgets: EasyWidgetsSettings,
 
     // ---- The dock's parts (shell/: `rustyfiles --shell`, the dock's process). ONE switch starts them all: `dock_enabled` (Settings ->
     // Dock). These five are the parts' own values, kept in the file under their old names as TROUBLESHOOTING OVERRIDES that the page
@@ -2307,6 +2383,7 @@ impl Default for Settings {
             dock_media_scrub: true,
             dock_win_snap_actions: true,
             dock_cal_timer: true,
+            dock_widgets: Default::default(),
             // (the parts' own values: true, so the one switch `dock_enabled` brings them all; see `dock/parts.rs`)
             shell_desktop_cover: true,
             shell_win_key: true,

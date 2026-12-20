@@ -162,6 +162,7 @@ impl RightIsland {
         }
         let mut island = RightIsland { glass, mon, content, lines, seconds: clock_seconds_on(cx), clock_task: None, reported, tray_extra: 0.0, focus: None, drives_read: false, status_press: None, lang: Default::default(), vol_rest: 0.0, tip_on: None, ime_icons: Default::default() };
         cx.observe_global::<super::sysstate::SysState>(|_, cx| cx.notify()).detach();
+        cx.observe_global::<super::weather_state::WeatherState>(|_, cx| cx.notify()).detach();
         island.start_clock(cx);
         island
     }
@@ -1559,10 +1560,10 @@ impl Render for RightIsland {
                 .mr(px(plan::RIGHT_GAP * k))
                 .gap(px(2.0))
                 .items_center()
-                .child(mk("easybar-cpu-btn", L::Activity, cpu_lbl, super::sysmon_panel::Tab::Cpu))
-                .child(mk("easybar-mem-btn", L::HardDrive, mem_lbl, super::sysmon_panel::Tab::Memory))
-                .child(mk("easybar-sens-btn", L::Thermometer, sens_lbl, super::sysmon_panel::Tab::Sensors))
-                .child(mk("easybar-bat-btn", L::Zap, bat_lbl, super::sysmon_panel::Tab::EasyBattery))
+                .children(tp_cfg.bar_show_stats_cpu.then(|| mk("easybar-cpu-btn", L::Activity, cpu_lbl, super::sysmon_panel::Tab::Cpu)))
+                .children(tp_cfg.bar_show_stats_mem.then(|| mk("easybar-mem-btn", L::HardDrive, mem_lbl, super::sysmon_panel::Tab::Memory)))
+                .children(tp_cfg.bar_show_stats_sensors.then(|| mk("easybar-sens-btn", L::Thermometer, sens_lbl, super::sysmon_panel::Tab::Sensors)))
+                .children(tp_cfg.bar_show_stats_battery.then(|| mk("easybar-bat-btn", L::Zap, bat_lbl, super::sysmon_panel::Tab::EasyBattery)))
         });
 
         let easybar_privacy_pill = (menu_bar && tp_cfg.bar_show_privacy).then(|| {
@@ -1637,38 +1638,83 @@ impl Render for RightIsland {
             any.then_some(row.mr(px(4.0)))
         }).flatten();
 
+        let easybar_weather_chip = (menu_bar && tp_cfg.bar_show_weather).then(|| {
+            super::weather_state::current(cx).map(|obs| {
+                let t = if temp_f { obs.temp_c * 9.0 / 5.0 + 32.0 } else { obs.temp_c };
+                let icon = match super::plan::weather_picture(obs.code, obs.is_day) {
+                    super::plan::WeatherPicture::Sun => L::Sun,
+                    super::plan::WeatherPicture::Moon => L::Moon,
+                    super::plan::WeatherPicture::CloudSun => L::CloudSun,
+                    super::plan::WeatherPicture::CloudMoon => L::CloudMoon,
+                    super::plan::WeatherPicture::Cloud => L::Cloud,
+                    super::plan::WeatherPicture::Fog => L::CloudFog,
+                    super::plan::WeatherPicture::Drizzle => L::CloudDrizzle,
+                    super::plan::WeatherPicture::Rain => L::CloudRain,
+                    super::plan::WeatherPicture::Snow => L::CloudSnow,
+                    super::plan::WeatherPicture::Thunder => L::CloudLightning,
+                    super::plan::WeatherPicture::Hail => L::CloudHail,
+                };
+                div()
+                    .id("easybar-weather-btn")
+                    .mr(px(4.0))
+                    .px(px(6.0))
+                    .h(px(22.0))
+                    .rounded(px(6.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.0))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                        cx.stop_propagation();
+                        super::actions::open_dock_settings_app(cx);
+                    })
+                    .child(Icon::new(icon).size(px(13.5)).text_color(bar_icon_col))
+                    .child(div().text_size(px(11.0)).font_weight(FontWeight::MEDIUM).text_color(bar_icon_col).child(format!("{t:.0}°")))
+            })
+        }).flatten();
+
         let easybar_center_media = (menu_bar && tp_cfg.bar_show_media).then(|| {
             let sess = cx.try_global::<super::sysstate::SysState>().and_then(|s| s.media.as_ref()?.session.clone());
-            sess.filter(|m| !m.title.trim().is_empty()).map(|m| {
-                let label = if m.artist.trim().is_empty() {
-                    m.title.clone()
-                } else {
-                    format!("{} — {}", m.title, m.artist)
-                };
-                h_flex()
-                    .id("easybar-media-pill")
-                    .px(px(8.0))
-                    .h(px(22.0))
-                    .gap(px(5.0))
-                    .rounded(px(6.0))
-                    .items_center()
-                    .hover(move |s| s.bg(hover))
-                    .child(
-                        div()
-                            .id("easybar-media-title")
-                            .max_w(px(210.0))
-                            .flex()
-                            .items_center()
-                            .gap(px(4.0))
-                            .cursor_pointer()
-                            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                                cx.stop_propagation();
-                                super::panel::toggle_control_centre_on(mon, cx);
-                            })
-                            .child(Icon::new(L::Music).size(px(12.5)).text_color(bar_icon_col))
-                            .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(11.5)).text_color(bar_icon_col).child(label)),
-                    )
-                    .child(
+            let (label, playing, has_track) = match sess.filter(|m| !m.title.trim().is_empty()) {
+                Some(m) => {
+                    let lbl = if m.artist.trim().is_empty() {
+                        m.title
+                    } else {
+                        format!("{} — {}", m.title, m.artist)
+                    };
+                    (lbl, m.playing, true)
+                }
+                None => (String::from("Now Playing"), false, false),
+            };
+            h_flex()
+                .id("easybar-media-pill")
+                .w(px(super::now_playing::PILL_W))
+                .px(px(8.0))
+                .h(px(22.0))
+                .gap(px(5.0))
+                .rounded_full()
+                .justify_center()
+                .items_center()
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                    cx.stop_propagation();
+                    super::now_playing::toggle(mon, cx);
+                })
+                .child(Icon::new(L::Music).size(px(12.5)).text_color(bar_icon_col))
+                .child(
+                    div()
+                        .max_w(px(if has_track { 165.0 } else { 120.0 }))
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .text_size(px(11.5))
+                        .text_color(bar_icon_col)
+                        .child(label),
+                )
+                .when(has_track, |d| {
+                    d.child(
                         div()
                             .id("easybar-media-play")
                             .w(px(20.0))
@@ -1683,7 +1729,7 @@ impl Render for RightIsland {
                                 cx.stop_propagation();
                                 super::sysstate::media_transport(rf_win::sysstatus::media::Transport::PlayPause, cx);
                             })
-                            .child(Icon::new(if m.playing { L::Pause } else { L::Play }).size(px(12.0)).text_color(bar_icon_col)),
+                            .child(Icon::new(if playing { L::Pause } else { L::Play }).size(px(12.0)).text_color(bar_icon_col)),
                     )
                     .child(
                         div()
@@ -1702,8 +1748,9 @@ impl Render for RightIsland {
                             })
                             .child(Icon::new(L::SkipForward).size(px(12.0)).text_color(bar_icon_col)),
                     )
-            })
-        }).flatten();
+                })
+        });
+        let bar_logical_w = f32::from(window.viewport_size().width);
 
         let menu_bar_left = menu_bar.then(|| {
             let fg = if bar_emperor { rgb(0xC59B27).into() } else { pal.text().hsla() };
@@ -1726,7 +1773,7 @@ impl Render for RightIsland {
                 .pl(px(10.0))
                 .gap(px(4.0))
                 .items_center()
-                .child(
+                .children(tp_cfg.bar_show_start.then(|| {
                     div()
                         .id("menubar-start-btn")
                         .w(px(26.0))
@@ -1741,9 +1788,9 @@ impl Render for RightIsland {
                             cx.stop_propagation();
                             super::left::press_start(mon, cx);
                         })
-                        .child(Icon::new(L::LayoutGrid).size(px(14.0)).text_color(fg)),
-                )
-                .child(
+                        .child(Icon::new(L::LayoutGrid).size(px(14.0)).text_color(fg))
+                }))
+                .children(tp_cfg.bar_show_brand.then(|| {
                     div()
                         .id("menubar-brand-btn")
                         .px(px(8.0))
@@ -1760,8 +1807,8 @@ impl Render for RightIsland {
                             cx.stop_propagation();
                             super::actions::open_dock_settings_app(cx);
                         })
-                        .child("EasyShell"),
-                )
+                        .child("EasyShell")
+                }))
                 .when_some(fg_app, |d, (_hwnd, title)| {
                     d.child(
                         div()
@@ -1784,7 +1831,7 @@ impl Render for RightIsland {
                             .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(title)),
                     )
                 })
-                .child(
+                .children(tp_cfg.bar_show_search.then(|| {
                     div()
                         .id("menubar-search-btn")
                         .px(px(7.0))
@@ -1800,8 +1847,8 @@ impl Render for RightIsland {
                             super::left::press_start(mon, cx);
                         })
                         .child(Icon::new(L::Search).size(px(13.0)).text_color(fg))
-                        .child(div().text_size(px(11.5)).text_color(if bar_emperor { fg } else { Hsla { a: 0.80, ..brand_fg } }).child("Search")),
-                )
+                        .child(div().text_size(px(11.5)).text_color(if bar_emperor { fg } else { Hsla { a: 0.80, ..brand_fg } }).child("Search"))
+                }))
         });
 
         // the New Year's snow on the island's glass (seasonal.rs; the box is exactly the glass), none while the merged bar has it
@@ -1845,18 +1892,19 @@ impl Render for RightIsland {
                 .items_center()
                 .when(!menu_bar, |d| d.children(unified_left))
                 .children(menu_bar_left)
-                .when(menu_bar, |d| d.child(div().flex_1().flex().items_center().justify_center().children(easybar_center_media)))
+                .when(menu_bar, |d| d.child(div().flex_1()))
+                .children(easybar_weather_chip)
                 .children(easybar_privacy_pill)
                 .children(easybar_quick_utils)
                 .children(sysmon_btn)
                 .children(easybar_stats_btns)
-                .children(tray)
-                .child(awake_button(pal, bar_emperor, tp_cfg.bar_show_awake_timer, k, vertical, mon, self.glass.clone(), cx))
+                .children(tray.filter(|_| !menu_bar || tp_cfg.bar_show_tray))
+                .children((!menu_bar || tp_cfg.bar_show_awake).then(|| awake_button(pal, bar_emperor, tp_cfg.bar_show_awake_timer, k, vertical, mon, self.glass.clone(), cx)))
                 // the island's own buttons (`status_row` above), then the separator the coffee button sits in front of
-                .children(status_row)
+                .children(status_row.filter(|_| !menu_bar || tp_cfg.bar_show_status_icons))
                 .child(div().when(!vertical, |d| d.ml(px(plan::RIGHT_SEP_GAP * k)).w(px(rf_win::dock::layout::SEPARATOR_WIDTH * k)).h(px(plan::RIGHT_SEP_HEIGHT * k))).when(vertical, |d| d.mt(px(plan::RIGHT_SEP_GAP * k)).h(px(rf_win::dock::layout::SEPARATOR_WIDTH * k)).w(px(plan::RIGHT_SEP_HEIGHT * k))).bg(pal.separator().hsla()))
-                .child(clock)
-                .when(self.content.bell, |d| {
+                .when(!menu_bar || tp_cfg.bar_show_clock, |d| d.child(clock))
+                .when(self.content.bell && (!menu_bar || tp_cfg.bar_show_bell), |d| {
                     d.child(
                         div()
                             .id("dock-bell-tip")
@@ -1876,6 +1924,21 @@ impl Render for RightIsland {
                     )
                 }),
         )
+        .when_some(easybar_center_media, |d, pill| {
+            let left = ((bar_logical_w - super::now_playing::PILL_W) * 0.5).max(0.0);
+            d.child(
+                div()
+                    .absolute()
+                    .top(px(0.0))
+                    .bottom(px(0.0))
+                    .left(px(left))
+                    .w(px(super::now_playing::PILL_W))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(pill),
+            )
+        })
         .into_any_element()
     }
 }

@@ -76,6 +76,7 @@ mod middle;
 mod notif_model;
 mod notif_state;
 mod notif_view;
+mod now_playing;
 mod own_pins;
 pub(crate) mod parts;
 pub(crate) mod parts_status;
@@ -101,7 +102,9 @@ pub(crate) mod tray_feed;
 mod tray_source;
 mod tray_strip;
 mod tray_tip;
+mod weather_state;
 mod weather_text;
+mod widgets;
 
 use futures::channel::mpsc::UnboundedReceiver;
 use gpui_kit::App;
@@ -120,9 +123,13 @@ pub fn acquire() -> Option<(rf_win::single_instance::InstanceGuard, UnboundedRec
     match rf_win::single_instance::acquire_app(control::APP, "hello") {
         rf_win::single_instance::Role::Forwarded => None,
         rf_win::single_instance::Role::Primary(guard) => {
-            // A dock that is alive but did not answer the greeting in time (the place is then taken anyway, for a dock that hung
-            // or is ending) still says it is there: two docks would stack two taskbars (issue 1459: a second one came up from an
-            // Open / Save window of another program). The sign is gone the moment its process is, so a dead dock never blocks this.
+            // Brief grace wait if a restarting previous instance is still closing its announcement handle.
+            for _ in 0..10 {
+                if !rf_win::single_instance::is_announced(control::APP) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
             if rf_win::single_instance::is_announced(control::APP) {
                 log::warn!("dock: another dock is running (it did not answer in time); this process ends");
                 return None;
