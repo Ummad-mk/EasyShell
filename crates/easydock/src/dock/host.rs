@@ -1160,6 +1160,33 @@ pub fn home_work(cx: &App) -> Option<(f32, Rect)> {
     Some((mon.scale(), mon.work))
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(super) struct HomeMonitor {
+    pub work: Rect,
+    pub scale: f32,
+}
+
+pub(super) fn home_monitor(cx: &App) -> Option<HomeMonitor> {
+    let (mon, _) = cx.try_global::<Host>()?.area()?;
+    Some(HomeMonitor { work: mon.work, scale: mon.scale() })
+}
+
+pub(super) fn is_dark(cx: &App) -> bool {
+    cx.try_global::<Env>().is_none_or(|e| e.dark)
+}
+
+pub(super) fn lowest_island_hwnd(cx: &App) -> isize {
+    let Some(h) = cx.try_global::<Host>() else { return 0 };
+    let hwnds: Vec<isize> = h.home().placed.iter().map(|p| p.hwnd).collect();
+    rf_win::dock::band_backdrop::lowest_island(&hwnds)
+}
+
+pub(super) fn dock_window_rects(cx: &App) -> Vec<Rect> {
+    let Some(h) = cx.try_global::<Host>() else { return Vec::new() };
+    let Some(geo) = h.home().geo else { return Vec::new() };
+    [Kind::Left, Kind::Middle, Kind::Right].into_iter().map(|k| geo.glass(k)).collect()
+}
+
 /// Device px per dock unit (the monitor's scale times the dock's size) as of the last layout, for the dock on this monitor.
 /// `None` before a layout.
 pub fn dock_unit_on(mon: MonId, cx: &App) -> Option<f32> {
@@ -3290,6 +3317,7 @@ fn apply_reloaded(fresh: Option<Settings>, stamp: Option<SystemTime>, cx: &mut A
         }
         super::weather_state::sync(cx);
         super::widgets::on_settings(cx);
+        super::snow_overlay::sync(cx);
         return;
     }
     crate::settings::apply_component_theme(cx);
@@ -3432,6 +3460,7 @@ fn apply_reloaded(fresh: Option<Settings>, stamp: Option<SystemTime>, cx: &mut A
     super::band_backdrop::on_settings(cx);
     super::weather_state::sync(cx);
     super::widgets::on_settings(cx);
+    super::snow_overlay::sync(cx);
     if ch.size || ch.side || ch.autohide {
         let ids: Vec<MonId> = cx.try_global::<Host>().map(|h| h.docks.iter().map(|d| d.id).collect()).unwrap_or_default();
         for id in ids {
@@ -3531,6 +3560,7 @@ pub fn shutdown(cx: &mut App) {
     super::bin_feed::stop(cx);
     super::band_backdrop::stop(cx);
     super::widgets::stop(cx);
+    super::snow_overlay::stop(cx);
     let mut host = cx.remove_global::<Host>();
     // the news the Settings page read about the parts goes with the dock
     super::parts_status::stop();
@@ -3772,6 +3802,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
     super::band_backdrop::start(cx);
     super::weather_state::sync(cx);
     super::widgets::on_settings(cx);
+    super::snow_overlay::sync(cx);
     // The other programs' tray icons (nothing at all without a tray source: see tray_source.rs). After the setup job above has been queued:
     // the strip asks for a wider right island at once, and that placement must come after the first one, which was worked out for the
     // island without a strip and would otherwise be the last word.

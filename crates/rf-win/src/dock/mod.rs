@@ -122,6 +122,7 @@ pub mod status_order;
 pub mod size;
 pub mod spring;
 pub mod size_live;
+pub mod snow_surfaces;
 pub mod sysmon;
 pub mod sysmon_ext;
 pub mod system;

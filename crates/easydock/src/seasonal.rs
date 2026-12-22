@@ -366,6 +366,70 @@ pub fn grains(w: f32, h: f32, radius: f32) -> Vec<(f32, f32, f32, f32)> {
     out
 }
 
+/// Global shake-to-clear pulse queue shared across pinned widgets, window motion tracker, and cursor wiggle detection.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ShakePulse {
+    pub x: i32,
+    pub y: i32,
+    pub strength: f32,
+}
+
+static SHAKES: std::sync::Mutex<Vec<ShakePulse>> = std::sync::Mutex::new(Vec::new());
+
+/// Records a shake at physical screen point `(x, y)` with `strength` (`0.0..=1.5`) so nearby settled snow bursts away.
+pub fn record_shake(x: i32, y: i32, strength: f32) {
+    let mut g = SHAKES.lock().unwrap_or_else(|e| e.into_inner());
+    if g.len() < 16 {
+        g.push(ShakePulse { x, y, strength: strength.clamp(0.1, 2.0) });
+    }
+}
+
+/// Drains all queued shake pulses since the last frame.
+pub fn take_shakes() -> Vec<ShakePulse> {
+    let mut g = SHAKES.lock().unwrap_or_else(|e| e.into_inner());
+    if g.is_empty() { Vec::new() } else { std::mem::take(&mut *g) }
+}
+
+/// Detects back-and-forth horizontal shake reversals while dragging an item (widget, icon, or window) or shaking the cursor.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DragShakeDetector {
+    last_x: i32,
+    last_dx: i32,
+    reversals: u8,
+    window_start_ms: u64,
+    initialized: bool,
+}
+
+impl DragShakeDetector {
+    pub fn push(&mut self, x: i32, now_ms: u64, threshold_reversals: u8) -> bool {
+        if !self.initialized {
+            self.initialized = true;
+            self.last_x = x;
+            self.window_start_ms = now_ms;
+            return false;
+        }
+        let dx = x - self.last_x;
+        if dx.abs() < 8 {
+            return false;
+        }
+        self.last_x = x;
+        if now_ms.saturating_sub(self.window_start_ms) > 420 {
+            self.reversals = 0;
+            self.window_start_ms = now_ms;
+        }
+        if (dx > 0 && self.last_dx < 0) || (dx < 0 && self.last_dx > 0) {
+            self.reversals = self.reversals.saturating_add(1);
+        }
+        self.last_dx = dx;
+        if self.reversals >= threshold_reversals {
+            self.reversals = 0;
+            self.window_start_ms = now_ms;
+            return true;
+        }
+        false
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Season, snow_outline};
@@ -422,5 +486,14 @@ mod tests {
             bottom[i].1 - top[i].1
         };
         assert!((depth_at_centre(600.0) - depth_at_centre(640.0)).abs() < 0.05);
+    }
+
+    #[test]
+    fn drag_shake_detector_fires_on_rapid_reversals() {
+        let mut d = super::DragShakeDetector::default();
+        assert!(!d.push(100, 0, 2));
+        assert!(!d.push(140, 40, 2)); // +40
+        assert!(!d.push(95, 90, 2)); // -45 (rev 1)
+        assert!(d.push(145, 140, 2)); // +50 (rev 2 -> triggers)
     }
 }

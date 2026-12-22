@@ -10,7 +10,7 @@ use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND};
+use windows::Win32::Foundation::{CloseHandle, HWND};
 use windows::Win32::Graphics::Dwm::{DWM_TIMING_INFO, DwmGetCompositionTimingInfo};
 use windows::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIfTable2, MIB_IF_TABLE2};
 use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
@@ -248,7 +248,7 @@ impl PdhExtReader {
         if unsafe { open_q(std::ptr::null(), 0, &mut query) } != 0 || query.is_null() {
             return None;
         }
-        let mut add = |path: &str| -> *mut c_void {
+        let add = |path: &str| -> *mut c_void {
             let w = wide_null(path);
             let mut c = std::ptr::null_mut();
             let _ = unsafe { add_c(query, w.as_ptr(), 0, &mut c) };

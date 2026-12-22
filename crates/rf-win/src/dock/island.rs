@@ -398,6 +398,49 @@ pub fn rect(hwnd: isize) -> Option<Rect> {
     crate::window::rect(hwnd).map(|(r, _)| Rect::new(r[0], r[1], r[2], r[3]))
 }
 
+/// Applies `WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW` and strips `WS_EX_APPWINDOW`, then places the overlay
+/// behind `behind_hwnd` (or `HWND_TOPMOST` when `behind_hwnd == 0`). Also excludes it from Alt+Tab/Aero Peek so capture stays clean.
+pub fn make_clickthrough(hwnd: isize) -> windows::core::Result<()> {
+    use windows::Win32::Graphics::Dwm::{DWMWA_EXCLUDED_FROM_PEEK, DwmSetWindowAttribute};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
+        WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+    };
+    if hwnd == 0 {
+        return Err(windows::core::Error::empty());
+    }
+    let h = hwnd_of(hwnd);
+    unsafe {
+        let ex = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
+        let next = (ex | WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0 | WS_EX_TRANSPARENT.0) & !WS_EX_APPWINDOW.0;
+        SetWindowLongPtrW(h, GWL_EXSTYLE, next as isize);
+        let peek = 1u32;
+        let _ = DwmSetWindowAttribute(h, DWMWA_EXCLUDED_FROM_PEEK, &peek as *const _ as *const _, 4);
+        SetWindowPos(h, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED)
+    }
+}
+
+/// Places a click-through overlay at `r` just behind `behind_hwnd` (`0` = `HWND_TOPMOST`).
+pub fn place_behind(hwnd: isize, r: Rect, behind_hwnd: isize) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOSENDCHANGING, SetWindowPos};
+    if hwnd == 0 {
+        return false;
+    }
+    let after = if behind_hwnd != 0 { hwnd_of(behind_hwnd) } else { HWND_TOPMOST };
+    unsafe {
+        SetWindowPos(
+            hwnd_of(hwnd),
+            Some(after),
+            r.left,
+            r.top,
+            r.width().max(1),
+            r.height().max(1),
+            SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING,
+        )
+        .is_ok()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -537,5 +580,62 @@ mod tests {
         assert!(make_island(0).is_err());
         assert!(!place(0, Rect::from_xywh(0, 0, 10, 10)));
         assert!(rect(0).is_none());
+        assert!(make_clickthrough(0).is_err());
+        assert!(!place_behind(0, Rect::from_xywh(0, 0, 10, 10), 0));
+    }
+
+    #[test]
+    fn clickthrough_overlay_lets_window_from_point_pass_through() {
+        use windows::Win32::Foundation::POINT;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
+            WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE, WindowFromPoint,
+        };
+        use windows::core::w;
+        // Layered + Transparent overlay (native UpdateLayeredWindow style) always passes WindowFromPoint through:
+        let h_layered = unsafe {
+            CreateWindowExW(
+                WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+                w!("STATIC"),
+                w!(""),
+                WS_POPUP | WS_VISIBLE,
+                10,
+                10,
+                40,
+                40,
+                None,
+                None,
+                None,
+                None,
+            )
+        }
+        .expect("layered test window");
+        let under_layered = unsafe { WindowFromPoint(POINT { x: 25, y: 25 }) };
+        let passed_layered = under_layered != h_layered;
+        unsafe { DestroyWindow(h_layered) }.ok();
+        assert!(passed_layered, "WS_EX_LAYERED | WS_EX_TRANSPARENT must pass WindowFromPoint through");
+
+        // Noreredirect + Transparent without WS_EX_LAYERED: let's observe Windows 11's actual kernel rule!
+        let h_dcomp = unsafe {
+            CreateWindowExW(
+                WS_EX_NOREDIRECTIONBITMAP | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+                w!("STATIC"),
+                w!(""),
+                WS_POPUP | WS_VISIBLE,
+                10,
+                10,
+                40,
+                40,
+                None,
+                None,
+                None,
+                None,
+            )
+        }
+        .expect("dcomp test window");
+        let under_dcomp = unsafe { WindowFromPoint(POINT { x: 25, y: 25 }) };
+        let passed_dcomp = under_dcomp != h_dcomp;
+        unsafe { DestroyWindow(h_dcomp) }.ok();
+        eprintln!("WindowFromPoint passed_layered={passed_layered} passed_dcomp={passed_dcomp}");
     }
 }

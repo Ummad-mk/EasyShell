@@ -41,6 +41,17 @@ pub fn window_ids(cx: &App) -> Vec<WindowId> {
         .unwrap_or_default()
 }
 
+pub(super) fn desktop_widget_rects(cx: &App) -> Vec<(u64, Rect)> {
+    cx.try_global::<WidgetsHost>()
+        .map(|h| {
+            h.slots
+                .iter()
+                .filter_map(|s| island::rect(s.hwnd).map(|r| (0x9000_0000_0000_0000u64 | (s.hwnd as u64), r)))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 pub(super) fn on_settings(cx: &mut App) {
     sync(cx);
 }
@@ -298,6 +309,8 @@ impl WidgetView {
         let id = self.id;
         cx.spawn(async move |this, cx| {
             let mut last_xy = (wx, wy);
+            let drag_t0 = std::time::Instant::now();
+            let mut shake = crate::seasonal::DragShakeDetector::default();
             loop {
                 cx.background_executor().timer(Duration::from_millis(16)).await;
                 let down = geo::any_button_down();
@@ -331,6 +344,9 @@ impl WidgetView {
                         return false;
                     }
                     if let Some((mx, my)) = cursor {
+                        if shake.push(mx, drag_t0.elapsed().as_millis() as u64, 2) {
+                            crate::seasonal::record_shake(mx, my, 1.0);
+                        }
                         let w_px = (sz.0 * sc).round() as i32;
                         let h_px = (sz.1 * sc).round() as i32;
                         let rect = clamp_widget_rect(bounds, sx0 + (mx - cx0), sy0 + (my - cy0), w_px, h_px);
