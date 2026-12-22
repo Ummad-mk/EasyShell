@@ -142,7 +142,8 @@ impl MsgSender for Win32Sender {
                 return Outcome::TargetGone;
             }
             let mut result = 0usize;
-            let r = SendMessageTimeoutW(h, raw.msg, WPARAM(raw.wparam), LPARAM(raw.lparam), SMTO_ABORTIFHUNG, self.timeout_ms, Some(&mut result));
+            let timeout = crate::power_lifecycle::wake_timeout_ms(self.timeout_ms);
+            let r = SendMessageTimeoutW(h, raw.msg, WPARAM(raw.wparam), LPARAM(raw.lparam), SMTO_ABORTIFHUNG, timeout, Some(&mut result));
             if r.0 != 0 {
                 Outcome::Delivered(result as isize)
             } else if IsWindow(Some(h)).as_bool() {
@@ -568,7 +569,8 @@ unsafe extern "system" fn band_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     if explorer != 0 {
         unsafe {
             if InSendMessage().as_bool() || msg == WM_COPYDATA {
-                let _ = SendMessageTimeoutW(hwnd_of(explorer), msg, wp, lp, SMTO_ABORTIFHUNG, FORWARD_TIMEOUT_MS, Some(&mut answer));
+                let timeout = crate::power_lifecycle::wake_timeout_ms(FORWARD_TIMEOUT_MS);
+                let _ = SendMessageTimeoutW(hwnd_of(explorer), msg, wp, lp, SMTO_ABORTIFHUNG, timeout, Some(&mut answer));
             } else {
                 let _ = PostMessageW(Some(hwnd_of(explorer)), msg, wp, lp);
             }

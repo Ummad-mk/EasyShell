@@ -373,6 +373,10 @@ pub(crate) enum Cmd {
     RevealStart,
     /// Cross-process snip reveal ended: restore `WDA_EXCLUDEFROMCAPTURE`, flush DWM, and resume capture.
     RevealEnd,
+    /// OS is entering suspend (`PBT_APMSUSPEND`): pause capture, VSync pacing, and GPU work cleanly.
+    Suspend,
+    /// OS resumed from sleep/Modern Standby: reset capture retry backoffs and wake cleanly.
+    Resume,
 }
 
 impl Cmd {
@@ -392,6 +396,8 @@ impl Cmd {
             Cmd::ScanNow => "scan",
             Cmd::RevealStart => "reveal_start",
             Cmd::RevealEnd => "reveal_end",
+            Cmd::Suspend => "suspend",
+            Cmd::Resume => "resume",
         }
     }
 }
@@ -841,6 +847,16 @@ pub fn set_freezable(hwnd: isize, on: bool) {
     if matches!(states().get(&hwnd), Some(GlassState::Starting | GlassState::Running)) {
         send_if_running(Cmd::Freezable { hwnd, on });
     }
+}
+
+/// Asks the engine thread to pause GPU capture & composition loops cleanly while the PC suspends.
+pub fn notify_suspend() {
+    send_if_running(Cmd::Suspend);
+}
+
+/// Asks the engine thread to reset stale capture backoffs/sessions after OS resume for fast single-shot recovery.
+pub fn notify_resume() {
+    send_if_running(Cmd::Resume);
 }
 
 /// What the window's glass is doing now.

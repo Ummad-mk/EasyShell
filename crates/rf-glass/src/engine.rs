@@ -1043,6 +1043,8 @@ struct Engine {
     reveal: Option<AffinityReveal>,
     /// Safety deadline while capture exclusion is paused for an in-flight snip (`None` when idle).
     reveal_until: Option<Instant>,
+    /// True between `Cmd::Suspend` and `Cmd::Resume` so the engine parks at 0% GPU/CPU without DXGI stalls.
+    suspended: bool,
 }
 
 /// The multithreaded WinRT apartment of the engine thread: entered before any WinRT object is touched, left when the thread ends (also
@@ -1122,6 +1124,7 @@ impl Engine {
             input_desktop_waiting: false,
             reveal: None,
             reveal_until: None,
+            suspended: false,
         }
     }
 
@@ -1201,6 +1204,28 @@ impl Engine {
             Cmd::ScanNow => self.scan_now = true,
             Cmd::RevealStart => self.begin_reveal(),
             Cmd::RevealEnd => self.end_reveal(),
+            Cmd::Suspend => {
+                self.suspended = true;
+                self.instant_flushes = 0;
+                log::info!("glass: suspended for OS sleep");
+            }
+            Cmd::Resume => {
+                self.suspended = false;
+                self.instant_flushes = 0;
+                self.reopen = Reopen::default();
+                self.session_retry = None;
+                self.input_desktop = None;
+                self.throttle = None;
+                self.cover_due = true;
+                self.last_device_check = Instant::now();
+                // Drop stale DXGI/WGC monitor captures from before sleep so `sync_monitors` opens fresh ones once.
+                self.mons.clear();
+                for w in self.wins.values_mut() {
+                    w.restale();
+                    w.presented = None;
+                }
+                log::info!("glass: resumed from OS sleep (clean capture state reset)");
+            }
         }
     }
 
@@ -1426,6 +1451,9 @@ impl Engine {
         }
         if self.wins.is_empty() {
             return true;
+        }
+        if self.suspended {
+            return self.wait_command(Duration::from_millis(5_000));
         }
         if let Some(deadline) = self.reveal_until {
             let now = Instant::now();

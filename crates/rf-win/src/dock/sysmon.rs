@@ -1211,6 +1211,7 @@ pub struct Sampler {
     cached_disk: (u8, f32, f32, f32),
     cached_battery: BatteryDetail,
     cached_conservation: ConservationState,
+    last_snapshot: Snapshot,
 }
 
 // SAFETY: Sampler holds Win32 handles/function pointers that are only ever accessed under exclusive `&mut self` (e.g. inside a Mutex).
@@ -1240,10 +1241,20 @@ impl Sampler {
             cached_disk: (0, 0.0, 0.0, 0.0),
             cached_battery: BatteryDetail::default(),
             cached_conservation: ConservationState::default(),
+            last_snapshot: Snapshot::default(),
         }
     }
 
     pub fn sample(&mut self) -> Snapshot {
+        self.sample_with(false)
+    }
+
+    /// Samples telemetry with a D3cold-safe NVIDIA discrete GPU guard: when `want_dgpu` is false,
+    /// NVML is suppressed on DC battery and always suppressed while suspended or within 2.5s of OS wake.
+    pub fn sample_with(&mut self, want_dgpu: bool) -> Snapshot {
+        if crate::power_lifecycle::is_suspended() || crate::power_lifecycle::in_wake_window(1_500) {
+            return self.last_snapshot.clone();
+        }
         let (cpu_pct, cpu_user_pct, cpu_system_pct) = if let Some(cur) = read_cpu_times() {
             let split = if let Some(prev) = self.last {
                 cpu_split_from_deltas(
@@ -1310,11 +1321,12 @@ impl Sampler {
         let acpi_primary = sensors.first().map(|s| s.temp_c);
         let acpi_secondary = sensors.get(1).map(|s| s.temp_c);
 
-        let nvml_temp = self.nvml.as_ref().and_then(NvmlSensor::read_temp);
-        let gpu_util_pct = self.nvml.as_ref().and_then(NvmlSensor::read_util);
-        let gpu_ghz = self.nvml.as_ref().and_then(NvmlSensor::read_ghz);
-        let gpu_power_w = self.nvml.as_ref().and_then(NvmlSensor::read_power_w);
-        let gpu_fan_pct = self.nvml.as_ref().and_then(NvmlSensor::read_fan_pct);
+        let poll_nvml = crate::power_lifecycle::should_poll_nvml(want_dgpu);
+        let nvml_temp = if poll_nvml { self.nvml.as_ref().and_then(NvmlSensor::read_temp) } else { None };
+        let gpu_util_pct = if poll_nvml { self.nvml.as_ref().and_then(NvmlSensor::read_util) } else { None };
+        let gpu_ghz = if poll_nvml { self.nvml.as_ref().and_then(NvmlSensor::read_ghz) } else { None };
+        let gpu_power_w = if poll_nvml { self.nvml.as_ref().and_then(NvmlSensor::read_power_w) } else { None };
+        let gpu_fan_pct = if poll_nvml { self.nvml.as_ref().and_then(NvmlSensor::read_fan_pct) } else { None };
 
         let cpu_temp_c = acpi_primary;
         let gpu_temp_c = nvml_temp.or(acpi_secondary);
@@ -1335,7 +1347,7 @@ impl Sampler {
         let conservation = self.cached_conservation;
         let uptime_secs = unsafe { GetTickCount64() } / 1000;
 
-        Snapshot {
+        let snap = Snapshot {
             cpu_pct,
             cpu_user_pct,
             cpu_system_pct,
@@ -1376,7 +1388,9 @@ impl Sampler {
             sensors,
             battery,
             conservation,
-        }
+        };
+        self.last_snapshot = snap.clone();
+        snap
     }
 }
 
