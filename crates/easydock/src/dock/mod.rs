@@ -106,9 +106,7 @@ mod tray_tip;
 mod weather_state;
 mod weather_text;
 mod widgets;
-mod widgets_clocks;
-mod widgets_svg;
-mod widgets_weather;
+mod mac_widgets;
 
 use futures::channel::mpsc::UnboundedReceiver;
 use gpui_kit::App;

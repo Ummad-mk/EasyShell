@@ -14,7 +14,7 @@ use gpui_kit::*;
 
 use crate::settings::{
     self, AnimPref, BackdropPref, DockAppsWhere, DockLayoutMode, DockMagnify, DockPosition, DockSearch,
-    EasyClockStyle, EasyWeatherStyle, EdgePanelSide, Settings, ThemePref, TopPillIdleStyle,
+    EdgePanelSide, MacWidgetId, Settings, ThemePref, TopPillIdleStyle,
 };
 use crate::settings_view::{
     SliderSpec, bento_pairs, bento_sw, bento_toggle, button, card, card_body, dropdown, hg_focus, pill_tag, section,
@@ -24,26 +24,12 @@ use crate::theme::{self, Palette};
 
 pub const SETTINGS_APP: &str = "easydock-hub";
 
-fn clock_style_options() -> Vec<(EasyClockStyle, String)> {
-    vec![
-        (EasyClockStyle::CyberFlip, "Nexus Flip — Cyber Steel".into()),
-        (EasyClockStyle::BrassFlip, "Chronos Flip — Brass & Charcoal".into()),
-        (EasyClockStyle::PrismFlip, "Aether Flip — Iridescent Crystal".into()),
-        (EasyClockStyle::CyberAnalog, "Vortex Skeleton — Cyber Dial".into()),
-        (EasyClockStyle::BrassAnalog, "Sovereign Tourbillon — Brass Analog".into()),
-        (EasyClockStyle::PrismAnalog, "Celestial Prism — Crystal Dial".into()),
-        (EasyClockStyle::CyberHud, "Nova HUD — Cyan Telemetry".into()),
-        (EasyClockStyle::BrassTelemetry, "Atelier HUD — Amber Telemetry".into()),
-        (EasyClockStyle::PrismDigital, "Crystal Monolith — Prism Digital".into()),
-    ]
-}
-
-fn weather_style_options() -> Vec<(EasyWeatherStyle, String)> {
-    vec![
-        (EasyWeatherStyle::GlassHorizon, "Horizon Glass Weather".into()),
-        (EasyWeatherStyle::AstrolabeStation, "Aether Celestial Station".into()),
-        (EasyWeatherStyle::TacticalSys04, "Atmos SYS-04 Barometer".into()),
-    ]
+fn world_city_options() -> Vec<(u8, String)> {
+    rf_win::sysstatus::world_clock::preset_cities()
+        .into_iter()
+        .enumerate()
+        .map(|(i, c)| (i as u8, c.city))
+        .collect()
 }
 
 fn theme_options() -> Vec<(ThemePref, String)> {
@@ -650,11 +636,18 @@ fn build_live_search_cards(
         out.push(card(p, L::X, "EasyStats: End Task on Process Rows", Some("Show End Task button on top CPU/Memory processes."), sw("sa-srch-end-task", p, s.dock_sysmon_end_task, |st, v| st.dock_sysmon_end_task = v)));
         out.push(card(p, L::Wifi, "EasyStats: Live Network Speed", Some("Display real-time Rx/Tx throughput in EasyStats & Control Centre."), sw("sa-srch-net-spd", p, s.dock_sysmon_net_speed, |st, v| st.dock_sysmon_net_speed = v)));
     }
-    if matches_q("desktop easywidgets clock analog flip digital hud weather resonance spotify now playing") {
-        out.push(card(p, L::Clock, "Desktop Clock Widget (9 Styles)", Some("Pin a draggable, animated Clock widget onto your desktop."), sw("sa-srch-wd-clk", p, s.dock_widgets.clock_enabled, |st, v| st.dock_widgets.clock_enabled = v)));
-        out.push(card(p, L::Palette, "Clock Widget Design (1 of 9)", Some("Replace seamlessly between all 9 Flip, Analog & HUD clocks."), dropdown("sa-srch-clk-style", p, s.dock_widgets.clock_style, clock_style_options(), |st, v| st.dock_widgets.clock_style = v)));
-        out.push(card(p, L::CloudSun, "Animated Weather Widget (3 Styles)", Some("Pin a live animated Weather Station widget onto your desktop."), sw("sa-srch-wd-wea", p, s.dock_widgets.weather_enabled, |st, v| st.dock_widgets.weather_enabled = v)));
-        out.push(card(p, L::Music, "Resonance Studio — Now Playing Widget", Some("Desktop Now Playing card with album art, spectrum, seek & volume."), sw("sa-srch-wd-np", p, s.dock_widgets.now_playing_enabled, |st, v| st.dock_widgets.now_playing_enabled = v)));
+    if matches_q("mac widgets desktop notification center clock calendar batteries world clock screen time weather") {
+        let items: [(MacWidgetId, &'static str, fn(&mut Settings, bool)); 6] = [
+            (MacWidgetId::DigitalClock, "sa-srch-mw-clk", |st, v| st.dock_widgets.set_desktop(MacWidgetId::DigitalClock, v)),
+            (MacWidgetId::MonthCalendar, "sa-srch-mw-cal", |st, v| st.dock_widgets.set_desktop(MacWidgetId::MonthCalendar, v)),
+            (MacWidgetId::Batteries, "sa-srch-mw-bat", |st, v| st.dock_widgets.set_desktop(MacWidgetId::Batteries, v)),
+            (MacWidgetId::WorldClock, "sa-srch-mw-wld", |st, v| st.dock_widgets.set_desktop(MacWidgetId::WorldClock, v)),
+            (MacWidgetId::ScreenTime, "sa-srch-mw-sct", |st, v| st.dock_widgets.set_desktop(MacWidgetId::ScreenTime, v)),
+            (MacWidgetId::Weather, "sa-srch-mw-wx", |st, v| st.dock_widgets.set_desktop(MacWidgetId::Weather, v)),
+        ];
+        for (id, sid, set_fn) in items {
+            out.push(card(p, L::LayoutGrid, &format!("Mac Widget: {} (Desktop)", id.title()), Some(id.subtitle()), sw(sid, p, s.dock_widgets.on_desktop(id), set_fn)));
+        }
     }
     if matches_q("opacity translucent acrylic transparency") {
         let op_pos = (((s.translucent_opacity.clamp(0.15, 0.85) * 100.0 - 15.0) / 5.0).round()) as u8;
@@ -1293,16 +1286,35 @@ fn build_category(
                 _ => "",
             };
             let mut out = vec![
-                section(p, "DESKTOP EASYWIDGETS STUDIO (DRAG ANYWHERE)"),
-                card(p, L::Clock, "Clock Studio Widget", Some("Pin 1 of 9 animated carbon-copy Clock designs directly onto your desktop."), sw("sa-wd-clk", p, wd.clock_enabled, |st, v| st.dock_widgets.clock_enabled = v)),
-                card(p, L::Palette, "Clock Style (9 Carbon-Copy Designs)", Some("Swap seamlessly between 3 Flip Clocks, 3 Skeleton Analog dials, and 3 Telemetry HUDs."), dropdown("sa-wd-clk-style", p, wd.clock_style, clock_style_options(), |st, v| st.dock_widgets.clock_style = v)),
-                card(p, L::CloudSun, "Animated Weather Station", Some("Pin a live weather barometer card onto your desktop."), sw("sa-wd-weather", p, wd.weather_enabled, |st, v| st.dock_widgets.weather_enabled = v)),
-                card(p, L::Globe, "Weather Station Design (3 Styles)", Some("Horizon Glass, Aether Celestial Station, or Atmos SYS-04 Barometer."), dropdown("sa-wd-weather-style", p, wd.weather_style, weather_style_options(), |st, v| st.dock_widgets.weather_style = v)),
-                card(p, L::Music, "Resonance Studio — Now Playing Deck", Some("Live album cover, 38-bar cyan spectrum, SMTC seek scrubber, shuffle/repeat, multi-source & volume bar."), sw("sa-wd-np", p, wd.now_playing_enabled, |st, v| st.dock_widgets.now_playing_enabled = v)),
-                section(p, "WEATHER SOURCE & POSITIONING"),
+                section(p, "MAC WIDGETS — PIN TO DESKTOP (DRAG ANYWHERE)"),
+                card(p, L::Clock, "Clock (60 Perimeter Ticks)", Some("Circular squircle tick progress clock pinned to desktop."), sw("sa-mw-d-clk", p, wd.on_desktop(MacWidgetId::DigitalClock), |st, v| st.dock_widgets.set_desktop(MacWidgetId::DigitalClock, v))),
+                card(p, L::Calendar, "Month Calendar", Some("Compact monthly calendar grid with illuminated today marker."), sw("sa-mw-d-cal", p, wd.on_desktop(MacWidgetId::MonthCalendar), |st, v| st.dock_widgets.set_desktop(MacWidgetId::MonthCalendar, v))),
+                card(p, L::BatteryCharging, "Batteries (4 Circular Rings)", Some("PC + paired Bluetooth headset/mouse/keyboard battery rings."), sw("sa-mw-d-bat", p, wd.on_desktop(MacWidgetId::Batteries), |st, v| st.dock_widgets.set_desktop(MacWidgetId::Batteries, v))),
+                card(p, L::Globe, "World Clock (4 Analog City Dials)", Some("Day/night circular watch dials for 4 international cities."), sw("sa-mw-d-wld", p, wd.on_desktop(MacWidgetId::WorldClock), |st, v| st.dock_widgets.set_desktop(MacWidgetId::WorldClock, v))),
+                card(p, L::Activity, "Screen Time", Some("Today's foreground active hours, 24h hourly bars & top 4 apps."), sw("sa-mw-d-sct", p, wd.on_desktop(MacWidgetId::ScreenTime), |st, v| st.dock_widgets.set_desktop(MacWidgetId::ScreenTime, v))),
+                card(p, L::CloudSun, "Weather Forecast Strip", Some("Current conditions, Hi/Lo & 6-hour forecast icons."), sw("sa-mw-d-wx", p, wd.on_desktop(MacWidgetId::Weather), |st, v| st.dock_widgets.set_desktop(MacWidgetId::Weather, v))),
+                section(p, "NOTIFICATION CENTER WIDGET DRAWER"),
             ];
+            let drawer_items: [(MacWidgetId, &'static str, fn(&mut Settings, bool)); 6] = [
+                (MacWidgetId::DigitalClock, "sa-mw-nc-clk", |st, v| st.dock_widgets.set_drawer(MacWidgetId::DigitalClock, v)),
+                (MacWidgetId::MonthCalendar, "sa-mw-nc-cal", |st, v| st.dock_widgets.set_drawer(MacWidgetId::MonthCalendar, v)),
+                (MacWidgetId::Batteries, "sa-mw-nc-bat", |st, v| st.dock_widgets.set_drawer(MacWidgetId::Batteries, v)),
+                (MacWidgetId::WorldClock, "sa-mw-nc-wld", |st, v| st.dock_widgets.set_drawer(MacWidgetId::WorldClock, v)),
+                (MacWidgetId::ScreenTime, "sa-mw-nc-sct", |st, v| st.dock_widgets.set_drawer(MacWidgetId::ScreenTime, v)),
+                (MacWidgetId::Weather, "sa-mw-nc-wx", |st, v| st.dock_widgets.set_drawer(MacWidgetId::Weather, v)),
+            ];
+            let drawer_cards: Vec<AnyElement> = drawer_items
+                .into_iter()
+                .map(|(id, did, set_fn)| bento_sw(did, p, L::Bell, id.title(), id.subtitle(), wd.in_drawer(id), set_fn))
+                .collect();
+            out.extend(bento_pairs(drawer_cards));
+            out.push(section(p, "WORLD CLOCK CITIES & WEATHER SOURCE"));
             out.extend(bento_pairs(vec![
-                bento_sw("sa-wd-loc", p, L::MapPin, "Use Windows Location", "Auto-detect local city for EasyBar & EasyWidgets Weather.", s.dock_weather_location, |st, v| st.dock_weather_location = v),
+                card(p, L::Globe, "City 1", None, dropdown("sa-wc-0", p, wd.world_cities[0], world_city_options(), |st, v| st.dock_widgets.world_cities[0] = v)),
+                card(p, L::Globe, "City 2", None, dropdown("sa-wc-1", p, wd.world_cities[1], world_city_options(), |st, v| st.dock_widgets.world_cities[1] = v)),
+                card(p, L::Globe, "City 3", None, dropdown("sa-wc-2", p, wd.world_cities[2], world_city_options(), |st, v| st.dock_widgets.world_cities[2] = v)),
+                card(p, L::Globe, "City 4", None, dropdown("sa-wc-3", p, wd.world_cities[3], world_city_options(), |st, v| st.dock_widgets.world_cities[3] = v)),
+                bento_sw("sa-wd-loc", p, L::MapPin, "Use Windows Location", "Auto-detect local city for EasyBar & Weather widget.", s.dock_weather_location, |st, v| st.dock_weather_location = v),
                 card(
                     p,
                     L::Globe,
@@ -1315,16 +1327,9 @@ fn build_category(
                 p,
                 L::RefreshCw,
                 "Reset Desktop Widget Positions",
-                Some("Restore Clock Studio, Weather Station, and Resonance Studio to their starter screen coordinates."),
+                Some("Restore all 6 Mac Widgets to their default starter positions."),
                 button("sa-wd-reset", p, "Reset Positions", |_, cx| {
-                    settings::update(cx, |st| {
-                        st.dock_widgets.clock_x = 48;
-                        st.dock_widgets.clock_y = 64;
-                        st.dock_widgets.weather_x = 316;
-                        st.dock_widgets.weather_y = 64;
-                        st.dock_widgets.now_playing_x = 48;
-                        st.dock_widgets.now_playing_y = 336;
-                    });
+                    settings::update(cx, |st| st.dock_widgets.reset_positions());
                 }),
             ));
             out

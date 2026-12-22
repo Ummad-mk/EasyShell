@@ -55,7 +55,10 @@ pub fn sync(cx: &mut App) {
     let bar_wants = s.dock_layout_mode == crate::settings::DockLayoutMode::EdgeAndTopPill
         && s.dock_top_pill.menu_bar_mode
         && s.dock_top_pill.bar_show_weather;
-    let widget_wants = s.dock_widgets.weather_enabled;
+    let widget_wants = {
+        let w = s.dock_widgets;
+        w.in_drawer(crate::settings::MacWidgetId::Weather) || w.on_desktop(crate::settings::MacWidgetId::Weather)
+    };
     let want = (bar_wants || widget_wants) && (!city.is_empty() || location);
 
     if !cx.has_global::<WeatherState>() {
@@ -133,7 +136,10 @@ pub fn sync(cx: &mut App) {
             }
             let want_ext = cx.update(|cx| {
                 let ok = cx.try_global::<WeatherState>().is_some_and(|w| w.active && w.gen_id == gen_id);
-                let ext = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_widgets.weather_enabled);
+                let ext = cx.try_global::<crate::settings::Settings>().is_some_and(|s| {
+                    s.dock_widgets.in_drawer(crate::settings::MacWidgetId::Weather)
+                        || s.dock_widgets.on_desktop(crate::settings::MacWidgetId::Weather)
+                });
                 ok.then_some(ext)
             });
             let Some(need_ext) = want_ext else { break };

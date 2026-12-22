@@ -390,20 +390,175 @@ pub enum EasyWeatherStyle {
     TacticalSys04,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MacWidgetId {
+    DigitalClock = 0,
+    MonthCalendar = 1,
+    Batteries = 2,
+    WorldClock = 3,
+    ScreenTime = 4,
+    Weather = 5,
+}
+
+impl MacWidgetId {
+    pub const ALL: [MacWidgetId; 6] = [
+        MacWidgetId::DigitalClock,
+        MacWidgetId::MonthCalendar,
+        MacWidgetId::Batteries,
+        MacWidgetId::WorldClock,
+        MacWidgetId::ScreenTime,
+        MacWidgetId::Weather,
+    ];
+
+    pub const fn index(self) -> usize {
+        self as usize
+    }
+
+    pub const fn bit(self) -> u8 {
+        1u8 << (self as u8)
+    }
+
+    pub const fn title(self) -> &'static str {
+        match self {
+            MacWidgetId::DigitalClock => "Clock (Ticks)",
+            MacWidgetId::MonthCalendar => "Calendar",
+            MacWidgetId::Batteries => "Batteries",
+            MacWidgetId::WorldClock => "World Clock",
+            MacWidgetId::ScreenTime => "Screen Time",
+            MacWidgetId::Weather => "Weather",
+        }
+    }
+
+    pub const fn subtitle(self) -> &'static str {
+        match self {
+            MacWidgetId::DigitalClock => "Digital time inside 60 perimeter tick dashes",
+            MacWidgetId::MonthCalendar => "Clean monthly grid with active day pill",
+            MacWidgetId::Batteries => "4 circular gauges for PC & Bluetooth gear",
+            MacWidgetId::WorldClock => "4 analog city dials with day/night faces",
+            MacWidgetId::ScreenTime => "Daily screen hours, 24h histogram & top apps",
+            MacWidgetId::Weather => "Current condition & 6-hour forecast strip",
+        }
+    }
+
+    pub const fn size(self) -> (f32, f32) {
+        match self {
+            MacWidgetId::DigitalClock | MacWidgetId::MonthCalendar => (166.0, 162.0),
+            MacWidgetId::Batteries => (340.0, 136.0),
+            MacWidgetId::WorldClock => (340.0, 146.0),
+            MacWidgetId::ScreenTime => (340.0, 154.0),
+            MacWidgetId::Weather => (340.0, 148.0),
+        }
+    }
+
+    pub const fn default_pos(self) -> [i32; 2] {
+        match self {
+            MacWidgetId::DigitalClock => [48, 64],
+            MacWidgetId::MonthCalendar => [228, 64],
+            MacWidgetId::Batteries => [48, 242],
+            MacWidgetId::WorldClock => [48, 392],
+            MacWidgetId::ScreenTime => [48, 552],
+            MacWidgetId::Weather => [404, 64],
+        }
+    }
+}
+
+fn default_drawer_mask() -> u8 {
+    0b0011_1111
+}
+
+fn default_mac_positions() -> [[i32; 2]; 6] {
+    [
+        MacWidgetId::DigitalClock.default_pos(),
+        MacWidgetId::MonthCalendar.default_pos(),
+        MacWidgetId::Batteries.default_pos(),
+        MacWidgetId::WorldClock.default_pos(),
+        MacWidgetId::ScreenTime.default_pos(),
+        MacWidgetId::Weather.default_pos(),
+    ]
+}
+
+fn default_world_cities() -> [u8; 4] {
+    [0, 10, 11, 3] // Cupertino, Tokyo, Sydney, Paris
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct EasyWidgetsSettings {
+    /// Legacy fields retained solely for painless serde compatibility with older settings.toml files.
+    #[serde(skip_serializing)]
     pub clock_enabled: bool,
+    #[serde(skip_serializing)]
     pub clock_style: EasyClockStyle,
+    #[serde(skip_serializing)]
     pub clock_x: i32,
+    #[serde(skip_serializing)]
     pub clock_y: i32,
+    #[serde(skip_serializing)]
     pub weather_enabled: bool,
+    #[serde(skip_serializing)]
     pub weather_style: EasyWeatherStyle,
+    #[serde(skip_serializing)]
     pub weather_x: i32,
+    #[serde(skip_serializing)]
     pub weather_y: i32,
+    #[serde(skip_serializing)]
     pub now_playing_enabled: bool,
+    #[serde(skip_serializing)]
     pub now_playing_x: i32,
+    #[serde(skip_serializing)]
     pub now_playing_y: i32,
+    /// Bitmask of macOS Widgets shown inside Notification Center drawer (`MacWidgetId::ALL`).
+    #[serde(default = "default_drawer_mask")]
+    pub mac_drawer_mask: u8,
+    /// Bitmask of macOS Widgets pinned directly onto the Desktop (`MacWidgetId::ALL`).
+    #[serde(default)]
+    pub mac_desktop_mask: u8,
+    /// Saved desktop coordinates `(x, y)` per `MacWidgetId`.
+    #[serde(default = "default_mac_positions")]
+    pub mac_positions: [[i32; 2]; 6],
+    /// Selected timezone indices into `world_clock::preset_cities()`.
+    #[serde(default = "default_world_cities")]
+    pub world_cities: [u8; 4],
+}
+
+impl EasyWidgetsSettings {
+    pub fn in_drawer(&self, id: MacWidgetId) -> bool {
+        (self.mac_drawer_mask & id.bit()) != 0
+    }
+
+    pub fn set_drawer(&mut self, id: MacWidgetId, on: bool) {
+        if on {
+            self.mac_drawer_mask |= id.bit();
+        } else {
+            self.mac_drawer_mask &= !id.bit();
+        }
+    }
+
+    pub fn on_desktop(&self, id: MacWidgetId) -> bool {
+        (self.mac_desktop_mask & id.bit()) != 0
+    }
+
+    pub fn set_desktop(&mut self, id: MacWidgetId, on: bool) {
+        if on {
+            self.mac_desktop_mask |= id.bit();
+        } else {
+            self.mac_desktop_mask &= !id.bit();
+        }
+    }
+
+    pub fn desktop_pos(&self, id: MacWidgetId) -> (i32, i32) {
+        let p = self.mac_positions[id.index()];
+        (p[0], p[1])
+    }
+
+    pub fn set_desktop_pos(&mut self, id: MacWidgetId, x: i32, y: i32) {
+        self.mac_positions[id.index()] = [x, y];
+    }
+
+    pub fn reset_positions(&mut self) {
+        self.mac_positions = default_mac_positions();
+    }
 }
 
 impl Default for EasyWidgetsSettings {
@@ -420,6 +575,10 @@ impl Default for EasyWidgetsSettings {
             now_playing_enabled: false,
             now_playing_x: 48,
             now_playing_y: 336,
+            mac_drawer_mask: default_drawer_mask(),
+            mac_desktop_mask: 0,
+            mac_positions: default_mac_positions(),
+            world_cities: default_world_cities(),
         }
     }
 }
