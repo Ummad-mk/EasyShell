@@ -1,6 +1,6 @@
-//! EasyDock Hub desktop settings app: focused categories for Layout & Mode,
-//! Appearance & Theme (including Translucent), Apps Edge Panel, Top Pill (Search & Tools),
-//! and System & Behavior. Changes save to `settings.toml` and notify the running dock live.
+//! EasyShell Hub desktop cockpit: sidebar navigation across Interface, Telemetry & Power,
+//! and System categories with live visual theme swatches, EasyBar surface parity controls,
+//! Bento feature cards, live global search, and instant Windows hardware/shell controls.
 
 use std::rc::Rc;
 use std::sync::atomic::Ordering;
@@ -13,11 +13,12 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::settings::{
-    self, AnimPref, BackdropPref, DockAppsWhere, DockLayoutMode, DockMagnify, DockPosition, DockSearch, EasyClockStyle, EasyWeatherStyle,
-    EdgePanelSide, Settings, ThemePref, TopPillIdleStyle,
+    self, AnimPref, BackdropPref, DockAppsWhere, DockLayoutMode, DockMagnify, DockPosition, DockSearch,
+    EasyClockStyle, EasyWeatherStyle, EdgePanelSide, Settings, ThemePref, TopPillIdleStyle,
 };
 use crate::settings_view::{
-    SliderSpec, button, card, dropdown, hg_focus, section, shell, slider_dragged, slider_for, sw, switch,
+    SliderSpec, bento_pairs, bento_sw, bento_toggle, button, card, card_body, dropdown, hg_focus, pill_tag, section,
+    shell, slider_dragged, slider_for, sw, switch,
 };
 use crate::theme::{self, Palette};
 
@@ -43,6 +44,27 @@ fn weather_style_options() -> Vec<(EasyWeatherStyle, String)> {
         (EasyWeatherStyle::AstrolabeStation, "Aether Celestial Station".into()),
         (EasyWeatherStyle::TacticalSys04, "Atmos SYS-04 Barometer".into()),
     ]
+}
+
+fn theme_options() -> Vec<(ThemePref, String)> {
+    vec![
+        (ThemePref::System, "System".into()),
+        (ThemePref::Light, "Light".into()),
+        (ThemePref::Dark, "Dark".into()),
+        (ThemePref::Black, "Black (OLED)".into()),
+        (ThemePref::Emperor, "Emperor (White & Gold)".into()),
+        (ThemePref::EmperorDark, "Emperor Dark (Obsidian & Gold)".into()),
+        (ThemePref::Translucent, "Translucent Glass".into()),
+        (ThemePref::Acrylic, "Acrylic Frosted".into()),
+    ]
+}
+
+fn bar_theme_options() -> Vec<(Option<ThemePref>, String)> {
+    let mut out = vec![(None, "Follow Shell Theme".into())];
+    for (t, lbl) in theme_options() {
+        out.push((Some(t), lbl));
+    }
+    out
 }
 
 fn app_logo_image() -> Option<std::sync::Arc<gpui::RenderImage>> {
@@ -86,48 +108,48 @@ impl Category {
 
     fn group(self) -> &'static str {
         match self {
-            Category::Layout | Category::Appearance | Category::EdgePanel | Category::TopPill | Category::Widgets => "SHELL & INTERFACE",
-            Category::PowerStats => "EASYSTATS & POWER",
-            Category::System | Category::Help => "SYSTEM & HELP",
+            Category::Layout | Category::Appearance | Category::EdgePanel | Category::TopPill | Category::Widgets => "INTERFACE",
+            Category::PowerStats => "TELEMETRY & POWER",
+            Category::System | Category::Help => "SYSTEM & GUIDE",
         }
     }
 
     fn tab_label(self) -> &'static str {
         match self {
-            Category::Layout => "Layout",
+            Category::Layout => "Layout & Mode",
             Category::Appearance => "Appearance",
             Category::EdgePanel => "Edge Panel",
             Category::TopPill => "EasyBar & Pill",
             Category::Widgets => "EasyWidgets",
             Category::PowerStats => "Power & Stats",
-            Category::System => "System",
-            Category::Help => "Help",
+            Category::System => "System & Boot",
+            Category::Help => "Help & Guide",
         }
     }
 
     fn title(self) -> &'static str {
         match self {
-            Category::Layout => "Layout & Mode",
-            Category::Appearance => "Appearance & Theme",
+            Category::Layout => "Layout & Workspace",
+            Category::Appearance => "Themes & Surfaces",
             Category::EdgePanel => "Apps Edge Panel",
-            Category::TopPill => "Top Pill & EasyBar",
+            Category::TopPill => "EasyBar & Top Pill",
             Category::Widgets => "Desktop EasyWidgets",
-            Category::PowerStats => "EasyStats & Power",
-            Category::System => "System & Behavior",
-            Category::Help => "Help & Guide",
+            Category::PowerStats => "EasyStats, EasyBattery & Awake",
+            Category::System => "System, Startup & Motion",
+            Category::Help => "EasyShell Guide",
         }
     }
 
     fn subtitle(self) -> &'static str {
         match self {
-            Category::Layout => "Choose Classic Dock, Edge Panel + Top Pill, or macOS Menu Bar, and tune edge handle size.",
-            Category::Appearance => "Theme, Translucent glass opacity, Seasonal Snow theme, icon size, and magnification.",
-            Category::EdgePanel => "Configure apps, hover previews, places, and behavior on the Apps Edge Panel.",
-            Category::TopPill => "Switch between the floating Top Pill and edge-to-edge EasyBar, customize EasyBar items, Search & Tray.",
-            Category::Widgets => "Pin replaceable 9 Clocks, 3 Weather Stations, and Resonance Studio Now Playing widgets directly on your desktop.",
-            Category::PowerStats => "Control EasyStats Menus, EasyBattery (Lenovo Bypass/Conservation Mode), and EasyAwake.",
-            Category::System => "EasyShell lifecycle, Windows Startup auto-launch, taskbar visibility, and animations.",
-            Category::Help => "Complete guide to every feature in EasyShell, EasyStats Menus, EasyBattery, EasyWidgets, and EasyAwake.",
+            Category::Layout => "Choose Split Shell (Edge Panel + EasyBar) or Classic 3-Island Dock, and tune edge handle geometry.",
+            Category::Appearance => "Live material presets, visual theme swatches for Dock & Hub, glass opacity, Seasonal Snow, and magnification.",
+            Category::EdgePanel => "Tune pinned shortcuts, hover window previews, app ordering, and multi-monitor app rules.",
+            Category::TopPill => "Configure edge-to-edge EasyBar with full Dock theme/glass parity, or customize the hover Top Pill & modules.",
+            Category::Widgets => "Drag & swap 9 Clock designs, 3 Weather Stations, and the interactive Resonance Studio Now Playing deck.",
+            Category::PowerStats => "Control Lenovo 80% Bypass/Conservation Mode, Rapid Charge, EasyAwake, Temperature Units, and EasyStats Modules.",
+            Category::System => "Zero-delay Windows logon startup, taskbar recovery, spring physics speed, and factory reset.",
+            Category::Help => "Quick reference covering EasyBar themes, Now Playing controls, instant boot, EasyWidgets, and troubleshooting.",
         }
     }
 
@@ -136,7 +158,7 @@ impl Category {
             Category::Layout => L::LayoutGrid,
             Category::Appearance => L::Palette,
             Category::EdgePanel => L::PanelRight,
-            Category::TopPill => L::Search,
+            Category::TopPill => L::PanelTop,
             Category::Widgets => L::Sparkles,
             Category::PowerStats => L::Gauge,
             Category::System => L::Settings,
@@ -155,19 +177,326 @@ fn bar_core_items() -> Vec<(
     fn(&mut Settings, bool),
 )> {
     vec![
-        ("sa-bar-c-start", L::LayoutGrid, "EasyBar: Start Grid Icon", "Show or hide the Start menu grid icon on the left of EasyBar.", "easybar start grid left", |t| t.bar_show_start, |s, v| s.dock_top_pill.bar_show_start = v),
-        ("sa-bar-c-brand", L::AppWindow, "EasyBar: EasyShell Title", "Show or hide the bold EasyShell brand button on the left of EasyBar.", "easybar easyshell brand title left", |t| t.bar_show_brand, |s, v| s.dock_top_pill.bar_show_brand = v),
-        ("sa-bar-c-search", L::Search, "EasyBar: Search Button", "Show or hide the quick Search trigger on the left of EasyBar.", "easybar search button left", |t| t.bar_show_search, |s, v| s.dock_top_pill.bar_show_search = v),
-        ("sa-bar-c-cpu", L::Activity, "EasyBar: CPU Stats Button", "Show or hide the CPU icon in EasyBar's EasyStats cluster.", "easybar stats cpu icon", |t| t.bar_show_stats_cpu, |s, v| s.dock_top_pill.bar_show_stats_cpu = v),
-        ("sa-bar-c-mem", L::HardDrive, "EasyBar: Memory Stats Button", "Show or hide the Memory icon in EasyBar's EasyStats cluster.", "easybar stats memory ram icon", |t| t.bar_show_stats_mem, |s, v| s.dock_top_pill.bar_show_stats_mem = v),
-        ("sa-bar-c-sens", L::Thermometer, "EasyBar: Sensors Stats Button", "Show or hide the Sensors temperature icon in EasyBar.", "easybar stats sensors temp icon", |t| t.bar_show_stats_sensors, |s, v| s.dock_top_pill.bar_show_stats_sensors = v),
-        ("sa-bar-c-bat", L::Zap, "EasyBar: EasyBattery Stats Button", "Show or hide the EasyBattery lightning icon in EasyBar.", "easybar stats battery power icon", |t| t.bar_show_stats_battery, |s, v| s.dock_top_pill.bar_show_stats_battery = v),
-        ("sa-bar-c-tray", L::ChevronUp, "EasyBar: System Tray Area", "Show or hide the Windows system tray icons & chevron on EasyBar.", "easybar system tray icons", |t| t.bar_show_tray, |s, v| s.dock_top_pill.bar_show_tray = v),
-        ("sa-bar-c-awake", L::Coffee, "EasyBar: EasyAwake Coffee Button", "Show or hide the EasyAwake keep-screen-awake Coffee icon on EasyBar.", "easybar easyawake coffee icon", |t| t.bar_show_awake, |s, v| s.dock_top_pill.bar_show_awake = v),
-        ("sa-bar-c-status", L::Wifi, "EasyBar: Status Icons (Wi-Fi / Sound / Battery %)", "Show or hide the Wi-Fi, Volume, Battery %, and Language status cluster.", "easybar wifi volume battery status", |t| t.bar_show_status_icons, |s, v| s.dock_top_pill.bar_show_status_icons = v),
-        ("sa-bar-c-clock", L::Clock, "EasyBar: Date & Clock", "Show or hide the inline date & time display on EasyBar.", "easybar clock time date", |t| t.bar_show_clock, |s, v| s.dock_top_pill.bar_show_clock = v),
-        ("sa-bar-c-bell", L::Bell, "EasyBar: Notification Bell", "Show or hide the notification bell & DND badge on EasyBar.", "easybar bell notifications dnd", |t| t.bar_show_bell, |s, v| s.dock_top_pill.bar_show_bell = v),
+        ("sa-bar-c-start", L::LayoutGrid, "Start Grid Icon", "Show the Start menu grid trigger on left of EasyBar.", "easybar start grid left", |t| t.bar_show_start, |s, v| s.dock_top_pill.bar_show_start = v),
+        ("sa-bar-c-brand", L::AppWindow, "EasyShell Brand", "Show the bold EasyShell Hub shortcut on EasyBar.", "easybar easyshell brand title left", |t| t.bar_show_brand, |s, v| s.dock_top_pill.bar_show_brand = v),
+        ("sa-bar-c-search", L::Search, "Search Trigger", "Show the quick Search button on left of EasyBar.", "easybar search button left", |t| t.bar_show_search, |s, v| s.dock_top_pill.bar_show_search = v),
+        ("sa-bar-c-cpu", L::Activity, "CPU Stats Icon", "Show the CPU gauge button in EasyStats cluster.", "easybar stats cpu icon", |t| t.bar_show_stats_cpu, |s, v| s.dock_top_pill.bar_show_stats_cpu = v),
+        ("sa-bar-c-mem", L::HardDrive, "Memory Stats Icon", "Show the Memory usage icon in EasyStats cluster.", "easybar stats memory ram icon", |t| t.bar_show_stats_mem, |s, v| s.dock_top_pill.bar_show_stats_mem = v),
+        ("sa-bar-c-sens", L::Thermometer, "Sensors Temp Icon", "Show the Sensors thermal icon in EasyBar.", "easybar stats sensors temp icon", |t| t.bar_show_stats_sensors, |s, v| s.dock_top_pill.bar_show_stats_sensors = v),
+        ("sa-bar-c-bat", L::Zap, "EasyBattery Icon", "Show the EasyBattery lightning bolt icon.", "easybar stats battery power icon", |t| t.bar_show_stats_battery, |s, v| s.dock_top_pill.bar_show_stats_battery = v),
+        ("sa-bar-c-tray", L::ChevronUp, "System Tray Area", "Show Windows tray icons & overflow chevron.", "easybar system tray icons", |t| t.bar_show_tray, |s, v| s.dock_top_pill.bar_show_tray = v),
+        ("sa-bar-c-awake", L::Coffee, "EasyAwake Coffee", "Show the Keep-Screen-Awake Coffee button.", "easybar easyawake coffee icon", |t| t.bar_show_awake, |s, v| s.dock_top_pill.bar_show_awake = v),
+        ("sa-bar-c-status", L::Wifi, "Status Cluster", "Show Wi-Fi, Volume, Battery %, and Language buttons.", "easybar wifi volume battery status", |t| t.bar_show_status_icons, |s, v| s.dock_top_pill.bar_show_status_icons = v),
+        ("sa-bar-c-clock", L::Clock, "Date & Clock", "Show the fixed-width inline Date & Time readout.", "easybar clock time date", |t| t.bar_show_clock, |s, v| s.dock_top_pill.bar_show_clock = v),
+        ("sa-bar-c-bell", L::Bell, "Notification Bell", "Show the notification bell & DND badge.", "easybar bell notifications dnd", |t| t.bar_show_bell, |s, v| s.dock_top_pill.bar_show_bell = v),
     ]
+}
+
+fn swatch_colors(t: Option<ThemePref>) -> (u32, u32, u32, &'static str, &'static str) {
+    match t {
+        None => (0x252B3B, 0x38BDF8, 0x64748B, "Follow Shell", "Inherits Dock theme & surface"),
+        Some(ThemePref::System) => (0x2A3244, 0x60CDFF, 0x94A3B8, "System", "Adaptive Liquid Glass"),
+        Some(ThemePref::Light) => (0xF5F5F7, 0x0066CC, 0xCBD5E1, "Light", "Crisp bright daylight tint"),
+        Some(ThemePref::Dark) => (0x18181E, 0x60CDFF, 0x3F3F46, "Dark", "Deep slate smoked glass"),
+        Some(ThemePref::Black) => (0x000000, 0xFFFFFF, 0x27272A, "Black (OLED)", "Pure #000000 contrast"),
+        Some(ThemePref::Translucent) => (0x161B26, 0x7DD3FC, 0x94A3B8, "Translucent", "Flat see-through tint"),
+        Some(ThemePref::Acrylic) => (0x1E2430, 0xA5B4FC, 0x64748B, "Acrylic", "Dense frosted blur"),
+        Some(ThemePref::Emperor) => (0xFFFFFF, 0xD4AF37, 0xD4AF37, "Emperor", "Pure White & Royal Gold"),
+        Some(ThemePref::EmperorDark) => (0x09090B, 0xD4AF37, 0xD4AF37, "Emperor Dark", "Obsidian & Royal Gold"),
+    }
+}
+
+fn theme_swatch_tile<T: Copy + PartialEq + 'static>(
+    id: (&'static str, usize),
+    p: &Palette,
+    value: T,
+    selected: bool,
+    swatch: Option<ThemePref>,
+    on_pick: impl Fn(&mut Settings, T) + 'static,
+) -> AnyElement {
+    let (bg_hex, accent_hex, ring_hex, label, sub) = swatch_colors(swatch);
+    v_flex()
+        .id(id)
+        .flex_1()
+        .min_w(px(155.))
+        .p_2p5()
+        .gap_2()
+        .rounded(px(11.))
+        .bg(if selected { p.selection } else { p.card_bg })
+        .border_1()
+        .border_color(if selected { p.selection_border } else { p.border })
+        .cursor_pointer()
+        .hover(|st| st.bg(p.tile_hover))
+        .on_click(move |_, _, cx| settings::update(cx, |st| on_pick(st, value)))
+        .child(
+            h_flex()
+                .w_full()
+                .h(px(28.))
+                .px_2()
+                .items_center()
+                .justify_between()
+                .rounded(px(7.))
+                .bg(rgb(bg_hex))
+                .border_1()
+                .border_color(rgb(ring_hex))
+                .child(
+                    h_flex()
+                        .gap_1()
+                        .items_center()
+                        .child(div().size(px(7.)).rounded_full().bg(rgb(accent_hex)))
+                        .child(div().w(px(22.)).h(px(4.)).rounded_full().bg(rgb(accent_hex))),
+                )
+                .when(selected, |d| d.child(Icon::new(L::Check).size(px(12.)).text_color(rgb(accent_hex)))),
+        )
+        .child(
+            v_flex()
+                .gap(px(1.))
+                .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(label))
+                .child(div().text_size(px(10.)).text_color(p.text_secondary).child(sub)),
+        )
+        .into_any_element()
+}
+
+fn theme_swatch_grid<T: Copy + PartialEq + 'static>(
+    id_prefix: &'static str,
+    p: &Palette,
+    current: T,
+    items: Vec<(T, Option<ThemePref>)>,
+    on_pick: fn(&mut Settings, T),
+) -> AnyElement {
+    let tiles: Vec<AnyElement> = items
+        .into_iter()
+        .enumerate()
+        .map(|(ix, (val, swatch))| theme_swatch_tile((id_prefix, ix), p, val, val == current, swatch, on_pick))
+        .collect();
+    let mut rows = v_flex().w_full().gap_2();
+    let mut it = tiles.into_iter();
+    while let Some(a) = it.next() {
+        let b = it.next();
+        let c = it.next();
+        let d = it.next();
+        let mut row = h_flex().w_full().gap_2().items_stretch().child(div().flex_1().min_w_0().child(a));
+        row = row.child(if let Some(el) = b { div().flex_1().min_w_0().child(el) } else { div().flex_1().min_w_0() });
+        row = row.child(if let Some(el) = c { div().flex_1().min_w_0().child(el) } else { div().flex_1().min_w_0() });
+        row = row.child(if let Some(el) = d { div().flex_1().min_w_0().child(el) } else { div().flex_1().min_w_0() });
+        rows = rows.child(row);
+    }
+    rows.into_any_element()
+}
+
+fn layout_mode_cards(p: &Palette, s: &Settings) -> AnyElement {
+    let split = s.dock_layout_mode == DockLayoutMode::EdgeAndTopPill;
+    let card_fn = |id: &'static str, active: bool, mode: DockLayoutMode, title: &'static str, desc: &'static str, is_split: bool| {
+        v_flex()
+            .id(id)
+            .flex_1()
+            .min_w_0()
+            .p_3p5()
+            .gap_3()
+            .rounded(px(12.))
+            .bg(if active { p.selection } else { p.card_bg })
+            .border_1()
+            .border_color(if active { p.selection_border } else { p.border })
+            .cursor_pointer()
+            .hover(|st| st.bg(p.tile_hover))
+            .on_click(move |_, _, cx| settings::update(cx, |st| st.dock_layout_mode = mode))
+            .child(
+                div()
+                    .relative()
+                    .w_full()
+                    .h(px(62.))
+                    .rounded(px(9.))
+                    .bg(p.content_bg)
+                    .border_1()
+                    .border_color(p.divider)
+                    .overflow_hidden()
+                    .when(is_split, |d| {
+                        d.child(div().w_full().h(px(8.)).bg(p.accent))
+                            .child(div().absolute().right(px(3.)).top(px(18.)).w(px(4.)).h(px(26.)).rounded_full().bg(p.accent))
+                            .child(div().absolute().left(px(14.)).top(px(20.)).w(px(44.)).h(px(18.)).rounded(px(4.)).border_1().border_color(p.border))
+                    })
+                    .when(!is_split, |d| {
+                        d.child(
+                            h_flex()
+                                .absolute()
+                                .bottom(px(6.))
+                                .left(px(16.))
+                                .right(px(16.))
+                                .gap_2()
+                                .justify_center()
+                                .child(div().w(px(26.)).h(px(9.)).rounded_full().bg(p.border))
+                                .child(div().w(px(68.)).h(px(11.)).rounded_full().bg(p.accent))
+                                .child(div().w(px(32.)).h(px(9.)).rounded_full().bg(p.border)),
+                        )
+                    }),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .justify_between()
+                    .items_center()
+                    .child(div().text_sm().font_weight(FontWeight::BOLD).text_color(p.text).child(title))
+                    .child(pill_tag(p, if active { "Selected" } else { "Switch" }, active)),
+            )
+            .child(div().text_xs().text_color(p.text_secondary).child(desc))
+    };
+    h_flex()
+        .w_full()
+        .gap_3()
+        .items_stretch()
+        .child(card_fn(
+            "sa-mode-split",
+            split,
+            DockLayoutMode::EdgeAndTopPill,
+            "Split Shell (Edge Panel + EasyBar)",
+            "Modern Android-style edge app launcher + edge-to-edge EasyBar or Dynamic Top Pill.",
+            true,
+        ))
+        .child(card_fn(
+            "sa-mode-classic",
+            !split,
+            DockLayoutMode::Classic,
+            "Classic 3-Island Dock",
+            "Floating macOS-inspired 3-island taskbar pinned to Bottom or Right edge.",
+            false,
+        ))
+        .into_any_element()
+}
+
+fn surface_preset_row(id_prefix: &'static str, p: &Palette, s: &Settings) -> AnyElement {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Surface {
+        Glass,
+        Translucent,
+        Acrylic,
+        Solid,
+        Emperor,
+        EmperorDark,
+    }
+    let active = if s.dock_theme == ThemePref::EmperorDark {
+        Surface::EmperorDark
+    } else if s.dock_theme == ThemePref::Emperor {
+        Surface::Emperor
+    } else if s.dock_opaque {
+        Surface::Solid
+    } else if s.dock_theme == ThemePref::Acrylic {
+        Surface::Acrylic
+    } else if s.dock_theme == ThemePref::Translucent {
+        Surface::Translucent
+    } else {
+        Surface::Glass
+    };
+    let pills = [
+        (Surface::Glass, "Liquid Glass"),
+        (Surface::Translucent, "Translucent"),
+        (Surface::Acrylic, "Acrylic"),
+        (Surface::Solid, "Solid"),
+        (Surface::Emperor, "Emperor Gold"),
+        (Surface::EmperorDark, "Obsidian Gold"),
+    ];
+    let row = h_flex().gap_1p5().flex_wrap().children(pills.into_iter().enumerate().map(|(ix, (mode, label))| {
+        let on = mode == active;
+        div()
+            .id((id_prefix, ix))
+            .h(px(28.))
+            .px_3()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .border_1()
+            .border_color(if on { p.accent } else { p.border })
+            .bg(if on { p.accent } else { p.hover })
+            .text_xs()
+            .font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
+            .text_color(if on { p.accent_text } else { p.text })
+            .cursor_pointer()
+            .when(!on, |d| d.hover(|st| st.bg(p.pressed)))
+            .child(label)
+            .on_click(move |_, _, cx| {
+                settings::update(cx, |st| match mode {
+                    Surface::Glass => {
+                        st.dock_opaque = false;
+                        if matches!(
+                            st.dock_theme,
+                            ThemePref::Translucent | ThemePref::Acrylic | ThemePref::Black | ThemePref::Emperor | ThemePref::EmperorDark
+                        ) {
+                            st.dock_theme = ThemePref::System;
+                        }
+                    }
+                    Surface::Translucent => {
+                        st.dock_opaque = false;
+                        st.dock_theme = ThemePref::Translucent;
+                    }
+                    Surface::Acrylic => {
+                        st.dock_opaque = false;
+                        st.dock_theme = ThemePref::Acrylic;
+                    }
+                    Surface::Solid => {
+                        st.dock_opaque = true;
+                        if matches!(st.dock_theme, ThemePref::Emperor | ThemePref::EmperorDark) {
+                            st.dock_theme = ThemePref::Dark;
+                        }
+                    }
+                    Surface::Emperor => {
+                        st.dock_theme = ThemePref::Emperor;
+                        st.dock_opaque = true;
+                        st.theme = ThemePref::Emperor;
+                        st.backdrop = BackdropPref::Solid;
+                        st.dock_top_pill.menu_bar_theme = Some(ThemePref::Emperor);
+                    }
+                    Surface::EmperorDark => {
+                        st.dock_theme = ThemePref::EmperorDark;
+                        st.dock_opaque = true;
+                        st.theme = ThemePref::EmperorDark;
+                        st.backdrop = BackdropPref::Solid;
+                        st.dock_top_pill.menu_bar_theme = Some(ThemePref::EmperorDark);
+                    }
+                });
+            })
+    }));
+    card(
+        p,
+        L::Layers,
+        "1-Click Material Presets",
+        Some("Instantly apply Liquid Glass, Frosted Acrylic, Solid, Emperor White & Gold, or Obsidian & Gold across the shell."),
+        row.into_any_element(),
+    )
+}
+
+fn live_slider_row(
+    p: &Palette,
+    id: usize,
+    icon: L,
+    title: &str,
+    desc: &str,
+    value_label: String,
+    pos: u8,
+    max: u8,
+    big: u8,
+    get: Rc<dyn Fn(&App) -> u8>,
+    apply: Rc<dyn Fn(u8, &mut App)>,
+    cx: &mut App,
+) -> AnyElement {
+    let focus = hg_focus(cx, id);
+    let dragging = slider_dragged(cx, id);
+    let slider = slider_for(SliderSpec { id, max, big, get, apply, release: None }, p, pos, focus, dragging);
+    let control = h_flex()
+        .gap_3()
+        .items_center()
+        .child(slider)
+        .child(
+            div()
+                .w(px(62.))
+                .flex_shrink_0()
+                .text_right()
+                .text_sm()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(p.text_secondary)
+                .child(value_label),
+        )
+        .into_any_element();
+    card(p, icon, title, Some(desc), control)
 }
 
 /// Builds LIVE interactive setting cards matching `query` across every Hub tab —
@@ -197,25 +526,10 @@ fn build_live_search_cards(
             L::Palette,
             "Dock & Pill Theme",
             Some("Applies to Dock, Edge Panel, Top Pill, and flyouts."),
-            dropdown(
-                "sa-srch-dock-theme",
-                p,
-                s.dock_theme,
-                vec![
-                    (ThemePref::System, "System".into()),
-                    (ThemePref::Light, "Light".into()),
-                    (ThemePref::Dark, "Dark".into()),
-                    (ThemePref::Black, "Black (OLED)".into()),
-                    (ThemePref::Emperor, "Emperor (White & Gold)".into()),
-                    (ThemePref::EmperorDark, "Emperor Dark (Obsidian & Gold)".into()),
-                    (ThemePref::Translucent, "Translucent (No Edge Bending)".into()),
-                    (ThemePref::Acrylic, "Acrylic".into()),
-                ],
-                |st, v| {
-                    st.dock_theme = v;
-                    st.dock_opaque = matches!(v, ThemePref::Black | ThemePref::Emperor | ThemePref::EmperorDark);
-                },
-            ),
+            dropdown("sa-srch-dock-theme", p, s.dock_theme, theme_options(), |st, v| {
+                st.dock_theme = v;
+                st.dock_opaque = matches!(v, ThemePref::Black | ThemePref::Emperor | ThemePref::EmperorDark);
+            }),
         ));
     }
     if matches_q("hub theme easyshell window system light dark black oled translucent acrylic emperor obsidian white gold") {
@@ -224,190 +538,171 @@ fn build_live_search_cards(
             L::Palette,
             "EasyShell Hub Theme",
             Some("Applies only to the EasyShell Hub window."),
+            dropdown("sa-srch-hub-theme", p, s.theme, theme_options(), |st, v| {
+                st.theme = v;
+                st.backdrop = match v {
+                    ThemePref::Translucent | ThemePref::Acrylic => BackdropPref::Acrylic,
+                    ThemePref::Black | ThemePref::Emperor | ThemePref::EmperorDark => BackdropPref::Solid,
+                    ThemePref::System | ThemePref::Light | ThemePref::Dark => BackdropPref::Glass,
+                };
+            }),
+        ));
+    }
+    if matches_q("easybar theme system light dark black oled translucent acrylic emperor obsidian white gold follow") {
+        out.push(card(
+            p,
+            L::PanelTop,
+            "EasyBar Theme",
+            Some("Set any Dock theme independently for EasyBar, or Follow Shell Theme."),
+            dropdown("sa-srch-bar-theme", p, tp.menu_bar_theme, bar_theme_options(), |st, v| {
+                st.dock_top_pill.menu_bar_theme = v;
+            }),
+        ));
+    }
+    if matches_q("easybar surface glass solid opaque mode") {
+        out.push(card(
+            p,
+            L::Layers,
+            "EasyBar Surface (Glass / Solid)",
+            Some("Choose Live Glass or Solid fill for EasyBar independently of the Dock."),
             dropdown(
-                "sa-srch-hub-theme",
+                "sa-srch-bar-surface",
                 p,
-                s.theme,
+                tp.bar_opaque,
                 vec![
-                    (ThemePref::System, "System".into()),
-                    (ThemePref::Light, "Light".into()),
-                    (ThemePref::Dark, "Dark".into()),
-                    (ThemePref::Black, "Black (OLED)".into()),
-                    (ThemePref::Emperor, "Emperor (White & Gold)".into()),
-                    (ThemePref::EmperorDark, "Emperor Dark (Obsidian & Gold)".into()),
-                    (ThemePref::Translucent, "Translucent".into()),
-                    (ThemePref::Acrylic, "Acrylic".into()),
+                    (None, "Automatic / Follow Shell".into()),
+                    (Some(false), "Live Liquid Glass".into()),
+                    (Some(true), "Solid Surface".into()),
                 ],
-                |st, v| {
-                    st.theme = v;
-                    st.backdrop = match v {
-                        ThemePref::Translucent | ThemePref::Acrylic => BackdropPref::Acrylic,
-                        ThemePref::Black | ThemePref::Emperor | ThemePref::EmperorDark => BackdropPref::Solid,
-                        ThemePref::System | ThemePref::Light | ThemePref::Dark => BackdropPref::Glass,
-                    };
-                },
+                |st, v| st.dock_top_pill.bar_opaque = v,
             ),
+        ));
+    }
+    if matches_q("easybar opacity translucent acrylic alpha") {
+        let bar_op = tp.bar_opacity.unwrap_or(s.translucent_opacity).clamp(0.15, 0.85);
+        let pos = (((bar_op * 100.0 - 15.0) / 5.0).round()) as u8;
+        out.push(live_slider_row(
+            p,
+            24,
+            L::Eye,
+            "EasyBar Glass Opacity",
+            "Surface opacity for Translucent/Acrylic EasyBar (15% to 85%).",
+            format!("{}%", (bar_op * 100.0).round() as u32),
+            pos,
+            14,
+            2,
+            Rc::new(|cx| {
+                let s = cx.global::<Settings>();
+                let op = s.dock_top_pill.bar_opacity.unwrap_or(s.translucent_opacity).clamp(0.15, 0.85);
+                ((op * 100.0 - 15.0) / 5.0).round() as u8
+            }),
+            Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_top_pill.bar_opacity = Some((f32::from(pos) * 5.0 + 15.0) / 100.0))),
+            cx,
         ));
     }
     if matches_q("easybar macos menu bar top bar edge to edge reserve space") {
-        out.push(card(
-            p,
-            L::Monitor,
-            "EasyBar (Edge-to-Edge Top Bar)",
-            Some("Replace the floating Top Pill with a sharp, edge-to-edge EasyBar that reserves top screen space."),
-            sw("sa-srch-menubar", p, tp.menu_bar_mode, |st, v| st.dock_top_pill.menu_bar_mode = v),
-        ));
+        out.push(card(p, L::Monitor, "EasyBar (Edge-to-Edge Top Bar)", Some("Replace the floating Top Pill with a sharp, edge-to-edge EasyBar."), sw("sa-srch-menubar", p, tp.menu_bar_mode, |st, v| st.dock_top_pill.menu_bar_mode = v)));
     }
     if matches_q("easybar active app name window menu foreground") {
-        out.push(card(p, L::AppWindow, "EasyBar: Active App & Window Menu", Some("Show the focused app name & quick window actions on EasyBar."), sw("sa-srch-bar-app", p, tp.bar_show_app_name, |st, v| st.dock_top_pill.bar_show_app_name = v)));
+        out.push(card(p, L::AppWindow, "EasyBar: Active App & Window Menu", Some("Show focused app name & quick window actions on EasyBar."), sw("sa-srch-bar-app", p, tp.bar_show_app_name, |st, v| st.dock_top_pill.bar_show_app_name = v)));
     }
     if matches_q("easybar now playing media music play pause center") {
-        out.push(card(p, L::Music, "EasyBar: Now Playing Media Pill", Some("Show a centered Now Playing track pill with play/pause & skip on EasyBar."), sw("sa-srch-bar-media", p, tp.bar_show_media, |st, v| st.dock_top_pill.bar_show_media = v)));
+        out.push(card(p, L::Music, "EasyBar: Now Playing Media Pill", Some("Show centered Now Playing pill with Prev/Play/Next & popup deck."), sw("sa-srch-bar-media", p, tp.bar_show_media, |st, v| st.dock_top_pill.bar_show_media = v)));
     }
     if matches_q("easybar live stats numbers cpu ram temperature power") {
-        out.push(card(p, L::Activity, "EasyBar: Live Stats Numbers", Some("Show live numeric CPU %, RAM %, temp, and power next to EasyBar stats icons."), sw("sa-srch-bar-stats-num", p, tp.bar_show_stats_numbers, |st, v| st.dock_top_pill.bar_show_stats_numbers = v)));
+        out.push(card(p, L::Activity, "EasyBar: Live Stats Numbers", Some("Show CPU %, RAM %, temp, and wattage next to EasyBar stats icons."), sw("sa-srch-bar-stats-num", p, tp.bar_show_stats_numbers, |st, v| st.dock_top_pill.bar_show_stats_numbers = v)));
     }
     if matches_q("easybar weather temperature chip") {
-        out.push(card(p, L::Sun, "EasyBar: Weather Chip", Some("Show an inline weather icon & temperature on EasyBar."), sw("sa-srch-bar-weather", p, tp.bar_show_weather, |st, v| st.dock_top_pill.bar_show_weather = v)));
+        out.push(card(p, L::Sun, "EasyBar: Weather Chip", Some("Show inline weather icon & temperature on EasyBar."), sw("sa-srch-bar-weather", p, tp.bar_show_weather, |st, v| st.dock_top_pill.bar_show_weather = v)));
     }
     if matches_q("easybar privacy mic camera indicator") {
-        out.push(card(p, L::Mic, "EasyBar: Mic & Camera Privacy Indicator", Some("Show a live indicator on EasyBar when an app uses your microphone or camera."), sw("sa-srch-bar-privacy", p, tp.bar_show_privacy, |st, v| st.dock_top_pill.bar_show_privacy = v)));
+        out.push(card(p, L::Mic, "EasyBar: Mic & Camera Privacy Indicator", Some("Show indicator when an app accesses mic or camera."), sw("sa-srch-bar-privacy", p, tp.bar_show_privacy, |st, v| st.dock_top_pill.bar_show_privacy = v)));
     }
     if matches_q("easybar awake countdown timer coffee") {
-        out.push(card(p, L::Coffee, "EasyBar: Keep-Awake Timer Readout", Some("Show remaining minutes next to the Coffee icon when timed EasyAwake is active."), sw("sa-srch-bar-awake", p, tp.bar_show_awake_timer, |st, v| st.dock_top_pill.bar_show_awake_timer = v)));
+        out.push(card(p, L::Coffee, "EasyBar: Keep-Awake Timer Readout", Some("Show remaining minutes beside Coffee icon when timed EasyAwake is active."), sw("sa-srch-bar-awake", p, tp.bar_show_awake_timer, |st, v| st.dock_top_pill.bar_show_awake_timer = v)));
     }
     if matches_q("easybar quick snip screenshot button") {
-        out.push(card(p, L::Scissors, "EasyBar: Quick Screen Snip Button", Some("Add a 1-click Screen Snip button to EasyBar."), sw("sa-srch-bar-snip", p, tp.bar_show_quick_snip, |st, v| st.dock_top_pill.bar_show_quick_snip = v)));
+        out.push(card(p, L::Scissors, "EasyBar: Quick Screen Snip Button", Some("Add 1-click Screen Snip trigger to EasyBar."), sw("sa-srch-bar-snip", p, tp.bar_show_quick_snip, |st, v| st.dock_top_pill.bar_show_quick_snip = v)));
     }
     if matches_q("easybar quick dark light theme toggle") {
-        out.push(card(p, L::Moon, "EasyBar: Quick Dark/Light Toggle", Some("Add a 1-click Windows Dark/Light mode toggle button to EasyBar."), sw("sa-srch-bar-dark", p, tp.bar_show_quick_dark, |st, v| st.dock_top_pill.bar_show_quick_dark = v)));
+        out.push(card(p, L::Moon, "EasyBar: Quick Dark/Light Toggle", Some("Add 1-click Windows Dark/Light mode button to EasyBar."), sw("sa-srch-bar-dark", p, tp.bar_show_quick_dark, |st, v| st.dock_top_pill.bar_show_quick_dark = v)));
     }
     if matches_q("easybar battery power mode cycler balanced performance") {
-        out.push(card(p, L::Zap, "EasyBar: Battery Power Mode Cycler", Some("Middle-click the Battery icon on EasyBar to cycle Balanced / Performance / Efficiency."), sw("sa-srch-bar-pwr", p, tp.bar_show_power_cycler, |st, v| st.dock_top_pill.bar_show_power_cycler = v)));
+        out.push(card(p, L::Zap, "EasyBar: Battery Power Mode Cycler", Some("Middle-click Battery icon on EasyBar to cycle Balanced/Perf/Efficiency."), sw("sa-srch-bar-pwr", p, tp.bar_show_power_cycler, |st, v| st.dock_top_pill.bar_show_power_cycler = v)));
     }
     if matches_q("easybar clock details uptime week") {
-        out.push(card(p, L::Clock, "EasyBar: Clock Uptime & Week Tooltip", Some("Show system uptime and week number when hovering or middle-clicking the clock."), sw("sa-srch-bar-clk", p, tp.bar_show_clock_details, |st, v| st.dock_top_pill.bar_show_clock_details = v)));
-    }
-    if matches_q("do not disturb dnd focus notifications mute") {
-        out.push(card(p, L::BellOff, "Do Not Disturb (DND)", Some("Mute notification badges across EasyBar, Notifications panel, and Control Centre Focus."), sw("sa-srch-dnd", p, s.dock_dnd, |st, v| st.dock_dnd = v)));
-    }
-    if matches_q("app mixer mute per app audio control centre") {
-        out.push(card(p, L::VolumeX, "Per-App Mute in Control Centre Mixer", Some("Show a 1-click mute toggle next to each app in Control Centre's App Mixer."), sw("sa-srch-mixer-mute", p, s.dock_mixer_mute, |st, v| st.dock_mixer_mute = v)));
-    }
-    if matches_q("easystats gpu fan multi drive end task network speed") {
-        out.push(card(p, L::Fan, "EasyStats: GPU Fan %", Some("Show NVIDIA GPU fan percentage in EasyStats Menus Sensors tab."), sw("sa-srch-gpu-fan", p, s.dock_sysmon_gpu_fan, |st, v| st.dock_sysmon_gpu_fan = v)));
-        out.push(card(p, L::HardDrive, "EasyStats: Show All Drives", Some("Show all fixed drives instead of C:\\ only in EasyStats Menus."), sw("sa-srch-all-drives", p, s.dock_sysmon_all_drives, |st, v| st.dock_sysmon_all_drives = v)));
-        out.push(card(p, L::X, "EasyStats: End Task on Process Rows", Some("Show an End Task button on top CPU/Memory process rows."), sw("sa-srch-end-task", p, s.dock_sysmon_end_task, |st, v| st.dock_sysmon_end_task = v)));
-        out.push(card(p, L::Wifi, "EasyStats & CC: Live Network Rx/Tx Speed", Some("Display real-time download/upload throughput in EasyStats and Control Centre."), sw("sa-srch-net-speed", p, s.dock_sysmon_net_speed, |st, v| st.dock_sysmon_net_speed = v)));
-    }
-    if matches_q("media scrub seek timeline control centre") {
-        out.push(card(p, L::Play, "Interactive Media Timeline Scrubbing", Some("Click the Control Centre media progress bar to seek playback position."), sw("sa-srch-media-scrub", p, s.dock_media_scrub, |st, v| st.dock_media_scrub = v)));
-    }
-    if matches_q("window snap move monitor fit screen hover preview app menu") {
-        out.push(card(p, L::Maximize2, "Quick Window Snap & Move Actions", Some("Add Snap Left/Right, Fit to Screen, and Move to Monitor to dock app menus."), sw("sa-srch-win-snap", p, s.dock_win_snap_actions, |st, v| st.dock_win_snap_actions = v)));
-    }
-    if matches_q("calendar focus timer pomodoro countdown") {
-        out.push(card(p, L::Timer, "Calendar Focus / Pomodoro Timer", Some("Add a quick countdown / Pomodoro timer inside the Calendar flyout."), sw("sa-srch-cal-timer", p, s.dock_cal_timer, |st, v| st.dock_cal_timer = v)));
-    }
-    if matches_q("easybar theme menu bar top bar dark light black oled translucent acrylic emperor obsidian white gold") {
-        out.push(card(
-            p,
-            L::Palette,
-            "EasyBar Theme",
-            Some("Independent theme for EasyBar without changing the dock or Hub."),
-            dropdown(
-                "sa-srch-bar-theme",
-                p,
-                tp.menu_bar_theme,
-                vec![
-                    (None, "Follow Shell Theme".into()),
-                    (Some(ThemePref::Dark), "Dark".into()),
-                    (Some(ThemePref::Light), "Light".into()),
-                    (Some(ThemePref::Black), "Black (OLED)".into()),
-                    (Some(ThemePref::Emperor), "Emperor (White & Gold)".into()),
-                    (Some(ThemePref::EmperorDark), "Emperor Dark (Obsidian & Gold)".into()),
-                    (Some(ThemePref::Translucent), "Translucent".into()),
-                    (Some(ThemePref::Acrylic), "Acrylic".into()),
-                ],
-                |st, v| st.dock_top_pill.menu_bar_theme = v,
-            ),
-        ));
-    }
-    if matches_q("easywidgets widget desktop clock analog digital flip weather animated spotify now playing resonance music") {
-        let wd = s.dock_widgets;
-        out.push(card(p, L::Clock, "EasyWidgets: Desktop Clock Widget", Some("Show a replaceable, draggable Clock widget on your desktop."), sw("sa-srch-wd-clk", p, wd.clock_enabled, |st, v| st.dock_widgets.clock_enabled = v)));
-        out.push(card(
-            p,
-            L::Palette,
-            "EasyWidgets: Clock Style (9 Designs)",
-            Some("Switch between 3 Flip Clocks, 3 Skeleton Analog dials, and 3 Telemetry HUDs."),
-            dropdown("sa-srch-wd-clk-style", p, wd.clock_style, clock_style_options(), |st, v| st.dock_widgets.clock_style = v),
-        ));
-        out.push(card(p, L::Sun, "EasyWidgets: Animated Weather Station", Some("Show a live animated Weather Station widget on your desktop."), sw("sa-srch-wd-weather", p, wd.weather_enabled, |st, v| st.dock_widgets.weather_enabled = v)));
-        out.push(card(
-            p,
-            L::CloudSun,
-            "EasyWidgets: Weather Station Style (3 Designs)",
-            Some("Choose Horizon Glass, Aether Celestial Station, or Atmos SYS-04 Barometer."),
-            dropdown("sa-srch-wd-weather-style", p, wd.weather_style, weather_style_options(), |st, v| st.dock_widgets.weather_style = v),
-        ));
-        out.push(card(p, L::Music, "EasyWidgets: Resonance Studio (Spotify / Now Playing)", Some("Show the live audio waveform, album art & volume controller widget on desktop."), sw("sa-srch-wd-np", p, wd.now_playing_enabled, |st, v| st.dock_widgets.now_playing_enabled = v)));
+        out.push(card(p, L::Clock, "EasyBar: Clock Uptime & Week Tooltip", Some("Hover/middle-click EasyBar clock for uptime & week number."), sw("sa-srch-bar-clk", p, tp.bar_show_clock_details, |st, v| st.dock_top_pill.bar_show_clock_details = v)));
     }
     for (id, icon, title, desc, kw, get, set) in bar_core_items() {
         if matches_q(kw) {
-            out.push(card(p, icon, title, Some(desc), sw(id, p, get(&tp), set)));
+            out.push(card(p, icon, &format!("EasyBar: {title}"), Some(desc), sw(id, p, get(&tp), set)));
         }
     }
-    if matches_q("layout mode classic dock edge panel top pill split") {
+    if matches_q("do not disturb dnd focus notifications mute") {
+        out.push(card(p, L::BellOff, "Do Not Disturb (DND)", Some("Mute notification badges across EasyBar, Notifications, and Control Centre."), sw("sa-srch-dnd", p, s.dock_dnd, |st, v| st.dock_dnd = v)));
+    }
+    if matches_q("app mixer mute per app audio control centre") {
+        out.push(card(p, L::VolumeX, "Per-App Mute in Control Centre Mixer", Some("Show 1-click mute toggle beside each app in Control Centre App Mixer."), sw("sa-srch-mixer-mute", p, s.dock_mixer_mute, |st, v| st.dock_mixer_mute = v)));
+    }
+    if matches_q("easystats gpu fan multi drive end task network speed") {
+        out.push(card(p, L::Fan, "EasyStats: GPU Fan %", Some("Show NVIDIA GPU fan percentage in EasyStats Sensors tab."), sw("sa-srch-gpu-fan", p, s.dock_sysmon_gpu_fan, |st, v| st.dock_sysmon_gpu_fan = v)));
+        out.push(card(p, L::HardDrive, "EasyStats: Show All Drives", Some("Show all fixed drives instead of C:\\ only in EasyStats."), sw("sa-srch-all-drives", p, s.dock_sysmon_all_drives, |st, v| st.dock_sysmon_all_drives = v)));
+        out.push(card(p, L::X, "EasyStats: End Task on Process Rows", Some("Show End Task button on top CPU/Memory processes."), sw("sa-srch-end-task", p, s.dock_sysmon_end_task, |st, v| st.dock_sysmon_end_task = v)));
+        out.push(card(p, L::Wifi, "EasyStats: Live Network Speed", Some("Display real-time Rx/Tx throughput in EasyStats & Control Centre."), sw("sa-srch-net-spd", p, s.dock_sysmon_net_speed, |st, v| st.dock_sysmon_net_speed = v)));
+    }
+    if matches_q("desktop easywidgets clock analog flip digital hud weather resonance spotify now playing") {
+        out.push(card(p, L::Clock, "Desktop Clock Widget (9 Styles)", Some("Pin a draggable, animated Clock widget onto your desktop."), sw("sa-srch-wd-clk", p, s.dock_widgets.clock_enabled, |st, v| st.dock_widgets.clock_enabled = v)));
+        out.push(card(p, L::Palette, "Clock Widget Design (1 of 9)", Some("Replace seamlessly between all 9 Flip, Analog & HUD clocks."), dropdown("sa-srch-clk-style", p, s.dock_widgets.clock_style, clock_style_options(), |st, v| st.dock_widgets.clock_style = v)));
+        out.push(card(p, L::CloudSun, "Animated Weather Widget (3 Styles)", Some("Pin a live animated Weather Station widget onto your desktop."), sw("sa-srch-wd-wea", p, s.dock_widgets.weather_enabled, |st, v| st.dock_widgets.weather_enabled = v)));
+        out.push(card(p, L::Music, "Resonance Studio — Now Playing Widget", Some("Desktop Now Playing card with album art, spectrum, seek & volume."), sw("sa-srch-wd-np", p, s.dock_widgets.now_playing_enabled, |st, v| st.dock_widgets.now_playing_enabled = v)));
+    }
+    if matches_q("opacity translucent acrylic transparency") {
+        let op_pos = (((s.translucent_opacity.clamp(0.15, 0.85) * 100.0 - 15.0) / 5.0).round()) as u8;
+        let op_pct = (s.translucent_opacity.clamp(0.15, 0.85) * 100.0).round() as u32;
+        out.push(live_slider_row(
+            p,
+            15,
+            L::Eye,
+            "Translucent / Acrylic Opacity",
+            "Surface tint opacity for Dock Translucent and Acrylic themes (15% to 85%).",
+            format!("{op_pct}%"),
+            op_pos,
+            14,
+            2,
+            Rc::new(|cx| ((cx.global::<Settings>().translucent_opacity.clamp(0.15, 0.85) * 100.0 - 15.0) / 5.0).round() as u8),
+            Rc::new(|pos, cx| settings::update_live(cx, |st| st.translucent_opacity = (f32::from(pos) * 5.0 + 15.0) / 100.0)),
+            cx,
+        ));
+    }
+    if matches_q("temperature unit celsius fahrenheit") {
+        out.push(card(
+            p,
+            L::Thermometer,
+            "Temperature Unit (°C / °F)",
+            Some("Switch CPU/GPU sensors, battery temperature, and Heat Guard between Celsius and Fahrenheit."),
+            dropdown("sa-srch-temp-unit", p, s.temp_unit_fahrenheit, vec![(false, "Celsius (°C)".into()), (true, "Fahrenheit (°F)".into())], |st, v| st.temp_unit_fahrenheit = v),
+        ));
+    }
+    if matches_q("layout mode classic split edge panel top pill") {
         out.push(card(
             p,
             L::LayoutGrid,
             "Layout Mode",
-            Some("Switch between Classic Dock and Edge Panel + Top Pill / EasyBar."),
-            dropdown(
-                "sa-srch-layout-mode",
-                p,
-                s.dock_layout_mode,
-                vec![
-                    (DockLayoutMode::EdgeAndTopPill, "Edge Panel + Top Pill".into()),
-                    (DockLayoutMode::Classic, "Classic Dock".into()),
-                ],
-                |st, v| st.dock_layout_mode = v,
-            ),
+            Some("Switch between Classic 3-island dock and Edge Panel + EasyBar/Top Pill."),
+            dropdown("sa-srch-layout-mode", p, s.dock_layout_mode, vec![(DockLayoutMode::EdgeAndTopPill, "Edge Panel + Top Pill".into()), (DockLayoutMode::Classic, "Classic Dock".into())], |st, v| st.dock_layout_mode = v),
         ));
     }
-    if matches_q("edge panel side left right handle") {
-        out.push(card(
-            p,
-            L::PanelRight,
-            "Edge Panel Side",
-            Some("Move the Apps Edge Panel handle to the Left or Right screen edge."),
-            dropdown(
-                "sa-srch-edge-side",
-                p,
-                ep.side,
-                vec![(EdgePanelSide::Left, "Left Edge".into()), (EdgePanelSide::Right, "Right Edge".into())],
-                |st, v| st.dock_edge_panel.side = v,
-            ),
-        ));
+    if matches_q("edge handle visible invisible hide strip trigger") {
+        out.push(card(p, L::EyeOff, "Show Edge Panel Handle", Some("Turn off to make collapsed Edge Panel strip invisible until hovered."), sw("sa-srch-edge-vis", p, ep.handle_visible, |st, v| st.dock_edge_panel.handle_visible = v)));
     }
-    if matches_q("edge panel handle visible invisible hide strip trigger") {
-        out.push(card(
-            p,
-            L::EyeOff,
-            "Show Edge Panel Handle",
-            Some("Turn off to make the collapsed Edge Panel trigger strip completely invisible."),
-            sw("sa-srch-handle-vis", p, ep.handle_visible, |st, v| st.dock_edge_panel.handle_visible = v),
-        ));
-    }
-    if matches_q("edge handle width 1px 4px thickness size slider") {
+    if matches_q("edge handle width thickness 1px pixel size") {
         let hw = (ep.handle_width.round().clamp(1.0, 24.0) - 1.0) as u8;
         out.push(live_slider_row(
             p,
-            90,
+            10,
             L::SlidersHorizontal,
             "Edge Handle Width",
-            "Thickness of the collapsed edge trigger strip (1 to 24 px, default 4 px).",
+            "Thickness of the collapsed edge trigger strip (1 to 24 logical px, default 4 px).",
             format!("{} px", ep.handle_width.round() as u32),
             hw,
             23,
@@ -418,212 +713,89 @@ fn build_live_search_cards(
         ));
     }
     if matches_q("snow seasonal winter theme decorations cap") {
-        out.push(card(
-            p,
-            L::CloudSnow,
-            "Seasonal Snow Theme",
-            Some("Show or hide the seasonal snow cap decorations on dock islands."),
-            sw("sa-srch-snow", p, s.seasonal_decor, |st, v| st.seasonal_decor = v),
-        ));
+        out.push(card(p, L::CloudSnow, "Seasonal Snow Theme", Some("Show or hide the winter snow cap decorations on dock islands."), sw("sa-srch-snow", p, s.seasonal_decor, |st, v| st.seasonal_decor = v)));
     }
-    if matches_q("translucent opacity transparency slider glass acrylic") {
-        let op_pos = (((s.translucent_opacity.clamp(0.15, 0.85) * 100.0 - 15.0) / 5.0).round()) as u8;
-        let op_pct = (s.translucent_opacity.clamp(0.15, 0.85) * 100.0).round() as u32;
-        out.push(live_slider_row(
-            p,
-            91,
-            L::SlidersHorizontal,
-            "Translucent Opacity",
-            "Adjust glass surface opacity (15% to 85%).",
-            format!("{op_pct}%"),
-            op_pos,
-            14,
-            2,
-            Rc::new(|cx| (((cx.global::<Settings>().translucent_opacity.clamp(0.15, 0.85) * 100.0 - 15.0) / 5.0).round()) as u8),
-            Rc::new(|pos, cx| settings::update_live(cx, |st| st.translucent_opacity = (f32::from(pos) * 5.0 + 15.0) / 100.0)),
-            cx,
-        ));
-    }
-    if matches_q("temperature unit celsius fahrenheit temp degree c f") {
-        out.push(card(
-            p,
-            L::Thermometer,
-            "Temperature Unit",
-            Some("Display CPU, GPU, sensor, and battery temperatures in Celsius (°C) or Fahrenheit (°F)."),
-            dropdown(
-                "sa-srch-temp-unit",
-                p,
-                s.temp_unit_fahrenheit,
-                vec![(false, "Celsius (°C)".into()), (true, "Fahrenheit (°F)".into())],
-                |st, v| st.temp_unit_fahrenheit = v,
-            ),
-        ));
-    }
-    if matches_q("battery easybattery bypass conservation lenovo 80 limit charge") {
-        let v_cons = view.clone();
+    if matches_q("bypass conservation battery 80 limit charge vantage lenovo rapid") {
+        let v1 = view.clone();
+        let v2 = view;
         out.push(card(
             p,
             L::ShieldCheck,
             "Bypass / Conservation Mode (80% Limit)",
-            Some("Limit battery charging to ~80% directly without Lenovo Vantage."),
-            switch("sa-srch-bypass", p, cons.conservation_on, move |_, cx| {
+            Some("Limit battery charging to ~80% via Lenovo EnergyDrv without Lenovo Vantage."),
+            switch("sa-srch-cons", p, cons.conservation_on, move |_, cx| {
                 let target = !cons.conservation_on;
-                let v = v_cons.clone();
+                let v = v1.clone();
                 cx.spawn(async move |cx| {
-                    let next = cx
-                        .background_executor()
-                        .spawn(async move {
-                            rf_win::dock::sysmon::set_conservation(target)
-                                .unwrap_or_else(|_| rf_win::dock::sysmon::query_conservation())
-                        })
-                        .await;
+                    let next = cx.background_executor().spawn(async move {
+                        rf_win::dock::sysmon::set_conservation(target).unwrap_or_else(|_| rf_win::dock::sysmon::query_conservation())
+                    }).await;
                     let _ = cx.update(|cx| {
                         let _ = v.update(cx, |me, cx| {
                             me.conservation = next;
                             cx.notify();
                         });
                     });
-                })
-                .detach();
+                }).detach();
             }),
         ));
-    }
-    if matches_q("rapid charge fast charging battery lenovo") {
-        let v_rapid = view;
         out.push(card(
             p,
             L::Zap,
             "Rapid Charge Mode",
-            Some("Enable Lenovo Rapid Charge when Conservation Mode is off."),
+            Some("Enable Lenovo Rapid Charge for faster charging when Conservation Mode is off."),
             switch("sa-srch-rapid", p, cons.rapid_charge_on, move |_, cx| {
                 let target = !cons.rapid_charge_on;
-                let v = v_rapid.clone();
+                let v = v2.clone();
                 cx.spawn(async move |cx| {
-                    let next = cx
-                        .background_executor()
-                        .spawn(async move {
-                            rf_win::dock::sysmon::set_rapid_charge(target)
-                                .unwrap_or_else(|_| rf_win::dock::sysmon::query_conservation())
-                        })
-                        .await;
+                    let next = cx.background_executor().spawn(async move {
+                        rf_win::dock::sysmon::set_rapid_charge(target).unwrap_or_else(|_| rf_win::dock::sysmon::query_conservation())
+                    }).await;
                     let _ = cx.update(|cx| {
                         let _ = v.update(cx, |me, cx| {
                             me.conservation = next;
                             cx.notify();
                         });
                     });
-                })
-                .detach();
+                }).detach();
             }),
         ));
     }
-    if matches_q("easyawake awake keep screen display sleep coffee") {
+    if matches_q("awake easyawake sleep display screen") {
         let awake = rf_win::sysstatus::toggles::is_awake();
-        out.push(card(
-            p,
-            L::Coffee,
-            "EasyAwake (Keep Screen Awake)",
-            Some("Prevent Windows display timeout and system sleep."),
-            switch("sa-srch-awake", p, awake, move |_, cx| {
-                rf_win::sysstatus::toggles::set_awake(!awake);
-                cx.refresh_windows();
-            }),
-        ));
+        out.push(card(p, L::Coffee, "EasyAwake (Keep Screen Awake)", Some("Prevent Windows display timeout and system sleep."), switch("sa-srch-awake", p, awake, move |_, cx| {
+            rf_win::sysstatus::toggles::set_awake(!awake);
+            cx.refresh_windows();
+        })));
     }
-    if matches_q("clock seconds time timestamp show") {
-        out.push(card(
-            p,
-            L::Clock,
-            "Show Seconds in Clock",
-            Some("Display live seconds in EasyBar, Top Pill, and Classic Dock clock."),
-            sw("sa-srch-clock-sec", p, s.dock_clock_seconds, |st, v| st.dock_clock_seconds = v),
-        ));
+    if matches_q("startup windows sign in boot auto start logon delay") {
+        out.push(card(p, L::Play, "Start EasyShell at Windows Startup (Zero-Delay Logon)", Some("Launches immediately on sign-in via instant Task Scheduler logon trigger."), switch("sa-srch-startup", p, run_at_startup, on_startup_toggle)));
     }
-    if matches_q("enable easyshell start stop overlay power") {
-        out.push(card(
-            p,
-            L::Power,
-            "Enable EasyShell",
-            Some("Start or stop the EasyShell overlay process."),
-            sw("sa-srch-enable", p, s.dock_enabled, |st, v| {
-                st.dock_enabled = v;
-                if !v {
-                    std::thread::spawn(|| {
-                        std::thread::sleep(std::time::Duration::from_millis(1200));
-                        crate::shell::taskbar_hide::emergency_restore_now();
-                    });
-                }
-            }),
-        ));
+    if matches_q("enable easyshell dock toggle on off start stop") {
+        out.push(card(p, L::Power, "Enable EasyShell", Some("Start or stop the EasyShell dock process."), sw("sa-srch-dock-en", p, s.dock_enabled, |st, v| st.dock_enabled = v)));
     }
-    if matches_q("startup autostart windows login boot launch") {
-        out.push(card(
-            p,
-            L::Play,
-            "Start EasyShell at Windows Startup",
-            Some("Automatically launch EasyShell when you sign in to Windows."),
-            switch("sa-srch-startup", p, run_at_startup, on_startup_toggle),
-        ));
-    }
-    if matches_q("hide windows taskbar restore show") {
-        out.push(card(
-            p,
-            L::EyeOff,
-            "Hide Windows Taskbar",
-            Some("Hide the built-in Windows taskbar while EasyShell is running."),
-            sw("sa-srch-hide-tb", p, s.shell_hide_taskbar, |st, v| st.shell_hide_taskbar = v),
-        ));
+    if matches_q("hide windows taskbar") {
+        out.push(card(p, L::EyeOff, "Hide Windows Taskbar", Some("Hide the built-in Windows taskbar while EasyShell is running."), sw("sa-srch-hide-tb", p, s.shell_hide_taskbar, |st, v| st.shell_hide_taskbar = v)));
     }
     if matches_q("restore windows taskbar fix recovery emergency") {
         out.push(card(
             p,
             L::RotateCcw,
             "Restore Windows Taskbar",
-            Some("Immediately show the Windows taskbar, restore work areas, and reset Explorer auto-hide."),
-            div()
-                .id("sa-srch-restore-tb")
-                .px(px(12.0))
-                .py(px(6.0))
-                .rounded(px(8.0))
-                .bg(p.content_bg)
-                .border_1()
-                .border_color(p.border)
-                .text_size(px(12.0))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(p.text)
-                .cursor_pointer()
-                .hover(move |s| s.bg(p.hover))
-                .on_click(|_, _, _| crate::shell::taskbar_hide::emergency_restore_now())
-                .child("Restore Now")
-                .into_any_element(),
+            Some("Immediately show the Windows taskbar, restore work areas, and reset auto-hide."),
+            button("sa-srch-restore-tb", p, "Restore Now", |_, _| crate::shell::taskbar_hide::emergency_restore_now()),
         ));
     }
     if matches_q("hover previews window thumbnails apps") {
-        out.push(card(
-            p,
-            L::AppWindow,
-            "Hover Previews",
-            Some("Show live window thumbnails when hovering apps on the Edge Panel or Dock."),
-            sw("sa-srch-previews", p, s.dock_hover_previews, |st, v| st.dock_hover_previews = v),
-        ));
+        out.push(card(p, L::AppWindow, "Hover Previews", Some("Show live window thumbnails when hovering apps."), sw("sa-srch-previews", p, s.dock_hover_previews, |st, v| st.dock_hover_previews = v)));
     }
     if matches_q("magnify magnification hover zoom icon") {
         out.push(card(
             p,
             L::Maximize,
             "Icon Magnification",
-            Some("Control hover magnification on Dock and Edge Panel app icons."),
-            dropdown(
-                "sa-srch-magnify",
-                p,
-                s.dock_magnify,
-                vec![
-                    (DockMagnify::Full, "Full (1.55x)".into()),
-                    (DockMagnify::Subtle, "Subtle (1.25x)".into()),
-                    (DockMagnify::Off, "Off".into()),
-                ],
-                |st, v| st.dock_magnify = v,
-            ),
+            Some("Control hover magnification on Dock and Edge Panel icons."),
+            dropdown("sa-srch-magnify", p, s.dock_magnify, vec![(DockMagnify::Full, "Full (1.55x)".into()), (DockMagnify::Subtle, "Subtle (1.25x)".into()), (DockMagnify::Off, "Off".into())], |st, v| st.dock_magnify = v),
         ));
     }
     out
@@ -680,7 +852,7 @@ pub fn open_window(cx: &mut App) {
         });
         return;
     }
-    let bounds = Bounds::centered(None, size(px(940.), px(720.)), cx);
+    let bounds = Bounds::centered(None, size(px(1060.), px(760.)), cx);
     let opts = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {
@@ -688,7 +860,7 @@ pub fn open_window(cx: &mut App) {
             appears_transparent: true,
             ..Default::default()
         }),
-        window_min_size: Some(size(px(680.), px(500.))),
+        window_min_size: Some(size(px(760.), px(540.))),
         window_background: theme::main_window_material(WindowBackgroundAppearance::Blurred),
         ..Default::default()
     };
@@ -735,147 +907,6 @@ pub fn run_settings_app() {
     });
 }
 
-fn live_slider_row(
-    p: &Palette,
-    id: usize,
-    icon: L,
-    title: &str,
-    desc: &str,
-    value_label: String,
-    pos: u8,
-    max: u8,
-    big: u8,
-    get: Rc<dyn Fn(&App) -> u8>,
-    apply: Rc<dyn Fn(u8, &mut App)>,
-    cx: &mut App,
-) -> AnyElement {
-    let focus = hg_focus(cx, id);
-    let dragging = slider_dragged(cx, id);
-    let slider = slider_for(
-        SliderSpec { id, max, big, get, apply, release: None },
-        p,
-        pos,
-        focus,
-        dragging,
-    );
-    let control = h_flex()
-        .gap_3()
-        .items_center()
-        .child(slider)
-        .child(
-            div()
-                .w(px(62.))
-                .flex_shrink_0()
-                .text_right()
-                .text_sm()
-                .text_color(p.text_secondary)
-                .child(value_label),
-        )
-        .into_any_element();
-    card(p, icon, title, Some(desc), control)
-}
-
-fn surface_preset_row(id_prefix: &'static str, p: &Palette, s: &Settings) -> AnyElement {
-    #[derive(Clone, Copy, PartialEq, Eq)]
-    enum Surface {
-        Glass,
-        Translucent,
-        Acrylic,
-        Solid,
-        Emperor,
-        EmperorDark,
-    }
-    let active = if s.dock_theme == ThemePref::EmperorDark {
-        Surface::EmperorDark
-    } else if s.dock_theme == ThemePref::Emperor {
-        Surface::Emperor
-    } else if s.dock_opaque {
-        Surface::Solid
-    } else if s.dock_theme == ThemePref::Acrylic {
-        Surface::Acrylic
-    } else if s.dock_theme == ThemePref::Translucent {
-        Surface::Translucent
-    } else {
-        Surface::Glass
-    };
-    let pills = [
-        (Surface::Glass, "Liquid Glass"),
-        (Surface::Translucent, "Translucent"),
-        (Surface::Acrylic, "Acrylic"),
-        (Surface::Solid, "Solid"),
-        (Surface::Emperor, "Emperor"),
-        (Surface::EmperorDark, "Emperor Dark"),
-    ];
-    let row = h_flex().gap_1p5().flex_wrap().children(pills.into_iter().enumerate().map(|(ix, (mode, label))| {
-        let on = mode == active;
-        let bg = if on { p.accent } else { p.hover };
-        let fg = if on { p.accent_text } else { p.text };
-        let border = if on { p.accent } else { p.border };
-        div()
-            .id((id_prefix, ix))
-            .h(px(28.))
-            .px_3()
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded_full()
-            .border_1()
-            .border_color(border)
-            .bg(bg)
-            .text_xs()
-            .font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
-            .text_color(fg)
-            .cursor_pointer()
-            .when(!on, |d| d.hover(|st| st.bg(p.pressed)))
-            .child(label)
-            .on_click(move |_, _, cx| {
-                settings::update(cx, |st| match mode {
-                    Surface::Glass => {
-                        st.dock_opaque = false;
-                        if matches!(st.dock_theme, ThemePref::Translucent | ThemePref::Acrylic | ThemePref::Black | ThemePref::Emperor | ThemePref::EmperorDark) {
-                            st.dock_theme = ThemePref::System;
-                        }
-                    }
-                    Surface::Translucent => {
-                        st.dock_opaque = false;
-                        st.dock_theme = ThemePref::Translucent;
-                    }
-                    Surface::Acrylic => {
-                        st.dock_opaque = false;
-                        st.dock_theme = ThemePref::Acrylic;
-                    }
-                    Surface::Solid => {
-                        st.dock_opaque = true;
-                        if matches!(st.dock_theme, ThemePref::Emperor | ThemePref::EmperorDark) {
-                            st.dock_theme = ThemePref::Dark;
-                        }
-                    }
-                    Surface::Emperor => {
-                        st.dock_theme = ThemePref::Emperor;
-                        st.dock_opaque = true;
-                        st.theme = ThemePref::Emperor;
-                        st.backdrop = BackdropPref::Solid;
-                        st.dock_top_pill.menu_bar_theme = Some(ThemePref::Emperor);
-                    }
-                    Surface::EmperorDark => {
-                        st.dock_theme = ThemePref::EmperorDark;
-                        st.dock_opaque = true;
-                        st.theme = ThemePref::EmperorDark;
-                        st.backdrop = BackdropPref::Solid;
-                        st.dock_top_pill.menu_bar_theme = Some(ThemePref::EmperorDark);
-                    }
-                });
-            })
-    }));
-    card(
-        p,
-        L::Palette,
-        "Shell & Pill Material",
-        Some("Switch the Edge Panel, Top-Center Pill, and flyouts without changing EasyShell Hub's own theme."),
-        row.into_any_element(),
-    )
-}
-
 fn build_category(
     cat: Category,
     p: &Palette,
@@ -894,198 +925,142 @@ fn build_category(
             let hy = (((ep.handle_offset_y.round().clamp(10.0, 90.0) - 10.0) / 5.0).round()) as u8;
             let h_open = (ep.hover_open_ms.min(300) / 20) as u8;
             let h_close = ((ep.hover_close_ms.clamp(100, 800) - 100) / 50) as u8;
-            vec![
-                section(p, "DOCK LAYOUT"),
+            let mut out = vec![
+                section(p, "WORKSPACE MODE"),
+                layout_mode_cards(p, s),
                 surface_preset_row("sa-layout-surface", p, s),
-                card(
-                    p,
-                    L::LayoutGrid,
-                    "Layout Mode",
-                    Some("Switch between the Classic 3-island dock and the Edge Panel + Top-Center Pill layout."),
-                    dropdown(
-                        "sa-layout-mode",
-                        p,
-                        s.dock_layout_mode,
-                        vec![
-                            (DockLayoutMode::EdgeAndTopPill, "Edge Panel + Top Pill".into()),
-                            (DockLayoutMode::Classic, "Classic Dock".into()),
-                        ],
-                        |st, v| st.dock_layout_mode = v,
-                    ),
-                ),
+                section(p, "SCREEN EDGE PLACEMENT"),
+            ];
+            out.extend(bento_pairs(vec![
                 card(
                     p,
                     L::PanelBottom,
                     "Classic Dock Edge",
-                    Some("Screen edge used when Layout Mode is set to Classic Dock."),
-                    dropdown(
-                        "sa-classic-pos",
-                        p,
-                        s.dock_position,
-                        vec![(DockPosition::Bottom, "Bottom".into()), (DockPosition::Right, "Right".into())],
-                        |st, v| st.dock_position = v,
-                    ),
+                    Some("Used when Layout Mode is set to Classic 3-Island Dock."),
+                    dropdown("sa-classic-pos", p, s.dock_position, vec![(DockPosition::Bottom, "Bottom".into()), (DockPosition::Right, "Right".into())], |st, v| st.dock_position = v),
                 ),
-                section(p, "ANDROID-STYLE EDGE PANEL HANDLE"),
                 card(
                     p,
                     L::PanelRight,
                     "Edge Panel Side",
-                    Some("Move the Apps Edge Panel handle horizontally to the Left or Right edge of the screen."),
-                    dropdown(
-                        "sa-edge-side",
-                        p,
-                        ep.side,
-                        vec![(EdgePanelSide::Left, "Left Edge".into()), (EdgePanelSide::Right, "Right Edge".into())],
-                        |st, v| st.dock_edge_panel.side = v,
-                    ),
+                    Some("Left or Right screen edge for the Apps Edge Panel handle."),
+                    dropdown("sa-edge-side", p, ep.side, vec![(EdgePanelSide::Left, "Left Edge".into()), (EdgePanelSide::Right, "Right Edge".into())], |st, v| st.dock_edge_panel.side = v),
                 ),
-                card(
-                    p,
-                    L::EyeOff,
-                    "Show Edge Panel Handle",
-                    Some("Visible by default. Turn off to make the collapsed Edge Panel trigger strip completely invisible while still opening on hover."),
-                    sw("sa-edge-handle-visible", p, ep.handle_visible, |st, v| st.dock_edge_panel.handle_visible = v),
-                ),
-                live_slider_row(
-                    p,
-                    10,
-                    L::SlidersHorizontal,
-                    "Edge Handle Width",
-                    "Thickness of the collapsed edge trigger strip (1 to 24 logical px, default 4 px).",
-                    format!("{} px", ep.handle_width.round() as u32),
-                    hw,
-                    23,
-                    3,
-                    Rc::new(|cx| (cx.global::<Settings>().dock_edge_panel.handle_width.round().clamp(1.0, 24.0) - 1.0) as u8),
-                    Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_edge_panel.handle_width = f32::from(pos) + 1.0)),
-                    cx,
-                ),
-                live_slider_row(
-                    p,
-                    11,
-                    L::SlidersHorizontal,
-                    "Edge Handle Height",
-                    "Vertical span of the collapsed edge trigger strip (60 to 900 logical px).",
-                    format!("{} px", ep.handle_height.round() as u32),
-                    hh,
-                    42,
-                    5,
-                    Rc::new(|cx| ((cx.global::<Settings>().dock_edge_panel.handle_height.round().clamp(60.0, 900.0) - 60.0) / 20.0).round() as u8),
-                    Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_edge_panel.handle_height = f32::from(pos) * 20.0 + 60.0)),
-                    cx,
-                ),
-                live_slider_row(
-                    p,
-                    12,
-                    L::SlidersHorizontal,
-                    "Vertical Position",
-                    "Vertical placement of the Edge Handle and panel along the screen edge.",
-                    format!("{}%", ep.handle_offset_y.round() as u32),
-                    hy,
-                    16,
-                    2,
-                    Rc::new(|cx| ((cx.global::<Settings>().dock_edge_panel.handle_offset_y.round().clamp(10.0, 90.0) - 10.0) / 5.0).round() as u8),
-                    Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_edge_panel.handle_offset_y = f32::from(pos) * 5.0 + 10.0)),
-                    cx,
-                ),
-                live_slider_row(
-                    p,
-                    13,
-                    L::Clock,
-                    "Hover Open Delay",
-                    "How long the pointer rests on the handle before opening the Apps dock.",
-                    format!("{} ms", ep.hover_open_ms),
-                    h_open,
-                    15,
-                    5,
-                    Rc::new(|cx| (cx.global::<Settings>().dock_edge_panel.hover_open_ms.min(300) / 20) as u8),
-                    Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_edge_panel.hover_open_ms = u32::from(pos) * 20)),
-                    cx,
-                ),
-                live_slider_row(
-                    p,
-                    14,
-                    L::Clock,
-                    "Hover Close Delay",
-                    "Grace delay before collapsing back to the handle after the pointer leaves.",
-                    format!("{} ms", ep.hover_close_ms),
-                    h_close,
-                    14,
-                    2,
-                    Rc::new(|cx| ((cx.global::<Settings>().dock_edge_panel.hover_close_ms.clamp(100, 800) - 100) / 50) as u8),
-                    Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_edge_panel.hover_close_ms = u32::from(pos) * 50 + 100)),
-                    cx,
-                ),
-            ]
+            ]));
+            out.push(section(p, "EDGE PANEL HANDLE & TRIGGER GEOMETRY"));
+            out.push(card(
+                p,
+                L::EyeOff,
+                "Show Edge Panel Handle",
+                Some("Visible by default. Turn off for a completely invisible trigger edge that still opens smoothly on hover."),
+                sw("sa-edge-handle-visible", p, ep.handle_visible, |st, v| st.dock_edge_panel.handle_visible = v),
+            ));
+            out.push(live_slider_row(
+                p,
+                10,
+                L::SlidersHorizontal,
+                "Edge Handle Width",
+                "Collapsed trigger strip thickness (1 to 24 logical px, default 4 px).",
+                format!("{} px", ep.handle_width.round() as u32),
+                hw,
+                23,
+                3,
+                Rc::new(|cx| (cx.global::<Settings>().dock_edge_panel.handle_width.round().clamp(1.0, 24.0) - 1.0) as u8),
+                Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_edge_panel.handle_width = f32::from(pos) + 1.0)),
+                cx,
+            ));
+            out.push(live_slider_row(
+                p,
+                11,
+                L::SlidersHorizontal,
+                "Edge Handle Height",
+                "Vertical span of the edge trigger strip (60 to 900 logical px).",
+                format!("{} px", ep.handle_height.round() as u32),
+                hh,
+                42,
+                5,
+                Rc::new(|cx| ((cx.global::<Settings>().dock_edge_panel.handle_height.round().clamp(60.0, 900.0) - 60.0) / 20.0).round() as u8),
+                Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_edge_panel.handle_height = f32::from(pos) * 20.0 + 60.0)),
+                cx,
+            ));
+            out.push(live_slider_row(
+                p,
+                12,
+                L::SlidersHorizontal,
+                "Edge Vertical Position",
+                "Anchor position along the screen edge from top (10%) to bottom (90%).",
+                format!("{}%", ep.handle_offset_y.round() as u32),
+                hy,
+                16,
+                2,
+                Rc::new(|cx| ((cx.global::<Settings>().dock_edge_panel.handle_offset_y.round().clamp(10.0, 90.0) - 10.0) / 5.0).round() as u8),
+                Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_edge_panel.handle_offset_y = f32::from(pos) * 5.0 + 10.0)),
+                cx,
+            ));
+            out.push(live_slider_row(
+                p,
+                13,
+                L::Clock,
+                "Hover Open Delay",
+                "Delay before resting at the edge expands the Apps dock.",
+                format!("{} ms", ep.hover_open_ms),
+                h_open,
+                15,
+                3,
+                Rc::new(|cx| (cx.global::<Settings>().dock_edge_panel.hover_open_ms.min(300) / 20) as u8),
+                Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_edge_panel.hover_open_ms = u32::from(pos) * 20)),
+                cx,
+            ));
+            out.push(live_slider_row(
+                p,
+                14,
+                L::Clock,
+                "Hover Close Delay",
+                "Grace delay before collapsing back to the handle after cursor leaves.",
+                format!("{} ms", ep.hover_close_ms),
+                h_close,
+                14,
+                2,
+                Rc::new(|cx| ((cx.global::<Settings>().dock_edge_panel.hover_close_ms.clamp(100, 800) - 100) / 50) as u8),
+                Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_edge_panel.hover_close_ms = u32::from(pos) * 50 + 100)),
+                cx,
+            ));
+            out
         }
         Category::Appearance => {
             let op_pos = (((s.translucent_opacity.clamp(0.15, 0.85) * 100.0 - 15.0) / 5.0).round()) as u8;
             let op_pct = (s.translucent_opacity.clamp(0.15, 0.85) * 100.0).round() as u32;
             let radius_opts: Vec<(u8, String)> = [0, 8, 12, 16, 20, 24, 28, 32].into_iter().map(|r| (r, format!("{r} px"))).collect();
-            vec![
-                section(p, "THEME & TRANSLUCENCY"),
+            let dock_swatches: Vec<(ThemePref, Option<ThemePref>)> = theme_options().into_iter().map(|(t, _)| (t, Some(t))).collect();
+            let mut out = vec![
+                section(p, "MATERIAL & SHELL PRESETS"),
                 surface_preset_row("sa-app-surface", p, s),
+                section(p, "DOCK, EDGE PANEL & TOP PILL THEME"),
+                theme_swatch_grid("sa-dock-sw", p, s.dock_theme, dock_swatches, |st, v| {
+                    st.dock_theme = v;
+                    st.dock_opaque = matches!(v, ThemePref::Black | ThemePref::Emperor | ThemePref::EmperorDark);
+                }),
+                section(p, "EASYSHELL HUB WINDOW THEME"),
                 card(
                     p,
                     L::Palette,
-                    "Dock & Pill Theme",
-                    Some("Applies only to the Dock, Edge Panel, Top Pill, and flyouts (independent of EasyDock Hub)."),
-                    dropdown(
-                        "sa-dock-theme",
-                        p,
-                        s.dock_theme,
-                        vec![
-                            (ThemePref::System, "System".into()),
-                            (ThemePref::Light, "Light".into()),
-                            (ThemePref::Dark, "Dark".into()),
-                            (ThemePref::Black, "Black (OLED)".into()),
-                            (ThemePref::Emperor, "Emperor (White & Gold)".into()),
-                            (ThemePref::EmperorDark, "Emperor Dark (Obsidian & Gold)".into()),
-                            (ThemePref::Translucent, "Translucent (No Edge Bending)".into()),
-                            (ThemePref::Acrylic, "Acrylic".into()),
-                        ],
-                        |st, v| {
-                            st.dock_theme = v;
-                            st.dock_opaque = matches!(v, ThemePref::Black | ThemePref::Emperor | ThemePref::EmperorDark);
-                        },
-                    ),
-                ),
-                card(
-                    p,
-                    L::Palette,
-                    "EasyShell Hub Theme",
-                    Some("Applies only to the EasyShell Hub settings window without changing the Dock or EasyBar."),
-                    dropdown(
-                        "sa-hub-theme",
-                        p,
-                        s.theme,
-                        vec![
-                            (ThemePref::System, "System".into()),
-                            (ThemePref::Light, "Light".into()),
-                            (ThemePref::Dark, "Dark".into()),
-                            (ThemePref::Black, "Black (OLED)".into()),
-                            (ThemePref::Emperor, "Emperor (White & Gold)".into()),
-                            (ThemePref::EmperorDark, "Emperor Dark (Obsidian & Gold)".into()),
-                            (ThemePref::Translucent, "Translucent".into()),
-                            (ThemePref::Acrylic, "Acrylic".into()),
-                        ],
-                        |st, v| {
-                            st.theme = v;
-                            st.backdrop = match v {
-                                ThemePref::Translucent | ThemePref::Acrylic => BackdropPref::Acrylic,
-                                ThemePref::Black | ThemePref::Emperor | ThemePref::EmperorDark => BackdropPref::Solid,
-                                ThemePref::System | ThemePref::Light | ThemePref::Dark => BackdropPref::Glass,
-                            };
-                        },
-                    ),
+                    "Hub Window Theme",
+                    Some("Style the EasyShell Hub cockpit window independently of your Dock and EasyBar."),
+                    dropdown("sa-hub-theme", p, s.theme, theme_options(), |st, v| {
+                        st.theme = v;
+                        st.backdrop = match v {
+                            ThemePref::Translucent | ThemePref::Acrylic => BackdropPref::Acrylic,
+                            ThemePref::Black | ThemePref::Emperor | ThemePref::EmperorDark => BackdropPref::Solid,
+                            ThemePref::System | ThemePref::Light | ThemePref::Dark => BackdropPref::Glass,
+                        };
+                    }),
                 ),
                 live_slider_row(
                     p,
                     15,
                     L::Eye,
                     "Translucent / Acrylic Opacity",
-                    "Surface tint opacity for Translucent and Acrylic themes (15% to 85%).",
+                    "Surface tint opacity for Translucent and Acrylic glass across Dock and Hub (15% to 85%).",
                     format!("{op_pct}%"),
                     op_pos,
                     14,
@@ -1094,7 +1069,7 @@ fn build_category(
                     Rc::new(|pos, cx| settings::update_live(cx, |st| st.translucent_opacity = (f32::from(pos) * 5.0 + 15.0) / 100.0)),
                     cx,
                 ),
-                section(p, "SCALE & GLASS"),
+                section(p, "SCALE, GLASS & SEASONAL FX"),
                 card(
                     p,
                     L::Maximize2,
@@ -1102,236 +1077,208 @@ fn build_category(
                     Some("Scale icons, pills, and spacing from 50% to 150%."),
                     crate::dock::size_slider::control(p, s, cx),
                 ),
-                card(
-                    p,
-                    L::Square,
-                    "Corner Roundness",
-                    Some("Corner radius of the dock pills and Edge Panel."),
-                    dropdown("sa-radius", p, s.dock_corner_radius, radius_opts, |st, v| st.dock_corner_radius = v),
-                ),
-                card(
-                    p,
-                    L::CloudSnow,
-                    "Seasonal Snow Theme",
-                    Some("Show or hide the winter snow cap decorations on dock islands."),
-                    sw("sa-seasonal-snow", p, s.seasonal_decor, |st, v| st.seasonal_decor = v),
-                ),
+            ];
+            out.extend(bento_pairs(vec![
+                card(p, L::Square, "Corner Roundness", Some("Corner radius of dock islands & Edge Panel."), dropdown("sa-radius", p, s.dock_corner_radius, radius_opts, |st, v| st.dock_corner_radius = v)),
                 card(
                     p,
                     L::SlidersHorizontal,
                     "Icon Magnification",
-                    Some("How much app icons grow when hovered."),
+                    Some("How much icons expand on pointer hover."),
+                    dropdown("sa-magnify", p, s.dock_magnify, vec![(DockMagnify::Off, "Off".into()), (DockMagnify::Subtle, "Subtle (1.25x)".into()), (DockMagnify::Full, "Full (1.55x)".into())], |st, v| st.dock_magnify = v),
+                ),
+            ]));
+            out.extend(bento_pairs(vec![
+                bento_sw("sa-seasonal-snow", p, L::CloudSnow, "Seasonal Snow Theme", "Display winter snow decorations across dock islands.", s.seasonal_decor, |st, v| st.seasonal_decor = v),
+                bento_sw("sa-adaptive-tone", p, L::Sun, "Adaptive Backdrop Tone", "Adjust glass text contrast automatically to match content behind.", s.dock_adaptive_tone, |st, v| st.dock_adaptive_tone = v),
+                bento_sw("sa-opaque", p, L::Layers, "Solid Background", "Disable live glass blur and paint a crisp opaque surface instead.", s.dock_opaque, |st, v| st.dock_opaque = v),
+            ]));
+            out
+        }
+        Category::EdgePanel => {
+            let mut out = vec![
+                section(p, "APPS & MULTI-MONITOR RULES"),
+                card(
+                    p,
+                    L::Monitor,
+                    "Running Apps Across Monitors",
+                    Some("Choose which displays show running application icons."),
                     dropdown(
-                        "sa-magnify",
+                        "sa-apps-where",
                         p,
-                        s.dock_magnify,
+                        s.dock_apps_where,
                         vec![
-                            (DockMagnify::Off, "Off".into()),
-                            (DockMagnify::Subtle, "Subtle (1.25x)".into()),
-                            (DockMagnify::Full, "Full (1.55x)".into()),
+                            (DockAppsWhere::All, "All Docks".into()),
+                            (DockAppsWhere::Window, "Window's Monitor".into()),
+                            (DockAppsWhere::Main, "Main Monitor Shows All".into()),
                         ],
-                        |st, v| st.dock_magnify = v,
+                        |st, v| st.dock_apps_where = v,
                     ),
                 ),
-                card(
-                    p,
-                    L::Sun,
-                    "Adaptive Backdrop Tone",
-                    Some("Automatically adapt foreground contrast based on what is behind the glass."),
-                    sw("sa-adaptive-tone", p, s.dock_adaptive_tone, |st, v| st.dock_adaptive_tone = v),
-                ),
-                card(
-                    p,
-                    L::Layers,
-                    "Solid Background",
-                    Some("Disable glass blur and paint a solid surface fill instead."),
-                    sw("sa-opaque", p, s.dock_opaque, |st, v| st.dock_opaque = v),
-                ),
-            ]
+                section(p, "PANEL BEHAVIOR & SHORTCUTS"),
+            ];
+            out.extend(bento_pairs(vec![
+                bento_sw("sa-labels", p, L::Tag, "Show App Labels", "Display application titles next to or under icons.", s.dock_labels, |st, v| st.dock_labels = v),
+                bento_sw("sa-previews", p, L::Eye, "Hover Window Previews", "Show live thumbnails when resting cursor over a running app.", s.dock_hover_previews, |st, v| st.dock_hover_previews = v),
+                bento_sw("sa-app-menu", p, L::Menu, "App Right-Click Menu", "Open EasyShell's jump-list & snap actions on right-click.", s.dock_app_menu, |st, v| st.dock_app_menu = v),
+                bento_sw("sa-hide-places", p, L::FolderOpen, "Hide Places Folders", "Remove desktop, documents, and picture shortcuts.", s.dock_hide_places, |st, v| st.dock_hide_places = v),
+                bento_sw("sa-hide-bin", p, L::Trash, "Hide Recycle Bin", "Remove the Recycle Bin shortcut from the Apps dock.", s.dock_hide_recycle_bin, |st, v| st.dock_hide_recycle_bin = v),
+                bento_sw("sa-hide-dl", p, L::Download, "Hide Downloads", "Remove the Downloads stack shortcut from the dock.", s.dock_hide_downloads, |st, v| st.dock_hide_downloads = v),
+                bento_sw("sa-run-div", p, L::Minus, "Running Apps Divider", "Draw a separator between pinned icons and running apps.", s.dock_running_divider, |st, v| st.dock_running_divider = v),
+                bento_sw("sa-lock-icons", p, L::Lock, "Lock App Order", "Prevent dragging pinned or running icons to reorder them.", s.dock_lock_icons, |st, v| st.dock_lock_icons = v),
+            ]));
+            out
         }
-        Category::EdgePanel => vec![
-            section(p, "APPS & INTERACTION"),
-            card(
-                p,
-                L::Monitor,
-                "Running Apps Across Monitors",
-                Some("Choose which monitors display running applications."),
-                dropdown(
-                    "sa-apps-where",
-                    p,
-                    s.dock_apps_where,
-                    vec![
-                        (DockAppsWhere::All, "All Docks".into()),
-                        (DockAppsWhere::Window, "Window's Monitor".into()),
-                        (DockAppsWhere::Main, "Main Monitor Shows All".into()),
-                    ],
-                    |st, v| st.dock_apps_where = v,
-                ),
-            ),
-            card(p, L::Tag, "Show App Labels", Some("Display app titles next to or under icons."), sw("sa-labels", p, s.dock_labels, |st, v| st.dock_labels = v)),
-            card(p, L::Eye, "Hover Window Previews", Some("Show live window thumbnails when resting the pointer on a running app."), sw("sa-previews", p, s.dock_hover_previews, |st, v| st.dock_hover_previews = v)),
-            card(p, L::Menu, "App Right-Click Menu", Some("Open EasyDock's jump-list & pin menu on icon right-click."), sw("sa-app-menu", p, s.dock_app_menu, |st, v| st.dock_app_menu = v)),
-            section(p, "PLACES & ORDERING"),
-            card(p, L::Trash, "Hide Recycle Bin", Some("Remove the Recycle Bin icon from the Apps dock."), sw("sa-hide-bin", p, s.dock_hide_recycle_bin, |st, v| st.dock_hide_recycle_bin = v)),
-            card(p, L::Download, "Hide Downloads", Some("Remove the Downloads folder shortcut from the Apps dock."), sw("sa-hide-dl", p, s.dock_hide_downloads, |st, v| st.dock_hide_downloads = v)),
-            card(p, L::Minus, "Divider Before Running Apps", Some("Draw a separator between pinned and unpinned running apps."), sw("sa-run-div", p, s.dock_running_divider, |st, v| st.dock_running_divider = v)),
-            card(p, L::Lock, "Lock App Order", Some("Prevent dragging icons to reorder pinned and running apps."), sw("sa-lock-icons", p, s.dock_lock_icons, |st, v| st.dock_lock_icons = v)),
-        ],
         Category::TopPill => {
             let tp = s.dock_top_pill;
             let iw = (((tp.idle_width.round().clamp(100.0, 300.0) - 100.0) / 10.0).round()) as u8;
             let ih = (((tp.idle_height.round().clamp(24.0, 48.0) - 24.0) / 2.0).round()) as u8;
             let esw = (((tp.edge_strip_width.round().clamp(48.0, 200.0) - 48.0) / 8.0).round()) as u8;
             let esh = (tp.edge_strip_height.round().clamp(4.0, 20.0) - 4.0) as u8;
-            vec![
-                section(p, "IDLE TOP-CENTER PILL"),
+            let bar_op = tp.bar_opacity.unwrap_or(s.translucent_opacity).clamp(0.15, 0.85);
+            let bar_op_pos = (((bar_op * 100.0 - 15.0) / 5.0).round()) as u8;
+            let bar_op_pct = (bar_op * 100.0).round() as u32;
+            let mut bar_swatches: Vec<(Option<ThemePref>, Option<ThemePref>)> = vec![(None, None)];
+            for (t, _) in theme_options() {
+                bar_swatches.push((Some(t), Some(t)));
+            }
+
+            let mut out = vec![
+                section(p, "EASYBAR MODE & FULL THEME PARITY"),
                 card(
                     p,
                     L::Monitor,
                     "EasyBar (Edge-to-Edge Top Bar)",
-                    Some("Replace the floating Top Pill with a sharp, edge-to-edge EasyBar that reserves top screen space and places CPU, Memory, Sensors, Battery, and EasyAwake as separate icons."),
+                    Some("Replace the floating Top Pill with a full-width edge-to-edge bar reserving top screen space via Windows AppBar."),
                     sw("sa-macos-menubar", p, tp.menu_bar_mode, |st, v| st.dock_top_pill.menu_bar_mode = v),
                 ),
+                theme_swatch_grid("sa-bar-sw", p, tp.menu_bar_theme, bar_swatches, |st, v| st.dock_top_pill.menu_bar_theme = v),
                 card(
                     p,
-                    L::Palette,
-                    "EasyBar Theme",
-                    Some("Set an independent theme for EasyBar without changing the dock or Hub theme."),
+                    L::Layers,
+                    "EasyBar Surface Style (Glass vs. Solid)",
+                    Some("Use Live Liquid Glass, Frosted Translucent/Acrylic Glass, or a Solid surface on EasyBar independently of Dock."),
                     dropdown(
-                        "sa-easybar-theme",
+                        "sa-easybar-surface",
                         p,
-                        tp.menu_bar_theme,
+                        tp.bar_opaque,
                         vec![
-                            (None, "Follow Shell Theme".into()),
-                            (Some(ThemePref::Dark), "Dark".into()),
-                            (Some(ThemePref::Light), "Light".into()),
-                            (Some(ThemePref::Black), "Black (OLED)".into()),
-                            (Some(ThemePref::Emperor), "Emperor (White & Gold)".into()),
-                            (Some(ThemePref::EmperorDark), "Emperor Dark (Obsidian & Gold)".into()),
-                            (Some(ThemePref::Translucent), "Translucent".into()),
-                            (Some(ThemePref::Acrylic), "Acrylic".into()),
+                            (None, "Automatic / Follow Shell".into()),
+                            (Some(false), "Live Liquid Glass".into()),
+                            (Some(true), "Solid Surface".into()),
                         ],
-                        |st, v| st.dock_top_pill.menu_bar_theme = v,
+                        |st, v| st.dock_top_pill.bar_opaque = v,
                     ),
                 ),
                 card(
                     p,
-                    L::LayoutGrid,
-                    "Top Pill Idle Mode",
-                    Some("Adaptive shows the medium Clock Pill on desktop and morphs to a slim Edge Strip when a maximized app is open."),
+                    L::Sun,
+                    "EasyBar Adaptive Backdrop Tone",
+                    Some("Adapt EasyBar text contrast behind glass to bright/dark windows beneath it."),
                     dropdown(
-                        "sa-top-pill-style",
+                        "sa-easybar-adaptive",
                         p,
-                        tp.idle_style,
+                        tp.bar_adaptive_tone,
                         vec![
-                            (TopPillIdleStyle::Adaptive, "Auto (Desktop Clock / Maximized Edge Strip)".into()),
-                            (TopPillIdleStyle::ClockPill, "Clock Pill (Medium)".into()),
-                            (TopPillIdleStyle::EdgeStrip, "Edge Strip Style (Slim)".into()),
+                            (None, "Follow Shell Setting".into()),
+                            (Some(true), "Always Adaptive".into()),
+                            (Some(false), "Match Windows / Theme".into()),
                         ],
-                        |st, v| st.dock_top_pill.idle_style = v,
+                        |st, v| st.dock_top_pill.bar_adaptive_tone = v,
                     ),
                 ),
                 live_slider_row(
                     p,
-                    16,
-                    L::SlidersHorizontal,
-                    "Idle Pill Width",
-                    "Compact width of the top-center pill before hovering (100 to 300 px).",
-                    format!("{} px", tp.idle_width.round() as u32),
-                    iw,
-                    20,
-                    4,
-                    Rc::new(|cx| ((cx.global::<Settings>().dock_top_pill.idle_width.round().clamp(100.0, 300.0) - 100.0) / 10.0).round() as u8),
-                    Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_top_pill.idle_width = f32::from(pos) * 10.0 + 100.0)),
-                    cx,
-                ),
-                live_slider_row(
-                    p,
-                    17,
-                    L::SlidersHorizontal,
-                    "Idle Pill Height",
-                    "Compact height of the top-center pill before hovering (24 to 48 px).",
-                    format!("{} px", tp.idle_height.round() as u32),
-                    ih,
-                    12,
+                    24,
+                    L::Eye,
+                    if tp.bar_opacity.is_some() { "EasyBar Opacity (Custom)" } else { "EasyBar Opacity (Following Shell)" },
+                    "Adjust Translucent/Acrylic EasyBar opacity independently from the Dock (15% to 85%).",
+                    format!("{bar_op_pct}%"),
+                    bar_op_pos,
+                    14,
                     2,
-                    Rc::new(|cx| ((cx.global::<Settings>().dock_top_pill.idle_height.round().clamp(24.0, 48.0) - 24.0) / 2.0).round() as u8),
-                    Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_top_pill.idle_height = f32::from(pos) * 2.0 + 24.0)),
+                    Rc::new(|cx| {
+                        let st = cx.global::<Settings>();
+                        let op = st.dock_top_pill.bar_opacity.unwrap_or(st.translucent_opacity).clamp(0.15, 0.85);
+                        ((op * 100.0 - 15.0) / 5.0).round() as u8
+                    }),
+                    Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_top_pill.bar_opacity = Some((f32::from(pos) * 5.0 + 15.0) / 100.0))),
                     cx,
                 ),
-                live_slider_row(
+            ];
+            if tp.bar_opacity.is_some() {
+                out.push(card(
                     p,
-                    22,
-                    L::SlidersHorizontal,
-                    "Compact Edge Strip Width",
-                    "Width of the slim top-center edge strip when a maximized window is open (48 to 200 px).",
-                    format!("{} px", tp.edge_strip_width.round() as u32),
-                    esw,
-                    19,
-                    4,
-                    Rc::new(|cx| ((cx.global::<Settings>().dock_top_pill.edge_strip_width.round().clamp(48.0, 200.0) - 48.0) / 8.0).round() as u8),
-                    Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_top_pill.edge_strip_width = f32::from(pos) * 8.0 + 48.0)),
-                    cx,
-                ),
-                live_slider_row(
+                    L::RotateCcw,
+                    "Reset EasyBar Opacity to Follow Shell",
+                    Some("Link EasyBar translucency directly back to Appearance -> Translucent Opacity."),
+                    button("sa-bar-op-reset", p, "Follow Shell Opacity", |_, cx| settings::update(cx, |st| st.dock_top_pill.bar_opacity = None)),
+                ));
+            }
+            out.push(section(p, "TOP-CENTER IDLE PILL"));
+            out.push(card(
+                p,
+                L::LayoutGrid,
+                "Top Pill Idle Mode",
+                Some("Adaptive displays a medium Clock Pill on desktop and slims to an Edge Strip beside maximized windows."),
+                dropdown(
+                    "sa-top-pill-style",
                     p,
-                    23,
-                    L::SlidersHorizontal,
-                    "Compact Edge Strip Height",
-                    "Thickness of the slim top-center edge strip (4 to 20 px).",
-                    format!("{} px", tp.edge_strip_height.round() as u32),
-                    esh,
-                    16,
-                    2,
-                    Rc::new(|cx| (cx.global::<Settings>().dock_top_pill.edge_strip_height.round().clamp(4.0, 20.0) - 4.0) as u8),
-                    Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_top_pill.edge_strip_height = f32::from(pos) + 4.0)),
-                    cx,
+                    tp.idle_style,
+                    vec![
+                        (TopPillIdleStyle::Adaptive, "Auto (Desktop Clock / Maximized Edge Strip)".into()),
+                        (TopPillIdleStyle::ClockPill, "Clock Pill (Medium)".into()),
+                        (TopPillIdleStyle::EdgeStrip, "Edge Strip Style (Slim)".into()),
+                    ],
+                    |st, v| st.dock_top_pill.idle_style = v,
                 ),
-                card(p, L::Clock, "Show Clock in Idle Pill", Some("Display compact time inside the unhovered top-center pill."), sw("sa-idle-clock", p, tp.show_clock_in_idle, |st, v| st.dock_top_pill.show_clock_in_idle = v)),
-                card(p, L::Bell, "Show Notification Dot in Idle Pill", Some("Highlight unread notifications with a dot in the idle pill."), sw("sa-idle-dot", p, tp.show_notif_dot_in_idle, |st, v| st.dock_top_pill.show_notif_dot_in_idle = v)),
-                card(p, L::Gauge, "Show EasyStats Menus in Idle Pill", Some("Show the EasyStats Menus icon inside the medium idle Clock Pill (click for CPU, Memory, Sensors & Bypass Charging)."), sw("sa-idle-sysmon", p, tp.show_sysmon_in_idle, |st, v| st.dock_top_pill.show_sysmon_in_idle = v)),
-                section(p, "SEARCH & TOOLS COMPONENTS"),
-                card(
-                    p,
-                    L::Search,
-                    "Search Bar Mode",
-                    Some("Show a full search field, a compact search icon, or hide search."),
-                    dropdown(
-                        "sa-search-mode",
-                        p,
-                        s.dock_search,
-                        vec![
-                            (DockSearch::Field, "Search Field".into()),
-                            (DockSearch::Icon, "Icon Only".into()),
-                            (DockSearch::Hidden, "Hidden".into()),
-                        ],
-                        |st, v| st.dock_search = v,
-                    ),
-                ),
-                card(p, L::LayoutGrid, "EasyShell Start Menu", Some("Use EasyShell's Start & Search flyout instead of Windows Start."), sw("sa-own-start", p, s.dock_own_start, |st, v| st.dock_own_start = v)),
-                card(p, L::SlidersHorizontal, "EasyShell Control Centre", Some("Use EasyShell's Wi-Fi, Volume, and Brightness flyout."), sw("sa-own-cc", p, s.dock_own_control_centre, |st, v| st.dock_own_control_centre = v)),
-                card(p, L::Calendar, "EasyShell Calendar", Some("Open EasyShell's calendar flyout when clicking the clock."), sw("sa-own-cal", p, s.dock_own_calendar, |st, v| st.dock_own_calendar = v)),
-                card(p, L::Bell, "EasyShell Notifications", Some("Open EasyShell's notification panel from the bell icon."), sw("sa-own-notif", p, s.dock_own_notifications, |st, v| st.dock_own_notifications = v)),
-                card(p, L::Clock, "Show Seconds on Clock", Some("Include seconds in the expanded Tools clock."), sw("sa-clock-sec", p, s.dock_clock_seconds, |st, v| st.dock_clock_seconds = v)),
-                card(p, L::BatteryCharging, "Show Battery Percentage", Some("Show numeric battery percentage next to the battery icon."), sw("sa-batt-pct", p, s.dock_battery_level, |st, v| st.dock_battery_level = v)),
-                card(p, L::ChevronUp, "Compact System Tray", Some("Move extra tray icons into the overflow flyout."), sw("sa-tray-compact", p, s.dock_tray_compact, |st, v| st.dock_tray_compact = v)),
-                card(p, L::Rows2, "Two-Row System Tray", Some("Stack tray icons across two compact rows."), sw("sa-tray-2row", p, s.dock_tray_two_rows, |st, v| st.dock_tray_two_rows = v)),
-                section(p, "EASYBAR WIDGETS & MODULES - CHOOSE WHAT SHOWS ON EASYBAR"),
-                card(p, L::AppWindow, "Active App Name & Window Menu", Some("Show the focused app name on EasyBar with quick window actions."), sw("sa-bar-app", p, tp.bar_show_app_name, |st, v| st.dock_top_pill.bar_show_app_name = v)),
-                card(p, L::Music, "Centered Now Playing Pill", Some("Show a compact Now Playing track pill with Play/Pause & Next in the center of EasyBar."), sw("sa-bar-media", p, tp.bar_show_media, |st, v| st.dock_top_pill.bar_show_media = v)),
-                card(p, L::Activity, "Live Telemetry Numbers on Stats Icons", Some("Display fixed-width CPU %, RAM %, temp, and wattage next to EasyBar's stats icons."), sw("sa-bar-stats-num", p, tp.bar_show_stats_numbers, |st, v| st.dock_top_pill.bar_show_stats_numbers = v)),
-                card(p, L::Sun, "Inline Weather Chip", Some("Show weather icon & temperature on EasyBar (hover for full forecast text)."), sw("sa-bar-weather", p, tp.bar_show_weather, |st, v| st.dock_top_pill.bar_show_weather = v)),
-                card(p, L::Mic, "Mic & Camera Privacy Indicator", Some("Show an indicator on EasyBar whenever an app accesses your microphone or webcam."), sw("sa-bar-privacy", p, tp.bar_show_privacy, |st, v| st.dock_top_pill.bar_show_privacy = v)),
-                card(p, L::Coffee, "Keep-Awake Countdown Badge", Some("Show remaining minutes next to the Coffee icon when timed EasyAwake is active."), sw("sa-bar-awake", p, tp.bar_show_awake_timer, |st, v| st.dock_top_pill.bar_show_awake_timer = v)),
-                card(p, L::Scissors, "Quick Screen Snip Button", Some("Add a 1-click Screen Snip icon to EasyBar."), sw("sa-bar-snip", p, tp.bar_show_quick_snip, |st, v| st.dock_top_pill.bar_show_quick_snip = v)),
-                card(p, L::Moon, "Quick Dark / Light Mode Button", Some("Add a 1-click Windows Dark/Light appearance toggle icon to EasyBar."), sw("sa-bar-dark", p, tp.bar_show_quick_dark, |st, v| st.dock_top_pill.bar_show_quick_dark = v)),
-                card(p, L::Zap, "Middle-Click Battery Power Mode Cycler", Some("Middle-click the EasyBar Battery icon to cycle Balanced / Performance / Efficiency."), sw("sa-bar-pwr-cyc", p, tp.bar_show_power_cycler, |st, v| st.dock_top_pill.bar_show_power_cycler = v)),
-                card(p, L::Clock, "Clock Uptime & Week Details", Some("Hover or middle-click the EasyBar clock for uptime & week number."), sw("sa-bar-clk-det", p, tp.bar_show_clock_details, |st, v| st.dock_top_pill.bar_show_clock_details = v)),
-                section(p, "EASYBAR BUILT-IN ITEMS - SHOW OR HIDE"),
-            ]
-            .into_iter()
-            .chain(bar_core_items().into_iter().map(|it| card(p, it.1, it.2, Some(it.3), sw(it.0, p, (it.5)(&tp), it.6))))
-            .collect::<Vec<_>>()
+            ));
+            out.push(live_slider_row(p, 16, L::SlidersHorizontal, "Idle Pill Width", "Compact width of the top-center pill before hovering.", format!("{} px", tp.idle_width.round() as u32), iw, 20, 4, Rc::new(|cx| ((cx.global::<Settings>().dock_top_pill.idle_width.round().clamp(100.0, 300.0) - 100.0) / 10.0).round() as u8), Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_top_pill.idle_width = f32::from(pos) * 10.0 + 100.0)), cx));
+            out.push(live_slider_row(p, 17, L::SlidersHorizontal, "Idle Pill Height", "Compact height of the top-center pill before hovering.", format!("{} px", tp.idle_height.round() as u32), ih, 12, 2, Rc::new(|cx| ((cx.global::<Settings>().dock_top_pill.idle_height.round().clamp(24.0, 48.0) - 24.0) / 2.0).round() as u8), Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_top_pill.idle_height = f32::from(pos) * 2.0 + 24.0)), cx));
+            out.push(live_slider_row(p, 22, L::SlidersHorizontal, "Compact Edge Strip Width", "Width of the slim strip above maximized windows.", format!("{} px", tp.edge_strip_width.round() as u32), esw, 19, 4, Rc::new(|cx| ((cx.global::<Settings>().dock_top_pill.edge_strip_width.round().clamp(48.0, 200.0) - 48.0) / 8.0).round() as u8), Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_top_pill.edge_strip_width = f32::from(pos) * 8.0 + 48.0)), cx));
+            out.push(live_slider_row(p, 23, L::SlidersHorizontal, "Compact Edge Strip Height", "Thickness of the slim strip above maximized windows.", format!("{} px", tp.edge_strip_height.round() as u32), esh, 16, 2, Rc::new(|cx| (cx.global::<Settings>().dock_top_pill.edge_strip_height.round().clamp(4.0, 20.0) - 4.0) as u8), Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_top_pill.edge_strip_height = f32::from(pos) + 4.0)), cx));
+            out.extend(bento_pairs(vec![
+                bento_sw("sa-idle-clock", p, L::Clock, "Idle Pill Clock", "Display time inside unhovered top pill.", tp.show_clock_in_idle, |st, v| st.dock_top_pill.show_clock_in_idle = v),
+                bento_sw("sa-idle-dot", p, L::Bell, "Idle Notification Dot", "Show accent badge when alerts arrive.", tp.show_notif_dot_in_idle, |st, v| st.dock_top_pill.show_notif_dot_in_idle = v),
+                bento_sw("sa-idle-sysmon", p, L::Gauge, "EasyStats in Idle Pill", "Keep quick EasyStats trigger visible.", tp.show_sysmon_in_idle, |st, v| st.dock_top_pill.show_sysmon_in_idle = v),
+            ]));
+            out.push(section(p, "EASYBAR SMART MODULES"));
+            out.extend(bento_pairs(vec![
+                bento_sw("sa-bar-app", p, L::AppWindow, "Active App & Window Menu", "Show focused app title & quick window actions.", tp.bar_show_app_name, |st, v| st.dock_top_pill.bar_show_app_name = v),
+                bento_sw("sa-bar-media", p, L::Music, "Centered Now Playing Pill", "Track pill with progress hairline, source switcher & rich popup.", tp.bar_show_media, |st, v| st.dock_top_pill.bar_show_media = v),
+                bento_sw("sa-bar-stats-num", p, L::Activity, "Live Telemetry Readouts", "Display CPU %, RAM %, temp & wattage next to icons.", tp.bar_show_stats_numbers, |st, v| st.dock_top_pill.bar_show_stats_numbers = v),
+                bento_sw("sa-bar-weather", p, L::Sun, "Inline Weather Chip", "Display local weather temperature on EasyBar.", tp.bar_show_weather, |st, v| st.dock_top_pill.bar_show_weather = v),
+                bento_sw("sa-bar-privacy", p, L::Mic, "Mic & Camera Indicator", "Alert dot when any app captures audio or video.", tp.bar_show_privacy, |st, v| st.dock_top_pill.bar_show_privacy = v),
+                bento_sw("sa-bar-awake", p, L::Coffee, "Keep-Awake Timer", "Show remaining EasyAwake timer next to Coffee icon.", tp.bar_show_awake_timer, |st, v| st.dock_top_pill.bar_show_awake_timer = v),
+                bento_sw("sa-bar-snip", p, L::Scissors, "Quick Screen Snip", "1-click Screen Snip capture trigger on EasyBar.", tp.bar_show_quick_snip, |st, v| st.dock_top_pill.bar_show_quick_snip = v),
+                bento_sw("sa-bar-dark", p, L::Moon, "Quick Dark/Light Toggle", "1-click Windows system appearance switcher.", tp.bar_show_quick_dark, |st, v| st.dock_top_pill.bar_show_quick_dark = v),
+                bento_sw("sa-bar-pwr-cyc", p, L::Zap, "Power Mode Cycler", "Middle-click Battery to cycle Balanced/Perf/Efficiency.", tp.bar_show_power_cycler, |st, v| st.dock_top_pill.bar_show_power_cycler = v),
+                bento_sw("sa-bar-clk-det", p, L::Clock, "Clock Uptime & Week", "Hover/middle-click clock for uptime & ISO week.", tp.bar_show_clock_details, |st, v| st.dock_top_pill.bar_show_clock_details = v),
+            ]));
+            out.push(section(p, "BUILT-IN BAR ICONS & SHELL FLYOUTS"));
+            let core_cards: Vec<AnyElement> = bar_core_items()
+                .into_iter()
+                .map(|it| bento_sw(it.0, p, it.1, it.2, it.3, (it.5)(&tp), it.6))
+                .collect();
+            out.extend(bento_pairs(core_cards));
+            out.push(card(
+                p,
+                L::Search,
+                "Search Bar Mode",
+                Some("Show full Search Field, Icon Only, or Hidden on dock left island."),
+                dropdown("sa-search-mode", p, s.dock_search, vec![(DockSearch::Field, "Search Field".into()), (DockSearch::Icon, "Icon Only".into()), (DockSearch::Hidden, "Hidden".into())], |st, v| st.dock_search = v),
+            ));
+            out.extend(bento_pairs(vec![
+                bento_sw("sa-own-start", p, L::LayoutGrid, "EasyShell Start Menu", "Use EasyShell Start & Search flyout instead of Windows Start.", s.dock_own_start, |st, v| st.dock_own_start = v),
+                bento_sw("sa-own-cc", p, L::SlidersHorizontal, "Control Centre Flyout", "Use EasyShell Wi-Fi, Volume & Brightness flyout.", s.dock_own_control_centre, |st, v| st.dock_own_control_centre = v),
+                bento_sw("sa-own-cal", p, L::Calendar, "EasyShell Calendar", "Open calendar & Focus Timer flyout from clock.", s.dock_own_calendar, |st, v| st.dock_own_calendar = v),
+                bento_sw("sa-own-notif", p, L::Bell, "EasyShell Notifications", "Open notification center flyout from bell icon.", s.dock_own_notifications, |st, v| st.dock_own_notifications = v),
+                bento_sw("sa-clock-sec", p, L::Clock, "Show Seconds on Clock", "Include seconds on the EasyBar/Tools clock readout.", s.dock_clock_seconds, |st, v| st.dock_clock_seconds = v),
+                bento_sw("sa-batt-pct", p, L::BatteryCharging, "Battery Percentage", "Display numeric battery % alongside battery icon.", s.dock_battery_level, |st, v| st.dock_battery_level = v),
+                bento_sw("sa-tray-compact", p, L::ChevronUp, "Compact System Tray", "Move background tray icons into overflow flyout.", s.dock_tray_compact, |st, v| st.dock_tray_compact = v),
+                bento_sw("sa-tray-2row", p, L::Rows2, "Two-Row System Tray", "Stack tray icons across two compact rows.", s.dock_tray_two_rows, |st, v| st.dock_tray_two_rows = v),
+            ]));
+            out
         }
         Category::Widgets => {
             let wd = s.dock_widgets;
@@ -1345,205 +1292,121 @@ fn build_category(
                 "Islamabad" => "Islamabad",
                 _ => "",
             };
-            vec![
-                section(p, "DESKTOP EASYWIDGETS (REPLACEABLE • DRAG ANYWHERE)"),
-                card(
-                    p,
-                    L::Clock,
-                    "Desktop Clock Widget",
-                    Some("Pin an animated, replaceable Clock widget on your desktop (drag anywhere across monitors)."),
-                    sw("sa-wd-clk", p, wd.clock_enabled, |st, v| st.dock_widgets.clock_enabled = v),
-                ),
-                card(
-                    p,
-                    L::Palette,
-                    "Clock Style (9 Carbon-Copy Designs)",
-                    Some("Replace seamlessly between 3 Flip Clocks, 3 Skeleton Analog dials, and 3 Telemetry HUDs."),
-                    dropdown("sa-wd-clk-style", p, wd.clock_style, clock_style_options(), |st, v| st.dock_widgets.clock_style = v),
-                ),
-                card(
-                    p,
-                    L::CloudSun,
-                    "Animated Weather Station Widget",
-                    Some("Show a live, particle-animated Weather Station widget on your desktop (drag anywhere)."),
-                    sw("sa-wd-weather", p, wd.weather_enabled, |st, v| st.dock_widgets.weather_enabled = v),
-                ),
-                card(
-                    p,
-                    L::Globe,
-                    "Weather Station Style (3 Carbon-Copy Designs)",
-                    Some("Switch between Horizon Glass, Aether Celestial Station, and Atmos SYS-04 Barometer."),
-                    dropdown("sa-wd-weather-style", p, wd.weather_style, weather_style_options(), |st, v| st.dock_widgets.weather_style = v),
-                ),
-                card(
-                    p,
-                    L::Music,
-                    "Resonance Studio — Now Playing / Spotify Widget",
-                    Some("Live album art, animated frequency waveform visualizer, playback controls & master volume bar."),
-                    sw("sa-wd-np", p, wd.now_playing_enabled, |st, v| st.dock_widgets.now_playing_enabled = v),
-                ),
-                section(p, "WEATHER SOURCE & WIDGET POSITIONING"),
-                card(
-                    p,
-                    L::MapPin,
-                    "Use Windows Location for Weather",
-                    Some("Automatically detect your local city for both EasyWidgets Weather and EasyBar's Weather chip."),
-                    sw("sa-wd-loc", p, s.dock_weather_location, |st, v| st.dock_weather_location = v),
-                ),
+            let mut out = vec![
+                section(p, "DESKTOP EASYWIDGETS STUDIO (DRAG ANYWHERE)"),
+                card(p, L::Clock, "Clock Studio Widget", Some("Pin 1 of 9 animated carbon-copy Clock designs directly onto your desktop."), sw("sa-wd-clk", p, wd.clock_enabled, |st, v| st.dock_widgets.clock_enabled = v)),
+                card(p, L::Palette, "Clock Style (9 Carbon-Copy Designs)", Some("Swap seamlessly between 3 Flip Clocks, 3 Skeleton Analog dials, and 3 Telemetry HUDs."), dropdown("sa-wd-clk-style", p, wd.clock_style, clock_style_options(), |st, v| st.dock_widgets.clock_style = v)),
+                card(p, L::CloudSun, "Animated Weather Station", Some("Pin a live weather barometer card onto your desktop."), sw("sa-wd-weather", p, wd.weather_enabled, |st, v| st.dock_widgets.weather_enabled = v)),
+                card(p, L::Globe, "Weather Station Design (3 Styles)", Some("Horizon Glass, Aether Celestial Station, or Atmos SYS-04 Barometer."), dropdown("sa-wd-weather-style", p, wd.weather_style, weather_style_options(), |st, v| st.dock_widgets.weather_style = v)),
+                card(p, L::Music, "Resonance Studio — Now Playing Deck", Some("Live album cover, 38-bar cyan spectrum, SMTC seek scrubber, shuffle/repeat, multi-source & volume bar."), sw("sa-wd-np", p, wd.now_playing_enabled, |st, v| st.dock_widgets.now_playing_enabled = v)),
+                section(p, "WEATHER SOURCE & POSITIONING"),
+            ];
+            out.extend(bento_pairs(vec![
+                bento_sw("sa-wd-loc", p, L::MapPin, "Use Windows Location", "Auto-detect local city for EasyBar & EasyWidgets Weather.", s.dock_weather_location, |st, v| st.dock_weather_location = v),
                 card(
                     p,
                     L::Globe,
                     "Weather City Preset",
-                    Some("Select a city for both EasyWidgets Weather and EasyBar Weather chip (or Automatic Location)."),
-                    dropdown(
-                        "sa-wd-city",
-                        p,
-                        city_choice,
-                        vec![
-                            ("", "Automatic (Windows Location)".into()),
-                            ("London", "London".into()),
-                            ("New York", "New York".into()),
-                            ("Tokyo", "Tokyo".into()),
-                            ("Dubai", "Dubai".into()),
-                            ("Lahore", "Lahore".into()),
-                            ("Karachi", "Karachi".into()),
-                            ("Islamabad", "Islamabad".into()),
-                        ],
-                        |st, v| st.dock_weather_city = v.to_string(),
-                    ),
+                    Some("Override city manually when not using automatic location."),
+                    dropdown("sa-wd-city", p, city_choice, vec![("", "Automatic (Windows Location)".into()), ("London", "London".into()), ("New York", "New York".into()), ("Tokyo", "Tokyo".into()), ("Dubai", "Dubai".into()), ("Lahore", "Lahore".into()), ("Karachi", "Karachi".into()), ("Islamabad", "Islamabad".into())], |st, v| st.dock_weather_city = v.to_string()),
                 ),
-                card(
-                    p,
-                    L::RefreshCw,
-                    "Reset Widget Positions",
-                    Some("Move Clock, Weather Station, and Resonance Studio back to their default positions."),
-                    button("sa-wd-reset", p, "Reset Positions", |_, cx| {
-                        settings::update(cx, |st| {
-                            st.dock_widgets.clock_x = 48;
-                            st.dock_widgets.clock_y = 64;
-                            st.dock_widgets.weather_x = 316;
-                            st.dock_widgets.weather_y = 64;
-                            st.dock_widgets.now_playing_x = 48;
-                            st.dock_widgets.now_playing_y = 336;
-                        });
-                    }),
-                ),
-            ]
+            ]));
+            out.push(card(
+                p,
+                L::RefreshCw,
+                "Reset Desktop Widget Positions",
+                Some("Restore Clock Studio, Weather Station, and Resonance Studio to their starter screen coordinates."),
+                button("sa-wd-reset", p, "Reset Positions", |_, cx| {
+                    settings::update(cx, |st| {
+                        st.dock_widgets.clock_x = 48;
+                        st.dock_widgets.clock_y = 64;
+                        st.dock_widgets.weather_x = 316;
+                        st.dock_widgets.weather_y = 64;
+                        st.dock_widgets.now_playing_x = 48;
+                        st.dock_widgets.now_playing_y = 336;
+                    });
+                }),
+            ));
+            out
         }
         Category::PowerStats => {
             let awake = rf_win::sysstatus::toggles::is_awake();
             let tp = s.dock_top_pill;
             let cons_desc = if cons.supported {
-                "Limit battery charging to ~80% (Lenovo Bypass / Conservation Mode) directly without Lenovo Vantage."
+                "Cap battery charging at ~80% via Lenovo EnergyDrv directly — no Lenovo Vantage required."
             } else if cons.access_denied {
-                "Lenovo EnergyDrv detected but requires elevated permissions."
+                "Lenovo EnergyDrv found but requires elevated access."
             } else {
-                "Lenovo EnergyDrv driver not detected on this machine."
+                "Lenovo EnergyDrv driver was not detected on this device."
             };
             let v_cons = view.clone();
             let v_rapid = view;
-            vec![
-                section(p, "EASYBATTERY — LENOVO CONSERVATION & BYPASS"),
-                card(
-                    p,
-                    L::ShieldCheck,
-                    "Bypass / Conservation Mode (80% Limit)",
-                    Some(cons_desc),
-                    switch("sa-conservation-mode", p, cons.conservation_on, move |_, cx| {
-                        let target = !cons.conservation_on;
-                        let v = v_cons.clone();
-                        cx.spawn(async move |cx| {
-                            let next = cx
-                                .background_executor()
-                                .spawn(async move {
-                                    rf_win::dock::sysmon::set_conservation(target)
-                                        .unwrap_or_else(|_| rf_win::dock::sysmon::query_conservation())
-                                })
-                                .await;
-                            let _ = cx.update(|cx| {
-                                let _ = v.update(cx, |me, cx| {
-                                    me.conservation = next;
-                                    cx.notify();
-                                });
+            let mut out = vec![
+                section(p, "EASYBATTERY — HARDWARE POWER CONTROLS"),
+            ];
+            out.extend(bento_pairs(vec![
+                bento_toggle("sa-conservation-mode", p, L::ShieldCheck, "Bypass / Conservation Mode (80%)", cons_desc, cons.conservation_on, move |_, cx| {
+                    let target = !cons.conservation_on;
+                    let v = v_cons.clone();
+                    cx.spawn(async move |cx| {
+                        let next = cx.background_executor().spawn(async move {
+                            rf_win::dock::sysmon::set_conservation(target).unwrap_or_else(|_| rf_win::dock::sysmon::query_conservation())
+                        }).await;
+                        let _ = cx.update(|cx| {
+                            let _ = v.update(cx, |me, cx| {
+                                me.conservation = next;
+                                cx.notify();
                             });
-                        })
-                        .detach();
-                    }),
-                ),
-                card(
-                    p,
-                    L::Zap,
-                    "Rapid Charge Mode",
-                    Some("Enable Lenovo Rapid Charge for faster charging when Conservation Mode is off."),
-                    switch("sa-rapid-charge", p, cons.rapid_charge_on, move |_, cx| {
-                        let target = !cons.rapid_charge_on;
-                        let v = v_rapid.clone();
-                        cx.spawn(async move |cx| {
-                            let next = cx
-                                .background_executor()
-                                .spawn(async move {
-                                    rf_win::dock::sysmon::set_rapid_charge(target)
-                                        .unwrap_or_else(|_| rf_win::dock::sysmon::query_conservation())
-                                })
-                                .await;
-                            let _ = cx.update(|cx| {
-                                let _ = v.update(cx, |me, cx| {
-                                    me.conservation = next;
-                                    cx.notify();
-                                });
+                        });
+                    }).detach();
+                }),
+                bento_toggle("sa-rapid-charge", p, L::Zap, "Lenovo Rapid Charge", "Boost fast-charge current when Bypass/Conservation Mode is off.", cons.rapid_charge_on, move |_, cx| {
+                    let target = !cons.rapid_charge_on;
+                    let v = v_rapid.clone();
+                    cx.spawn(async move |cx| {
+                        let next = cx.background_executor().spawn(async move {
+                            rf_win::dock::sysmon::set_rapid_charge(target).unwrap_or_else(|_| rf_win::dock::sysmon::query_conservation())
+                        }).await;
+                        let _ = cx.update(|cx| {
+                            let _ = v.update(cx, |me, cx| {
+                                me.conservation = next;
+                                cx.notify();
                             });
-                        })
-                        .detach();
-                    }),
-                ),
-                section(p, "EASYAWAKE & EASYSTATS MENUS"),
-                card(
-                    p,
-                    L::Coffee,
-                    "EasyAwake (Keep Screen Awake)",
-                    Some("Prevent Windows display timeout and system sleep. Also accessible from the expanded Top Pill island."),
-                    switch("sa-easyawake", p, awake, move |_, cx| {
-                        rf_win::sysstatus::toggles::set_awake(!awake);
-                        cx.refresh_windows();
-                    }),
-                ),
+                        });
+                    }).detach();
+                }),
+            ]));
+            out.push(section(p, "EASYAWAKE & THERMAL UNITS"));
+            out.extend(bento_pairs(vec![
+                bento_toggle("sa-easyawake", p, L::Coffee, "EasyAwake (Keep Screen Awake)", "Prevent Windows sleep & screen lock while enabled.", awake, move |_, cx| {
+                    rf_win::sysstatus::toggles::set_awake(!awake);
+                    cx.refresh_windows();
+                }),
                 card(
                     p,
                     L::Thermometer,
                     "Temperature Unit",
-                    Some("Choose Celsius (°C) or Fahrenheit (°F) for CPU, GPU, Sensors, Battery temperature, and Heat Guard."),
-                    dropdown(
-                        "sa-temp-unit",
-                        p,
-                        s.temp_unit_fahrenheit,
-                        vec![
-                            (false, "Celsius (°C)".into()),
-                            (true, "Fahrenheit (°F)".into()),
-                        ],
-                        |st, v| st.temp_unit_fahrenheit = v,
-                    ),
+                    Some("Applies across EasyStats Sensors, EasyBattery, Heat Guard & Weather."),
+                    dropdown("sa-temp-unit", p, s.temp_unit_fahrenheit, vec![(false, "Celsius (°C)".into()), (true, "Fahrenheit (°F)".into())], |st, v| st.temp_unit_fahrenheit = v),
                 ),
-                card(
-                    p,
-                    L::Gauge,
-                    "Show EasyStats Menus in Idle Pill",
-                    Some("Display the EasyStats Menus icon inside the unhovered medium Top Pill."),
-                    sw("sa-idle-sysmon-power", p, tp.show_sysmon_in_idle, |st, v| st.dock_top_pill.show_sysmon_in_idle = v),
-                ),
-                section(p, "EASYSTATS, CONTROL CENTRE & SHELL MODULES"),
-                card(p, L::BellOff, "Do Not Disturb (DND)", Some("Suppress notification badges across EasyBar, Notifications header, and Control Centre Focus."), sw("sa-dnd", p, s.dock_dnd, |st, v| st.dock_dnd = v)),
-                card(p, L::VolumeX, "Per-App Mute in Control Centre Mixer", Some("Show a 1-click mute button next to each app slider in Control Centre App Mixer."), sw("sa-mixer-mute", p, s.dock_mixer_mute, |st, v| st.dock_mixer_mute = v)),
-                card(p, L::Fan, "GPU Fan % in EasyStats Menus", Some("Display NVIDIA GPU fan percentage in the EasyStats Sensors tab."), sw("sa-sysmon-fan", p, s.dock_sysmon_gpu_fan, |st, v| st.dock_sysmon_gpu_fan = v)),
-                card(p, L::HardDrive, "All Fixed Drives in EasyStats Menus", Some("Show all fixed drives instead of C:\\ only in EasyStats Menus."), sw("sa-sysmon-drives", p, s.dock_sysmon_all_drives, |st, v| st.dock_sysmon_all_drives = v)),
-                card(p, L::X, "End Task Button on Top Processes", Some("Allow ending high-CPU or high-memory processes directly from EasyStats Menus."), sw("sa-sysmon-end", p, s.dock_sysmon_end_task, |st, v| st.dock_sysmon_end_task = v)),
-                card(p, L::Wifi, "Live Network Rx/Tx Throughput", Some("Display live download/upload speeds in EasyStats Menus and Control Centre Network."), sw("sa-sysmon-net", p, s.dock_sysmon_net_speed, |st, v| st.dock_sysmon_net_speed = v)),
-                card(p, L::Play, "Interactive Media Timeline Scrubbing", Some("Click the Control Centre media progress bar to seek playback position."), sw("sa-media-scrub", p, s.dock_media_scrub, |st, v| st.dock_media_scrub = v)),
-                card(p, L::Maximize2, "Quick Window Snap & Move Actions", Some("Add Snap Left/Right, Fit to Screen, and Move to Monitor to dock app menus."), sw("sa-win-snap", p, s.dock_win_snap_actions, |st, v| st.dock_win_snap_actions = v)),
-                card(p, L::Timer, "Calendar Focus / Pomodoro Timer", Some("Show a built-in Focus / Pomodoro countdown timer inside the Calendar flyout."), sw("sa-cal-timer", p, s.dock_cal_timer, |st, v| st.dock_cal_timer = v)),
-                card(p, L::Volume2, "Scroll App Icon for Volume", Some("Scroll the mouse wheel over a running dock app icon to adjust its volume."), sw("sa-scroll-vol", p, s.dock_scroll_volume, |st, v| st.dock_scroll_volume = v)),
-                card(p, L::Monitor, "Show Desktop Strip", Some("Show the thin Show Desktop strip at the far end of the bar/dock."), sw("sa-show-desk", p, s.dock_show_desktop, |st, v| st.dock_show_desktop = v)),
-                card(p, L::Sparkles, "Start Menu Recommended Files", Some("Show recent documents in the Start & Search flyout."), sw("sa-start-rec", p, s.dock_start_recommended, |st, v| st.dock_start_recommended = v)),
-            ]
+            ]));
+            out.push(section(p, "EASYSTATS MENUS, MIXER & SHELL MODULES"));
+            out.extend(bento_pairs(vec![
+                bento_sw("sa-idle-sysmon-power", p, L::Gauge, "EasyStats in Idle Pill", "Show EasyStats Menus trigger in unhovered Top Pill.", tp.show_sysmon_in_idle, |st, v| st.dock_top_pill.show_sysmon_in_idle = v),
+                bento_sw("sa-dnd", p, L::BellOff, "Do Not Disturb (DND)", "Silence badge notifications on EasyBar and Control Centre.", s.dock_dnd, |st, v| st.dock_dnd = v),
+                bento_sw("sa-mixer-mute", p, L::VolumeX, "Per-App Mixer Mute", "Show mute toggles per app in Control Centre App Mixer.", s.dock_mixer_mute, |st, v| st.dock_mixer_mute = v),
+                bento_sw("sa-sysmon-fan", p, L::Fan, "GPU Fan % Readout", "Show NVIDIA GPU fan telemetry in EasyStats Sensors.", s.dock_sysmon_gpu_fan, |st, v| st.dock_sysmon_gpu_fan = v),
+                bento_sw("sa-sysmon-drives", p, L::HardDrive, "Show All Fixed Drives", "Monitor all drives instead of C:\\ only in EasyStats.", s.dock_sysmon_all_drives, |st, v| st.dock_sysmon_all_drives = v),
+                bento_sw("sa-sysmon-end", p, L::X, "Process End Task Button", "Allow terminating heavy CPU/RAM processes from EasyStats.", s.dock_sysmon_end_task, |st, v| st.dock_sysmon_end_task = v),
+                bento_sw("sa-sysmon-net", p, L::Wifi, "Live Network Throughput", "Show Rx/Tx speeds in EasyStats and Control Centre.", s.dock_sysmon_net_speed, |st, v| st.dock_sysmon_net_speed = v),
+                bento_sw("sa-media-scrub", p, L::Play, "Media Timeline Seeking", "Click progress timelines across EasyShell to seek.", s.dock_media_scrub, |st, v| st.dock_media_scrub = v),
+                bento_sw("sa-win-snap", p, L::Maximize2, "Quick Window Snap Actions", "Add Left/Right Snap & Monitor Move to dock menus.", s.dock_win_snap_actions, |st, v| st.dock_win_snap_actions = v),
+                bento_sw("sa-cal-timer", p, L::Timer, "Calendar Focus Timer", "Built-in Focus / Pomodoro timer in Calendar flyout.", s.dock_cal_timer, |st, v| st.dock_cal_timer = v),
+                bento_sw("sa-scroll-vol", p, L::Volume2, "Scroll App Icon Volume", "Scroll mouse wheel over dock icons for app volume.", s.dock_scroll_volume, |st, v| st.dock_scroll_volume = v),
+                bento_sw("sa-show-desk", p, L::Monitor, "Show Desktop Strip", "Show quick Show Desktop click zone at bar end.", s.dock_show_desktop, |st, v| st.dock_show_desktop = v),
+                bento_sw("sa-start-rec", p, L::Sparkles, "Start Recommended Files", "Include recent documents in Start & Search flyout.", s.dock_start_recommended, |st, v| st.dock_start_recommended = v),
+            ]));
+            out
         }
         Category::System => {
             let mot = s.dock_motion;
@@ -1551,206 +1414,152 @@ fn build_category(
             let col_pos = ((mot.collapse_ms.clamp(140, 500) - 140) / 20) as u8;
             let bnc_pos = (mot.spring_bounce_pct.min(25) / 5) as u8;
             let hov_pos = ((mot.hover_ms.clamp(80, 360) - 80) / 20) as u8;
-            vec![
-            section(p, "EASYSHELL LIFECYCLE"),
-            card(p, L::Power, "Enable EasyShell", Some("Start or stop the EasyShell overlay process."), sw("sa-dock-enabled", p, s.dock_enabled, |st, v| {
-                st.dock_enabled = v;
-                if !v {
-                    // Secondary safety net: after giving EasyShell 1.2s to stop cleanly, verify Windows taskbar & auto-hide are restored.
-                    std::thread::spawn(|| {
-                        std::thread::sleep(std::time::Duration::from_millis(1200));
-                        crate::shell::taskbar_hide::emergency_restore_now();
-                    });
-                }
-            })),
-            card(
-                p,
-                L::Play,
-                "Start EasyShell at Windows Startup",
-                Some("Automatically launch EasyShell when you sign in to Windows (path updates automatically if you move the executable)."),
-                switch("sa-run-at-startup", p, run_at_startup, on_startup_toggle),
-            ),
-            card(p, L::EyeOff, "Hide Windows Taskbar", Some("Hide the built-in Windows taskbar while EasyShell is running."), sw("sa-hide-tb", p, s.shell_hide_taskbar, |st, v| st.shell_hide_taskbar = v)),
-            card(
+            let mut out = vec![
+                section(p, "INSTANT SIGN-IN & SHELL LIFECYCLE"),
+                card(
+                    p,
+                    L::Play,
+                    "Start EasyShell at Windows Startup (Zero-Delay Logon)",
+                    Some("Registers an instant PT0S LogonTrigger task — bypasses Windows Explorer's 60–115s Run startup delay and updates paths automatically."),
+                    switch("sa-run-at-startup", p, run_at_startup, on_startup_toggle),
+                ),
+            ];
+            out.extend(bento_pairs(vec![
+                bento_sw("sa-dock-enabled", p, L::Power, "Enable EasyShell Overlay", "Start or stop the live EasyShell dock process.", s.dock_enabled, |st, v| {
+                    st.dock_enabled = v;
+                    if !v {
+                        std::thread::spawn(|| {
+                            std::thread::sleep(std::time::Duration::from_millis(1200));
+                            crate::shell::taskbar_hide::emergency_restore_now();
+                        });
+                    }
+                }),
+                bento_sw("sa-hide-tb", p, L::EyeOff, "Hide Windows Taskbar", "Hide native Windows taskbar while EasyShell runs.", s.shell_hide_taskbar, |st, v| st.shell_hide_taskbar = v),
+                bento_sw("sa-all-mons", p, L::Monitor, "Show on All Monitors", "Display EasyShell across every connected display.", s.dock_all_monitors, |st, v| st.dock_all_monitors = v),
+                bento_sw("sa-autohide", p, L::ArrowDownToLine, "Auto-Hide (Classic Mode)", "Tuck classic dock automatically when idle.", s.dock_autohide, |st, v| st.dock_autohide = v),
+                bento_sw("sa-reserve", p, L::Maximize, "Reserve Screen Space (Classic)", "Keep maximized windows clear of classic dock.", s.dock_reserve, |st, v| st.dock_reserve = v),
+                card(
+                    p,
+                    L::Zap,
+                    "Motion Mode",
+                    Some("Control transition and hover animations globally."),
+                    dropdown("sa-anim", p, s.animations, vec![(AnimPref::System, "System".into()), (AnimPref::On, "On".into()), (AnimPref::Off, "Off".into())], |st, v| st.animations = v),
+                ),
+            ]));
+            out.push(card(
                 p,
                 L::RotateCcw,
-                "Restore Windows Taskbar",
-                Some("Immediately show the Windows taskbar, restore work areas, and reset Explorer auto-hide."),
-                div()
-                    .id("sa-restore-taskbar-btn")
-                    .px(px(12.0))
-                    .py(px(6.0))
-                    .rounded(px(8.0))
-                    .bg(p.content_bg)
-                    .border_1()
-                    .border_color(p.border)
-                    .text_size(px(12.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(p.text)
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(p.hover))
-                    .on_click(|_, _, _| {
-                        crate::shell::taskbar_hide::emergency_restore_now();
-                    })
-                    .child("Restore Now")
+                "Emergency Restore Windows Taskbar",
+                Some("Immediately reveal the Windows taskbar, restore screen work areas, and clear Explorer auto-hide flags."),
+                button("sa-restore-taskbar-btn", p, "Restore Now", |_, _| crate::shell::taskbar_hide::emergency_restore_now()),
+            ));
+            out.push(section(p, "APPLE HIG SPRING PHYSICS"));
+            out.push(live_slider_row(p, 18, L::Zap, "Expand Spring Speed", "Spring response when opening Edge Panel or Top Pill (lower = snappier).", format!("{} ms", mot.expand_ms.clamp(160, 600)), exp_pos, 22, 5, Rc::new(|cx| ((cx.global::<Settings>().dock_motion.expand_ms.clamp(160, 600) - 160) / 20) as u8), Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_motion.expand_ms = u32::from(pos) * 20 + 160)), cx));
+            out.push(live_slider_row(p, 19, L::Zap, "Collapse Spring Speed", "Critically damped closing spring for Edge Panel & Top Pill.", format!("{} ms", mot.collapse_ms.clamp(140, 500)), col_pos, 18, 5, Rc::new(|cx| ((cx.global::<Settings>().dock_motion.collapse_ms.clamp(140, 500) - 140) / 20) as u8), Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_motion.collapse_ms = u32::from(pos) * 20 + 140)), cx));
+            out.push(live_slider_row(p, 20, L::Activity, "Spring Bounce", "0% = smooth critically damped motion; 10–25% = organic overshoot.", if mot.spring_bounce_pct == 0 { "Smooth (0%)".into() } else { format!("{}%", mot.spring_bounce_pct.min(25)) }, bnc_pos, 5, 1, Rc::new(|cx| (cx.global::<Settings>().dock_motion.spring_bounce_pct.min(25) / 5) as u8), Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_motion.spring_bounce_pct = (pos * 5).min(25))), cx));
+            out.push(live_slider_row(p, 21, L::SlidersHorizontal, "Icon Hover Speed", "Magnification interpolation speed when sweeping across dock icons.", format!("{} ms", mot.hover_ms.clamp(80, 360)), hov_pos, 14, 3, Rc::new(|cx| ((cx.global::<Settings>().dock_motion.hover_ms.clamp(80, 360) - 80) / 20) as u8), Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_motion.hover_ms = u32::from(pos) * 20 + 80)), cx));
+            out.push(section(p, "RESET"));
+            out.push(
+                shell(p)
+                    .child(card_body(
+                        p,
+                        L::RotateCcw,
+                        "Reset EasyShell Settings".into(),
+                        Some("Restore layout mode, Edge Panel dimensions, EasyBar theme/opacity, motion, and surface opacity to defaults.".into()),
+                        Some(button("sa-reset-defaults", p, "Reset Defaults", |_, cx| {
+                            settings::update(cx, |st| {
+                                st.dock_layout_mode = DockLayoutMode::default();
+                                st.dock_position = DockPosition::default();
+                                st.dock_edge_panel = Default::default();
+                                st.dock_top_pill = Default::default();
+                                st.dock_motion = Default::default();
+                                st.translucent_opacity = 0.38;
+                            });
+                        })),
+                    ))
                     .into_any_element(),
-            ),
-            card(p, L::Monitor, "Show on All Monitors", Some("Display EasyShell across every connected monitor."), sw("sa-all-mons", p, s.dock_all_monitors, |st, v| st.dock_all_monitors = v)),
-            section(p, "CLASSIC BEHAVIOUR & ANIMATIONS"),
-            card(p, L::ArrowDownToLine, "Auto-Hide (Classic Mode)", Some("Automatically tuck the classic dock away when idle."), sw("sa-autohide", p, s.dock_autohide, |st, v| st.dock_autohide = v)),
-            card(p, L::Maximize, "Reserve Screen Space (Classic Mode)", Some("Keep maximized windows from overlapping the classic dock."), sw("sa-reserve", p, s.dock_reserve, |st, v| st.dock_reserve = v)),
-            card(
-                p,
-                L::Zap,
-                "Animations",
-                Some("Control transition and hover motion."),
-                dropdown(
-                    "sa-anim",
-                    p,
-                    s.animations,
-                    vec![(AnimPref::System, "System".into()), (AnimPref::On, "On".into()), (AnimPref::Off, "Off".into())],
-                    |st, v| st.animations = v,
-                ),
-            ),
-            section(p, "APPLE HIG SPRING MOTION"),
-            live_slider_row(
-                p,
-                18,
-                L::Zap,
-                "Expand Animation Speed",
-                "Spring response time when opening the Edge Panel and Top Pill (lower = snappier, higher = silkier).",
-                format!("{} ms", mot.expand_ms.clamp(160, 600)),
-                exp_pos,
-                22,
-                5,
-                Rc::new(|cx| ((cx.global::<Settings>().dock_motion.expand_ms.clamp(160, 600) - 160) / 20) as u8),
-                Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_motion.expand_ms = u32::from(pos) * 20 + 160)),
-                cx,
-            ),
-            live_slider_row(
-                p,
-                19,
-                L::Zap,
-                "Collapse Animation Speed",
-                "Critically damped exit spring response when closing the Edge Panel and Top Pill.",
-                format!("{} ms", mot.collapse_ms.clamp(140, 500)),
-                col_pos,
-                18,
-                5,
-                Rc::new(|cx| ((cx.global::<Settings>().dock_motion.collapse_ms.clamp(140, 500) - 140) / 20) as u8),
-                Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_motion.collapse_ms = u32::from(pos) * 20 + 140)),
-                cx,
-            ),
-            live_slider_row(
-                p,
-                20,
-                L::Activity,
-                "Spring Bounce (Expand)",
-                "0% = Apple Smooth (critically damped, zero overshoot); 10-25% = Snappy organic bounce on expand.",
-                if mot.spring_bounce_pct == 0 { "Smooth (0%)".into() } else { format!("{}%", mot.spring_bounce_pct.min(25)) },
-                bnc_pos,
-                5,
-                1,
-                Rc::new(|cx| (cx.global::<Settings>().dock_motion.spring_bounce_pct.min(25) / 5) as u8),
-                Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_motion.spring_bounce_pct = (pos * 5).min(25))),
-                cx,
-            ),
-            live_slider_row(
-                p,
-                21,
-                L::SlidersHorizontal,
-                "Hover Magnification Speed",
-                "Spring response time when hovering across app icons on the dock.",
-                format!("{} ms", mot.hover_ms.clamp(80, 360)),
-                hov_pos,
-                14,
-                3,
-                Rc::new(|cx| ((cx.global::<Settings>().dock_motion.hover_ms.clamp(80, 360) - 80) / 20) as u8),
-                Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_motion.hover_ms = u32::from(pos) * 20 + 80)),
-                cx,
-            ),
-            section(p, "RESET"),
-            shell(p)
-                .child(crate::settings_view::card_body(
-                    p,
-                    L::RotateCcw,
-                    "Reset EasyDock Settings".into(),
-                    Some("Restore layout mode, Edge Panel dimensions, Top Pill, motion, and opacity settings to defaults.".into()),
-                    Some(button("sa-reset-defaults", p, "Reset Defaults", |_, cx| {
-                        settings::update(cx, |st| {
-                            st.dock_layout_mode = DockLayoutMode::default();
-                            st.dock_position = DockPosition::default();
-                            st.dock_edge_panel = Default::default();
-                            st.dock_top_pill = Default::default();
-                            st.dock_motion = Default::default();
-                            st.translucent_opacity = 0.38;
-                        });
-                    })),
-                ))
-                .into_any_element(),
-        ]
+            );
+            out
         }
         Category::Help => {
             let help_card = |icon: L, title: &'static str, body: &'static str| {
-                h_flex()
-                    .w_full()
+                v_flex()
+                    .size_full()
                     .p_3p5()
-                    .gap_3()
-                    .items_start()
-                    .rounded(px(8.))
-                    .bg(p.content_bg)
+                    .gap_2()
+                    .rounded(px(12.))
+                    .bg(p.card_bg)
                     .border_1()
-                    .border_color(p.divider)
-                    .child(div().pt_0p5().child(Icon::new(icon).size(px(16.)).text_color(p.accent)))
+                    .border_color(p.border)
                     .child(
-                        v_flex()
-                            .flex_1()
-                            .gap_1()
-                            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(title))
-                            .child(div().text_xs().text_color(p.text_secondary).child(body)),
+                        h_flex()
+                            .gap_2p5()
+                            .items_center()
+                            .child(
+                                div()
+                                    .w(px(28.))
+                                    .h(px(28.))
+                                    .rounded(px(7.))
+                                    .bg(p.selection)
+                                    .border_1()
+                                    .border_color(p.selection_border)
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(Icon::new(icon).size(px(14.)).text_color(p.accent)),
+                            )
+                            .child(div().text_sm().font_weight(FontWeight::BOLD).text_color(p.text).child(title)),
                     )
+                    .child(div().text_xs().text_color(p.text_secondary).child(body))
                     .into_any_element()
             };
-            vec![
-                section(p, "LAYOUT & NAVIGATION"),
+            let mut out = vec![section(p, "WORKSPACE, EASYBAR & THEMES")];
+            out.extend(bento_pairs(vec![
                 help_card(
-                    L::Monitor,
-                    "macOS Menu Bar Mode vs. Top Pill",
-                    "In Top Pill & Menu Bar, toggle macOS Menu Bar Mode to replace the floating Top Pill with a full-width top bar. It registers a native Windows AppBar so maximized windows stop cleanly below it and never go under or above it. Every tool (Start, Search, EasyAwake, EasyStats Menus, EasyBattery, Tray, Control Centre, Calendar, Notifications) has its own dedicated icon.",
+                    L::PanelTop,
+                    "EasyBar & Full Dock Theme Parity",
+                    "Enable EasyBar under EasyBar & Pill to replace the top pill with a razor-sharp edge-to-edge bar reserving top screen space. Choose Follow Shell or override EasyBar with System, Light, Dark, OLED Black, Translucent, Acrylic, Emperor White & Gold, or Emperor Dark, plus independent Glass/Solid & Opacity.",
                 ),
                 help_card(
                     L::PanelRight,
-                    "Apps Edge Panel (Invisible Handle & 1px Width)",
-                    "The vertical Apps Edge Panel sits on the Left or Right screen edge and opens smoothly on hover. Under Layout & Mode you can adjust its collapsed handle width down to 1 px (default 4 px) or turn off 'Show Edge Panel Handle' to make the trigger strip completely invisible while still opening on edge hover.",
+                    "Apps Edge Panel (1 px & Invisible Handle)",
+                    "Dock apps cleanly on Left or Right screen edge. Customize thickness down to 1 px (default 4 px) or turn off Handle Visibility for a completely hidden trigger edge that opens smoothly on pointer hover.",
                 ),
-                section(p, "EASYSTATS MENUS, EASYBATTERY & EASYAWAKE"),
+                help_card(
+                    L::Music,
+                    "Rich Now Playing & Resonance Studio",
+                    "Click the centered Now Playing pill in EasyBar for a spinning vinyl & 32-band live spectrum popup with click-to-seek timeline, -15s/+15s skip buttons, real SMTC Shuffle & Repeat modes, Multi-App Source switching, integrated Output Device Volume bar, and 1-click Resonance Studio desktop pinning.",
+                ),
+                help_card(
+                    L::Sparkles,
+                    "Desktop EasyWidgets Studio",
+                    "Mix & drag 9 carbon-copy Clocks (Flip, Analog Skeleton, Telemetry HUD), 3 particle-animated Weather Stations, and Resonance Studio anywhere across your monitors.",
+                ),
+            ]));
+            out.push(section(p, "HARDWARE TELEMETRY, BOOT & RECOVERY"));
+            out.extend(bento_pairs(vec![
                 help_card(
                     L::Gauge,
-                    "EasyStats Menus (CPU, Memory & Sensors)",
-                    "Click the gauge icon on the Top Pill or Menu Bar to open EasyStats Menus. Switch tabs at the top between CPU (live User/System history graph, per-core rings, Top 5 CPU processes, GPU rings, Load, Uptime), Memory (Pressure & multi-segment RAM ring, App/Wired/Cached/Free, Top 5 RAM processes, Swap, Disk), and Sensors (CPU/GPU temp rings, thermal zones, Power, Voltage, Current, Frequency).",
-                ),
-                help_card(
-                    L::BatteryCharging,
-                    "EasyBattery (Bypass, Top Up & 40°C Heat Guard)",
-                    "Switch to the Battery tab (or click the battery icon in Menu Bar mode) to open EasyBattery. 'Bypass' toggles Lenovo Conservation Mode (~80% charge limit) directly via EnergyDrv without Lenovo Vantage. 'Top Up' disables Bypass and forces charging to 100% (overriding Heat Guard). Click the Laptop icon (3 badge) to expand the curved Sankey power flow, or click the Grid icon for Health, Cycles, Capacity, Voltage, 40°C Heat Guard, and EasyAwake.",
+                    "EasyStats Menus & EasyBattery",
+                    "Open CPU, Memory, Sensors, and EasyBattery from EasyBar icons. Toggle Lenovo 80% Bypass/Conservation Mode, Rapid Charge, and 40°C Heat Guard without Lenovo Vantage.",
                 ),
                 help_card(
                     L::Coffee,
-                    "EasyAwake (Keep Screen Awake)",
-                    "Click the Coffee icon on the expanded Top Pill / Menu Bar (or toggle it in EasyStats & Power) to keep your display awake and prevent Windows sleep. The icon glows amber while active.",
+                    "EasyAwake & Instant Logon Boot",
+                    "EasyAwake keeps your display on cleanly. Enabling Windows Startup registers a zero-delay Task Scheduler LogonTrigger (PT0S) so EasyShell boots immediately without waiting 60+ seconds in Explorer's Run queue.",
                 ),
-                section(p, "THEMES & WINDOWS STARTUP"),
                 help_card(
                     L::CloudSnow,
-                    "Translucent Glass & Seasonal Snow Theme",
-                    "Under Appearance & Theme, choose Dark, Light, OLED Black, Acrylic, or Translucent glass and tune opacity. Toggle 'Seasonal Snow Theme' anytime to enable or disable winter snow decorations on the dock.",
+                    "Seasonal Snow & Liquid Glass",
+                    "Switch themes or tune Translucent/Acrylic opacity live under Appearance. Toggle Seasonal Snow anytime without altering layout.",
                 ),
                 help_card(
-                    L::Power,
-                    "Windows Startup & Automatic Path Refresh",
-                    "Enable 'Start EasyShell at Windows Startup' under System & Behavior. EasyShell writes a per-user Windows Run entry pointing to the main EasyShell executable and automatically refreshes the path whenever you launch EasyShell from a new folder.",
+                    L::RotateCcw,
+                    "Taskbar Safety & Recovery",
+                    "Turning off EasyShell automatically restores your Windows taskbar and desktop work area. You can also click 'Restore Taskbar' in the sidebar or header anytime.",
                 ),
-            ]
+            ]));
+            out
         }
     }
 }
@@ -1778,16 +1587,7 @@ impl Render for SettingsAppView {
         let query_trimmed = self.search_query.trim().to_lowercase();
         let searching = !query_trimmed.is_empty();
         let search_cards: Vec<AnyElement> = if searching {
-            build_live_search_cards(
-                &query_trimmed,
-                &p,
-                &s,
-                run_at_startup,
-                on_startup_toggle,
-                self.conservation,
-                cx.entity().downgrade(),
-                cx,
-            )
+            build_live_search_cards(&query_trimmed, &p, &s, run_at_startup, on_startup_toggle, self.conservation, cx.entity().downgrade(), cx)
         } else {
             Vec::new()
         };
@@ -1819,16 +1619,33 @@ impl Render for SettingsAppView {
             Vec::new()
         };
 
-        let mut tab_elements: Vec<AnyElement> = Vec::new();
+        let mut nav_elements: Vec<AnyElement> = Vec::new();
+        let mut last_group = "";
         for cat in Category::ALL {
+            let grp = cat.group();
+            if grp != last_group {
+                last_group = grp;
+                nav_elements.push(
+                    div()
+                        .pt(px(if nav_elements.is_empty() { 2.0 } else { 10.0 }))
+                        .pb(px(4.0))
+                        .px_2p5()
+                        .text_size(px(10.0))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(p.text_tertiary)
+                        .child(grp)
+                        .into_any_element(),
+                );
+            }
             let selected = !searching && cat == active;
-            tab_elements.push(
+            nav_elements.push(
                 h_flex()
                     .id(("sa-tab", cat as usize))
                     .relative()
+                    .w_full()
                     .h(px(36.))
-                    .px_3()
-                    .gap_2()
+                    .px_2p5()
+                    .gap_2p5()
                     .items_center()
                     .rounded(px(9.))
                     .cursor_pointer()
@@ -1836,26 +1653,29 @@ impl Render for SettingsAppView {
                         d.bg(p.selection)
                             .border_1()
                             .border_color(p.selection_border)
-                            .child(
-                                div()
-                                    .absolute()
-                                    .left(px(10.))
-                                    .right(px(10.))
-                                    .bottom(px(0.))
-                                    .h(px(2.5))
-                                    .rounded_full()
-                                    .bg(p.accent),
-                            )
+                            .child(div().absolute().left(px(0.)).top(px(8.)).bottom(px(8.)).w(px(3.)).rounded_full().bg(p.accent))
                     })
                     .when(!selected, |d| d.hover(|st| st.bg(p.hover)))
-                    .child(Icon::new(cat.icon()).size(px(14.5)).text_color(if selected { p.accent } else { p.text_secondary }))
                     .child(
                         div()
+                            .w(px(24.))
+                            .h(px(24.))
+                            .rounded(px(6.))
+                            .bg(if selected { p.content_bg } else { transparent_black() })
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(Icon::new(cat.icon()).size(px(14.)).text_color(if selected { p.accent } else { p.text_secondary })),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
                             .text_xs()
                             .font_weight(if selected { FontWeight::BOLD } else { FontWeight::MEDIUM })
                             .text_color(if selected { p.text } else { p.text_secondary })
                             .child(cat.tab_label()),
                     )
+                    .when(selected, |d| d.child(div().size(px(5.)).rounded_full().bg(p.accent)))
                     .on_click(cx.listener(move |me, _, window, cx| {
                         me.category = cat;
                         if !me.search_query.is_empty() {
@@ -1870,23 +1690,23 @@ impl Render for SettingsAppView {
         }
 
         let search_bar = h_flex()
-            .w(px(260.))
+            .w_full()
             .h(px(34.))
-            .px_3()
+            .px_2p5()
             .gap_2()
             .items_center()
             .rounded(px(9.))
             .bg(p.content_bg)
             .border_1()
-            .border_color(p.border)
-            .child(Icon::new(L::Search).size(px(14.)).text_color(p.text_secondary))
+            .border_color(if searching { p.selection_border } else { p.border })
+            .child(Icon::new(L::Search).size(px(13.5)).text_color(if searching { p.accent } else { p.text_secondary }))
             .child(div().flex_1().min_w_0().child(crate::text_menu::input(&self.search_input).appearance(false)))
             .when(searching, |d| {
                 d.child(
                     div()
                         .id("sa-search-clear")
-                        .w(px(20.))
-                        .h(px(20.))
+                        .w(px(18.))
+                        .h(px(18.))
                         .rounded_full()
                         .flex()
                         .items_center()
@@ -1898,12 +1718,12 @@ impl Render for SettingsAppView {
                             me.search_input.update(cx, |st, cx| st.set_value("", window, cx));
                             cx.notify();
                         }))
-                        .child(Icon::new(L::X).size(px(12.)).text_color(p.text_secondary)),
+                        .child(Icon::new(L::X).size(px(11.)).text_color(p.text_secondary)),
                 )
             });
 
         let logo_small = app_logo_image().map(|im| gpui_kit::img(im).size(px(18.)).rounded(px(4.)).into_any_element());
-        let logo_hero = app_logo_image().map(|im| gpui_kit::img(im).size(px(36.)).rounded(px(9.)).into_any_element());
+        let logo_hero = app_logo_image().map(|im| gpui_kit::img(im).size(px(34.)).rounded(px(9.)).into_any_element());
 
         let dock_on = s.dock_enabled;
         let bar_on = s.dock_layout_mode == DockLayoutMode::EdgeAndTopPill && s.dock_top_pill.menu_bar_mode;
@@ -1912,86 +1732,23 @@ impl Render for SettingsAppView {
         let cons_supported = self.conservation.supported;
         let view_weak = cx.entity().downgrade();
 
-        let quick_pill = |id: &'static str, icon: L, label: &'static str, state: &'static str, lit: bool| {
+        let status_chip = |id: &'static str, icon: L, label: &'static str, lit: bool| {
             h_flex()
                 .id(id)
-                .flex_1()
-                .h(px(46.))
-                .px_3()
-                .gap_2p5()
+                .h(px(30.))
+                .px_2p5()
+                .gap_1p5()
                 .items_center()
-                .rounded(px(11.))
-                .bg(if lit { p.selection } else { p.hover })
+                .rounded_full()
+                .bg(if lit { p.selection } else { p.card_bg })
                 .border_1()
                 .border_color(if lit { p.selection_border } else { p.border })
                 .cursor_pointer()
                 .hover(|st| st.bg(p.pressed))
-                .child(
-                    div()
-                        .w(px(28.))
-                        .h(px(28.))
-                        .rounded(px(8.))
-                        .bg(p.content_bg)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .flex_shrink_0()
-                        .child(Icon::new(icon).size(px(14.5)).text_color(if lit { p.accent } else { p.text_secondary })),
-                )
-                .child(
-                    v_flex()
-                        .min_w_0()
-                        .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(label))
-                        .child(div().text_size(px(10.5)).text_color(if lit { p.accent } else { p.text_secondary }).child(state)),
-                )
+                .child(div().size(px(6.)).rounded_full().bg(if lit { Hsla::from(rgb(0x22C55E)) } else { p.text_tertiary }))
+                .child(Icon::new(icon).size(px(12.5)).text_color(if lit { p.accent } else { p.text_secondary }))
+                .child(div().text_size(px(11.)).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(label))
         };
-
-        let quick_strip = h_flex()
-            .w_full()
-            .gap_2p5()
-            .pb_1()
-            .child(quick_pill("sa-q-shell", L::Power, "EasyShell", if dock_on { "Active" } else { "Paused" }, dock_on).on_click(move |_, _, cx| {
-                let next = !dock_on;
-                settings::update(cx, |st| st.dock_enabled = next);
-                if !next {
-                    std::thread::spawn(|| {
-                        std::thread::sleep(std::time::Duration::from_millis(1200));
-                        crate::shell::taskbar_hide::emergency_restore_now();
-                    });
-                }
-            }))
-            .child(quick_pill("sa-q-bar", L::PanelTop, "EasyBar", if bar_on { "Enabled" } else { "Top Pill" }, bar_on).on_click(move |_, _, cx| {
-                settings::update(cx, |st| {
-                    st.dock_layout_mode = DockLayoutMode::EdgeAndTopPill;
-                    st.dock_top_pill.menu_bar_mode = !bar_on;
-                });
-            }))
-            .child(quick_pill("sa-q-tb", L::EyeOff, "Taskbar", if tb_hidden { "Hidden" } else { "Visible" }, tb_hidden).on_click(move |_, _, cx| {
-                settings::update(cx, |st| st.shell_hide_taskbar = !tb_hidden);
-            }))
-            .when(cons_supported, |d| {
-                let v = view_weak.clone();
-                d.child(quick_pill("sa-q-bypass", L::ShieldCheck, "Bypass 80%", if cons_on { "Active" } else { "Off" }, cons_on).on_click(move |_, _, cx| {
-                    let target = !cons_on;
-                    let v = v.clone();
-                    cx.spawn(async move |cx| {
-                        let next = cx
-                            .background_executor()
-                            .spawn(async move {
-                                rf_win::dock::sysmon::set_conservation(target)
-                                    .unwrap_or_else(|_| rf_win::dock::sysmon::query_conservation())
-                            })
-                            .await;
-                        let _ = cx.update(|cx| {
-                            let _ = v.update(cx, |me, cx| {
-                                me.conservation = next;
-                                cx.notify();
-                            });
-                        });
-                    })
-                    .detach();
-                }))
-            });
 
         v_flex()
             .size_full()
@@ -2007,179 +1764,247 @@ impl Render for SettingsAppView {
                 ),
             )
             .child(
-                v_flex()
+                h_flex()
                     .flex_1()
                     .min_h_0()
+                    .w_full()
+                    // Docked Left Cockpit Sidebar Rail
                     .child(
-                        // Top Header Bar: Brand + Live Search + Quick Launch & Taskbar Restore
-                        h_flex()
-                            .w_full()
-                            .px_5()
-                            .py_3()
+                        v_flex()
+                            .w(px(238.))
+                            .h_full()
+                            .flex_shrink_0()
+                            .p_3()
                             .gap_3()
-                            .items_center()
                             .bg(p.sidebar_bg)
-                            .border_b_1()
+                            .border_r_1()
                             .border_color(p.divider)
                             .child(
                                 h_flex()
+                                    .p_2p5()
                                     .gap_2p5()
                                     .items_center()
+                                    .rounded(px(11.))
+                                    .bg(p.card_bg)
+                                    .border_1()
+                                    .border_color(p.border)
                                     .children(logo_hero)
                                     .child(
                                         v_flex()
+                                            .min_w_0()
                                             .gap_0p5()
-                                            .child(div().text_sm().font_weight(FontWeight::BOLD).child("EasyShell Hub"))
+                                            .child(div().text_sm().font_weight(FontWeight::BOLD).text_color(p.text).child("EasyShell"))
                                             .child(
                                                 h_flex()
                                                     .gap_1p5()
                                                     .items_center()
+                                                    .child(div().size(px(6.5)).rounded_full().bg(if dock_on { rgb(0x22C55E) } else { rgb(0x64748B) }))
+                                                    .child(div().text_size(px(10.5)).text_color(p.text_secondary).child(format!("{} · v{}", if dock_on { "Active" } else { "Paused" }, env!("CARGO_PKG_VERSION")))),
+                                            ),
+                                    ),
+                            )
+                            .child(search_bar)
+                            .child(
+                                v_flex()
+                                    .id("sa-nav-rail")
+                                    .flex_1()
+                                    .min_h_0()
+                                    .overflow_y_scroll()
+                                    .gap_1()
+                                    .children(nav_elements),
+                            )
+                            .child(
+                                v_flex()
+                                    .pt_2()
+                                    .gap_1p5()
+                                    .border_t_1()
+                                    .border_color(p.divider)
+                                    .child(
+                                        h_flex()
+                                            .id("sa-launch-dock")
+                                            .w_full()
+                                            .h(px(34.))
+                                            .px_3()
+                                            .gap_2()
+                                            .items_center()
+                                            .justify_center()
+                                            .rounded(px(9.))
+                                            .bg(p.accent)
+                                            .cursor_pointer()
+                                            .hover(|st| st.opacity(0.9))
+                                            .child(Icon::new(L::Power).size(px(13.5)).text_color(p.accent_text))
+                                            .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(p.accent_text).child("Launch / Restart Shell"))
+                                            .on_click(|_, _, cx| {
+                                                if !cx.global::<Settings>().dock_enabled {
+                                                    settings::update(cx, |st| st.dock_enabled = true);
+                                                }
+                                                crate::dock::control::launch_or_restart_dock();
+                                            }),
+                                    )
+                                    .child(
+                                        h_flex()
+                                            .id("sa-sidebar-restore-tb")
+                                            .w_full()
+                                            .h(px(32.))
+                                            .px_3()
+                                            .gap_2()
+                                            .items_center()
+                                            .justify_center()
+                                            .rounded(px(9.))
+                                            .bg(p.card_bg)
+                                            .border_1()
+                                            .border_color(p.border)
+                                            .cursor_pointer()
+                                            .hover(|st| st.bg(p.hover))
+                                            .child(Icon::new(L::RotateCcw).size(px(12.5)).text_color(p.text_secondary))
+                                            .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.text).child("Restore Taskbar"))
+                                            .on_click(|_, _, _| crate::shell::taskbar_hide::emergency_restore_now()),
+                                    ),
+                            ),
+                    )
+                    // Right Main Cockpit Pane
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .child(
+                                // Top Hero Status & Quick Action Strip
+                                h_flex()
+                                    .w_full()
+                                    .px_6()
+                                    .py_3p5()
+                                    .gap_3()
+                                    .items_center()
+                                    .justify_between()
+                                    .bg(p.sidebar_bg)
+                                    .border_b_1()
+                                    .border_color(p.divider)
+                                    .child(
+                                        h_flex()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .gap_3()
+                                            .items_center()
+                                            .child(
+                                                div()
+                                                    .w(px(38.))
+                                                    .h(px(38.))
+                                                    .rounded(px(10.))
+                                                    .bg(p.selection)
+                                                    .border_1()
+                                                    .border_color(p.selection_border)
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .flex_shrink_0()
+                                                    .child(Icon::new(if searching { L::Search } else { active.icon() }).size(px(18.)).text_color(p.accent)),
+                                            )
+                                            .child(
+                                                v_flex()
+                                                    .min_w_0()
+                                                    .gap_0p5()
                                                     .child(
                                                         div()
-                                                            .w(px(7.))
-                                                            .h(px(7.))
-                                                            .rounded_full()
-                                                            .bg(if dock_on { rgb(0x22C55E) } else { rgb(0x64748B) }),
+                                                            .text_lg()
+                                                            .font_weight(FontWeight::BOLD)
+                                                            .text_color(p.text)
+                                                            .child(if searching { format!("Search: \"{}\"", self.search_query.trim()) } else { active.title().into() }),
                                                     )
                                                     .child(
                                                         div()
                                                             .text_xs()
                                                             .text_color(p.text_secondary)
-                                                            .child(format!("{} · v{}", if dock_on { "Active" } else { "Paused" }, env!("CARGO_PKG_VERSION"))),
+                                                            .overflow_hidden()
+                                                            .whitespace_nowrap()
+                                                            .text_ellipsis()
+                                                            .child(if searching {
+                                                                format!("{} live setting(s) matched", search_cards.len())
+                                                            } else {
+                                                                active.subtitle().into()
+                                                            }),
                                                     ),
                                             ),
+                                    )
+                                    .child(
+                                        h_flex()
+                                            .flex_shrink_0()
+                                            .gap_2()
+                                            .items_center()
+                                            .child(status_chip("sa-q-shell", L::Power, "EasyShell", dock_on).on_click(move |_, _, cx| {
+                                                let next = !dock_on;
+                                                settings::update(cx, |st| st.dock_enabled = next);
+                                                if !next {
+                                                    std::thread::spawn(|| {
+                                                        std::thread::sleep(std::time::Duration::from_millis(1200));
+                                                        crate::shell::taskbar_hide::emergency_restore_now();
+                                                    });
+                                                }
+                                            }))
+                                            .child(status_chip("sa-q-bar", L::PanelTop, "EasyBar", bar_on).on_click(move |_, _, cx| {
+                                                settings::update(cx, |st| {
+                                                    st.dock_layout_mode = DockLayoutMode::EdgeAndTopPill;
+                                                    st.dock_top_pill.menu_bar_mode = !bar_on;
+                                                });
+                                            }))
+                                            .child(status_chip("sa-q-tb", L::EyeOff, if tb_hidden { "Taskbar Hidden" } else { "Taskbar On" }, tb_hidden).on_click(move |_, _, cx| {
+                                                settings::update(cx, |st| st.shell_hide_taskbar = !tb_hidden);
+                                            }))
+                                            .when(cons_supported, |d| {
+                                                let v = view_weak.clone();
+                                                d.child(status_chip("sa-q-bypass", L::ShieldCheck, "Bypass 80%", cons_on).on_click(move |_, _, cx| {
+                                                    let target = !cons_on;
+                                                    let v = v.clone();
+                                                    cx.spawn(async move |cx| {
+                                                        let next = cx.background_executor().spawn(async move {
+                                                            rf_win::dock::sysmon::set_conservation(target)
+                                                                .unwrap_or_else(|_| rf_win::dock::sysmon::query_conservation())
+                                                        }).await;
+                                                        let _ = cx.update(|cx| {
+                                                            let _ = v.update(cx, |me, cx| {
+                                                                me.conservation = next;
+                                                                cx.notify();
+                                                            });
+                                                        });
+                                                    }).detach();
+                                                }))
+                                            }),
                                     ),
                             )
-                            .child(div().flex_1())
-                            .child(search_bar)
                             .child(
-                                h_flex()
-                                    .id("sa-launch-dock")
-                                    .h(px(34.))
-                                    .px_3()
-                                    .gap_1p5()
-                                    .items_center()
-                                    .rounded(px(9.))
-                                    .bg(p.selection)
-                                    .border_1()
-                                    .border_color(p.selection_border)
-                                    .hover(|st| st.bg(p.pressed))
-                                    .cursor_pointer()
-                                    .child(Icon::new(L::Power).size(px(13.5)).text_color(p.accent))
-                                    .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child("Restart"))
-                                    .on_click(|_, _, cx| {
-                                        if !cx.global::<Settings>().dock_enabled {
-                                            settings::update(cx, |st| st.dock_enabled = true);
-                                        }
-                                        crate::dock::control::launch_or_restart_dock();
-                                    }),
-                            )
-                            .child(
-                                h_flex()
-                                    .id("sa-sidebar-restore-tb")
-                                    .h(px(34.))
-                                    .px_3()
-                                    .gap_1p5()
-                                    .items_center()
-                                    .rounded(px(9.))
-                                    .bg(p.content_bg)
-                                    .border_1()
-                                    .border_color(p.border)
-                                    .hover(|st| st.bg(p.hover))
-                                    .cursor_pointer()
-                                    .child(Icon::new(L::RotateCcw).size(px(13.)).text_color(p.text_secondary))
-                                    .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.text).child("Taskbar"))
-                                    .on_click(|_, _, _| {
-                                        crate::shell::taskbar_hide::emergency_restore_now();
-                                    }),
-                            ),
-                    )
-                    .child(
-                        // Proper Horizontal Tab Bar
-                        h_flex()
-                            .w_full()
-                            .px_5()
-                            .py_2()
-                            .gap_1p5()
-                            .flex_wrap()
-                            .items_center()
-                            .bg(p.sidebar_bg)
-                            .border_b_1()
-                            .border_color(p.divider)
-                            .children(tab_elements),
-                    )
-                    .child(
-                        div()
-                            .id("sa-content-scroll")
-                            .flex_1()
-                            .w_full()
-                            .overflow_y_scroll()
-                            .track_scroll(&self.scroll)
-                            .px_7()
-                            .py_5()
-                            .child(
-                                v_flex()
-                                    .mx_auto()
+                                div()
+                                    .id("sa-content-scroll")
+                                    .flex_1()
                                     .w_full()
-                                    .max_w(px(820.))
-                                    .gap_3()
-                                    .when(!searching, |d| d.child(quick_strip))
-                                    .when(searching, |d| {
-                                        let count = search_cards.len();
-                                        d.child(
-                                            v_flex()
-                                                .pb_2()
-                                                .gap_1()
-                                                .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child(format!("Search: \"{}\"", self.search_query.trim())))
-                                                .child(div().text_sm().text_color(p.text_secondary).child(format!("{count} live setting(s) found — toggle or change them directly below."))),
-                                        )
-                                        .when(count == 0, |d| {
-                                            d.child(
-                                                div()
-                                                    .p_5()
-                                                    .rounded(px(10.))
-                                                    .bg(p.content_bg)
-                                                    .border_1()
-                                                    .border_color(p.border)
-                                                    .text_sm()
-                                                    .text_color(p.text_secondary)
-                                                    .child("No matching settings found. Try \"emperor\", \"translucent\", \"easybar\", \"bypass\", \"fahrenheit\", \"snow\", \"width\", or \"taskbar\"."),
-                                            )
-                                        })
-                                        .children(search_cards)
-                                    })
-                                    .when(!searching, |d| {
-                                        d.child(
-                                            h_flex()
-                                                .pb_3()
-                                                .mb_1()
-                                                .gap_3()
-                                                .items_center()
-                                                .border_b_1()
-                                                .border_color(p.divider)
-                                                .child(
-                                                    div()
-                                                        .w(px(40.))
-                                                        .h(px(40.))
-                                                        .rounded(px(11.))
-                                                        .bg(p.selection)
-                                                        .border_1()
-                                                        .border_color(p.selection_border)
-                                                        .flex()
-                                                        .items_center()
-                                                        .justify_center()
-                                                        .flex_shrink_0()
-                                                        .child(Icon::new(active.icon()).size(px(19.)).text_color(p.accent)),
-                                                )
-                                                .child(
-                                                    v_flex()
-                                                        .gap_0p5()
-                                                        .child(div().text_size(px(21.)).font_weight(FontWeight::BOLD).child(active.title()))
-                                                        .child(div().text_sm().text_color(p.text_secondary).child(active.subtitle())),
-                                                ),
-                                        )
-                                        .children(items)
-                                    }),
+                                    .overflow_y_scroll()
+                                    .track_scroll(&self.scroll)
+                                    .px_6()
+                                    .py_5()
+                                    .child(
+                                        v_flex()
+                                            .mx_auto()
+                                            .w_full()
+                                            .max_w(px(900.))
+                                            .gap_2p5()
+                                            .when(searching, |d| {
+                                                let count = search_cards.len();
+                                                d.when(count == 0, |d| {
+                                                    d.child(
+                                                        div()
+                                                            .p_5()
+                                                            .rounded(px(12.))
+                                                            .bg(p.card_bg)
+                                                            .border_1()
+                                                            .border_color(p.border)
+                                                            .text_sm()
+                                                            .text_color(p.text_secondary)
+                                                            .child("No matching settings found. Try \"emperor\", \"translucent\", \"easybar\", \"opacity\", \"bypass\", \"fahrenheit\", \"snow\", \"width\", or \"startup\"."),
+                                                    )
+                                                })
+                                                .children(search_cards)
+                                            })
+                                            .when(!searching, |d| d.children(items)),
+                                    ),
                             ),
                     ),
             )

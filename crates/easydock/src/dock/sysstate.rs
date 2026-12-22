@@ -176,6 +176,30 @@ pub fn media_transport(t: media::Transport, cx: &App) {
     }
 }
 
+pub fn media_seek(position_ms: u64, cx: &App) {
+    if let Some(m) = cx.try_global::<SysState>().and_then(|s| s._media.as_ref()) {
+        m.seek_ms(position_ms);
+    }
+}
+
+pub fn media_shuffle(on: bool, cx: &App) {
+    if let Some(m) = cx.try_global::<SysState>().and_then(|s| s._media.as_ref()) {
+        m.set_shuffle(on);
+    }
+}
+
+pub fn media_repeat(mode: media::RepeatMode, cx: &App) {
+    if let Some(m) = cx.try_global::<SysState>().and_then(|s| s._media.as_ref()) {
+        m.set_repeat(mode);
+    }
+}
+
+pub fn media_next_source(cx: &App) {
+    if let Some(m) = cx.try_global::<SysState>().and_then(|s| s._media.as_ref()) {
+        m.next_source();
+    }
+}
+
 pub fn audio(cx: &App) -> Option<AudioSnapshot> {
     cx.try_global::<SysState>().and_then(|s| s.audio.clone())
 }

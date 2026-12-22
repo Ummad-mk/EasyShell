@@ -900,12 +900,13 @@ fn read_language() -> rf_win::inputlang::Current {
 /// The input-language button: the language's short name ("TUR", "ENG") in a button of the others' size, as Windows' taskbar writes it.
 /// The IME's mode button is the same with the IME's symbol ("あ", "A", "中"), larger, as Windows' does (`id` tells them apart).
 /// Before the first reading with a window in front there is no name yet: the symbol stands in.
-fn lang_button(id: &'static str, code: &str, pal: Palette, k: f32) -> gpui::AnyElement {
+fn lang_button(id: &'static str, code: &str, pal: Palette, emperor: bool, k: f32) -> gpui::AnyElement {
     if code.is_empty() {
-        return icon_button_tinted(id, L::Languages, pal, super::look::emperor(), k).into_any_element();
+        return icon_button_tinted(id, L::Languages, pal, emperor, k).into_any_element();
     }
     let (hover, pressed) = (pal.hover_fill().hsla(), pal.press_plate().hsla());
     let (size, line) = if code.chars().count() == 1 { (14., 18.) } else { (11., 14.) };
+    let text_col: Hsla = if emperor { rgb(0xC59B27).into() } else { pal.text().hsla() };
     div()
         .id(id)
         .size(px(plan::BUTTON * k))
@@ -917,7 +918,7 @@ fn lang_button(id: &'static str, code: &str, pal: Palette, k: f32) -> gpui::AnyE
         .hover(move |s| s.bg(hover))
         .active(move |s| s.bg(pressed))
         .font_weight(gpui::FontWeight::SEMIBOLD)
-        .text_color(pal.text().hsla())
+        .text_color(text_col)
         .child(div().text_size(px(size * k)).line_height(px(line * k)).child(SharedString::from(code.to_string())))
         .into_any_element()
 }
@@ -925,8 +926,8 @@ fn lang_button(id: &'static str, code: &str, pal: Palette, k: f32) -> gpui::AnyE
 /// The input language's button while the window in front types through an IME: the IME in use by its own icon, as Windows' taskbar
 /// shows it (`rf_win::inputlang::active_tool`); a keyboard while the IME in use cannot be told (with "a different input method for
 /// each app window" on) or its icon is not read yet.
-fn ime_button(icon: Option<std::sync::Arc<RenderImage>>, pal: Palette, k: f32) -> gpui::AnyElement {
-    let Some(icon) = icon else { return icon_button_tinted("dock-ime", L::Keyboard, pal, super::look::emperor(), k).into_any_element() };
+fn ime_button(icon: Option<std::sync::Arc<RenderImage>>, pal: Palette, emperor: bool, k: f32) -> gpui::AnyElement {
+    let Some(icon) = icon else { return icon_button_tinted("dock-ime", L::Keyboard, pal, emperor, k).into_any_element() };
     let (hover, pressed) = (pal.hover_fill().hsla(), pal.press_plate().hsla());
     div()
         .id("dock-ime")
@@ -1164,10 +1165,15 @@ fn open_output_devices(cx: &mut App) {
 
 impl Render for RightIsland {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (pal, fallback) = super::host::frame_palette(&self.glass, window);
+        let (pal, fallback) = super::host::frame_palette_raw(&self.glass, window);
         // While a panel's glass has grown out of this island (grow_host.rs) the island's own glass is put away and the whole row stays on
         // the panel's glass: the island paints no fill of its own over it (nothing of the row fades, so no frames are asked for).
         let fallback = fallback && super::grow_host::island_fade(self.mon, Kind::Right, cx).is_none();
+        let pal = if !super::host::menu_bar_mode(cx) && super::look::emperor() {
+            super::look::Palette { mix: if super::look::emperor_dark() { 0.0 } else { 1.0 } }
+        } else {
+            pal
+        };
         let (hover, pressed) = (pal.hover_fill().hsla(), pal.press_plate().hsla());
         // every length below is a dock unit (the default size's logical px) times the side islands' size factor
         let k = super::host::side_size_on(self.mon, cx);
@@ -1272,35 +1278,41 @@ impl Render for RightIsland {
         }
         let (network_icon, volume_icon) = (super::sysstate::network_icon(cx), super::sysstate::volume_icon(cx));
 
-        let menu_bar = super::host::menu_bar_mode(cx);
-        let bar_theme_override = if menu_bar {
-            cx.try_global::<crate::settings::Settings>().and_then(|s| s.dock_top_pill.menu_bar_theme)
-        } else {
-            None
-        };
-        let bar_emperor = matches!(
-            bar_theme_override,
-            Some(crate::settings::ThemePref::Emperor | crate::settings::ThemePref::EmperorDark)
-        ) || (bar_theme_override.is_none() && super::look::emperor());
-        let (pal, bar_bg_override): (super::look::Palette, Option<Hsla>) = if menu_bar {
-            match bar_theme_override {
-                Some(crate::settings::ThemePref::Light) => (super::look::Palette { mix: 1.0, ..pal }, Some(rgba(0xF5F5F7FF).into())),
-                Some(crate::settings::ThemePref::Dark) => (super::look::Palette { mix: 0.0, ..pal }, Some(rgba(0x18181BFF).into())),
-                Some(crate::settings::ThemePref::Black) => (super::look::Palette { mix: 0.0, ..pal }, Some(rgba(0x000000FF).into())),
-                Some(crate::settings::ThemePref::Emperor) => (super::look::Palette { mix: 1.0, ..pal }, Some(rgb(0xFFFFFF).into())),
-                Some(crate::settings::ThemePref::EmperorDark) => (super::look::Palette { mix: 0.0, ..pal }, Some(rgb(0x09090B).into())),
-                Some(crate::settings::ThemePref::Translucent) => (pal, Some(if pal.mix < 0.5 { rgba(0x14141888).into() } else { rgba(0xF5F5F788).into() })),
-                Some(crate::settings::ThemePref::Acrylic) => (pal, Some(if pal.mix < 0.5 { rgba(0x1C1C22B8).into() } else { rgba(0xF5F5F7B8).into() })),
-                // Solid by default for best performance (rf_glass detached on EasyBar unless Translucent/Acrylic is selected).
-                _ if super::look::emperor() => {
-                    let dark = super::look::emperor_dark();
-                    (super::look::Palette { mix: if dark { 0.0 } else { 1.0 }, ..pal }, Some(rgb(if dark { 0x09090B } else { 0xFFFFFF }).into()))
-                }
-                _ => (pal, Some(if pal.mix < 0.5 { rgba(0x141418FF).into() } else { rgba(0xF5F5F7FF).into() })),
-            }
-        } else {
-            (pal, None)
-        };
+        let bar_visuals = super::host::bar_visuals(cx);
+        let menu_bar = bar_visuals.is_some();
+        let (pal, bar_emperor, bar_emperor_dark, bar_bg_override): (super::look::Palette, bool, bool, Option<Hsla>) =
+            if let Some((bar_theme, bar_op, bar_plain, emp, emp_dark, bar_adapt)) = bar_visuals {
+                use crate::settings::ThemePref;
+                let emp_pal = super::look::Palette { mix: if emp_dark { 0.0 } else { 1.0 } };
+                let bar_pal = match bar_theme {
+                    ThemePref::Emperor | ThemePref::EmperorDark => emp_pal,
+                    ThemePref::Light => super::look::Palette { mix: 1.0 },
+                    ThemePref::Dark | ThemePref::Black => super::look::Palette { mix: 0.0 },
+                    ThemePref::System | ThemePref::Translucent | ThemePref::Acrylic => {
+                        let adapt = bar_adapt.unwrap_or_else(|| {
+                            cx.try_global::<crate::settings::Settings>().is_none_or(|s| s.dock_adaptive_tone)
+                        });
+                        if (bar_plain || fallback) && !adapt {
+                            super::look::Palette { mix: if rf_win::accent::system_is_dark() { 0.0 } else { 1.0 } }
+                        } else {
+                            pal
+                        }
+                    }
+                };
+                let dark = bar_pal.mix < 0.5;
+                let bg = if emp {
+                    Some(rgb(if emp_dark { 0x09090B } else { 0xFFFFFF }).into())
+                } else if bar_theme == ThemePref::Black {
+                    Some(rgb(0x000000).into())
+                } else if !bar_plain && !fallback {
+                    super::look::glass_wash_for(dark, bar_theme, bar_op, false).map(|t| t.hsla())
+                } else {
+                    Some(super::look::fallback_fill_for(dark, bar_theme, bar_op, bar_plain).hsla())
+                };
+                (bar_pal, emp, emp_dark, bg)
+            } else {
+                (pal, super::look::emperor(), super::look::emperor_dark(), None)
+            };
         let hover = pal.hover_fill().hsla();
         let pressed = pal.pressed_fill().hsla();
 
@@ -1372,11 +1384,11 @@ impl Render for RightIsland {
                     Status::Eject => icon_button_tinted("dock-eject", L::Eject, pal, bar_emperor, k).into_any_element(),
                     Status::Security => icon_button_tinted("dock-security", L::ShieldCheck, pal, bar_emperor, k).into_any_element(),
                     // (as Windows' taskbar: the IME in use by its icon while the window in front types through one, else the language)
-                    Status::Language if self.lang.ime_layout => ime_button(self.lang_icon(), pal, k),
-                    Status::Language => lang_button("dock-language", &self.lang.code, pal, k),
+                    Status::Language if self.lang.ime_layout => ime_button(self.lang_icon(), pal, bar_emperor, k),
+                    Status::Language => lang_button("dock-language", &self.lang.code, pal, bar_emperor, k),
                     // (nothing to type in: a cross drawn as the other symbols are, as Windows' taskbar draws its own, not the letter)
                     Status::ImeMode if self.ime_off() => icon_button_tinted("dock-ime-mode", L::X, pal, bar_emperor, k).into_any_element(),
-                    Status::ImeMode => lang_button("dock-ime-mode", &self.lang.ime, pal, k),
+                    Status::ImeMode => lang_button("dock-ime-mode", &self.lang.ime, pal, bar_emperor, k),
                     Status::Network => icon_button_tinted("dock-network", network_icon, pal, bar_emperor, k).into_any_element(),
                     Status::Volume => icon_button_tinted("dock-volume", volume_icon, pal, bar_emperor, k).into_any_element(),
                     Status::Battery => battery_button_tinted(cx, pal, bar_emperor, menu_bar && !vertical, k),
@@ -1675,18 +1687,22 @@ impl Render for RightIsland {
         }).flatten();
 
         let easybar_center_media = (menu_bar && tp_cfg.bar_show_media).then(|| {
-            let sess = cx.try_global::<super::sysstate::SysState>().and_then(|s| s.media.as_ref()?.session.clone());
-            let (label, playing, has_track) = match sess.filter(|m| !m.title.trim().is_empty()) {
+            let media_snap = cx.try_global::<super::sysstate::SysState>().and_then(|s| s.media.clone()).unwrap_or_default();
+            let sess = media_snap.session;
+            let timeline = media_snap.timeline;
+            let sources = media_snap.sources;
+            let (label, playing, has_track, can_prev) = match sess.filter(|m| !m.title.trim().is_empty()) {
                 Some(m) => {
                     let lbl = if m.artist.trim().is_empty() {
                         m.title
                     } else {
                         format!("{} — {}", m.title, m.artist)
                     };
-                    (lbl, m.playing, true)
+                    (lbl, m.playing, true, m.can_previous)
                 }
-                None => (String::from("Now Playing"), false, false),
+                None => (String::from("Now Playing"), false, false, false),
             };
+            let track_frac = timeline.map_or(0.0, |tl| tl.fraction_at(std::time::Instant::now(), playing)).clamp(0.0, 1.0);
             let pill_bg = if bar_emperor {
                 Hsla::transparent_black()
             } else {
@@ -1699,73 +1715,138 @@ impl Render for RightIsland {
             };
             let pill_border = Hsla { a: (pill_border.a * 0.65).max(0.14), ..pill_border };
             let pill_accent: Hsla = if bar_emperor { rgb(super::look::EMPEROR_GOLD).into() } else { bar_icon_col };
-            h_flex()
+            div()
                 .id("easybar-media-pill")
+                .relative()
+                .overflow_hidden()
                 .w(px(super::now_playing::PILL_W))
-                .px(px(7.0))
                 .h(px(22.0))
-                .gap(px(5.0))
                 .rounded(px(6.0))
                 .bg(pill_bg)
                 .border_1()
                 .border_color(pill_border)
-                .justify_center()
-                .items_center()
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
                 .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                     cx.stop_propagation();
                     super::now_playing::toggle(mon, cx);
                 })
-                .child(Icon::new(L::Music).size(px(12.5)).text_color(pill_accent))
                 .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .text_size(px(11.5))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(bar_icon_col)
-                        .child(label),
+                    h_flex()
+                        .size_full()
+                        .px(px(6.0))
+                        .gap(px(4.0))
+                        .items_center()
+                        .justify_center()
+                        .when(has_track, |d| {
+                            d.child(
+                                div()
+                                    .size(px(5.5))
+                                    .rounded_full()
+                                    .flex_shrink_0()
+                                    .bg(if playing { pill_accent } else { Hsla { a: 0.35, ..pill_accent } }),
+                            )
+                        })
+                        .when(!has_track, |d| d.child(Icon::new(L::Music).size(px(12.0)).text_color(pill_accent)))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .text_size(px(11.5))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(bar_icon_col)
+                                .child(label),
+                        )
+                        .when(sources > 1 && has_track, |d| {
+                            d.child(
+                                div()
+                                    .id("easybar-media-src")
+                                    .px(px(4.0))
+                                    .py(px(1.0))
+                                    .rounded(px(3.5))
+                                    .bg(hover)
+                                    .text_size(px(9.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(pill_accent)
+                                    .hover(move |s| s.bg(pressed))
+                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                        cx.stop_propagation();
+                                        super::sysstate::media_next_source(cx);
+                                    })
+                                    .child(format!("{}/{}", media_snap.source + 1, sources)),
+                            )
+                        })
+                        .when(has_track, |d| {
+                            d.when(can_prev, |d| {
+                                d.child(
+                                    div()
+                                        .id("easybar-media-prev")
+                                        .w(px(18.0))
+                                        .h(px(18.0))
+                                        .flex_shrink_0()
+                                        .rounded(px(4.0))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .cursor_pointer()
+                                        .hover(move |s| s.bg(pressed))
+                                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                            cx.stop_propagation();
+                                            super::sysstate::media_transport(rf_win::sysstatus::media::Transport::Previous, cx);
+                                        })
+                                        .child(Icon::new(L::SkipBack).size(px(10.5)).text_color(pill_accent)),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .id("easybar-media-play")
+                                    .w(px(19.0))
+                                    .h(px(18.0))
+                                    .flex_shrink_0()
+                                    .rounded(px(4.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(pressed))
+                                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                        cx.stop_propagation();
+                                        super::sysstate::media_transport(rf_win::sysstatus::media::Transport::PlayPause, cx);
+                                    })
+                                    .child(Icon::new(if playing { L::Pause } else { L::Play }).size(px(11.0)).text_color(pill_accent)),
+                            )
+                            .child(
+                                div()
+                                    .id("easybar-media-next")
+                                    .w(px(18.0))
+                                    .h(px(18.0))
+                                    .flex_shrink_0()
+                                    .rounded(px(4.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(pressed))
+                                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                        cx.stop_propagation();
+                                        super::sysstate::media_transport(rf_win::sysstatus::media::Transport::Next, cx);
+                                    })
+                                    .child(Icon::new(L::SkipForward).size(px(10.5)).text_color(pill_accent)),
+                            )
+                        }),
                 )
-                .when(has_track, |d| {
+                .when(has_track && track_frac > 0.0, |d| {
                     d.child(
                         div()
-                            .id("easybar-media-play")
-                            .w(px(20.0))
-                            .h(px(18.0))
-                            .flex_shrink_0()
-                            .rounded(px(4.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(pressed))
-                            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                                cx.stop_propagation();
-                                super::sysstate::media_transport(rf_win::sysstatus::media::Transport::PlayPause, cx);
-                            })
-                            .child(Icon::new(if playing { L::Pause } else { L::Play }).size(px(11.5)).text_color(pill_accent)),
-                    )
-                    .child(
-                        div()
-                            .id("easybar-media-next")
-                            .w(px(20.0))
-                            .h(px(18.0))
-                            .flex_shrink_0()
-                            .rounded(px(4.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(pressed))
-                            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                                cx.stop_propagation();
-                                super::sysstate::media_transport(rf_win::sysstatus::media::Transport::Next, cx);
-                            })
-                            .child(Icon::new(L::SkipForward).size(px(11.5)).text_color(pill_accent)),
+                            .absolute()
+                            .bottom(px(0.0))
+                            .left(px(0.0))
+                            .h(px(2.0))
+                            .w(relative(track_frac))
+                            .bg(Hsla { a: 0.78, ..pill_accent }),
                     )
                 })
         });
@@ -1918,8 +1999,13 @@ impl Render for RightIsland {
                 .children(show_desktop_tile)
         };
 
-        let _ = bar_logical_w;
-        super::host::island_box(pal, fallback, k)
+        let _ = (bar_logical_w, bar_emperor_dark);
+        let root_box = if menu_bar {
+            div().size_full().text_size(px(13. * k)).text_color(pal.text().hsla())
+        } else {
+            super::host::island_box(pal, fallback, k)
+        };
+        root_box
             .relative()
             .when(top_pill.is_some() && !menu_bar, |d| d.rounded_full())
             .when(menu_bar, |d| {

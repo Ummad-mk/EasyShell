@@ -27,6 +27,7 @@ use windows::Foundation::TypedEventHandler;
 use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSession, GlobalSystemMediaTransportControlsSessionManager, GlobalSystemMediaTransportControlsSessionPlaybackStatus,
 };
+use windows::Media::MediaPlaybackAutoRepeatMode;
 use windows::Storage::Streams::{DataReader, IRandomAccessStreamReference};
 
 use super::{Subscription, init_mta};
@@ -43,16 +44,48 @@ pub struct Artwork {
     pub id: u64,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RepeatMode {
+    Off,
+    Track,
+    List,
+}
+
+impl RepeatMode {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Off => Self::List,
+            Self::List => Self::Track,
+            Self::Track => Self::Off,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::List => "Repeat All",
+            Self::Track => "Repeat One",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
 pub struct MediaSession {
     /// The program that plays, as a short name (`app_name` of the session's AppUserModelID).
     pub app: String,
     pub title: String,
     pub artist: String,
+    pub album: String,
     pub playing: bool,
     pub can_previous: bool,
     pub can_next: bool,
     pub can_toggle: bool,
+    pub can_seek: bool,
+    pub can_shuffle: bool,
+    pub can_repeat: bool,
+    pub shuffle: Option<bool>,
+    pub repeat: Option<RepeatMode>,
+    pub playback_rate: Option<f64>,
     pub artwork: Option<Arc<Artwork>>,
 }
 
@@ -61,10 +94,17 @@ impl PartialEq for MediaSession {
         self.app == o.app
             && self.title == o.title
             && self.artist == o.artist
+            && self.album == o.album
             && self.playing == o.playing
             && self.can_previous == o.can_previous
             && self.can_next == o.can_next
             && self.can_toggle == o.can_toggle
+            && self.can_seek == o.can_seek
+            && self.can_shuffle == o.can_shuffle
+            && self.can_repeat == o.can_repeat
+            && self.shuffle == o.shuffle
+            && self.repeat == o.repeat
+            && self.playback_rate == o.playback_rate
             && self.artwork.as_ref().map(|a| a.id) == o.artwork.as_ref().map(|a| a.id)
     }
 }
@@ -250,6 +290,9 @@ pub fn decode_artwork(bytes: &[u8], size: u32, id: u64) -> Option<Artwork> {
 enum Msg {
     Read,
     Transport(Transport),
+    SeekMs(u64),
+    SetShuffle(bool),
+    SetRepeat(RepeatMode),
     /// The user turned the card to the next program that plays.
     NextSource,
     Quit,
@@ -267,6 +310,21 @@ impl Media {
     /// The user clicked previous, play / pause or next.
     pub fn transport(&self, t: Transport) {
         let _ = self.tx.send(Msg::Transport(t));
+    }
+
+    /// Seeks playback to `position_ms` (clamped to `[0, duration]`).
+    pub fn seek_ms(&self, position_ms: u64) {
+        let _ = self.tx.send(Msg::SeekMs(position_ms));
+    }
+
+    /// Requests SMTC shuffle mode toggle.
+    pub fn set_shuffle(&self, shuffle: bool) {
+        let _ = self.tx.send(Msg::SetShuffle(shuffle));
+    }
+
+    /// Requests SMTC auto-repeat mode change.
+    pub fn set_repeat(&self, repeat: RepeatMode) {
+        let _ = self.tx.send(Msg::SetRepeat(repeat));
     }
 
     /// The user clicked the source's name: the card turns to the next program that has a media session (and round again).
@@ -321,6 +379,16 @@ pub fn subscribe(callback: impl Fn(&MediaSnapshot) + Send + Sync + 'static) -> M
                     state.send(t);
                     continue;
                 }
+                Msg::SeekMs(ms) => {
+                    state.seek_ms(ms);
+                    // Read quickly so timeline UI stays in sync even before player emits event
+                }
+                Msg::SetShuffle(on) => {
+                    state.set_shuffle(on);
+                }
+                Msg::SetRepeat(mode) => {
+                    state.set_repeat(mode);
+                }
                 Msg::NextSource => state.turn(&mgr),
                 Msg::Read => {}
             }
@@ -328,6 +396,9 @@ pub fn subscribe(callback: impl Fn(&MediaSnapshot) + Send + Sync + 'static) -> M
                 match rx.recv_timeout(BURST) {
                     Ok(Msg::Quit) => break 'run,
                     Ok(Msg::Transport(t)) => state.send(t),
+                    Ok(Msg::SeekMs(ms)) => state.seek_ms(ms),
+                    Ok(Msg::SetShuffle(on)) => state.set_shuffle(on),
+                    Ok(Msg::SetRepeat(mode)) => state.set_repeat(mode),
                     Ok(Msg::NextSource) => state.turn(&mgr),
                     Ok(Msg::Read) => continue,
                     Err(_) => break,
@@ -446,23 +517,40 @@ impl Reader {
             self.current = Some((session.clone(), id.clone(), t1, t2, t3));
         }
         let app = app_name(&id);
-        let (playing, can_previous, can_next, can_toggle) = match session.GetPlaybackInfo() {
-            Ok(info) => {
-                let c = info.Controls().ok();
-                let flag = |f: fn(&windows::Media::Control::GlobalSystemMediaTransportControlsSessionPlaybackControls) -> windows::core::Result<bool>| c.as_ref().and_then(|c| f(c).ok()).unwrap_or(false);
-                (
-                    info.PlaybackStatus().ok() == Some(GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing),
-                    flag(|c| c.IsPreviousEnabled()),
-                    flag(|c| c.IsNextEnabled()),
-                    flag(|c| c.IsPlayPauseToggleEnabled()) || flag(|c| c.IsPlayEnabled()) || flag(|c| c.IsPauseEnabled()),
-                )
-            }
-            Err(_) => (false, false, false, false),
-        };
-        let (mut title, mut artist) = (String::new(), String::new());
+        let (playing, can_previous, can_next, can_toggle, can_seek, can_shuffle, can_repeat, shuffle, repeat, playback_rate) =
+            match session.GetPlaybackInfo() {
+                Ok(info) => {
+                    let c = info.Controls().ok();
+                    let flag = |f: fn(&windows::Media::Control::GlobalSystemMediaTransportControlsSessionPlaybackControls) -> windows::core::Result<bool>| {
+                        c.as_ref().and_then(|c| f(c).ok()).unwrap_or(false)
+                    };
+                    let shuffle = info.IsShuffleActive().ok().and_then(|r| r.Value().ok());
+                    let repeat = info.AutoRepeatMode().ok().and_then(|r| r.Value().ok()).map(|m| match m {
+                        MediaPlaybackAutoRepeatMode::Track => RepeatMode::Track,
+                        MediaPlaybackAutoRepeatMode::List => RepeatMode::List,
+                        _ => RepeatMode::Off,
+                    });
+                    let rate = info.PlaybackRate().ok().and_then(|r| r.Value().ok());
+                    (
+                        info.PlaybackStatus().ok() == Some(GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing),
+                        flag(|c| c.IsPreviousEnabled()),
+                        flag(|c| c.IsNextEnabled()),
+                        flag(|c| c.IsPlayPauseToggleEnabled()) || flag(|c| c.IsPlayEnabled()) || flag(|c| c.IsPauseEnabled()),
+                        flag(|c| c.IsPlaybackPositionEnabled()),
+                        flag(|c| c.IsShuffleEnabled()),
+                        flag(|c| c.IsRepeatEnabled()),
+                        shuffle,
+                        repeat,
+                        rate,
+                    )
+                }
+                Err(_) => (false, false, false, false, false, false, false, None, None, None),
+            };
+        let (mut title, mut artist, mut album) = (String::new(), String::new(), String::new());
         if let Some(props) = session.TryGetMediaPropertiesAsync().ok().and_then(|op| op.join().ok()) {
             title = props.Title().map(|s| s.to_string()).unwrap_or_default();
             artist = props.Artist().map(|s| s.to_string()).unwrap_or_default();
+            album = props.AlbumTitle().map(|s| s.to_string()).unwrap_or_default();
             let key = (app.clone(), title.clone(), artist.clone());
             if self.art.needs_decode(&key) {
                 let decoded = props.Thumbnail().ok().and_then(|t| stream_bytes(&t)).and_then(|b: Vec<u8>| decode_artwork(&b, ART_PX, 0)).map(|a| (a.bgra, a.size));
@@ -484,7 +572,23 @@ impl Reader {
         });
         MediaSnapshot {
             available: true,
-            session: Some(MediaSession { app, title, artist, playing, can_previous, can_next, can_toggle, artwork: self.art.picture() }),
+            session: Some(MediaSession {
+                app,
+                title,
+                artist,
+                album,
+                playing,
+                can_previous,
+                can_next,
+                can_toggle,
+                can_seek,
+                can_shuffle,
+                can_repeat,
+                shuffle,
+                repeat,
+                playback_rate,
+                artwork: self.art.picture(),
+            }),
             timeline,
             sources,
             source,
@@ -499,6 +603,33 @@ impl Reader {
             Transport::PlayPause => s.TryTogglePlayPauseAsync(),
             Transport::Next => s.TrySkipNextAsync(),
         };
+    }
+
+    fn seek_ms(&self, position_ms: u64) {
+        let Some((s, ..)) = self.current.as_ref() else { return };
+        let Ok(t) = s.GetTimelineProperties() else { return };
+        let start = t.StartTime().map(|d| d.Duration).unwrap_or(0);
+        let end = t.EndTime().map(|d| d.Duration).unwrap_or(0);
+        if end <= start {
+            return;
+        }
+        let target = (start + (position_ms as i64).saturating_mul(10_000)).clamp(start, end);
+        let _ = s.TryChangePlaybackPositionAsync(target);
+    }
+
+    fn set_shuffle(&self, shuffle: bool) {
+        let Some((s, ..)) = self.current.as_ref() else { return };
+        let _ = s.TryChangeShuffleActiveAsync(shuffle);
+    }
+
+    fn set_repeat(&self, mode: RepeatMode) {
+        let Some((s, ..)) = self.current.as_ref() else { return };
+        let wm = match mode {
+            RepeatMode::Off => MediaPlaybackAutoRepeatMode::None,
+            RepeatMode::Track => MediaPlaybackAutoRepeatMode::Track,
+            RepeatMode::List => MediaPlaybackAutoRepeatMode::List,
+        };
+        let _ = s.TryChangeAutoRepeatModeAsync(wm);
     }
 
     /// Takes the handlers off the session they are on.
@@ -660,10 +791,27 @@ mod tests {
     #[test]
     fn two_sessions_are_the_same_when_what_is_shown_is_the_same() {
         let art = |id| Some(Arc::new(Artwork { size: 1, bgra: vec![0; 4], id }));
-        let base = MediaSession { app: "A".into(), title: "T".into(), artist: "R".into(), playing: true, can_previous: true, can_next: true, can_toggle: true, artwork: art(1) };
+        let base = MediaSession {
+            app: "A".into(),
+            title: "T".into(),
+            artist: "R".into(),
+            playing: true,
+            can_previous: true,
+            can_next: true,
+            can_toggle: true,
+            artwork: art(1),
+            ..Default::default()
+        };
         assert_eq!(base, MediaSession { artwork: art(1), ..base.clone() }, "the same picture number is the same picture");
         assert_ne!(base, MediaSession { artwork: art(2), ..base.clone() });
         assert_ne!(base, MediaSession { artwork: None, ..base.clone() });
         assert_ne!(base, MediaSession { playing: false, ..base.clone() });
+    }
+
+    #[test]
+    fn repeat_mode_cycles_cleanly() {
+        assert_eq!(RepeatMode::Off.next(), RepeatMode::List);
+        assert_eq!(RepeatMode::List.next(), RepeatMode::Track);
+        assert_eq!(RepeatMode::Track.next(), RepeatMode::Off);
     }
 }

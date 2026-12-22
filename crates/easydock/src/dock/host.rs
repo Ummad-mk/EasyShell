@@ -175,13 +175,17 @@ impl Prefs {
         self.split_mode() && self.top_pill.menu_bar_mode
     }
 
-    /// Whether EasyBar is using a live-glass theme (`Translucent` or `Acrylic`); solid themes detach `rf_glass` for zero overhead.
-    pub fn menu_bar_uses_glass(&self) -> bool {
-        self.menu_bar_mode()
-            && matches!(
-                self.top_pill.menu_bar_theme,
-                Some(crate::settings::ThemePref::Translucent | crate::settings::ThemePref::Acrylic)
-            )
+    /// Independent theme selected for EasyBar (`menu_bar_theme.unwrap_or(self.theme)`).
+    pub fn bar_theme(&self) -> crate::settings::ThemePref {
+        self.top_pill.menu_bar_theme.unwrap_or(self.theme)
+    }
+
+    /// Independent surface opacity (`0.15..=0.85`) for EasyBar (`bar_opacity.unwrap_or(self.opacity_pct / 100.0)`).
+    pub fn bar_opacity(&self) -> f32 {
+        self.top_pill
+            .bar_opacity
+            .unwrap_or(f32::from(self.opacity_pct.clamp(15, 85)) / 100.0)
+            .clamp(0.15, 0.85)
     }
 
     pub fn is_emperor(&self) -> bool {
@@ -192,9 +196,73 @@ impl Prefs {
         self.theme == crate::settings::ThemePref::EmperorDark
     }
 
+    pub fn bar_is_emperor(&self) -> bool {
+        matches!(self.bar_theme(), crate::settings::ThemePref::Emperor | crate::settings::ThemePref::EmperorDark)
+    }
+
+    pub fn bar_is_emperor_dark(&self) -> bool {
+        self.bar_theme() == crate::settings::ThemePref::EmperorDark
+    }
+
+    pub fn dock_is_plain(&self) -> bool {
+        self.opaque || self.is_emperor()
+    }
+
+    /// Whether EasyBar paints a solid fill instead of live refractive/frosted glass.
+    pub fn bar_is_plain(&self) -> bool {
+        if !self.menu_bar_mode() {
+            return self.dock_is_plain();
+        }
+        use crate::settings::ThemePref;
+        match self.bar_theme() {
+            ThemePref::Black | ThemePref::Emperor | ThemePref::EmperorDark => true,
+            ThemePref::Translucent | ThemePref::Acrylic => self.top_pill.bar_opaque.unwrap_or(false),
+            ThemePref::System | ThemePref::Light | ThemePref::Dark => {
+                self.top_pill.bar_opaque.unwrap_or_else(|| {
+                    if self.top_pill.menu_bar_theme.is_some() { false } else { self.opaque }
+                })
+            }
+        }
+    }
+
+    /// Whether EasyBar is using live-glass composition (including System/Light/Dark Liquid Glass, Translucent, and Acrylic).
+    #[allow(dead_code)]
+    pub fn menu_bar_uses_glass(&self) -> bool {
+        self.menu_bar_mode() && !self.bar_is_plain()
+    }
+
+    /// Per-bar HyperGlass shader effects when `menu_bar_mode` is enabled.
+    pub fn bar_glass_effects(&self) -> Option<rf_win::glass::GlassEffects> {
+        if !self.menu_bar_mode() {
+            return None;
+        }
+        let t = self.bar_theme();
+        Some(super::look::glass_effects_for(
+            t == crate::settings::ThemePref::Acrylic,
+            t == crate::settings::ThemePref::Translucent,
+            self.bar_opacity(),
+        ))
+    }
+
+    /// Optional light/dark glass tone lock for EasyBar (`Some(dark)` for Light/Dark/Emperor, `None` for adaptive).
+    pub fn bar_theme_tone(&self, dock_adaptive: bool) -> Option<bool> {
+        if !self.menu_bar_mode() {
+            return None;
+        }
+        use crate::settings::ThemePref;
+        match self.bar_theme() {
+            ThemePref::Light | ThemePref::Emperor => Some(false),
+            ThemePref::Dark | ThemePref::Black | ThemePref::EmperorDark => Some(true),
+            ThemePref::System | ThemePref::Translucent | ThemePref::Acrylic => {
+                let adapt = self.top_pill.bar_adaptive_tone.unwrap_or(dock_adaptive);
+                if adapt { None } else { Some(rf_win::accent::system_is_dark()) }
+            }
+        }
+    }
+
     /// Whether `Kind::Right` should detach `rf_glass` (`plain` mode).
     pub fn right_is_plain(&self) -> bool {
-        self.opaque || self.is_emperor() || (self.menu_bar_mode() && !self.menu_bar_uses_glass())
+        if self.menu_bar_mode() { self.bar_is_plain() } else { self.dock_is_plain() }
     }
 
     /// Whether the dock keeps windows from going under it: never while it hides itself or in split Edge+TopPill mode
@@ -270,8 +338,17 @@ pub fn changes(old: &Prefs, new: &Prefs) -> Changes {
         status: old.status != new.status || old.position != new.position || split || bar_items,
         search: old.search != new.search || old.start_main_only != new.start_main_only || old.position != new.position || split,
         autohide: old.autohide != new.autohide || split,
-        opaque: old.opaque != new.opaque || old.is_emperor() != new.is_emperor() || old.right_is_plain() != new.right_is_plain(),
-        theme_fx: old.theme != new.theme || old.opacity_pct != new.opacity_pct || old.top_pill.menu_bar_theme != new.top_pill.menu_bar_theme,
+        opaque: old.opaque != new.opaque
+            || old.is_emperor() != new.is_emperor()
+            || old.right_is_plain() != new.right_is_plain()
+            || old.bar_is_emperor() != new.bar_is_emperor()
+            || old.bar_is_emperor_dark() != new.bar_is_emperor_dark(),
+        theme_fx: old.theme != new.theme
+            || old.opacity_pct != new.opacity_pct
+            || old.top_pill.menu_bar_theme != new.top_pill.menu_bar_theme
+            || old.top_pill.bar_opaque != new.top_pill.bar_opaque
+            || old.top_pill.bar_opacity != new.top_pill.bar_opacity
+            || old.top_pill.bar_adaptive_tone != new.top_pill.bar_adaptive_tone,
     }
 }
 
@@ -1291,22 +1368,52 @@ pub fn island_box(pal: Palette, fallback: bool, size: f32) -> Div {
         .when_some(wash, |d, w| d.bg(w.hsla()).rounded(px(radius() * size)))
 }
 
-/// What a view needs of its island's glass for one frame: the palette now, and a request for another frame while the foreground is
-/// still turning from one look to the other.
-pub fn frame_palette(glass: &RefCell<IslandGlass>, window: &mut Window) -> (Palette, bool) {
-    if super::look::emperor() {
-        return (Palette { mix: if super::look::emperor_dark() { 0.0 } else { 1.0 } }, true);
+/// Returns active EasyBar visual configuration when EasyBar mode is enabled:
+/// `(bar_theme, bar_opacity, bar_is_plain, bar_is_emperor, bar_is_emperor_dark, bar_adaptive_tone)`.
+pub fn bar_visuals(cx: &App) -> Option<(crate::settings::ThemePref, f32, bool, bool, bool, Option<bool>)> {
+    let host = cx.try_global::<Host>()?;
+    if !host.prefs.menu_bar_mode() {
+        return None;
     }
+    Some((
+        host.prefs.bar_theme(),
+        host.prefs.bar_opacity(),
+        host.prefs.bar_is_plain(),
+        host.prefs.bar_is_emperor(),
+        host.prefs.bar_is_emperor_dark(),
+        host.prefs.top_pill.bar_adaptive_tone,
+    ))
+}
+
+/// Returns `(emperor, emperor_dark)` appropriate for panels launched from EasyBar or Dock.
+pub fn effective_panel_emperor(cx: &App) -> (bool, bool) {
+    if let Some((_, _, _, emp, emp_dark, _)) = bar_visuals(cx) {
+        (emp, emp_dark)
+    } else {
+        (super::look::emperor(), super::look::emperor_dark())
+    }
+}
+
+/// Raw glass palette and fallback state without global Emperor override (for per-bar theming).
+pub fn frame_palette_raw(glass: &RefCell<IslandGlass>, window: &mut Window) -> (Palette, bool) {
     let now = backdrop::now_ms();
     let (pal, settled, fallback) = {
         let g = glass.borrow();
-        // (a solid island paints its own fill like one whose glass is not running, unless handed off to a unified merged bar)
         (g.palette(now), g.tone_settled(now), !g.merged() && (g.fallback() || g.plain()))
     };
     if !settled {
         window.request_animation_frame();
     }
     (pal, fallback)
+}
+
+/// What a view needs of its island's glass for one frame: the palette now, and a request for another frame while the foreground is
+/// still turning from one look to the other.
+pub fn frame_palette(glass: &RefCell<IslandGlass>, window: &mut Window) -> (Palette, bool) {
+    if super::look::emperor() {
+        return (Palette { mix: if super::look::emperor_dark() { 0.0 } else { 1.0 } }, true);
+    }
+    frame_palette_raw(glass, window)
 }
 
 /// The root of the left and the right island's window: the island's own view, inset by its margin, so that the view
@@ -1476,6 +1583,7 @@ pub fn request_layout(cx: &mut App) {
     refresh_hide_flag(cx);
     // (how thin each dock is right now: a tall side island's glass is placed for it, see `side_drop`)
     let squeezes: Vec<(MonId, Squeeze)> = cx.try_global::<Host>().map(|h| h.docks.iter().map(|d| (d.id, super::thin::squeeze(d.id, cx))).collect()).unwrap_or_default();
+    let adaptive = cx.try_global::<Settings>().is_none_or(|s| s.dock_adaptive_tone);
     let Some(host) = host_mut(cx) else { return };
     let edge = host.prefs.position;
     let tall = host.prefs.side_tall || edge == DockEdge::Right;
@@ -1487,6 +1595,10 @@ pub fn request_layout(cx: &mut App) {
         let Some(geo) = host.compute_geo(dock) else { continue };
         let menu_bar = host.prefs.menu_bar_mode();
         let right_plain = host.prefs.right_is_plain();
+        let dock_plain = host.prefs.dock_is_plain();
+        let bar_fx = host.prefs.bar_glass_effects();
+        let bar_tone = host.prefs.bar_theme_tone(adaptive);
+        let now = backdrop::now_ms();
         if let Some(dock) = host.dock_mut(id) {
             if let Some(c) = content {
                 dock.content = c;
@@ -1500,7 +1612,14 @@ pub fn request_layout(cx: &mut App) {
                 if p.kind == Kind::Right {
                     let mut g = p.glass.borrow_mut();
                     g.set_square(menu_bar);
+                    g.set_fx_override(bar_fx);
+                    g.set_theme_tone(bar_tone, now);
                     g.set_plain(right_plain);
+                } else {
+                    let mut g = p.glass.borrow_mut();
+                    g.set_fx_override(None);
+                    g.set_theme_tone(None, now);
+                    g.set_plain(dock_plain);
                 }
                 if own {
                     p.glass.borrow_mut().set_shape(lowered_on_edge(pl.glass_in_window(), drop, edge));
@@ -2174,6 +2293,8 @@ fn open_dock(d: &monitors::Display, cx: &mut App) {
     // (the islands are as wide as their content says: the search as a button on a narrow monitor, no bell when it has gone)
     dock.widths.left = plan::left_width_secondary(dock.content.search);
     dock.widths.right = plan::right_width_secondary(plan::clock_width(&lines), dock.content.bell);
+    let prefs = host.prefs.clone();
+    let adaptive = cx.try_global::<Settings>().is_none_or(|s| s.dock_adaptive_tone);
     let Some(geo) = host.compute_geo(&dock) else { return };
     let scale = d.info.scale();
     dock.geo = Some(geo);
@@ -2186,6 +2307,7 @@ fn open_dock(d: &monitors::Display, cx: &mut App) {
     }
     REOPEN_TRIES.store(0, std::sync::atomic::Ordering::Relaxed);
     log::info!("dock: a dock on {} ({}x{} at {} %)", d.name, d.info.rect.width(), d.info.rect.height(), d.info.dpi * 100 / 96);
+    configure_dock_glass(&dock, &prefs, adaptive);
     let setup = setup_jobs(&dock, &geo);
     if let Some(h) = host_mut(cx) {
         h.next_id += 1;
@@ -2255,6 +2377,28 @@ struct Setup {
     unit: f32,
 }
 
+fn configure_dock_glass(dock: &Dock, prefs: &Prefs, adaptive: bool) {
+    let menu_bar = prefs.menu_bar_mode();
+    let bar_fx = prefs.bar_glass_effects();
+    let bar_tone = prefs.bar_theme_tone(adaptive);
+    let right_plain = prefs.right_is_plain();
+    let dock_plain = prefs.dock_is_plain();
+    let now = backdrop::now_ms();
+    for p in &dock.placed {
+        let mut g = p.glass.borrow_mut();
+        if p.kind == Kind::Right {
+            g.set_square(menu_bar);
+            g.set_fx_override(bar_fx);
+            g.set_theme_tone(bar_tone, now);
+            g.set_plain(right_plain);
+        } else {
+            g.set_fx_override(None);
+            g.set_theme_tone(None, now);
+            g.set_plain(dock_plain);
+        }
+    }
+}
+
 fn setup_jobs(dock: &Dock, geo: &Geo) -> Vec<Setup> {
     let is_bar = geo.islands.right.width() >= geo.area_width - 2 && geo.islands.right.top == 0;
     dock.placed
@@ -2263,8 +2407,7 @@ fn setup_jobs(dock: &Dock, geo: &Geo) -> Vec<Setup> {
             let pl = geo.placement(p.kind);
             let unit = if p.kind == Kind::Middle { geo.unit } else { geo.side_unit };
             if p.kind == Kind::Right {
-                let mut g = p.glass.borrow_mut();
-                g.set_square(is_bar);
+                p.glass.borrow_mut().set_square(is_bar);
             }
             p.glass.borrow_mut().set_shape(pl.glass_in_window());
             let parts = if p.kind == Kind::Right && is_bar {
@@ -2835,14 +2978,7 @@ fn wake_glass_poll(cx: &mut App) {
 /// (PR 1423); both from a task of the message loop, as every glass call here is made (see the module docs: letting go of the glass
 /// engine and attaching it again restyle the window, and inside an update of the app GPUI could not take the messages that brings).
 fn apply_glass_refraction(s: &Settings) {
-    let bar_flat = s.dock_layout_mode == crate::settings::DockLayoutMode::EdgeAndTopPill
-        && s.dock_top_pill.menu_bar_mode
-        && matches!(
-            s.dock_top_pill.menu_bar_theme,
-            Some(crate::settings::ThemePref::Translucent | crate::settings::ThemePref::Acrylic)
-        );
-    let flat_frosted = bar_flat
-        || matches!(s.dock_theme, crate::settings::ThemePref::Translucent | crate::settings::ThemePref::Acrylic);
+    let flat_frosted = matches!(s.dock_theme, crate::settings::ThemePref::Translucent | crate::settings::ThemePref::Acrylic);
     let look = rf_win::glass::LookParams {
         frost: f32::from(s.hg_frost),
         tint: f32::from(s.hg_tint),
@@ -2854,14 +2990,14 @@ fn apply_glass_refraction(s: &Settings) {
 
 fn apply_theme_effects(cx: &mut App) {
     let Some(host) = cx.try_global::<Host>() else { return };
-    let bar_theme = if host.prefs.menu_bar_mode() { host.prefs.top_pill.menu_bar_theme } else { None };
-    let acrylic = host.prefs.theme == crate::settings::ThemePref::Acrylic
-        || bar_theme == Some(crate::settings::ThemePref::Acrylic);
-    let translucent = host.prefs.theme == crate::settings::ThemePref::Translucent
-        || bar_theme == Some(crate::settings::ThemePref::Translucent);
+    let acrylic = host.prefs.theme == crate::settings::ThemePref::Acrylic;
+    let translucent = host.prefs.theme == crate::settings::ThemePref::Translucent;
     let emperor = host.prefs.is_emperor();
     let emperor_dark = host.prefs.is_emperor_dark();
     let opacity = f32::from(host.prefs.opacity_pct.clamp(15, 85)) / 100.0;
+    let bar_fx = host.prefs.bar_glass_effects();
+    let adaptive = cx.try_global::<Settings>().is_none_or(|s| s.dock_adaptive_tone);
+    let bar_tone = host.prefs.bar_theme_tone(adaptive);
     super::look::set_emperor(emperor);
     super::look::set_emperor_dark(emperor_dark);
     super::look::set_acrylic(acrylic);
@@ -2870,10 +3006,19 @@ fn apply_theme_effects(cx: &mut App) {
     if let Some(s) = cx.try_global::<Settings>() {
         apply_glass_refraction(s);
     }
-    let glasses: Vec<Rc<RefCell<IslandGlass>>> = host.docks.iter().flat_map(|d| d.placed.iter().map(|p| p.glass.clone())).collect();
+    let glasses: Vec<(Kind, Rc<RefCell<IslandGlass>>)> = host.docks.iter().flat_map(|d| d.placed.iter().map(|p| (p.kind, p.glass.clone()))).collect();
     cx.spawn(async move |cx| {
-        for g in glasses {
-            g.borrow_mut().refresh_theme_effects();
+        let now = backdrop::now_ms();
+        for (kind, g) in glasses {
+            let mut gb = g.borrow_mut();
+            if kind == Kind::Right {
+                gb.set_fx_override(bar_fx);
+                gb.set_theme_tone(bar_tone, now);
+            } else {
+                gb.set_fx_override(None);
+                gb.set_theme_tone(None, now);
+            }
+            gb.refresh_theme_effects();
         }
         let _ = cx.update(|cx| {
             crate::shell::cover::refresh_dock_windows(cx);
@@ -2885,15 +3030,28 @@ fn apply_theme_effects(cx: &mut App) {
 
 fn apply_opaque(cx: &mut App) {
     let Some(host) = cx.try_global::<Host>() else { return };
-    let on = host.prefs.opaque || host.prefs.is_emperor();
+    let on = host.prefs.dock_is_plain();
     let right_plain = host.prefs.right_is_plain();
+    let bar_fx = host.prefs.bar_glass_effects();
+    let adaptive = cx.try_global::<Settings>().is_none_or(|s| s.dock_adaptive_tone);
+    let bar_tone = host.prefs.bar_theme_tone(adaptive);
     super::look::set_emperor(host.prefs.is_emperor());
     super::look::set_emperor_dark(host.prefs.is_emperor_dark());
     super::look::set_plain(on);
     let glasses: Vec<(Kind, Rc<RefCell<IslandGlass>>)> = host.docks.iter().flat_map(|d| d.placed.iter().map(|p| (p.kind, p.glass.clone()))).collect();
     cx.spawn(async move |cx| {
+        let now = backdrop::now_ms();
         for (kind, g) in glasses {
-            g.borrow_mut().set_plain(if kind == Kind::Right { right_plain } else { on });
+            let mut gb = g.borrow_mut();
+            if kind == Kind::Right {
+                gb.set_fx_override(bar_fx);
+                gb.set_theme_tone(bar_tone, now);
+                gb.set_plain(right_plain);
+            } else {
+                gb.set_fx_override(None);
+                gb.set_theme_tone(None, now);
+                gb.set_plain(on);
+            }
         }
         let _ = cx.update(|cx| {
             crate::shell::cover::refresh_dock_windows(cx);
@@ -3420,10 +3578,9 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
     // (before the islands are made: each glass takes the switch when it is made)
     super::look::set_emperor(prefs.is_emperor());
     super::look::set_emperor_dark(prefs.is_emperor_dark());
-    super::look::set_plain(prefs.opaque || prefs.is_emperor());
-    let bar_theme = if prefs.menu_bar_mode() { prefs.top_pill.menu_bar_theme } else { None };
-    super::look::set_acrylic(prefs.theme == crate::settings::ThemePref::Acrylic || bar_theme == Some(crate::settings::ThemePref::Acrylic));
-    super::look::set_translucent(prefs.theme == crate::settings::ThemePref::Translucent || bar_theme == Some(crate::settings::ThemePref::Translucent));
+    super::look::set_plain(prefs.dock_is_plain());
+    super::look::set_acrylic(prefs.theme == crate::settings::ThemePref::Acrylic);
+    super::look::set_translucent(prefs.theme == crate::settings::ThemePref::Translucent);
     super::look::set_translucent_opacity(f32::from(prefs.opacity_pct.clamp(15, 85)) / 100.0);
     apply_glass_refraction(cx.global::<Settings>());
     super::backdrop::set_adaptive(cx.global::<Settings>().dock_adaptive_tone);
@@ -3539,8 +3696,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         last_primary: rf_win::dock::primary_monitor(),
         hide_in_force: false,
     };
-    // the first styling, placing, region and glass, from the message loop (the windows exist now but are still being set up). Each glass
-    // is told where it is in its window now, before it starts: it never covers the whole window, not even for a frame.
+    configure_dock_glass(host.home(), &prefs, cx.global::<Settings>().dock_adaptive_tone);
     let setup = setup_jobs(host.home(), &geo);
     cx.set_global(host);
     // the views were drawn once with the margins assumed before the layout was known
@@ -3707,7 +3863,10 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
             let next = cx.update(|cx| {
                 let host = cx.try_global::<Host>()?;
                 let adaptive = cx.try_global::<Settings>().is_none_or(|s| s.dock_adaptive_tone);
-                if host.prefs.opaque || !adaptive {
+                let dock_plain = host.prefs.dock_is_plain();
+                let right_plain = host.prefs.right_is_plain();
+                let bar_adapt = host.prefs.top_pill.bar_adaptive_tone.unwrap_or(adaptive);
+                if (dock_plain || !adaptive) && (right_plain || !bar_adapt) {
                     return Some(Duration::from_millis(1000));
                 }
                 let now = backdrop::now_ms();
@@ -4187,5 +4346,40 @@ mod tests {
         assert!(super::edge_panel_hot(1919, 500, mon, handle, panel, false, true));
         // Moving well away from both handle and panel closes it.
         assert!(!super::edge_panel_hot(1500, 500, mon, handle, panel, false, true));
+    }
+
+    #[test]
+    fn easybar_inherits_and_overrides_every_dock_theme_and_surface() {
+        use crate::settings::{DockLayoutMode, Settings, ThemePref};
+        let mut s = Settings::default();
+        s.dock_layout_mode = DockLayoutMode::EdgeAndTopPill;
+        s.dock_top_pill.menu_bar_mode = true;
+        s.dock_theme = ThemePref::Translucent;
+        s.dock_opaque = false;
+        s.translucent_opacity = 0.55;
+
+        // Follow Shell inherits Translucent live glass & 0.55 opacity
+        let p = super::Prefs::of(&s);
+        assert_eq!(p.bar_theme(), ThemePref::Translucent);
+        assert!(p.menu_bar_uses_glass());
+        assert!(!p.right_is_plain());
+        assert!((p.bar_opacity() - 0.55).abs() < 0.02);
+
+        // Explicit Solid System/Dark override keeps EasyBar independent of Translucent Dock
+        s.dock_top_pill.menu_bar_theme = Some(ThemePref::Dark);
+        s.dock_top_pill.bar_opaque = Some(true);
+        let p2 = super::Prefs::of(&s);
+        assert_eq!(p2.bar_theme(), ThemePref::Dark);
+        assert!(!p2.menu_bar_uses_glass());
+        assert!(p2.right_is_plain());
+        assert!(!p2.is_emperor());
+
+        // Independent Emperor override on EasyBar does not contaminate Dock's look
+        s.dock_top_pill.menu_bar_theme = Some(ThemePref::EmperorDark);
+        let p3 = super::Prefs::of(&s);
+        assert!(p3.bar_is_emperor());
+        assert!(p3.bar_is_emperor_dark());
+        assert!(!p3.is_emperor());
+        assert!(p3.right_is_plain());
     }
 }

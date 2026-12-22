@@ -301,6 +301,7 @@ fn show(mon: MonId, select_tab: Option<Tab>, cx: &mut App) {
         st.card_rect = target;
     }
 
+    let (emp, emp_dark) = super::host::effective_panel_emperor(cx);
     let _ = handle.update(cx, |v, _, cx| {
         v.island = island_glass;
         v.snap = snap;
@@ -317,7 +318,8 @@ fn show(mon: MonId, select_tab: Option<Tab>, cx: &mut App) {
         }
         if !was_shown && v.hwnd != 0 {
             v.open_spring.reset(0.0, 1.0);
-            v.glass = Some(PopupGlass::start_dock_panel(v.hwnd, v.island.borrow().dark()));
+            let dark = if emp { emp_dark } else { v.island.borrow().dark() };
+            v.glass = Some(PopupGlass::start_dock_panel(v.hwnd, dark));
             v.glass_task = Some(glass_watch::watch(cx, |v: &mut SysMonView| v.glass.as_mut()));
         }
         cx.notify();
@@ -1144,9 +1146,8 @@ impl Render for SysMonView {
         let open_t = self.open_spring.value.clamp(0.0, 1.0);
         let slide_y = (1.0 - open_t) * -7.0;
 
-        let emperor = super::look::emperor();
-        let emp_dark = super::look::emperor_dark();
-        let (pal, _) = host::frame_palette(&self.island, window);
+        let (emperor, emp_dark) = host::effective_panel_emperor(cx);
+        let (pal, _) = host::frame_palette_raw(&self.island, window);
         let pal = if emperor { super::look::Palette { mix: if emp_dark { 0.0 } else { 1.0 } } } else { pal };
         let fallback = self.glass.as_ref().is_none_or(|g| g.fallback());
         let dark = if emperor { emp_dark } else { pal.mix < 0.5 };

@@ -450,6 +450,15 @@ pub struct TopPillSettings {
     /// Optional independent theme for EasyBar (`None` = follow Shell theme).
     #[serde(default)]
     pub menu_bar_theme: Option<ThemePref>,
+    /// Independent Solid vs Liquid Glass override for EasyBar (`None` = follow Shell / theme default).
+    #[serde(default)]
+    pub bar_opaque: Option<bool>,
+    /// Independent Translucent / Acrylic opacity for EasyBar (`None` = follow Shell opacity).
+    #[serde(default)]
+    pub bar_opacity: Option<f32>,
+    /// Independent Adaptive Backdrop Tone override for EasyBar (`None` = follow Shell setting).
+    #[serde(default)]
+    pub bar_adaptive_tone: Option<bool>,
     /// Show the active foreground app name & Window Actions menu on the left of EasyBar.
     #[serde(default = "default_true")]
     pub bar_show_app_name: bool,
@@ -549,6 +558,9 @@ impl Default for TopPillSettings {
             show_sysmon_in_idle: false,
             menu_bar_mode: false,
             menu_bar_theme: None,
+            bar_opaque: None,
+            bar_opacity: None,
+            bar_adaptive_tone: None,
             bar_show_app_name: true,
             bar_show_media: true,
             bar_show_stats_numbers: false,
@@ -3796,7 +3808,7 @@ dock_own_notifications = 3
         let defaults = Settings::default();
         assert_eq!(defaults.dock_layout_mode, super::DockLayoutMode::Classic);
         assert_eq!(defaults.dock_edge_panel.side, super::EdgePanelSide::Right);
-        assert_eq!(defaults.dock_edge_panel.handle_width, 6.0);
+        assert_eq!(defaults.dock_edge_panel.handle_width, 4.0);
         assert_eq!(defaults.dock_edge_panel.handle_height, 140.0);
         assert_eq!(defaults.dock_top_pill.idle_width, 160.0);
         assert_eq!(defaults.dock_top_pill.idle_height, 32.0);
@@ -3847,5 +3859,23 @@ dock_own_notifications = 3
         assert_eq!(parsed.dock_edge_panel.handle_height, 220.0);
         assert_eq!(parsed.dock_top_pill.idle_width, 180.0);
         assert!(!parsed.dock_top_pill.show_clock_in_idle);
+
+        let bar_custom = Settings {
+            dock_top_pill: super::TopPillSettings {
+                menu_bar_mode: true,
+                menu_bar_theme: Some(super::ThemePref::Acrylic),
+                bar_opaque: Some(false),
+                bar_opacity: Some(0.65),
+                bar_adaptive_tone: Some(true),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let bar_toml = toml::to_string_pretty(&bar_custom).unwrap();
+        let bar_parsed = Settings::parse_lenient(&bar_toml).unwrap();
+        assert_eq!(bar_parsed.dock_top_pill.menu_bar_theme, Some(super::ThemePref::Acrylic));
+        assert_eq!(bar_parsed.dock_top_pill.bar_opaque, Some(false));
+        assert!((bar_parsed.dock_top_pill.bar_opacity.unwrap() - 0.65).abs() < 1e-5);
+        assert_eq!(bar_parsed.dock_top_pill.bar_adaptive_tone, Some(true));
     }
 }

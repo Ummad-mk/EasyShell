@@ -72,6 +72,10 @@ pub struct IslandGlass {
     /// Tone override while a capture-excluded frosted backdrop (`Style::Blur`) covers this island (`Some(dark)` locks to the
     /// bar's theme; `None` restores adaptive `backdrop_luma` polling, issue 1065).
     backdrop_dark: Option<bool>,
+    /// Independent theme tone lock for an island/bar (`Some(true)` = dark, `Some(false)` = light, `None` = adaptive/system).
+    theme_tone: Option<bool>,
+    /// Independent glass shader parameters (e.g., EasyBar set to Translucent/Acrylic/Glass independently of Dock).
+    fx_override: Option<GlassEffects>,
     /// Sharp edge-to-edge mode (EasyBar): zero corner radius, no corner cuts, no shadow.
     square: bool,
 }
@@ -90,7 +94,7 @@ fn adaptive() -> bool {
 
 impl IslandGlass {
     pub fn new() -> IslandGlass {
-        IslandGlass { hwnd: 0, machine: Machine::default(), tone: Tone::new(true), scale: 1.0, shape: NO_SHAPE, sent_dark: true, sent_radius: rf_win::dock::layout::DEFAULT_RADIUS, attached: false, hidden: false, plain: super::look::plain(), merged: false, effects: GlassEffects::default(), backdrop_dark: None, square: false }
+        IslandGlass { hwnd: 0, machine: Machine::default(), tone: Tone::new(true), scale: 1.0, shape: NO_SHAPE, sent_dark: true, sent_radius: rf_win::dock::layout::DEFAULT_RADIUS, attached: false, hidden: false, plain: super::look::plain(), merged: false, effects: GlassEffects::default(), backdrop_dark: None, theme_tone: None, fx_override: None, square: false }
     }
 
     pub fn set_square(&mut self, square: bool) {
@@ -154,8 +158,8 @@ impl IslandGlass {
         self.merged
     }
 
-    fn effective_effects(mut effects: GlassEffects) -> GlassEffects {
-        let theme_fx = super::look::glass_effects_for_active();
+    fn effective_effects(&self, mut effects: GlassEffects) -> GlassEffects {
+        let theme_fx = self.fx_override.unwrap_or_else(super::look::glass_effects_for_active);
         if effects.acrylic == 0.0 && theme_fx.acrylic > 0.0 {
             effects.acrylic = theme_fx.acrylic;
         }
@@ -165,9 +169,37 @@ impl IslandGlass {
         effects
     }
 
+    /// Sets an independent `GlassEffects` override for this island (`None` follows global Dock settings).
+    pub fn set_fx_override(&mut self, fx: Option<GlassEffects>) {
+        if fx == self.fx_override {
+            return;
+        }
+        self.fx_override = fx;
+        self.refresh_theme_effects();
+    }
+
+    /// Sets an independent light/dark glass tone lock (`Some(dark)`) or restores adaptive/system (`None`).
+    pub fn set_theme_tone(&mut self, dark: Option<bool>, now_ms: u64) -> bool {
+        if dark == self.theme_tone {
+            return false;
+        }
+        self.theme_tone = dark;
+        let effective = self.backdrop_dark.or(self.theme_tone);
+        match effective {
+            Some(d) => {
+                let changed = self.tone.set_forced(d, now_ms);
+                if changed {
+                    self.send_tint();
+                }
+                changed
+            }
+            None => self.poll_tone(now_ms),
+        }
+    }
+
     /// Updates per-corner radii, per-edge rim dissolve, and progressive clip rect on the cheap GPU path.
     pub fn set_effects(&mut self, effects: GlassEffects) {
-        let want = Self::effective_effects(effects);
+        let want = self.effective_effects(effects);
         if want == self.effects {
             return;
         }
@@ -180,7 +212,7 @@ impl IslandGlass {
     /// Re-evaluates Translucent/Acrylic shader intensity and opacity from the active theme without altering other effects.
     pub fn refresh_theme_effects(&mut self) {
         let mut base = self.effects;
-        let theme_fx = super::look::glass_effects_for_active();
+        let theme_fx = self.fx_override.unwrap_or_else(super::look::glass_effects_for_active);
         base.acrylic = theme_fx.acrylic;
         base.opacity = theme_fx.opacity;
         self.effects = base;
@@ -197,7 +229,7 @@ impl IslandGlass {
             return false;
         }
         self.backdrop_dark = dark;
-        match dark {
+        match self.backdrop_dark.or(self.theme_tone) {
             Some(d) => {
                 let changed = self.tone.set_forced(d, now_ms);
                 if changed {
@@ -275,7 +307,7 @@ impl IslandGlass {
     /// Looks at how bright the backdrop is (a few times a second, from the host) and moves the foreground and the glass tint if the
     /// page behind went across a line. True when the island has to be drawn again; false and nothing else when nothing changed.
     pub fn poll_tone(&mut self, now_ms: u64) -> bool {
-        if let Some(dark) = self.backdrop_dark {
+        if let Some(dark) = self.backdrop_dark.or(self.theme_tone) {
             let changed = self.tone.set_forced(dark, now_ms);
             if changed {
                 self.send_tint();
@@ -316,7 +348,7 @@ impl IslandGlass {
     pub fn start(&mut self, hwnd: isize, dark: bool, scale: f32, now_ms: u64) {
         self.hwnd = hwnd;
         self.tone = Tone::new(dark);
-        if let Some(forced) = self.backdrop_dark {
+        if let Some(forced) = self.backdrop_dark.or(self.theme_tone) {
             self.tone.set_forced(forced, now_ms);
         }
         self.scale = scale;
@@ -343,14 +375,9 @@ impl IslandGlass {
         if rf_win::glass::attach_with(self.hwnd, opts) {
             self.sent_radius = rf_win::dock::layout::radius();
             self.attached = true;
-            let want = Self::effective_effects(self.effects);
+            let want = self.effective_effects(self.effects);
             self.effects = want;
-            rf_win::glass::set_effects(self.hwnd, self.effects);
-            let fx = Self::effective_effects(self.effects);
-            self.effects = fx;
-            if fx != GlassEffects::default() {
-                rf_win::glass::set_effects(self.hwnd, fx);
-            }
+            rf_win::glass::set_effects(self.hwnd, want);
         } else {
             let why = match rf_win::glass::state(self.hwnd) {
                 GlassState::Failed(why) => why,
@@ -368,6 +395,7 @@ impl IslandGlass {
         let scale_changed = (scale - self.scale).abs() > 0.001;
         self.scale = scale;
         let known = self.backdrop_dark.is_some()
+            || self.theme_tone.is_some()
             || (adaptive() && self.attached && !self.machine.fallback() && rf_win::glass::backdrop_luma(self.hwnd).is_some());
         self.tone.set_system(dark, known, now_ms);
         if !self.attached {

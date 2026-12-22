@@ -250,7 +250,7 @@ struct WidgetView {
     drag: Option<DragState>,
     art: Option<(u64, Arc<RenderImage>)>,
     shuffle_ui: bool,
-    repeat_ui: bool,
+    repeat_ui: rf_win::sysstatus::media::RepeatMode,
     clock_cache: ClockLayerCache,
     weather_cache: WeatherLayerCache,
 }
@@ -265,7 +265,7 @@ impl WidgetView {
             drag: None,
             art: None,
             shuffle_ui: false,
-            repeat_ui: false,
+            repeat_ui: rf_win::sysstatus::media::RepeatMode::Off,
             clock_cache: ClockLayerCache::default(),
             weather_cache: WeatherLayerCache::default(),
         }
@@ -355,10 +355,12 @@ impl WidgetView {
     }
 
     fn render_now_playing(&mut self, elapsed_s: f32, cx: &mut Context<Self>) -> AnyElement {
+        use rf_win::sysstatus::media::RepeatMode;
         let sys = cx.try_global::<super::sysstate::SysState>();
-        let (session, timeline) = sys
-            .and_then(|s| s.media.clone())
-            .map_or((None, None), |m| (m.session, m.timeline));
+        let media_snap = sys.and_then(|s| s.media.clone()).unwrap_or_default();
+        let (session, timeline) = (media_snap.session, media_snap.timeline);
+        let sources = media_snap.sources;
+        let source_idx = media_snap.source;
         let playing = session.as_ref().is_some_and(|s| s.playing);
         let has_track = session.as_ref().is_some_and(|s| !s.title.trim().is_empty());
 
@@ -382,6 +384,10 @@ impl WidgetView {
             .filter(|s| !s.artist.trim().is_empty())
             .map(|s| s.artist.clone())
             .unwrap_or_else(|| String::from("Ready for Spotify, YouTube or Music"));
+        let album = session
+            .as_ref()
+            .map(|s| s.album.trim().to_string())
+            .unwrap_or_default();
         let app = session
             .as_ref()
             .filter(|s| !s.app.trim().is_empty())
@@ -389,15 +395,25 @@ impl WidgetView {
             .unwrap_or_else(|| String::from("Desktop Audio"));
         let can_prev = session.as_ref().is_some_and(|s| s.can_previous);
         let can_next = session.as_ref().is_some_and(|s| s.can_next);
+        let can_seek = session.as_ref().is_some_and(|s| s.can_seek) || timeline.is_some_and(|t| t.duration_ms > 0);
+        let rate = session.as_ref().and_then(|s| s.playback_rate).filter(|r| (*r - 1.0).abs() > 0.05);
 
         let now_inst = Instant::now();
         let pos_ms = timeline.map(|tl| tl.position_at(now_inst, playing));
         let dur_ms = timeline.map(|tl| tl.duration_ms);
+        let dur_ms_val = dur_ms.unwrap_or(0);
         let frac = timeline.map_or(0.0, |tl| tl.fraction_at(now_inst, playing)).clamp(0.0, 1.0);
 
         let audio_snap = sys.and_then(|s| s.audio.clone()).or_else(audio::snapshot);
         let vol_frac = audio_snap.as_ref().map_or(0.65, |a| if a.muted { 0.0 } else { audio::volume_to_slider(a.volume) });
+        let vol_pct = audio_snap.as_ref().map_or(65, |a| if a.muted { 0 } else { audio::percent(a.volume) });
         let is_muted = audio_snap.as_ref().is_some_and(|a| a.muted);
+        let out_dev = audio_snap
+            .as_ref()
+            .map(|a| a.device.trim())
+            .filter(|d| !d.is_empty())
+            .unwrap_or("Output Audio")
+            .to_string();
 
         let cyan: Hsla = rgb(0x67E8F9).into();
         let deep_cyan: Hsla = rgb(0x38BDF8).into();
@@ -464,6 +480,7 @@ impl WidgetView {
         )
         .size_full();
 
+        let cover_ring = 0.28 + if playing { 0.30 * (elapsed_s * 3.0).sin().abs() } else { 0.0 };
         let cover = div()
             .relative()
             .size(px(130.0))
@@ -472,7 +489,7 @@ impl WidgetView {
             .overflow_hidden()
             .bg(rgb(0x162238))
             .border_1()
-            .border_color(rgba(0xA5F3FC44))
+            .border_color(Hsla { a: cover_ring, ..cyan })
             .when_some(art.clone(), |d, img| d.child(gpui_kit::img(img).size(px(130.0))))
             .when(art.is_none(), |d| {
                 d.child(div().absolute().inset_0().child(aurora_art))
@@ -499,11 +516,16 @@ impl WidgetView {
                     .text_size(px(8.5))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(rgb(0xE2E8F0))
-                    .child(if playing { "HQ • 24-bit" } else { "HQ • Standby" }),
+                    .child(match (playing, rate) {
+                        (_, Some(r)) => format!("{r:.2}x • HQ"),
+                        (true, None) => String::from("HQ • 24-bit"),
+                        (false, None) => String::from("HQ • Standby"),
+                    }),
             );
 
-        let shuffle_on = self.shuffle_ui;
-        let repeat_on = self.repeat_ui;
+        let shuffle_on = session.as_ref().and_then(|s| s.shuffle).unwrap_or(self.shuffle_ui);
+        let repeat_mode = session.as_ref().and_then(|s| s.repeat).unwrap_or(self.repeat_ui);
+        let repeat_on = repeat_mode != RepeatMode::Off;
         let muted_col: Hsla = rgba(0xCBD5E199).into();
 
         // Shuffle & repeat bespoke vector icons
@@ -529,24 +551,47 @@ impl WidgetView {
         )
         .size(px(14.0));
 
-        let repeat_glyph = canvas(
-            |_, _, _| {},
-            move |bounds, _, window, _| {
-                let ox = f32::from(bounds.origin.x) + 2.0;
-                let oy = f32::from(bounds.origin.y) + 3.0;
-                let w = f32::from(bounds.size.width) - 4.0;
-                let h = f32::from(bounds.size.height) - 6.0;
-                let col = if repeat_on { cyan } else { muted_col };
-                let mut pb = PathBuilder::stroke(px(1.5));
-                pb.move_to(point(px(ox), px(oy + h * 0.4)));
-                pb.line_to(point(px(ox), px(oy)));
-                pb.line_to(point(px(ox + w), px(oy)));
-                pb.line_to(point(px(ox + w), px(oy + h)));
-                pb.line_to(point(px(ox), px(oy + h)));
-                if let Ok(p) = pb.build() { window.paint_path(p, col); }
-            },
-        )
-        .size(px(14.0));
+        let repeat_glyph = div()
+            .relative()
+            .size(px(14.0))
+            .child(
+                canvas(
+                    |_, _, _| {},
+                    move |bounds, _, window, _| {
+                        let ox = f32::from(bounds.origin.x) + 2.0;
+                        let oy = f32::from(bounds.origin.y) + 3.0;
+                        let w = f32::from(bounds.size.width) - 4.0;
+                        let h = f32::from(bounds.size.height) - 6.0;
+                        let col = if repeat_on { cyan } else { muted_col };
+                        let mut pb = PathBuilder::stroke(px(1.5));
+                        pb.move_to(point(px(ox), px(oy + h * 0.4)));
+                        pb.line_to(point(px(ox), px(oy)));
+                        pb.line_to(point(px(ox + w), px(oy)));
+                        pb.line_to(point(px(ox + w), px(oy + h)));
+                        pb.line_to(point(px(ox), px(oy + h)));
+                        if let Ok(p) = pb.build() { window.paint_path(p, col); }
+                    },
+                )
+                .size_full(),
+            )
+            .when(repeat_mode == RepeatMode::Track, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .right(px(-2.0))
+                        .top(px(-2.0))
+                        .size(px(8.5))
+                        .rounded_full()
+                        .bg(cyan)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(6.5))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(rgb(0x0B101A))
+                        .child("1"),
+                )
+            });
 
         div()
             .size_full()
@@ -608,11 +653,12 @@ impl WidgetView {
                                                     .text_size(px(11.5))
                                                     .font_weight(FontWeight::MEDIUM)
                                                     .text_color(cyan)
-                                                    .child(artist.clone()),
+                                                    .child(if album.is_empty() { artist.clone() } else { format!("{artist} • {album}") }),
                                             ),
                                     )
                                     .child(
                                         h_flex()
+                                            .id("npw-source")
                                             .flex_shrink_0()
                                             .px(px(8.0))
                                             .py(px(3.5))
@@ -622,36 +668,66 @@ impl WidgetView {
                                             .border_1()
                                             .border_color(rgba(0x7DD3FC66))
                                             .items_center()
+                                            .when(sources > 1, |d| {
+                                                d.cursor_pointer().hover(|s| s.bg(rgba(0x38BDF833))).on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                                    cx.stop_propagation();
+                                                    super::sysstate::media_next_source(cx);
+                                                })
+                                            })
                                             .child(Icon::new(L::Headphones).size(px(10.5)).text_color(cyan))
-                                            .child(div().text_size(px(9.0)).font_weight(FontWeight::MEDIUM).text_color(rgb(0xBAE6FD)).child(format!("{app} • Live"))),
+                                            .child(
+                                                div()
+                                                    .text_size(px(9.0))
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .text_color(rgb(0xBAE6FD))
+                                                    .child(if sources > 1 { format!("{app} • {}/{sources}", source_idx + 1) } else { format!("{app} • Live") }),
+                                            ),
                                     ),
                             )
                             // Spectrum Waveform
                             .child(waveform)
-                            // Progress Track + Clocks
+                            // Seekable Progress Track + Clocks
                             .child(
                                 v_flex()
                                     .w_full()
                                     .gap(px(3.0))
                                     .child(
                                         div()
+                                            .id("npw-seek-bar")
                                             .relative()
                                             .w_full()
-                                            .h(px(4.0))
-                                            .rounded_full()
-                                            .bg(rgba(0xFFFFFF1E))
-                                            .child(div().h_full().w(relative(frac)).rounded_full().bg(cyan))
+                                            .h(px(12.0))
+                                            .flex()
+                                            .items_center()
+                                            .when(can_seek && dur_ms_val > 0, |d| {
+                                                d.cursor_pointer().on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, window, cx| {
+                                                    cx.stop_propagation();
+                                                    let track_left = 159.0;
+                                                    let track_w = (f32::from(window.viewport_size().width) - 14.0 - track_left).max(40.0);
+                                                    let f = ((f32::from(ev.position.x) - track_left) / track_w).clamp(0.0, 1.0);
+                                                    super::sysstate::media_seek((f * dur_ms_val as f32).round() as u64, cx);
+                                                })
+                                            })
                                             .child(
                                                 div()
-                                                    .absolute()
-                                                    .top(px(-3.0))
-                                                    .left(relative(frac))
-                                                    .ml(px(-5.0))
-                                                    .size(px(10.0))
+                                                    .relative()
+                                                    .w_full()
+                                                    .h(px(4.0))
                                                     .rounded_full()
-                                                    .bg(rgb(0xE0F2FE))
-                                                    .border_2()
-                                                    .border_color(cyan),
+                                                    .bg(rgba(0xFFFFFF1E))
+                                                    .child(div().h_full().w(relative(frac)).rounded_full().bg(cyan))
+                                                    .child(
+                                                        div()
+                                                            .absolute()
+                                                            .top(px(-3.0))
+                                                            .left(relative(frac))
+                                                            .ml(px(-5.0))
+                                                            .size(px(10.0))
+                                                            .rounded_full()
+                                                            .bg(rgb(0xE0F2FE))
+                                                            .border_2()
+                                                            .border_color(cyan),
+                                                    ),
                                             ),
                                     )
                                     .child(
@@ -684,9 +760,11 @@ impl WidgetView {
                                                     .justify_center()
                                                     .cursor_pointer()
                                                     .hover(|s| s.bg(rgba(0xFFFFFF14)))
-                                                    .on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| {
+                                                    .on_mouse_down(MouseButton::Left, cx.listener(move |me, _, _, cx| {
                                                         cx.stop_propagation();
-                                                        me.shuffle_ui = !me.shuffle_ui;
+                                                        let next = !shuffle_on;
+                                                        me.shuffle_ui = next;
+                                                        super::sysstate::media_shuffle(next, cx);
                                                         cx.notify();
                                                     }))
                                                     .child(shuffle_glyph),
@@ -758,9 +836,11 @@ impl WidgetView {
                                                     .justify_center()
                                                     .cursor_pointer()
                                                     .hover(|s| s.bg(rgba(0xFFFFFF14)))
-                                                    .on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| {
+                                                    .on_mouse_down(MouseButton::Left, cx.listener(move |me, _, _, cx| {
                                                         cx.stop_propagation();
-                                                        me.repeat_ui = !me.repeat_ui;
+                                                        let next = repeat_mode.next();
+                                                        me.repeat_ui = next;
+                                                        super::sysstate::media_repeat(next, cx);
                                                         cx.notify();
                                                     }))
                                                     .child(repeat_glyph),
@@ -807,7 +887,7 @@ impl WidgetView {
                                     .text_ellipsis()
                                     .text_size(px(9.5))
                                     .text_color(muted_col)
-                                    .child(if has_track { format!("Playing via {app}  •  {artist}") } else { String::from("Up Next: Open Spotify or browser audio") }),
+                                    .child(if has_track { format!("{app} • {out_dev} • {vol_pct}%") } else { format!("{out_dev} • {vol_pct}%") }),
                             ),
                     )
                     .child(

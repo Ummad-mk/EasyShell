@@ -36,7 +36,7 @@ pub(crate) fn switch(
 ) -> AnyElement {
     let id: ElementId = id.into();
     let track: AnyElement = if p.liquid {
-        crate::liquid::switch_track(id, p, on, false, toggle)
+        crate::liquid::switch_track(id.into(), p, on, false, toggle)
     } else {
         let knob = if on { p.accent_text } else { p.text_secondary };
         h_flex()
@@ -186,7 +186,12 @@ pub(crate) fn card_body(
 }
 
 pub(crate) fn shell(p: &Palette) -> Div {
-    v_flex().w_full().rounded(px(12.)).bg(p.hover).border_1().border_color(p.border)
+    v_flex()
+        .w_full()
+        .rounded(px(12.))
+        .bg(p.card_bg)
+        .border_1()
+        .border_color(p.border)
 }
 
 pub(crate) fn card(
@@ -207,13 +212,129 @@ pub(crate) fn card(
         .into_any_element()
 }
 
+pub(crate) fn pill_tag(p: &Palette, text: impl Into<SharedString>, active: bool) -> AnyElement {
+    div()
+        .px_2p5()
+        .py(px(2.5))
+        .rounded_full()
+        .bg(if active { p.selection } else { p.hover })
+        .border_1()
+        .border_color(if active { p.selection_border } else { p.border })
+        .text_size(px(10.5))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(if active { p.accent } else { p.text_secondary })
+        .child(text.into())
+        .into_any_element()
+}
+
+pub(crate) fn bento_toggle(
+    id: &'static str,
+    p: &Palette,
+    icon: L,
+    title: &str,
+    desc: &str,
+    on: bool,
+    toggle: impl Fn(&mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let icon_bg = if on { p.selection } else { p.content_bg };
+    let icon_border = if on { p.selection_border } else { p.divider };
+    let track: AnyElement = if p.liquid {
+        crate::liquid::switch_track(id.into(), p, on, false, toggle)
+    } else {
+        let knob = if on { p.accent_text } else { p.text_secondary };
+        h_flex()
+            .id(id)
+            .w(px(38.))
+            .h(px(20.))
+            .px(px(3.))
+            .items_center()
+            .rounded_full()
+            .border_1()
+            .cursor_pointer()
+            .tab_index(0)
+            .when(on, |d| d.bg(p.accent).border_color(p.accent).justify_end())
+            .when(!on, |d| d.border_color(p.text_secondary).hover(|s| s.bg(p.hover)))
+            .child(div().size(px(12.)).rounded_full().bg(knob))
+            .on_click(move |_, window, cx| toggle(window, cx))
+            .into_any_element()
+    };
+    v_flex()
+        .size_full()
+        .min_h(px(94.))
+        .p_3p5()
+        .gap_2()
+        .justify_between()
+        .rounded(px(12.))
+        .bg(p.card_bg)
+        .border_1()
+        .border_color(if on { p.selection_border } else { p.border })
+        .child(
+            h_flex()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    div()
+                        .w(px(30.))
+                        .h(px(30.))
+                        .rounded(px(8.))
+                        .bg(icon_bg)
+                        .border_1()
+                        .border_color(icon_border)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .flex_shrink_0()
+                        .child(Icon::new(icon).size(px(15.)).text_color(if on { p.accent } else { p.text_secondary })),
+                )
+                .child(track),
+        )
+        .child(
+            v_flex()
+                .gap_0p5()
+                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(title.to_string()))
+                .child(div().text_xs().text_color(p.text_secondary).child(desc.to_string())),
+        )
+        .into_any_element()
+}
+
+pub(crate) fn bento_sw(
+    id: &'static str,
+    p: &Palette,
+    icon: L,
+    title: &str,
+    desc: &str,
+    on: bool,
+    set: fn(&mut Settings, bool),
+) -> AnyElement {
+    bento_toggle(id, p, icon, title, desc, on, move |_, cx| {
+        settings::update(cx, |s| set(s, !on));
+    })
+}
+
+pub(crate) fn bento_pairs(items: Vec<AnyElement>) -> Vec<AnyElement> {
+    let mut rows = Vec::new();
+    let mut iter = items.into_iter();
+    while let Some(first) = iter.next() {
+        let mut row = h_flex().w_full().gap_3().items_stretch().child(div().flex_1().min_w_0().child(first));
+        if let Some(second) = iter.next() {
+            row = row.child(div().flex_1().min_w_0().child(second));
+        } else {
+            row = row.child(div().flex_1().min_w_0());
+        }
+        rows.push(row.into_any_element());
+    }
+    rows
+}
+
 pub(crate) fn section(p: &Palette, title: &str) -> AnyElement {
     h_flex()
-        .pt_4()
+        .pt_3()
         .pb_1()
         .gap_2()
         .items_center()
-        .child(div().w(px(3.)).h(px(11.)).rounded_full().bg(p.accent))
+        .child(div().w(px(3.5)).h(px(12.)).rounded_full().bg(p.accent))
         .child(
             div()
                 .text_size(px(11.))

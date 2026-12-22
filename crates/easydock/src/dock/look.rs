@@ -216,20 +216,60 @@ pub fn glass_effects_for_active() -> rf_win::glass::GlassEffects {
     glass_effects_for(acrylic(), translucent(), translucent_opacity())
 }
 
-/// Subtle surface tint painted over live glass when Translucent or Acrylic is active so opacity slider changes apply visibly.
-pub fn glass_wash(dark: bool) -> Option<Tint> {
-    if plain() {
+/// Subtle surface tint painted over live glass when a specific theme (`Translucent`/`Acrylic`) is active.
+pub fn glass_wash_for(dark: bool, theme: crate::settings::ThemePref, opacity: f32, plain_on: bool) -> Option<Tint> {
+    if plain_on {
         return None;
     }
-    let op = translucent_opacity();
-    if acrylic() {
-        let a = (op * 0.48).clamp(0.08, 0.42);
-        Some(if dark { Tint::new(0x1C1F26, a) } else { Tint::new(0xF6F8FC, a) })
+    let op = opacity.clamp(0.15, 0.85);
+    match theme {
+        crate::settings::ThemePref::Acrylic => {
+            let a = (op * 0.48).clamp(0.08, 0.42);
+            Some(if dark { Tint::new(0x1C1F26, a) } else { Tint::new(0xF6F8FC, a) })
+        }
+        crate::settings::ThemePref::Translucent => {
+            let a = (op * 0.40).clamp(0.06, 0.34);
+            Some(if dark { Tint::new(0x16181D, a) } else { Tint::new(0xF4F6FA, a) })
+        }
+        _ => None,
+    }
+}
+
+/// Subtle surface tint painted over live glass when Translucent or Acrylic is active so opacity slider changes apply visibly.
+pub fn glass_wash(dark: bool) -> Option<Tint> {
+    let theme = if acrylic() {
+        crate::settings::ThemePref::Acrylic
     } else if translucent() {
-        let a = (op * 0.40).clamp(0.06, 0.34);
-        Some(if dark { Tint::new(0x16181D, a) } else { Tint::new(0xF4F6FA, a) })
+        crate::settings::ThemePref::Translucent
     } else {
-        None
+        crate::settings::theme_override()
+    };
+    glass_wash_for(dark, theme, translucent_opacity(), plain())
+}
+
+/// Parameterized island/bar surface fill for a given theme, opacity, and solid flag.
+pub fn fallback_fill_for(dark: bool, theme: crate::settings::ThemePref, opacity: f32, plain_on: bool) -> Tint {
+    match theme {
+        crate::settings::ThemePref::Emperor => return Tint::new(0xFFFFFF, 1.0),
+        crate::settings::ThemePref::EmperorDark => return Tint::new(0x09090B, 1.0),
+        crate::settings::ThemePref::Black => return Tint::new(0x000000, 1.0),
+        _ => {}
+    }
+    let solid = !crate::settings::glass_available() || plain_on;
+    if !plain_on {
+        if theme == crate::settings::ThemePref::Translucent {
+            let alpha = opacity.clamp(0.15, 0.85);
+            return if dark { Tint::new(0x16181D, alpha) } else { Tint::new(0xF4F6FA, alpha) };
+        }
+        if theme == crate::settings::ThemePref::Acrylic {
+            let alpha = (opacity.clamp(0.15, 0.85) + 0.10).clamp(0.22, 0.85);
+            return if dark { Tint::new(0x1C1F26, alpha) } else { Tint::new(0xF6F8FC, alpha) };
+        }
+    }
+    if dark {
+        Tint::new(0x1C1C1E, if solid { 1.0 } else { 0.72 })
+    } else {
+        Tint::new(0xF5F5F7, if solid { 1.0 } else { 0.78 })
     }
 }
 
@@ -239,21 +279,7 @@ pub fn fallback_fill(dark: bool) -> Tint {
     if emperor() {
         return if emperor_dark() { Tint::new(0x09090B, 1.0) } else { Tint::new(0xFFFFFF, 1.0) };
     }
-    // (when glass is turned off via `RUSTYFILES_NO_BACKDROP` or the "solid background" switch this fill is the island's look for good,
-    // so make it opaque)
-    let plain = !crate::settings::glass_available() || plain();
-    if !plain {
-        let theme = crate::settings::theme_override();
-        if theme == crate::settings::ThemePref::Translucent {
-            let alpha = crate::settings::translucent_opacity();
-            return if dark { Tint::new(0x16181D, alpha) } else { Tint::new(0xF4F6FA, alpha) };
-        }
-        if theme == crate::settings::ThemePref::Acrylic {
-            let alpha = (crate::settings::translucent_opacity() + 0.10).clamp(0.22, 0.85);
-            return if dark { Tint::new(0x1C1F26, alpha) } else { Tint::new(0xF6F8FC, alpha) };
-        }
-    }
-    if dark { Tint::new(0x1C1C1E, if plain { 1.0 } else { 0.72 }) } else { Tint::new(0xF5F5F7, if plain { 1.0 } else { 0.78 }) }
+    fallback_fill_for(dark, crate::settings::theme_override(), crate::settings::translucent_opacity(), plain())
 }
 
 pub fn text(dark: bool) -> Tint {
