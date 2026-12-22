@@ -1089,7 +1089,6 @@ pub fn only_panels_left(cx: &App) -> bool {
     mine.extend(super::tray_tip::window_ids(cx));
     mine.extend(super::now_playing::window_ids(cx));
     mine.extend(super::widgets::window_ids(cx));
-    mine.extend(super::snow_overlay::window_ids(cx));
     mine.extend(super::clipboard::window_ids(cx));
     mine.extend(super::drop_pocket::window_ids(cx));
     mine.extend(super::snip::window_ids(cx));

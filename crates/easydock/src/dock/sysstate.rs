@@ -288,20 +288,21 @@ pub fn power_mode(cx: &App) -> (rf_win::sysstatus::toggles::PowerMode, bool) {
         .unwrap_or((rf_win::sysstatus::toggles::PowerMode::Balanced, false))
 }
 
-/// 1-click Balanced <-> Best Performance switch for the EasyBar Power button (non-blocking UI + verified background write).
+/// 1-click 3-way switch (Balanced -> Best Performance -> Best Power Efficiency) for the EasyBar Power button
+/// (non-blocking UI + verified background write).
 pub fn toggle_power_mode(cx: &mut App) {
     let cur = cx
         .try_global::<SysState>()
         .and_then(|s| s.power_mode)
         .unwrap_or(rf_win::sysstatus::toggles::PowerMode::Balanced);
-    let next = rf_win::sysstatus::toggles::next_balanced_performance(cur);
+    let next = rf_win::sysstatus::toggles::next_mode(cur);
     if cx.try_global::<SysState>().is_some() {
         cx.update_global::<SysState, _>(|s, _| s.power_mode = Some(next));
     }
     let label = match next {
         rf_win::sysstatus::toggles::PowerMode::Performance => "Best Performance",
         rf_win::sysstatus::toggles::PowerMode::Balanced => "Balanced",
-        rf_win::sysstatus::toggles::PowerMode::Efficiency => "Efficiency",
+        rf_win::sysstatus::toggles::PowerMode::Efficiency => "Best Power Efficiency",
     };
     super::osd::show(super::osd::OsdKind::PowerMode(label));
     cx.refresh_windows();

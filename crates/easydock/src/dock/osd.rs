@@ -1,5 +1,5 @@
 //! Unified HyperGlass OSD HUD: floating click-through glass pill displaying hardware & shell changes
-//! (Volume, Mute, Power Mode Balanced/Performance, EasyAwake, DND, Caps/Num/Scroll Lock, Brightness)
+//! (Volume, Mute, Power Mode Efficiency/Balanced/Performance, EasyAwake, DND, Caps/Num/Scroll Lock, Brightness)
 //! without stealing focus or blocking mouse input.
 
 use std::sync::Mutex;
@@ -14,8 +14,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CAPITAL, VK_NU
 
 use super::host;
 
-const OSD_W: f32 = 228.0;
-const OSD_H: f32 = 46.0;
+const OSD_W: f32 = 280.0;
+const OSD_H: f32 = 52.0;
 const HOLD_MS: u64 = 1450;
 const FADE_MS: u64 = 240;
 
@@ -33,6 +33,8 @@ impl OsdKind {
         match self {
             OsdKind::Volume(_, true) => L::VolumeX,
             OsdKind::Volume(_, false) => L::Volume2,
+            OsdKind::PowerMode(m) if m.contains("Efficiency") => L::Leaf,
+            OsdKind::PowerMode(m) if m.contains("Balanced") => L::Gauge,
             OsdKind::PowerMode(_) => L::Zap,
             OsdKind::Brightness(_) => L::Sun,
             OsdKind::Toggle(ic, ..) => *ic,
@@ -151,65 +153,133 @@ impl Render for OsdView {
                 (rgba(0xFFFFFFF2).into(), gold, rgb(0x09090B).into(), gold, rgba(0xD4AF3733).into())
             }
         } else if self.dark {
-            (rgba(0x161B26E2).into(), rgba(0xFFFFFF26).into(), rgb(0xF8FAFC).into(), rgb(0x38BDF8).into(), rgba(0xFFFFFF20).into())
+            let acc = match kind {
+                OsdKind::PowerMode(m) if m.contains("Efficiency") => rgb(0x34D399).into(),
+                OsdKind::PowerMode(m) if m.contains("Performance") => rgb(0xF59E0B).into(),
+                _ => rgb(0x38BDF8).into(),
+            };
+            (rgba(0x161B26E8).into(), rgba(0xFFFFFF26).into(), rgb(0xF8FAFC).into(), acc, rgba(0xFFFFFF20).into())
         } else {
-            (rgba(0xF8FAFCF0).into(), rgba(0x0F172A22).into(), rgb(0x0F172A).into(), rgb(0x0284C7).into(), rgba(0x0F172A18).into())
+            let acc = match kind {
+                OsdKind::PowerMode(m) if m.contains("Efficiency") => rgb(0x16A34A).into(),
+                OsdKind::PowerMode(m) if m.contains("Performance") => rgb(0xD97706).into(),
+                _ => rgb(0x0284C7).into(),
+            };
+            (rgba(0xF8FAFCF2).into(), rgba(0x0F172A22).into(), rgb(0x0F172A).into(), acc, rgba(0x0F172A18).into())
         };
 
         let icon = kind.icon();
         let label = kind.label();
         let frac = kind.fraction();
 
-        h_flex()
+        let (kicker, title, badge): (Option<&'static str>, String, Option<(&'static str, bool)>) = match kind {
+            OsdKind::PowerMode(m) => (Some("POWER MODE"), (*m).to_string(), None),
+            OsdKind::Toggle(_, name, on) => (None, (*name).to_string(), Some((if *on { "ON" } else { "OFF" }, *on))),
+            OsdKind::LockKey(name, on) => (None, (*name).to_string(), Some((if *on { "ON" } else { "OFF" }, *on))),
+            OsdKind::Volume(_, true) => (None, "Muted".into(), None),
+            OsdKind::Volume(_, false) => (None, "Volume".into(), None),
+            OsdKind::Brightness(_) => (None, "Brightness".into(), None),
+        };
+        let pct_text = match kind {
+            OsdKind::Volume(_, true) => Some("0%".to_string()),
+            OsdKind::Volume(p, false) | OsdKind::Brightness(p) => Some(format!("{p}%")),
+            _ => None,
+        };
+        let _ = label;
+
+        let muted_fg: Hsla = if self.dark { rgba(0xFFFFFF94).into() } else { rgba(0x0F172A8F).into() };
+        let badge_on_bg: Hsla = if self.emperor { rgba(0xD4AF372A).into() } else if self.dark { rgba(0x22C55E2E).into() } else { rgba(0x16A34A22).into() };
+        let badge_on_fg: Hsla = if self.emperor { rgb(super::look::EMPEROR_GOLD).into() } else if self.dark { rgb(0x4ADE80).into() } else { rgb(0x15803D).into() };
+        let badge_off_bg: Hsla = if self.dark { rgba(0xFFFFFF18).into() } else { rgba(0x0F172A12).into() };
+
+        let body: AnyElement = if let Some(k) = kicker {
+            v_flex()
+                .flex_shrink_0()
+                .gap(px(1.0))
+                .child(div().text_size(px(9.5)).line_height(px(11.0)).font_weight(FontWeight::BOLD).text_color(muted_fg).child(k))
+                .child(div().text_size(px(12.5)).line_height(px(15.0)).font_weight(FontWeight::SEMIBOLD).text_color(fg).whitespace_nowrap().child(title))
+                .into_any_element()
+        } else if let Some((b_txt, b_on)) = badge {
+            h_flex()
+                .items_center()
+                .gap(px(10.0))
+                .child(div().text_size(px(12.5)).line_height(px(15.0)).font_weight(FontWeight::SEMIBOLD).text_color(fg).whitespace_nowrap().child(title))
+                .child(
+                    div()
+                        .px(px(7.0))
+                        .py(px(2.0))
+                        .rounded_full()
+                        .bg(if b_on { badge_on_bg } else { badge_off_bg })
+                        .text_size(px(9.5))
+                        .line_height(px(11.5))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(if b_on { badge_on_fg } else { muted_fg })
+                        .child(b_txt),
+                )
+                .into_any_element()
+        } else if let Some(f) = frac {
+            v_flex()
+                .w(px(172.0))
+                .gap(px(5.0))
+                .child(
+                    h_flex()
+                        .w_full()
+                        .justify_between()
+                        .items_center()
+                        .child(div().text_size(px(12.0)).line_height(px(14.0)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(title))
+                        .when_some(pct_text, |d, t| {
+                            d.child(div().text_size(px(11.5)).line_height(px(13.0)).font_weight(FontWeight::BOLD).text_color(accent).child(t))
+                        }),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .h(px(4.5))
+                        .rounded_full()
+                        .bg(track)
+                        .overflow_hidden()
+                        .child(div().h_full().w(relative(f)).rounded_full().bg(accent)),
+                )
+                .into_any_element()
+        } else {
+            div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(fg).whitespace_nowrap().child(title).into_any_element()
+        };
+
+        div()
             .w(px(OSD_W))
             .h(px(OSD_H))
-            .px(px(14.0))
-            .gap(px(10.0))
+            .flex()
             .items_center()
-            .rounded_full()
-            .bg(bg)
-            .border_1()
-            .border_color(border)
-            .shadow_lg()
-            .opacity(alpha)
+            .justify_center()
             .child(
-                div()
-                    .w(px(28.0))
-                    .h(px(28.0))
-                    .rounded_full()
-                    .bg(Hsla { a: 0.16, ..accent })
-                    .flex()
+                h_flex()
+                    .h(px(44.0))
+                    .min_w(px(164.0))
+                    .max_w(px(OSD_W - 4.0))
+                    .pl(px(9.0))
+                    .pr(px(14.0))
+                    .gap(px(10.0))
                     .items_center()
-                    .justify_center()
-                    .flex_shrink_0()
-                    .child(Icon::new(icon).size(px(14.5)).text_color(accent)),
-            )
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(4.5))
+                    .rounded_full()
+                    .bg(bg)
+                    .border_1()
+                    .border_color(border)
+                    .opacity(alpha)
                     .child(
                         div()
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(fg)
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .child(label),
+                            .w(px(28.0))
+                            .h(px(28.0))
+                            .rounded_full()
+                            .bg(Hsla { a: 0.16, ..accent })
+                            .border_1()
+                            .border_color(Hsla { a: 0.30, ..accent })
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .flex_shrink_0()
+                            .child(Icon::new(icon).size(px(14.0)).text_color(accent)),
                     )
-                    .when_some(frac, |d, f| {
-                        d.child(
-                            div()
-                                .w_full()
-                                .h(px(4.0))
-                                .rounded_full()
-                                .bg(track)
-                                .overflow_hidden()
-                                .child(div().h_full().w(relative(f)).rounded_full().bg(accent)),
-                        )
-                    }),
+                    .child(body),
             )
             .into_any_element()
     }
@@ -230,8 +300,10 @@ pub(super) fn start(cx: &mut App) {
         focus: false,
         show: false,
         kind: WindowKind::PopUp,
+        is_movable: false,
+        is_resizable: false,
+        is_minimizable: false,
         window_background: WindowBackgroundAppearance::Transparent,
-        window_decorations: Some(WindowDecorations::Client),
         ..Default::default()
     };
     let Ok(win) = cx.open_window(opts, |_, cx| cx.new(|_| OsdView::new())) else {
@@ -321,14 +393,17 @@ pub(super) fn start(cx: &mut App) {
                             cx.notify();
                         });
                     }
-                    if !full && !visible && hwnd != 0
+                    if !full && hwnd != 0
                         && let Some(hm) = host::home_monitor(cx)
                     {
                         let r = osd_rect(hm.work, hm.scale, top_bar);
+                        let need_show = !visible;
                         visible = true;
                         host::on_message_loop(cx, move || {
                             let _ = rf_win::dock::island::place_behind(hwnd, r, 0);
-                            rf_win::dock::island::set_visible(hwnd, true);
+                            if need_show {
+                                rf_win::dock::island::set_visible(hwnd, true);
+                            }
                         });
                     }
                 } else if visible && (full || hide_at.is_some_and(|deadline| Instant::now() >= deadline)) {
@@ -389,5 +464,6 @@ mod tests {
         assert_eq!(opacity_at(200), 1.0);
         assert_eq!(opacity_at(2000), 0.0);
         assert_eq!(OsdKind::PowerMode("Performance").label(), "Power · Performance");
+        assert_eq!(OsdKind::PowerMode("Best Power Efficiency").label(), "Power · Best Power Efficiency");
     }
 }

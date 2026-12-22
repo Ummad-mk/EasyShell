@@ -1,5 +1,5 @@
 //! EasyShell Hub (`EasyDockHub.exe`): User-first cockpit for presets, interactive live bar/desktop previews,
-//! Mac Sonoma/Sequoia widgets, New Year desktop snow controls, safe restore points, and power telemetry.
+//! Mac Sonoma/Sequoia widgets, safe restore points, and power telemetry.
 
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -86,20 +86,30 @@ impl HubPreset {
     }
 }
 
+pub fn apply_shell_theme(st: &mut Settings, v: ThemePref) {
+    st.dock_theme = v;
+    st.dock_opaque = matches!(v, ThemePref::Black | ThemePref::Emperor | ThemePref::EmperorDark);
+    st.dock_top_pill.menu_bar_theme = None;
+    st.dock_top_pill.bar_opaque = None;
+    st.theme = v;
+    st.backdrop = match v {
+        ThemePref::Translucent | ThemePref::Acrylic => BackdropPref::Acrylic,
+        ThemePref::Black | ThemePref::Emperor | ThemePref::EmperorDark => BackdropPref::Solid,
+        ThemePref::System | ThemePref::Light | ThemePref::Dark => BackdropPref::Glass,
+    };
+}
+
 pub fn apply_preset(st: &mut Settings, preset: HubPreset) {
     match preset {
         HubPreset::MacSequoia => {
             st.dock_layout_mode = DockLayoutMode::EdgeAndTopPill;
-            st.dock_theme = ThemePref::System;
-            st.dock_opaque = false;
+            apply_shell_theme(st, ThemePref::System);
             st.translucent_opacity = 0.36;
             st.dock_adaptive_tone = true;
             st.dock_corner_radius = 20;
             st.dock_magnify = DockMagnify::Full;
             st.animations = AnimPref::System;
             st.dock_top_pill.menu_bar_mode = true;
-            st.dock_top_pill.menu_bar_theme = None;
-            st.dock_top_pill.bar_opaque = None;
             st.dock_top_pill.bar_show_app_name = true;
             st.dock_top_pill.bar_show_media = true;
             st.dock_top_pill.bar_show_weather = true;
@@ -113,8 +123,7 @@ pub fn apply_preset(st: &mut Settings, preset: HubPreset) {
         HubPreset::WinMinimal => {
             st.dock_layout_mode = DockLayoutMode::Classic;
             st.dock_position = DockPosition::Bottom;
-            st.dock_theme = ThemePref::Acrylic;
-            st.dock_opaque = false;
+            apply_shell_theme(st, ThemePref::Acrylic);
             st.translucent_opacity = 0.42;
             st.dock_corner_radius = 16;
             st.dock_magnify = DockMagnify::Subtle;
@@ -125,14 +134,11 @@ pub fn apply_preset(st: &mut Settings, preset: HubPreset) {
         }
         HubPreset::DevPro => {
             st.dock_layout_mode = DockLayoutMode::EdgeAndTopPill;
-            st.dock_theme = ThemePref::Dark;
-            st.dock_opaque = false;
+            apply_shell_theme(st, ThemePref::Dark);
             st.translucent_opacity = 0.46;
             st.dock_corner_radius = 16;
             st.animations = AnimPref::System;
             st.dock_top_pill.menu_bar_mode = true;
-            st.dock_top_pill.menu_bar_theme = None;
-            st.dock_top_pill.bar_opaque = None;
             st.dock_top_pill.bar_show_stats_cpu = true;
             st.dock_top_pill.bar_show_stats_mem = true;
             st.dock_top_pill.bar_show_stats_sensors = true;
@@ -150,7 +156,7 @@ pub fn apply_preset(st: &mut Settings, preset: HubPreset) {
         }
         HubPreset::BatterySaver => {
             st.dock_layout_mode = DockLayoutMode::EdgeAndTopPill;
-            st.dock_theme = ThemePref::Dark;
+            apply_shell_theme(st, ThemePref::Dark);
             st.dock_opaque = true;
             st.dock_adaptive_tone = false;
             st.animations = AnimPref::Off;
@@ -239,7 +245,7 @@ pub enum AdvKey {
 pub enum Category {
     Home,
     BarAndDock,
-    WidgetsAndSnow,
+    Widgets,
     Performance,
     SystemAndHelp,
 }
@@ -248,7 +254,7 @@ impl Category {
     const ALL: [Category; 5] = [
         Category::Home,
         Category::BarAndDock,
-        Category::WidgetsAndSnow,
+        Category::Widgets,
         Category::Performance,
         Category::SystemAndHelp,
     ];
@@ -256,7 +262,7 @@ impl Category {
     fn group(self) -> &'static str {
         match self {
             Category::Home => "OVERVIEW",
-            Category::BarAndDock | Category::WidgetsAndSnow => "CUSTOMIZE",
+            Category::BarAndDock | Category::Widgets => "CUSTOMIZE",
             Category::Performance | Category::SystemAndHelp => "POWER & SYSTEM",
         }
     }
@@ -265,7 +271,7 @@ impl Category {
         match self {
             Category::Home => "Home & Presets",
             Category::BarAndDock => "Bar & Dock",
-            Category::WidgetsAndSnow => "Widgets & Snow",
+            Category::Widgets => "Mac Widgets",
             Category::Performance => "Power & Battery",
             Category::SystemAndHelp => "System & Help",
         }
@@ -275,7 +281,7 @@ impl Category {
         match self {
             Category::Home => "EasyShell Studio Home",
             Category::BarAndDock => "Bar, Dock & Themes",
-            Category::WidgetsAndSnow => "Mac Widgets & New Year Snow",
+            Category::Widgets => "Mac Sonoma & Sequoia Widgets",
             Category::Performance => "Power Mode, Battery & Stats",
             Category::SystemAndHelp => "Startup, Springs & Guide",
         }
@@ -285,8 +291,8 @@ impl Category {
         match self {
             Category::Home => "Pick a 1-click desktop preset, preview your workspace live, and check Sleep/Wake Shield health.",
             Category::BarAndDock => "Click EasyBar modules directly to toggle them on or off, choose themes/glass, and tune advanced layout.",
-            Category::WidgetsAndSnow => "Pin translucent macOS Sonoma/Sequoia widgets onto your desktop and control New Year snowfall.",
-            Category::Performance => "Balanced <-> Performance lives on EasyBar (1 click); tune 80% battery bypass, thermal units & telemetry here.",
+            Category::Widgets => "Pin translucent macOS Sonoma/Sequoia widgets onto your desktop or Notification Center drawer.",
+            Category::Performance => "Efficiency <-> Balanced <-> Performance lives on EasyBar (1 click); tune 80% battery bypass, thermal units & telemetry here.",
             Category::SystemAndHelp => "Instant zero-delay Windows startup, Emergency Taskbar Restore, Apple HIG spring physics, and guide.",
         }
     }
@@ -295,7 +301,7 @@ impl Category {
         match self {
             Category::Home => L::AppWindow,
             Category::BarAndDock => L::LayoutGrid,
-            Category::WidgetsAndSnow => L::Sparkles,
+            Category::Widgets => L::Sparkles,
             Category::Performance => L::Gauge,
             Category::SystemAndHelp => L::Settings,
         }
@@ -432,7 +438,6 @@ fn interactive_mini_desktop_preview(p: &Palette, s: &Settings, view: WeakEntity<
     let (bg_hex, accent_hex, _, _, _) = swatch_colors(Some(s.dock_theme));
     let split = s.dock_layout_mode == DockLayoutMode::EdgeAndTopPill;
     let bar_on = split && s.dock_top_pill.menu_bar_mode;
-    let snow_on = s.seasonal_decor;
     let left_edge = s.dock_edge_panel.side == EdgePanelSide::Left;
     let pinned_count = MacWidgetId::ALL.iter().filter(|id| s.dock_widgets.on_desktop(**id)).count();
     let mut preview = div()
@@ -529,7 +534,7 @@ fn interactive_mini_desktop_preview(p: &Palette, s: &Settings, view: WeakEntity<
         );
     }
 
-    // Center miniature widget tiles & snow sparkle badges
+    // Center miniature widget tiles & status badges
     preview = preview.child(
         h_flex()
             .absolute()
@@ -558,14 +563,13 @@ fn interactive_mini_desktop_preview(p: &Palette, s: &Settings, view: WeakEntity<
                                 move |_, _, cx| {
                                     if let Some(ent) = v.upgrade() {
                                         let _ = ent.update(cx, |me, cx| {
-                                            me.category = Category::WidgetsAndSnow;
+                                            me.category = Category::Widgets;
                                             cx.notify();
                                         });
                                     }
                                 }
                             })
-                            .child(div().w(px(28.)).h(px(7.)).rounded_full().bg(rgba(0xFFFFFFCC)))
-                            .when(snow_on, |d| d.child(div().mt_1().w(px(40.)).h(px(3.)).rounded_full().bg(rgba(0xE0F2FEEE)))),
+                            .child(div().w(px(28.)).h(px(7.)).rounded_full().bg(rgba(0xFFFFFFCC))),
                     )
                     .child(
                         div()
@@ -583,7 +587,7 @@ fn interactive_mini_desktop_preview(p: &Palette, s: &Settings, view: WeakEntity<
                                 move |_, _, cx| {
                                     if let Some(ent) = v.upgrade() {
                                         let _ = ent.update(cx, |me, cx| {
-                                            me.category = Category::WidgetsAndSnow;
+                                            me.category = Category::Widgets;
                                             cx.notify();
                                         });
                                     }
@@ -598,7 +602,7 @@ fn interactive_mini_desktop_preview(p: &Palette, s: &Settings, view: WeakEntity<
                     .items_end()
                     .gap_1()
                     .child(pill_tag(p, if bar_on { "EasyBar Active" } else if split { "Top Pill Mode" } else { "Classic 3-Island" }, true))
-                    .child(pill_tag(p, if snow_on { "Snow: Falling + Settling" } else { "Snow: Off" }, snow_on)),
+                    .child(pill_tag(p, &format!("{pinned_count} Desktop Widgets"), pinned_count > 0)),
             ),
     );
 
@@ -748,39 +752,18 @@ fn surface_preset_row(id_prefix: &'static str, p: &Palette, s: &Settings) -> Any
             .on_click(move |_, _, cx| {
                 settings::update(cx, |st| match mode {
                     Surface::Glass => {
-                        st.dock_opaque = false;
-                        if matches!(st.dock_theme, ThemePref::Translucent | ThemePref::Acrylic | ThemePref::Black | ThemePref::Emperor | ThemePref::EmperorDark) {
-                            st.dock_theme = ThemePref::System;
-                        }
+                        let next = if matches!(st.dock_theme, ThemePref::Light | ThemePref::Dark) { st.dock_theme } else { ThemePref::System };
+                        apply_shell_theme(st, next);
                     }
-                    Surface::Translucent => {
-                        st.dock_opaque = false;
-                        st.dock_theme = ThemePref::Translucent;
-                    }
-                    Surface::Acrylic => {
-                        st.dock_opaque = false;
-                        st.dock_theme = ThemePref::Acrylic;
-                    }
+                    Surface::Translucent => apply_shell_theme(st, ThemePref::Translucent),
+                    Surface::Acrylic => apply_shell_theme(st, ThemePref::Acrylic),
                     Surface::Solid => {
+                        let next = if matches!(st.dock_theme, ThemePref::Emperor | ThemePref::EmperorDark) { ThemePref::Dark } else { st.dock_theme };
+                        apply_shell_theme(st, next);
                         st.dock_opaque = true;
-                        if matches!(st.dock_theme, ThemePref::Emperor | ThemePref::EmperorDark) {
-                            st.dock_theme = ThemePref::Dark;
-                        }
                     }
-                    Surface::Emperor => {
-                        st.dock_theme = ThemePref::Emperor;
-                        st.dock_opaque = true;
-                        st.theme = ThemePref::Emperor;
-                        st.backdrop = BackdropPref::Solid;
-                        st.dock_top_pill.menu_bar_theme = Some(ThemePref::Emperor);
-                    }
-                    Surface::EmperorDark => {
-                        st.dock_theme = ThemePref::EmperorDark;
-                        st.dock_opaque = true;
-                        st.theme = ThemePref::EmperorDark;
-                        st.backdrop = BackdropPref::Solid;
-                        st.dock_top_pill.menu_bar_theme = Some(ThemePref::EmperorDark);
-                    }
+                    Surface::Emperor => apply_shell_theme(st, ThemePref::Emperor),
+                    Surface::EmperorDark => apply_shell_theme(st, ThemePref::EmperorDark),
                 });
             })
     }));
@@ -966,10 +949,7 @@ fn build_live_search_cards(
             L::Palette,
             "Dock & Pill Theme",
             Some("Applies to Dock, Edge Panel, Top Pill, and flyouts."),
-            dropdown("sa-srch-dock-theme", p, s.dock_theme, theme_options(), |st, v| {
-                st.dock_theme = v;
-                st.dock_opaque = matches!(v, ThemePref::Black | ThemePref::Emperor | ThemePref::EmperorDark);
-            }),
+            dropdown("sa-srch-dock-theme", p, s.dock_theme, theme_options(), apply_shell_theme),
         ));
     }
     if matches_q("hub theme easyshell window system light dark black oled translucent acrylic emperor") {
@@ -1017,9 +997,6 @@ fn build_live_search_cards(
         for (id, sw_id, setter) in items {
             out.push(card(p, L::LayoutGrid, &format!("Mac Widget: {} (Desktop)", id.title()), Some(id.subtitle()), sw(sw_id, p, s.dock_widgets.on_desktop(id), setter)));
         }
-    }
-    if matches_q("snow seasonal new year falling shake desktop decorations cap") {
-        out.push(card(p, L::CloudSnow, "New Year Animated Desktop Snow", Some("Animated falling snow with capped settling & shake-to-clear."), sw("sa-srch-snow", p, s.seasonal_decor, |st, v| st.seasonal_decor = v)));
     }
     if matches_q("temperature unit celsius fahrenheit") {
         out.push(card(p, L::Thermometer, "Temperature Unit (°C / °F)", Some("Switch sensors and weather between Celsius and Fahrenheit."), dropdown("sa-srch-temp-unit", p, s.temp_unit_fahrenheit, vec![(false, "Celsius (°C)".into()), (true, "Fahrenheit (°F)".into())], |st, v| st.temp_unit_fahrenheit = v)));
@@ -1307,10 +1284,7 @@ fn build_category(
                 interactive_bar_slot_strip(p, &tp),
                 section(p, "MATERIAL PRESETS & THEMES"),
                 surface_preset_row("sa-app-surface", p, s),
-                theme_swatch_grid("sa-dock-sw", p, s.dock_theme, dock_swatches, |st, v| {
-                    st.dock_theme = v;
-                    st.dock_opaque = matches!(v, ThemePref::Black | ThemePref::Emperor | ThemePref::EmperorDark);
-                }),
+                theme_swatch_grid("sa-dock-sw", p, s.dock_theme, dock_swatches, apply_shell_theme),
                 live_slider_row(p, 15, L::Eye, "Glass / Acrylic Opacity", "Surface tint opacity for Translucent & Acrylic glass (15% to 85%).", format!("{op_pct}%"), op_pos, 14, 2, Rc::new(|cx| ((cx.global::<Settings>().translucent_opacity.clamp(0.15, 0.85) * 100.0 - 15.0) / 5.0).round() as u8), Rc::new(|pos, cx| settings::update_live(cx, |st| st.translucent_opacity = (f32::from(pos) * 5.0 + 15.0) / 100.0)), cx),
                 card(p, L::Maximize2, "Dock Size", Some("Scale icons, pills, and spacing from 50% to 150%."), crate::dock::size_slider::control(p, s, cx)),
             ];
@@ -1338,7 +1312,10 @@ fn build_category(
                 let iw = (((tp.idle_width.round().clamp(100.0, 300.0) - 100.0) / 10.0).round()) as u8;
                 let ih = (((tp.idle_height.round().clamp(24.0, 48.0) - 24.0) / 2.0).round()) as u8;
                 out.push(section(p, "EASYBAR OVERRIDE THEME & SURFACE"));
-                out.push(theme_swatch_grid("sa-bar-sw", p, tp.menu_bar_theme, bar_swatches, |st, v| st.dock_top_pill.menu_bar_theme = v));
+                out.push(theme_swatch_grid("sa-bar-sw", p, tp.menu_bar_theme, bar_swatches, |st, v| {
+                    st.dock_top_pill.menu_bar_theme = v;
+                    st.dock_top_pill.bar_opaque = v.map(|t| matches!(t, ThemePref::Black | ThemePref::Emperor | ThemePref::EmperorDark));
+                }));
                 out.push(live_slider_row(p, 24, L::Eye, "EasyBar Opacity", "Independent Translucent/Acrylic opacity for EasyBar.", format!("{bar_op_pct}%"), bar_op_pos, 14, 2, Rc::new(|cx| {
                     let st = cx.global::<Settings>();
                     let op = st.dock_top_pill.bar_opacity.unwrap_or(st.translucent_opacity).clamp(0.15, 0.85);
@@ -1381,7 +1358,7 @@ fn build_category(
             }
             out
         }
-        Category::WidgetsAndSnow => {
+        Category::Widgets => {
             let wd = s.dock_widgets;
             let desktop_items: [(MacWidgetId, &'static str, &'static str, fn(&mut Settings, bool), fn(&mut Settings, bool)); 6] = [
                 (MacWidgetId::DigitalClock, "sa-mw-d-clk", "sa-mw-n-clk", |st, v| st.dock_widgets.set_desktop(MacWidgetId::DigitalClock, v), |st, v| st.dock_widgets.set_drawer(MacWidgetId::DigitalClock, v)),
@@ -1435,20 +1412,7 @@ fn build_category(
             }
 
             let mut out = vec![
-                section(p, "NEW YEAR ANIMATED DESKTOP SNOW"),
-                card(
-                    p,
-                    L::CloudSnow,
-                    "New Year Animated Desktop Snow & Shake-to-Clear",
-                    Some("Parallax snowfall gently settles onto desktop icons, pinned Mac widgets, and windows up to a crisp cap. Drag & shake widgets, move icons, or wiggle cursor to burst snow off!"),
-                    h_flex()
-                        .gap_2p5()
-                        .items_center()
-                        .child(button("sa-snow-scatter", p, "Scatter Snow", |_, _| crate::seasonal::record_shake(640, 360, 1.5)))
-                        .child(sw("sa-seasonal-snow", p, s.seasonal_decor, |st, v| st.seasonal_decor = v))
-                        .into_any_element(),
-                ),
-                section(p, "MACOS SONOMA / SEQUOIA WIDGET GALLERY"),
+                section(p, "MACOS SONOMA / SEQUOIA WIDGET GALLERY (DRAG ON DESKTOP TO MOVE · HOLD ALT TO PLACE FREELY)"),
             ];
             out.extend(bento_pairs(widget_cards));
 
@@ -1666,8 +1630,8 @@ fn build_category(
             };
             out.push(section(p, "QUICK REFERENCE GUIDE (v1.0.1-beta)"));
             out.extend(bento_pairs(vec![
-                guide(L::Zap, "Balanced <-> Performance Button", "Moved straight onto EasyBar for reliable 1-click power profile switching using verified Balanced base plans."),
-                guide(L::CloudSnow, "New Year Snow & Shake-to-Clear", "Snow gently piles up to a neat cap on icons, widgets & windows. Shake any desktop widget or item to scatter snow away."),
+                guide(L::Zap, "3-Way Power Mode Button", "Click EasyBar Power to cycle Balanced -> Best Performance -> Best Power Efficiency cleanly using Windows power overlays."),
+                guide(L::LayoutGrid, "Easy-Drag Desktop Widgets", "Hover any pinned Mac widget and drag anywhere to snap cleanly to screen edges or neighbor widgets (hold Alt for free placement)."),
                 guide(L::Music, "Active-Only Now Playing Pill", "The EasyBar media pill appears automatically only while audio is actively playing (with 1.5s switch grace)."),
                 guide(L::Sparkles, "6 macOS Desktop & Drawer Widgets", "Digital Clock ticks, Month Calendar, Bluetooth + PC Batteries, 4 World Clocks, Screen Time & Weather live in Notification Center or desktop."),
             ]));
@@ -2124,8 +2088,8 @@ impl Render for SettingsAppView {
 
 #[cfg(test)]
 mod tests {
-    use super::{HubPreset, apply_preset, matches_preset};
-    use crate::settings::{AnimPref, DockLayoutMode, Settings, ThemePref};
+    use super::{HubPreset, apply_preset, apply_shell_theme, matches_preset};
+    use crate::settings::{AnimPref, BackdropPref, DockLayoutMode, Settings, ThemePref};
 
     #[test]
     fn studio_presets_configure_coherent_shell_states() {
@@ -2146,5 +2110,10 @@ mod tests {
         assert!(matches_preset(&s, HubPreset::BatterySaver));
         assert_eq!((s.dock_opaque, s.animations, s.seasonal_decor), (true, AnimPref::Off, false));
         assert_ne!(s.dock_theme, ThemePref::Light);
+
+        apply_shell_theme(&mut s, ThemePref::Light);
+        assert_eq!((s.dock_theme, s.theme, s.dock_opaque, s.dock_top_pill.menu_bar_theme), (ThemePref::Light, ThemePref::Light, false, None));
+        apply_shell_theme(&mut s, ThemePref::Black);
+        assert_eq!((s.dock_theme, s.theme, s.dock_opaque, s.backdrop), (ThemePref::Black, ThemePref::Black, true, BackdropPref::Solid));
     }
 }

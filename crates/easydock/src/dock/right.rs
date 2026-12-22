@@ -787,8 +787,6 @@ fn awake_button(pal: Palette, emperor: bool, show_timer: bool, k: f32, vertical:
         gpui_kit::rgb(super::host::env_on(mon, cx).accent).into()
     };
     let icon = if emperor || on { accent } else { pal.text().hsla() };
-    let mut wash = accent;
-    wash.a = 0.22;
     hbind
         .wire(
             div()
@@ -806,7 +804,7 @@ fn awake_button(pal: Palette, emperor: bool, show_timer: bool, k: f32, vertical:
                 .cursor_pointer()
                 .active(move |s| s.bg(pressed)),
             super::hover_anim::key("dock-awake"),
-            on.then_some(wash),
+            None,
             hover,
         )
         .child(Icon::new(L::Coffee).size(px(STATUS_GLYPH * k)).text_color(icon))
@@ -1906,18 +1904,31 @@ impl Render for RightIsland {
                 any = true;
                 use rf_win::sysstatus::toggles::PowerMode;
                 let (pwr_mode, saver_on) = super::sysstate::power_mode(cx);
-                let is_perf = pwr_mode == PowerMode::Performance;
-                let (pwr_icon, pwr_tag, pwr_col, pwr_bg): (L, &'static str, Hsla, Hsla) = if is_perf {
-                    let c: Hsla = if bar_emperor { rgb(0xE0B43E).into() } else { rgb(0xF59E0B).into() };
-                    (L::Zap, "Perf", c, Hsla { a: 0.16, ..c })
-                } else {
-                    (L::Gauge, "Bal", bar_icon_col, Hsla { a: 0.0, ..bar_icon_col })
+                let (pwr_icon, pwr_tag, pwr_col, pwr_bg): (L, &'static str, Hsla, Hsla) = match pwr_mode {
+                    PowerMode::Performance => {
+                        let c: Hsla = if bar_emperor { rgb(0xE0B43E).into() } else { rgb(0xF59E0B).into() };
+                        (L::Zap, "Perf", c, Hsla { a: 0.0, ..c })
+                    }
+                    PowerMode::Efficiency => {
+                        let c: Hsla = if bar_emperor {
+                            rgb(0xE0B43E).into()
+                        } else if pal.mix < 0.5 {
+                            rgb(0x34D399).into()
+                        } else {
+                            rgb(0x16A34A).into()
+                        };
+                        (L::Leaf, "Eco", c, Hsla { a: 0.0, ..c })
+                    }
+                    PowerMode::Balanced => (L::Gauge, "Bal", bar_icon_col, Hsla { a: 0.0, ..bar_icon_col }),
                 };
+                let _ = &pwr_bg;
                 let tip_txt: SharedString = match (pwr_mode, saver_on) {
-                    (PowerMode::Performance, false) => "Power mode: Best Performance (click for Balanced)".into(),
-                    (PowerMode::Performance, true) => "Power mode: Best Performance · Energy Saver active (click for Balanced)".into(),
-                    (_, true) => "Power mode: Balanced · Energy Saver active (click for Performance)".into(),
-                    (_, false) => "Power mode: Balanced (click for Best Performance)".into(),
+                    (PowerMode::Performance, false) => "Power mode: Best Performance (click for Best Power Efficiency)".into(),
+                    (PowerMode::Performance, true) => "Power mode: Best Performance · Energy Saver active (click for Best Power Efficiency)".into(),
+                    (PowerMode::Efficiency, false) => "Power mode: Best Power Efficiency (click for Balanced)".into(),
+                    (PowerMode::Efficiency, true) => "Power mode: Best Power Efficiency · Energy Saver active (click for Balanced)".into(),
+                    (PowerMode::Balanced, true) => "Power mode: Balanced · Energy Saver active (click for Best Performance)".into(),
+                    (PowerMode::Balanced, false) => "Power mode: Balanced (click for Best Performance)".into(),
                 };
                 row = row.child(
                     hbind
@@ -1932,7 +1943,7 @@ impl Render for RightIsland {
                                 .cursor_pointer()
                                 .active(move |s| s.bg(pressed)),
                             super::hover_anim::key("easybar-power-btn"),
-                            Some(pwr_bg),
+                            None,
                             hover,
                         )
                         .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip_txt.clone()).build(w, cx))

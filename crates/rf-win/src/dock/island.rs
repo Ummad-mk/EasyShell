@@ -167,11 +167,7 @@ fn answer_mouse_activation(h: HWND) {
     PREVIOUS.lock().unwrap_or_else(|p| p.into_inner()).push((key, old));
 }
 
-/// Makes the window an island: always on top, never activated by a click, no taskbar button, not in Alt+Tab, no system corner
-/// rounding, no border colour, no shadow, and left out of Aero Peek. Does not move or resize it, does not activate it, and can be
-/// called again (it changes nothing the second time). Errors are for the window itself (not a window); the DWM attributes only exist
-/// on newer Windows and are ignored where the system does not know them.
-pub fn make_island(hwnd: isize) -> anyhow::Result<()> {
+fn configure_island(hwnd: isize, topmost: bool, frameless: bool) -> anyhow::Result<()> {
     let h = hwnd_of(hwnd);
     if !crate::window::exists(hwnd) {
         anyhow::bail!("{hwnd:#x} is not a window");
@@ -206,9 +202,33 @@ pub fn make_island(hwnd: isize) -> anyhow::Result<()> {
         set(DWMWA_NCRENDERING_POLICY, DWMNCRP_DISABLED.0 as u32);
         set(DWMWA_EXCLUDED_FROM_PEEK, 1);
         answer_mouse_activation(h);
-        let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        let mut flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+        if frameless {
+            if previous_proc(hwnd).is_none() {
+                anyhow::bail!("{hwnd:#x} has no island procedure to answer for its frame");
+            }
+            {
+                let mut list = FRAMELESS.lock().unwrap_or_else(|p| p.into_inner());
+                if !list.contains(&hwnd) {
+                    list.push(hwnd);
+                }
+            }
+            flags |= SWP_FRAMECHANGED;
+        }
+        if !topmost {
+            flags |= SWP_NOZORDER;
+        }
+        let _ = SetWindowPos(h, topmost.then_some(HWND_TOPMOST), 0, 0, 0, 0, flags);
     }
     Ok(())
+}
+
+/// Makes the window an island: always on top, never activated by a click, no taskbar button, not in Alt+Tab, no system corner
+/// rounding, no border colour, no shadow, and left out of Aero Peek. Does not move or resize it, does not activate it, and can be
+/// called again (it changes nothing the second time). Errors are for the window itself (not a window); the DWM attributes only exist
+/// on newer Windows and are ignored where the system does not know them.
+pub fn make_island(hwnd: isize) -> anyhow::Result<()> {
+    configure_island(hwnd, true, false)
 }
 
 /// True iff the physical cursor currently lands directly on top of `hwnd` (no popup/menu/desktop covers it and the pointer is inside).
@@ -238,21 +258,7 @@ pub fn is_cursor_over_hwnd(hwnd: isize) -> bool {
 /// with a rounded shadow around the band (seen on a user's screen over a light map, 2026-11-13). With no frame there is one rectangle:
 /// what the app draws, what the glass covers, what DWM rounds and shadows and what a DWM thumbnail's destination is measured from.
 pub fn make_popup(hwnd: isize) -> anyhow::Result<()> {
-    make_island(hwnd)?;
-    if previous_proc(hwnd).is_none() {
-        anyhow::bail!("{hwnd:#x} has no island procedure to answer for its frame");
-    }
-    {
-        let mut list = FRAMELESS.lock().unwrap_or_else(|p| p.into_inner());
-        if !list.contains(&hwnd) {
-            list.push(hwnd);
-        }
-    }
-    // (the frame is worked out again now: the window keeps its place and its outer size, the client area becomes all of it)
-    unsafe {
-        let _ = SetWindowPos(hwnd_of(hwnd), None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-    }
-    Ok(())
+    configure_island(hwnd, true, true)
 }
 
 /// Moves and sizes the island so that its CLIENT AREA is `r` (device px, screen coordinates) and keeps it on top, without activating
@@ -317,6 +323,31 @@ pub fn place_desktop(hwnd: isize, r: Rect) -> bool {
             r.width().max(1),
             r.height().max(1),
             SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING,
+        )
+        .is_ok()
+    }
+}
+
+/// Moves a desktop widget to `(left, top)` in screen pixels without querying or changing Z-order or size.
+/// Used during interactive dragging so motion stays jitter-free at display refresh rate.
+pub fn move_desktop(hwnd: isize, left: i32, top: i32) -> bool {
+    if hwnd == 0 {
+        return false;
+    }
+    if let Some(slot) = placed().iter_mut().find(|(h, _)| *h == hwnd) {
+        let w = slot.1.width().max(1);
+        let h = slot.1.height().max(1);
+        slot.1 = Rect::from_xywh(left, top, w, h);
+    }
+    unsafe {
+        SetWindowPos(
+            hwnd_of(hwnd),
+            None,
+            left,
+            top,
+            0,
+            0,
+            SWP_NOZORDER | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING,
         )
         .is_ok()
     }
@@ -398,24 +429,23 @@ pub fn rect(hwnd: isize) -> Option<Rect> {
     crate::window::rect(hwnd).map(|(r, _)| Rect::new(r[0], r[1], r[2], r[3]))
 }
 
-/// Applies `WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW` and strips `WS_EX_APPWINDOW`, then places the overlay
-/// behind `behind_hwnd` (or `HWND_TOPMOST` when `behind_hwnd == 0`). Also excludes it from Alt+Tab/Aero Peek so capture stays clean.
+/// Configures `hwnd` as a frameless click-through overlay (`WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`)
+/// without DWM non-client borders or corner outlines, and places it behind `behind_hwnd` via [`place_behind`].
 pub fn make_clickthrough(hwnd: isize) -> windows::core::Result<()> {
-    use windows::Win32::Graphics::Dwm::{DWMWA_EXCLUDED_FROM_PEEK, DwmSetWindowAttribute};
     use windows::Win32::UI::WindowsAndMessaging::{
         SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
         WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
     };
-    if hwnd == 0 {
+    if hwnd == 0 || configure_island(hwnd, false, true).is_err() {
         return Err(windows::core::Error::empty());
     }
     let h = hwnd_of(hwnd);
     unsafe {
         let ex = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
         let next = (ex | WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0 | WS_EX_TRANSPARENT.0) & !WS_EX_APPWINDOW.0;
-        SetWindowLongPtrW(h, GWL_EXSTYLE, next as isize);
-        let peek = 1u32;
-        let _ = DwmSetWindowAttribute(h, DWMWA_EXCLUDED_FROM_PEEK, &peek as *const _ as *const _, 4);
+        if next != ex {
+            SetWindowLongPtrW(h, GWL_EXSTYLE, next as isize);
+        }
         SetWindowPos(h, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED)
     }
 }
@@ -426,6 +456,7 @@ pub fn place_behind(hwnd: isize, r: Rect, behind_hwnd: isize) -> bool {
     if hwnd == 0 {
         return false;
     }
+    remember(hwnd, r);
     let after = if behind_hwnd != 0 { hwnd_of(behind_hwnd) } else { HWND_TOPMOST };
     unsafe {
         SetWindowPos(

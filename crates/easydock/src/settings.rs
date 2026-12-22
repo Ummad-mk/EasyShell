@@ -2387,7 +2387,7 @@ impl Default for Settings {
             font: None,
             text_percent: 100,
             temp_unit_fahrenheit: false,
-            seasonal_decor: true,
+            seasonal_decor: false,
             seasonal_notice: String::new(),
             show_toolbar: true,
             show_statusbar: true,

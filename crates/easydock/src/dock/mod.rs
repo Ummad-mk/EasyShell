@@ -45,7 +45,6 @@ pub mod osd;
 pub mod clipboard;
 pub mod drop_pocket;
 pub mod snip;
-mod snow_overlay;
 mod snow_strip;
 mod split_motion;
 mod easybattery_view;

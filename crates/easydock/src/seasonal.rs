@@ -11,8 +11,6 @@
 
 use gpui_kit::*;
 
-use crate::settings::Settings;
-
 /// A season of decorations: its first and its last day (year, month, day), both included.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Season {
@@ -40,52 +38,11 @@ pub fn season_now() -> Option<Season> {
 /// them off at once (the owner: "on by default, with a notification that says where to turn it off, and a button to turn it off").
 /// Nothing when no season holds, the switch is off, this season's notice was shown, or Windows cannot show our notifications (a build
 /// without the Start menu shortcut, or notifications turned off): it is tried again at the next start then.
-pub fn notice_once(cx: &mut App) {
-    use futures::StreamExt;
-    let Some(season) = season_now() else { return };
-    let stamp = format!("{}-{:02}-{:02}", season.first.0, season.first.1, season.first.2);
-    let Some(s) = cx.try_global::<Settings>() else { return };
-    if !s.seasonal_decor || s.seasonal_notice == stamp {
-        return;
-    }
-    if !dirs::data_dir().is_some_and(|d| d.join(r"Microsoft\Windows\Start Menu\Programs\rustyfiles.lnk").exists()) {
-        return;
-    }
-    let (tx, mut rx) = futures::channel::mpsc::unbounded::<String>();
-    let lines = [crate::t!("Dock'un adalarında kar, arama kutularında buz var. İstersen Ayarlar › Genel › Sezonsal'dan kapatabilirsin.")];
-    let buttons = [
-        rf_win::toast_post::Button { label: crate::t!("Süsleri kapat").to_string(), argument: "seasonal:off".into() },
-        rf_win::toast_post::Button { label: crate::t!("Ayarlar").to_string(), argument: "seasonal:settings".into() },
-    ];
-    let toast = rf_win::toast_post::Toast { tag: "seasonal", title: crate::t!("Yılbaşı süsleri açık"), lines: &lines, launch: "seasonal:settings", buttons: &buttons, stays: false };
-    match rf_win::toast_post::show(crate::installer::APP_ID, &toast, move |arg| {
-        let _ = tx.unbounded_send(arg);
-    }) {
-        Ok(()) => {
-            crate::settings::update(cx, |s| s.seasonal_notice = stamp);
-            cx.spawn(async move |cx| {
-                while let Some(arg) = rx.next().await {
-                    cx.update(|cx| on_notice(&arg, cx));
-                }
-            })
-            .detach();
-        }
-        Err(e) => log::info!("seasonal: no notification ({e}); it is tried again at the next start"),
-    }
-}
+pub fn notice_once(_cx: &mut App) {}
 
-/// A button of the season's notification, or a click on it.
-fn on_notice(arg: &str, cx: &mut App) {
-    match arg {
-        "seasonal:off" => crate::settings::update(cx, |s| s.seasonal_decor = false),
-        "seasonal:settings" => crate::dock::actions::open_dock_settings_app(cx),
-        _ => {}
-    }
-}
-
-/// Whether the seasonal snow decorations are drawn now (controlled directly by `seasonal_decor`).
-pub fn on(cx: &App) -> bool {
-    cx.try_global::<Settings>().is_some_and(|s| s.seasonal_decor)
+/// Seasonal snow decorations are disabled.
+pub fn on(_cx: &App) -> bool {
+    false
 }
 
 // ------------------------------------------------------------------------------------------------ snow on the Dock

@@ -5,13 +5,14 @@
 use std::time::Duration;
 
 use gpui_kit::assets::IconName as L;
-use gpui_kit::component::Icon;
+use gpui_kit::component::{Icon, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use rf_win::dock::island;
 use rf_win::dock::layout::Rect;
 use rf_win::dock::monitors;
 use rf_win::dock::panel as geo;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_MENU};
 
 use super::host;
 use super::mac_widgets::{MacWidgetFeed, render_widget, snapshot_feed};
@@ -32,6 +33,7 @@ struct WidgetsHost {
     restack_task: Option<Task<()>>,
     feed_task: Option<Task<()>>,
     feed: Option<MacWidgetFeed>,
+    dragging: Option<MacWidgetId>,
 }
 impl Global for WidgetsHost {}
 
@@ -88,6 +90,57 @@ fn desktop_union(home_work: Rect) -> Rect {
     Rect::new(left, top, right, bottom)
 }
 
+/// Magnetic snapping for desktop widgets: gently aligns to work-area edges (16px padding, 14px snap radius)
+/// and adjacent pinned widgets' aligned edges (10px radius). Hold `Alt` (`free = true`) to place freely anywhere.
+pub fn snap_desktop_rect(target: Rect, work: Rect, siblings: &[Rect], free: bool) -> Rect {
+    if free {
+        return target;
+    }
+    let w = target.width().max(1);
+    let h = target.height().max(1);
+    let margin = 16;
+    let edge_snap = 14;
+    let sib_snap = 10;
+
+    let mut x = target.left;
+    let mut y = target.top;
+    let mut best_dx = i32::MAX;
+    let mut try_x = |cand: i32, thresh: i32| {
+        let d = (cand - target.left).abs();
+        if d <= thresh && d < best_dx {
+            best_dx = d;
+            x = cand;
+        }
+    };
+    try_x(work.left + margin, edge_snap);
+    try_x(work.right - margin - w, edge_snap);
+    for sib in siblings {
+        try_x(sib.left, sib_snap);
+        try_x(sib.right - w, sib_snap);
+        try_x(sib.right + 12, sib_snap);
+        try_x(sib.left - w - 12, sib_snap);
+    }
+
+    let mut best_dy = i32::MAX;
+    let mut try_y = |cand: i32, thresh: i32| {
+        let d = (cand - target.top).abs();
+        if d <= thresh && d < best_dy {
+            best_dy = d;
+            y = cand;
+        }
+    };
+    try_y(work.top + margin, edge_snap);
+    try_y(work.bottom - margin - h, edge_snap);
+    for sib in siblings {
+        try_y(sib.top, sib_snap);
+        try_y(sib.bottom - h, sib_snap);
+        try_y(sib.bottom + 12, sib_snap);
+        try_y(sib.top - h - 12, sib_snap);
+    }
+
+    Rect::from_xywh(x, y, w, h)
+}
+
 fn clamp_widget_rect(bounds: Rect, x: i32, y: i32, w: i32, h: i32) -> Rect {
     let max_x = (bounds.right - w).max(bounds.left);
     let max_y = (bounds.bottom - h).max(bounds.top);
@@ -117,6 +170,7 @@ fn sync(cx: &mut App) {
             restack_task: None,
             feed_task: None,
             feed: None,
+            dragging: None,
         });
     }
 
@@ -216,13 +270,16 @@ fn sync(cx: &mut App) {
     if needs_restack {
         let task = cx.spawn(async move |cx| loop {
             cx.background_executor().timer(Duration::from_secs(2)).await;
-            let hwnds: Vec<isize> = cx.update(|cx| {
+            let (dragging, hwnds): (bool, Vec<isize>) = cx.update(|cx| {
                 cx.try_global::<WidgetsHost>()
-                    .map(|h| h.slots.iter().map(|s| s.hwnd).filter(|&w| w != 0).collect())
-                    .unwrap_or_default()
+                    .map(|h| (h.dragging.is_some(), h.slots.iter().map(|s| s.hwnd).filter(|&w| w != 0).collect()))
+                    .unwrap_or((false, Vec::new()))
             });
             if hwnds.is_empty() {
                 break;
+            }
+            if dragging {
+                continue;
             }
             cx.update(|cx| {
                 host::on_message_loop(cx, move || {
@@ -244,7 +301,12 @@ fn sync(cx: &mut App) {
                 if !alive {
                     break;
                 }
-                if tick % 3 == 0 {
+                if cx.update(|cx| cx.try_global::<WidgetsHost>().is_some_and(|h| h.dragging.is_some())) {
+                tick = tick.wrapping_add(1);
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                continue;
+            }
+            if tick % 3 == 0 {
                     let dark = cx.update(|cx| host::effective_panel_emperor(cx).1 || rf_win::accent::system_is_dark());
                     let next = cx.update(|cx| snapshot_feed(dark, cx));
                     cx.update(|cx| {
@@ -301,20 +363,36 @@ impl WidgetView {
         let Some((scale, work)) = host::home_work(cx) else { return };
         let cfg = cx.try_global::<crate::settings::Settings>().map(|s| s.dock_widgets).unwrap_or_default();
         let (wx, wy) = cfg.desktop_pos(self.id);
-        let sx = work.left + (wx as f32 * scale).round() as i32;
-        let sy = work.top + (wy as f32 * scale).round() as i32;
+        let fallback_sx = work.left + (wx as f32 * scale).round() as i32;
+        let fallback_sy = work.top + (wy as f32 * scale).round() as i32;
+        let (sx, sy) = island::rect(self.hwnd).map_or((fallback_sx, fallback_sy), |r| (r.left, r.top));
         self.drag = Some(DragState { start_cursor: c0, start_win_xy: (sx, sy) });
+        if cx.has_global::<WidgetsHost>() {
+            let drag_id = self.id;
+            cx.update_global::<WidgetsHost, _>(|h, _| h.dragging = Some(drag_id));
+        }
         let hwnd = self.hwnd;
         let sz = self.size;
         let id = self.id;
+        // Raise once cleanly onto the top of the desktop layer so the dragged widget doesn't slide under sibling widgets.
+        if hwnd != 0 {
+            let start_rect = Rect::from_xywh(sx, sy, (sz.0 * scale).round() as i32, (sz.1 * scale).round() as i32);
+            host::on_message_loop(cx, move || {
+                island::place_desktop(hwnd, start_rect);
+            });
+        }
+        let sibling_rects: Vec<Rect> = cx
+            .try_global::<WidgetsHost>()
+            .map(|h| h.slots.iter().filter(|s| s.id != id).filter_map(|s| island::rect(s.hwnd)).collect())
+            .unwrap_or_default();
         cx.spawn(async move |this, cx| {
             let mut last_xy = (wx, wy);
-            let drag_t0 = std::time::Instant::now();
-            let mut shake = crate::seasonal::DragShakeDetector::default();
+            let mut prev_screen = (sx, sy);
             loop {
-                cx.background_executor().timer(Duration::from_millis(16)).await;
+                cx.background_executor().timer(Duration::from_millis(8)).await;
                 let down = geo::any_button_down();
                 let cursor = geo::cursor();
+                let alt_free = unsafe { (GetAsyncKeyState(VK_MENU.0 as i32) as u16 & 0x8000) != 0 };
                 let cont = cx.update(|cx| {
                     let Some((sc, wk)) = host::home_work(cx) else { return false };
                     let bounds = desktop_union(wk);
@@ -326,7 +404,13 @@ impl WidgetView {
                         return false;
                     };
                     if !down {
-                        let _ = this.update(cx, |v, _| v.drag = None);
+                        let _ = this.update(cx, |v, cx| {
+                            v.drag = None;
+                            cx.notify();
+                        });
+                        if cx.has_global::<WidgetsHost>() {
+                            cx.update_global::<WidgetsHost, _>(|h, _| h.dragging = None);
+                        }
                         let (lx, ly) = last_xy;
                         if cx.has_global::<crate::settings::Settings>() {
                             cx.update_global::<crate::settings::Settings, _>(|st, _| st.dock_widgets.set_desktop_pos(id, lx, ly));
@@ -344,16 +428,16 @@ impl WidgetView {
                         return false;
                     }
                     if let Some((mx, my)) = cursor {
-                        if shake.push(mx, drag_t0.elapsed().as_millis() as u64, 2) {
-                            crate::seasonal::record_shake(mx, my, 1.0);
-                        }
                         let w_px = (sz.0 * sc).round() as i32;
                         let h_px = (sz.1 * sc).round() as i32;
-                        let rect = clamp_widget_rect(bounds, sx0 + (mx - cx0), sy0 + (my - cy0), w_px, h_px);
+                        let raw = clamp_widget_rect(bounds, sx0 + (mx - cx0), sy0 + (my - cy0), w_px, h_px);
+                        let snapped = snap_desktop_rect(raw, wk, &sibling_rects, alt_free);
+                        let rect = clamp_widget_rect(bounds, snapped.left, snapped.top, w_px, h_px);
                         last_xy = (((rect.left - wk.left) as f32 / sc).round() as i32, ((rect.top - wk.top) as f32 / sc).round() as i32);
-                        if hwnd != 0 {
+                        if (rect.left, rect.top) != prev_screen && hwnd != 0 {
+                            prev_screen = (rect.left, rect.top);
                             host::on_message_loop(cx, move || {
-                                island::place_desktop(hwnd, rect);
+                                island::move_desktop(hwnd, rect.left, rect.top);
                             });
                         }
                     }
@@ -379,11 +463,14 @@ impl Render for WidgetView {
         feed.dark = dark;
 
         let id = self.id;
+        let active_drag = self.drag.is_some();
         div()
             .id(("mac-desktop-widget", id.index()))
             .relative()
             .size_full()
-            .cursor_grab()
+            .rounded(px(22.0))
+            .when(active_drag, |d| d.cursor_grabbing())
+            .when(!active_drag, |d| d.cursor_grab())
             .on_hover(cx.listener(|me, on: &bool, _, cx| {
                 me.hovered = *on;
                 cx.notify();
@@ -391,10 +478,42 @@ impl Render for WidgetView {
             .on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| {
                 cx.stop_propagation();
                 me.begin_drag(cx);
+                cx.notify();
             }))
             .child(render_widget(id, &feed))
-            .when(self.hovered, |d| {
+            .when(self.hovered || active_drag, |d| {
                 d.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded(px(22.0))
+                        .border(px(if active_drag { 2.0 } else { 1.0 }))
+                        .border_color(if active_drag { rgba(0x38BDF8C8) } else { rgba(0xFFFFFF44) }),
+                )
+                .child(
+                    h_flex()
+                        .id(("mac-wd-move-hint", id.index()))
+                        .absolute()
+                        .top(px(6.0))
+                        .left(px(6.0))
+                        .h(px(20.0))
+                        .px(px(7.0))
+                        .gap(px(4.0))
+                        .rounded_full()
+                        .bg(rgba(if active_drag { 0x0284C7D8 } else { 0x00000099 }))
+                        .border_1()
+                        .border_color(rgba(0xFFFFFF44))
+                        .items_center()
+                        .child(Icon::new(L::LayoutGrid).size(px(10.0)).text_color(rgb(0xFFFFFF)))
+                        .child(
+                            div()
+                                .text_size(px(10.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(0xFFFFFF))
+                                .child(if active_drag { "Moving · Hold Alt for free" } else { "Drag to move" }),
+                        ),
+                )
+                .child(
                     div()
                         .id(("mac-wd-unpin", id.index()))
                         .absolute()
@@ -416,5 +535,27 @@ impl Render for WidgetView {
                         .child(Icon::new(L::X).size(px(11.0)).text_color(rgb(0xFFFFFF))),
                 )
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::snap_desktop_rect;
+    use rf_win::dock::layout::Rect;
+
+    #[test]
+    fn snap_desktop_rect_aligns_to_margins_and_sibling_widgets() {
+        let work = Rect::new(0, 32, 1920, 1080);
+        let target = Rect::from_xywh(12, 42, 172, 172);
+        let snapped = snap_desktop_rect(target, work, &[], false);
+        assert_eq!((snapped.left, snapped.top), (16, 48));
+
+        let sibling = Rect::from_xywh(200, 48, 344, 172);
+        let near_sib = Rect::from_xywh(552, 54, 172, 172);
+        let s2 = snap_desktop_rect(near_sib, work, &[sibling], false);
+        assert_eq!((s2.left, s2.top), (556, 48));
+
+        // Alt bypasses snapping completely.
+        assert_eq!(snap_desktop_rect(target, work, &[], true), target);
     }
 }
