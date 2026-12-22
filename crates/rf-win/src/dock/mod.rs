@@ -121,6 +121,7 @@ pub mod startuser;
 pub mod status_order;
 pub mod size;
 pub mod snip_ocr;
+pub mod spaces;
 pub mod spring;
 pub mod size_live;
 pub mod snow_surfaces;

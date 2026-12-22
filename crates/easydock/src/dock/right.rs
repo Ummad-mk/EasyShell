@@ -1994,7 +1994,63 @@ impl Render for RightIsland {
                             super::clipboard::toggle(mon, cx);
                         })
                         .child(Icon::new(L::Copy).size(px(13.5)).text_color(bar_icon_col)),
-                );
+                )
+                .child(
+                    hbind
+                        .wire(
+                            div()
+                                .id("easybar-pocket-btn")
+                                .w(px(26.0))
+                                .h(px(22.0))
+                                .rounded(px(5.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer(),
+                            super::hover_anim::key("easybar-pocket-btn"),
+                            None,
+                            hover,
+                        )
+                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                            cx.stop_propagation();
+                            super::drop_pocket::toggle(mon, cx);
+                        })
+                        .child(Icon::new(L::FolderOpen).size(px(13.5)).text_color(bar_icon_col)),
+                )
+                .children({
+                    let space = rf_win::dock::spaces::current();
+                    (space.total > 1).then(|| {
+                        hbind
+                            .wire(
+                                div()
+                                    .id("easybar-space-btn")
+                                    .px(px(6.0))
+                                    .h(px(22.0))
+                                    .rounded(px(5.0))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.0))
+                                    .cursor_pointer(),
+                                super::hover_anim::key("easybar-space-btn"),
+                                None,
+                                hover,
+                            )
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                cx.stop_propagation();
+                                rf_win::dock::spaces::step(1);
+                                super::osd::show(super::osd::OsdKind::Toggle(L::Monitor, "Next Space", true));
+                            })
+                            .on_mouse_down(MouseButton::Middle, |_, _, cx| {
+                                cx.stop_propagation();
+                                rf_win::dock::spaces::step(-1);
+                            })
+                            .on_mouse_up(MouseButton::Right, |_, _, cx| {
+                                cx.stop_propagation();
+                                rf_win::dock::spaces::open_task_view();
+                            })
+                            .child(div().text_size(px(10.0)).font_weight(FontWeight::SEMIBOLD).text_color(bar_icon_col).child(space.name))
+                    })
+                });
             }
             if tp_cfg.bar_show_quick_dark {
                 any = true;

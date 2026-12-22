@@ -43,6 +43,7 @@ mod backdrop;
 mod band_backdrop;
 pub mod osd;
 pub mod clipboard;
+pub mod drop_pocket;
 pub mod snip;
 mod snow_overlay;
 mod snow_strip;

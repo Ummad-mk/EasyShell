@@ -3564,6 +3564,7 @@ pub fn shutdown(cx: &mut App) {
     super::widgets::stop(cx);
     super::snow_overlay::stop(cx);
     super::clipboard::stop(cx);
+    super::drop_pocket::stop(cx);
     super::snip::close(cx);
     super::osd::stop(cx);
     let mut host = cx.remove_global::<Host>();
