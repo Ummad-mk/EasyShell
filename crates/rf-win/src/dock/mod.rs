@@ -123,6 +123,7 @@ pub mod size;
 pub mod spring;
 pub mod size_live;
 pub mod sysmon;
+pub mod sysmon_ext;
 pub mod system;
 pub mod taskmgr;
 pub mod thin;
