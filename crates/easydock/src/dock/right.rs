@@ -69,6 +69,10 @@ pub struct RightIsland {
     ime_icons: std::collections::HashMap<String, Option<std::sync::Arc<RenderImage>>>,
     /// A part of a wheel notch turned over the volume symbol and not used yet (a touchpad turns in small parts).
     vol_rest: f32,
+    /// Brief 1.5s pause grace holding the EasyBar media pill across track transitions; vanishes once idle.
+    media_grace: Option<(std::time::Instant, rf_win::sysstatus::media::MediaSnapshot)>,
+    media_last_playing: Option<rf_win::sysstatus::media::MediaSnapshot>,
+    media_grace_task: Option<Task<()>>,
 }
 
 /// A button held on one of the island's own buttons, from the press to the release.
@@ -160,8 +164,31 @@ impl RightIsland {
             })
             .detach();
         }
-        let mut island = RightIsland { glass, mon, content, lines, seconds: clock_seconds_on(cx), clock_task: None, reported, tray_extra: 0.0, focus: None, drives_read: false, status_press: None, lang: Default::default(), vol_rest: 0.0, tip_on: None, ime_icons: Default::default() };
-        cx.observe_global::<super::sysstate::SysState>(|_, cx| cx.notify()).detach();
+        let mut island = RightIsland {
+            glass,
+            mon,
+            content,
+            lines,
+            seconds: clock_seconds_on(cx),
+            clock_task: None,
+            reported,
+            tray_extra: 0.0,
+            focus: None,
+            drives_read: false,
+            status_press: None,
+            lang: Default::default(),
+            vol_rest: 0.0,
+            tip_on: None,
+            ime_icons: Default::default(),
+            media_grace: None,
+            media_last_playing: None,
+            media_grace_task: None,
+        };
+        cx.observe_global::<super::sysstate::SysState>(|me, cx| {
+            me.on_sysstate_changed(cx);
+            cx.notify();
+        })
+        .detach();
         cx.observe_global::<super::weather_state::WeatherState>(|_, cx| cx.notify()).detach();
         island.start_clock(cx);
         island
@@ -1733,104 +1760,136 @@ impl Render for RightIsland {
             })
         }).flatten();
 
-        let easybar_center_media = (menu_bar && tp_cfg.bar_show_media).then(|| {
-            let media_snap = cx.try_global::<super::sysstate::SysState>().and_then(|s| s.media.clone()).unwrap_or_default();
-            let sess = media_snap.session;
-            let timeline = media_snap.timeline;
-            let sources = media_snap.sources;
-            let (label, playing, has_track, can_prev) = match sess.filter(|m| !m.title.trim().is_empty()) {
-                Some(m) => {
-                    let lbl = if m.artist.trim().is_empty() {
-                        m.title
-                    } else {
-                        format!("{} — {}", m.title, m.artist)
-                    };
-                    (lbl, m.playing, true, m.can_previous)
-                }
-                None => (String::from("Now Playing"), false, false, false),
-            };
-            let track_frac = timeline.map_or(0.0, |tl| tl.fraction_at(std::time::Instant::now(), playing)).clamp(0.0, 1.0);
-            let pill_bg = if bar_emperor {
-                Hsla::transparent_black()
-            } else {
-                pal.field_fill().hsla()
-            };
-            let pill_border: Hsla = if bar_emperor {
-                rgb(super::look::EMPEROR_GOLD).into()
-            } else {
-                pal.separator().hsla()
-            };
-            let pill_border = Hsla { a: (pill_border.a * 0.65).max(0.14), ..pill_border };
-            let pill_accent: Hsla = if bar_emperor { rgb(super::look::EMPEROR_GOLD).into() } else { bar_icon_col };
-            div()
-                .id("easybar-media-pill")
-                .relative()
-                .overflow_hidden()
-                .w(px(super::now_playing::PILL_W))
-                .h(px(22.0))
-                .rounded(px(6.0))
-                .bg(pill_bg)
-                .border_1()
-                .border_color(pill_border)
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover))
-                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                    cx.stop_propagation();
-                    super::now_playing::toggle(mon, cx);
-                })
-                .child(
-                    h_flex()
-                        .size_full()
-                        .px(px(6.0))
-                        .gap(px(4.0))
-                        .items_center()
-                        .justify_center()
-                        .when(has_track, |d| {
-                            d.child(
-                                div()
-                                    .size(px(5.5))
-                                    .rounded_full()
-                                    .flex_shrink_0()
-                                    .bg(if playing { pill_accent } else { Hsla { a: 0.35, ..pill_accent } }),
-                            )
+        let easybar_center_media = (menu_bar && tp_cfg.bar_show_media)
+            .then(|| {
+                let live_media = cx.try_global::<super::sysstate::SysState>().and_then(|s| s.media.clone());
+                let media_snap = select_active_media_pill(live_media.as_ref(), self.media_grace.as_ref(), std::time::Instant::now())?;
+                let m = media_snap.session?;
+                let timeline = media_snap.timeline;
+                let sources = media_snap.sources;
+                let playing = m.playing;
+                let can_prev = m.can_previous;
+                let label = if m.artist.trim().is_empty() {
+                    m.title
+                } else {
+                    format!("{} — {}", m.title, m.artist)
+                };
+                let track_frac = timeline.map_or(0.0, |tl| tl.fraction_at(std::time::Instant::now(), playing)).clamp(0.0, 1.0);
+                let pill_bg = if bar_emperor {
+                    Hsla::transparent_black()
+                } else {
+                    pal.field_fill().hsla()
+                };
+                let pill_border: Hsla = if bar_emperor {
+                    rgb(super::look::EMPEROR_GOLD).into()
+                } else {
+                    pal.separator().hsla()
+                };
+                let pill_border = Hsla { a: (pill_border.a * 0.65).max(0.14), ..pill_border };
+                let pill_accent: Hsla = if bar_emperor { rgb(super::look::EMPEROR_GOLD).into() } else { bar_icon_col };
+                Some(
+                    div()
+                        .id("easybar-media-pill")
+                        .relative()
+                        .overflow_hidden()
+                        .w(px(super::now_playing::PILL_W))
+                        .h(px(22.0))
+                        .rounded(px(6.0))
+                        .bg(pill_bg)
+                        .border_1()
+                        .border_color(pill_border)
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover))
+                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                            cx.stop_propagation();
+                            super::now_playing::toggle(mon, cx);
                         })
-                        .when(!has_track, |d| d.child(Icon::new(L::Music).size(px(12.0)).text_color(pill_accent)))
                         .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
-                                .text_size(px(11.5))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(bar_icon_col)
-                                .child(label),
-                        )
-                        .when(sources > 1 && has_track, |d| {
-                            d.child(
-                                div()
-                                    .id("easybar-media-src")
-                                    .px(px(4.0))
-                                    .py(px(1.0))
-                                    .rounded(px(3.5))
-                                    .bg(hover)
-                                    .text_size(px(9.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(pill_accent)
-                                    .hover(move |s| s.bg(pressed))
-                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                        cx.stop_propagation();
-                                        super::sysstate::media_next_source(cx);
-                                    })
-                                    .child(format!("{}/{}", media_snap.source + 1, sources)),
-                            )
-                        })
-                        .when(has_track, |d| {
-                            d.when(can_prev, |d| {
-                                d.child(
+                            h_flex()
+                                .size_full()
+                                .px(px(6.0))
+                                .gap(px(4.0))
+                                .items_center()
+                                .justify_center()
+                                .child(
                                     div()
-                                        .id("easybar-media-prev")
+                                        .size(px(5.5))
+                                        .rounded_full()
+                                        .flex_shrink_0()
+                                        .bg(if playing { pill_accent } else { Hsla { a: 0.45, ..pill_accent } }),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis()
+                                        .text_size(px(11.5))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(bar_icon_col)
+                                        .child(label),
+                                )
+                                .when(sources > 1, |d| {
+                                    d.child(
+                                        div()
+                                            .id("easybar-media-src")
+                                            .px(px(4.0))
+                                            .py(px(1.0))
+                                            .rounded(px(3.5))
+                                            .bg(hover)
+                                            .text_size(px(9.0))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(pill_accent)
+                                            .hover(move |s| s.bg(pressed))
+                                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                                cx.stop_propagation();
+                                                super::sysstate::media_next_source(cx);
+                                            })
+                                            .child(format!("{}/{}", media_snap.source + 1, sources)),
+                                    )
+                                })
+                                .when(can_prev, |d| {
+                                    d.child(
+                                        div()
+                                            .id("easybar-media-prev")
+                                            .w(px(18.0))
+                                            .h(px(18.0))
+                                            .flex_shrink_0()
+                                            .rounded(px(4.0))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .cursor_pointer()
+                                            .hover(move |s| s.bg(pressed))
+                                            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                                cx.stop_propagation();
+                                                super::sysstate::media_transport(rf_win::sysstatus::media::Transport::Previous, cx);
+                                            })
+                                            .child(Icon::new(L::SkipBack).size(px(10.5)).text_color(pill_accent)),
+                                    )
+                                })
+                                .child(
+                                    div()
+                                        .id("easybar-media-play")
+                                        .w(px(19.0))
+                                        .h(px(18.0))
+                                        .flex_shrink_0()
+                                        .rounded(px(4.0))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .cursor_pointer()
+                                        .hover(move |s| s.bg(pressed))
+                                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                            cx.stop_propagation();
+                                            super::sysstate::media_transport(rf_win::sysstatus::media::Transport::PlayPause, cx);
+                                        })
+                                        .child(Icon::new(if playing { L::Pause } else { L::Play }).size(px(11.0)).text_color(pill_accent)),
+                                )
+                                .child(
+                                    div()
+                                        .id("easybar-media-next")
                                         .w(px(18.0))
                                         .h(px(18.0))
                                         .flex_shrink_0()
@@ -1842,61 +1901,25 @@ impl Render for RightIsland {
                                         .hover(move |s| s.bg(pressed))
                                         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                                             cx.stop_propagation();
-                                            super::sysstate::media_transport(rf_win::sysstatus::media::Transport::Previous, cx);
+                                            super::sysstate::media_transport(rf_win::sysstatus::media::Transport::Next, cx);
                                         })
-                                        .child(Icon::new(L::SkipBack).size(px(10.5)).text_color(pill_accent)),
-                                )
-                            })
-                            .child(
+                                        .child(Icon::new(L::SkipForward).size(px(10.5)).text_color(pill_accent)),
+                                ),
+                        )
+                        .when(track_frac > 0.0, |d| {
+                            d.child(
                                 div()
-                                    .id("easybar-media-play")
-                                    .w(px(19.0))
-                                    .h(px(18.0))
-                                    .flex_shrink_0()
-                                    .rounded(px(4.0))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .cursor_pointer()
-                                    .hover(move |s| s.bg(pressed))
-                                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                                        cx.stop_propagation();
-                                        super::sysstate::media_transport(rf_win::sysstatus::media::Transport::PlayPause, cx);
-                                    })
-                                    .child(Icon::new(if playing { L::Pause } else { L::Play }).size(px(11.0)).text_color(pill_accent)),
-                            )
-                            .child(
-                                div()
-                                    .id("easybar-media-next")
-                                    .w(px(18.0))
-                                    .h(px(18.0))
-                                    .flex_shrink_0()
-                                    .rounded(px(4.0))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .cursor_pointer()
-                                    .hover(move |s| s.bg(pressed))
-                                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                                        cx.stop_propagation();
-                                        super::sysstate::media_transport(rf_win::sysstatus::media::Transport::Next, cx);
-                                    })
-                                    .child(Icon::new(L::SkipForward).size(px(10.5)).text_color(pill_accent)),
+                                    .absolute()
+                                    .bottom(px(0.0))
+                                    .left(px(0.0))
+                                    .h(px(2.0))
+                                    .w(relative(track_frac))
+                                    .bg(Hsla { a: 0.78, ..pill_accent }),
                             )
                         }),
                 )
-                .when(has_track && track_frac > 0.0, |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .bottom(px(0.0))
-                            .left(px(0.0))
-                            .h(px(2.0))
-                            .w(relative(track_frac))
-                            .bg(Hsla { a: 0.78, ..pill_accent }),
-                    )
-                })
-        });
+            })
+            .flatten();
         let bar_logical_w = f32::from(window.viewport_size().width);
 
         let menu_bar_left = menu_bar.then(|| {
@@ -2129,6 +2152,46 @@ impl Render for RightIsland {
     }
 }
 
+/// Returns `Some(snapshot)` for the EasyBar Now Playing pill ONLY when media is actively playing
+/// (or briefly within a 1.5s pause grace window across track changes); returns `None` when idle.
+pub(crate) fn select_active_media_pill(
+    live: Option<&rf_win::sysstatus::media::MediaSnapshot>,
+    grace: Option<&(std::time::Instant, rf_win::sysstatus::media::MediaSnapshot)>,
+    now: std::time::Instant,
+) -> Option<rf_win::sysstatus::media::MediaSnapshot> {
+    let is_active = |m: &rf_win::sysstatus::media::MediaSnapshot| {
+        m.session.as_ref().is_some_and(|s| s.playing && !s.title.trim().is_empty())
+    };
+    if let Some(m) = live.filter(|m| is_active(m)) {
+        return Some(m.clone());
+    }
+    grace.and_then(|(until, snap)| (now < *until && snap.session.as_ref().is_some_and(|s| !s.title.trim().is_empty())).then(|| snap.clone()))
+}
+
+impl RightIsland {
+    fn on_sysstate_changed(&mut self, cx: &mut Context<Self>) {
+        let live = cx.try_global::<super::sysstate::SysState>().and_then(|s| s.media.clone());
+        let active = live.as_ref().filter(|m| m.session.as_ref().is_some_and(|s| s.playing && !s.title.trim().is_empty()));
+        if let Some(m) = active {
+            self.media_last_playing = Some(m.clone());
+            self.media_grace = None;
+            self.media_grace_task = None;
+        } else if let Some(prev) = self.media_last_playing.take() {
+            let until = std::time::Instant::now() + Duration::from_millis(1_500);
+            self.media_grace = Some((until, prev));
+            self.media_grace_task = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(Duration::from_millis(1_520)).await;
+                let _ = this.update(cx, |me, cx| {
+                    me.media_grace = None;
+                    me.media_grace_task = None;
+                    super::now_playing::dismiss_if_idle(cx);
+                    cx.notify();
+                });
+            }));
+        }
+    }
+}
+
 /// Classifies a hit control index on the home right island into its menu spot.
 /// The tray overflow chevron opens the full glass menu on right-click (`for_menu = true`) since it has no right-click action of its
 /// own, while returning `None` for left double-clicks (`for_menu = false`) so rapidly toggling the overflow panel never triggers Show desktop.
@@ -2202,5 +2265,38 @@ mod tests {
         assert_eq!(super::badge_text(99), "99");
         assert_eq!(super::badge_text(100), "99+");
         assert_eq!(super::badge_text(4000), "99+");
+    }
+
+    #[test]
+    fn now_playing_pill_hides_when_idle_or_paused_past_grace() {
+        use rf_win::sysstatus::media::{MediaSession, MediaSnapshot};
+        let now = std::time::Instant::now();
+        let make = |title: &str, playing: bool| MediaSnapshot {
+            available: true,
+            session: Some(MediaSession {
+                title: title.into(),
+                artist: "Artist".into(),
+                app: "Spotify".into(),
+                playing,
+                can_previous: true,
+                can_next: true,
+                can_toggle: true,
+                ..Default::default()
+            }),
+            timeline: None,
+            source: 0,
+            sources: 1,
+        };
+        assert!(super::select_active_media_pill(None, None, now).is_none());
+        let paused = make("Track", false);
+        assert!(super::select_active_media_pill(Some(&paused), None, now).is_none(), "paused without grace must hide");
+        let empty = make("   ", true);
+        assert!(super::select_active_media_pill(Some(&empty), None, now).is_none(), "blank title must hide");
+        let playing = make("Song", true);
+        assert!(super::select_active_media_pill(Some(&playing), None, now).is_some());
+        let grace = (now + std::time::Duration::from_millis(800), make("Song", false));
+        assert!(super::select_active_media_pill(Some(&paused), Some(&grace), now).is_some(), "grace holds pill briefly across track switches");
+        let expired = (now - std::time::Duration::from_millis(10), make("Song", false));
+        assert!(super::select_active_media_pill(Some(&paused), Some(&expired), now).is_none(), "expired grace must hide");
     }
 }

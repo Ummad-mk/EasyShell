@@ -71,8 +71,23 @@ pub fn window_ids(cx: &App) -> Vec<WindowId> {
 pub fn toggle(mon: MonId, cx: &mut App) {
     if is_open(cx) {
         hide(cx);
-    } else {
+    } else if has_active_media(cx) {
         show(mon, cx);
+    }
+}
+
+/// True when SMTC currently has an actively playing session (never shown when paused/idle).
+pub fn has_active_media(cx: &App) -> bool {
+    cx.try_global::<super::sysstate::SysState>()
+        .and_then(|s| s.media.as_ref())
+        .and_then(|m| m.session.as_ref())
+        .is_some_and(|s| s.playing && !s.title.trim().is_empty())
+}
+
+/// Dismisses the popup automatically if playback stopped past the pause grace window.
+pub fn dismiss_if_idle(cx: &mut App) {
+    if is_open(cx) && !has_active_media(cx) {
+        hide(cx);
     }
 }
 
