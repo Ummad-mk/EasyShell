@@ -47,6 +47,8 @@ pub struct LeftIsland {
     /// How many launchers stand at the island's right end: the pinned apps that are not running, with `Settings::dock_pins_left` (the
     /// home dock's middle island holds them and tells this one, `MiddleIsland::set_left_pins`).
     pins_n: usize,
+    hwnd: isize,
+    bar_hover: super::hover_anim::BarHover,
 }
 
 /// A launcher's square, the space between two, and the space before the first (dock units).
@@ -74,6 +76,8 @@ impl LeftIsland {
             button: StartButton::new(),
             t0: Instant::now(),
             pins_n: 0,
+            hwnd: 0,
+            bar_hover: super::hover_anim::BarHover::default(),
         };
         me.set_weather_source(city, location, cx);
         me
@@ -408,6 +412,21 @@ fn text_14<E: Styled>(el: E, k: f32) -> E {
 
 impl Render for LeftIsland {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.hwnd == 0 {
+            self.hwnd = crate::look::window::hwnd_of(window);
+        }
+        let hwnd_me = self.hwnd;
+        let hbind = super::hover_anim::HoverBind::from_hover(&self.bar_hover, {
+            let me = cx.entity().downgrade();
+            move |id, on, cx| {
+                let _ = me.update(cx, |this, cx| {
+                    if this.bar_hover.set_hover(id, on, Instant::now()) {
+                        this.bar_hover.ensure_loop(hwnd_me, cx, |v| &mut v.bar_hover, |_, _| {});
+                        cx.notify();
+                    }
+                });
+            }
+        });
         // only the island whose Start panel is open shows what is typed in it (the others keep their word)
         let typed = (super::host::active(cx) == self.mon).then(|| super::panel::typed_text(cx)).flatten();
         let (pal, fallback) = super::host::frame_palette(&self.glass, window);
@@ -513,7 +532,7 @@ impl Render for LeftIsland {
                         cx.defer(move |cx| super::panel::start_field_context_menu(pos, cx));
                     })
             })
-            .when(!field_hidden, |d| d.cursor_pointer().hover(move |s| s.bg(pressed)).active(move |s| s.bg(plate)))
+            .when(!field_hidden, |d| hbind.wire(d.cursor_pointer().active(move |s| s.bg(plate)), super::hover_anim::key("dock-search"), Some(pal.field_fill().hsla()), pressed))
             .child(Icon::new(L::Search).size(px(plan::FIELD_ICON * k)).flex_shrink_0().text_color(secondary))
             // what is being typed in the panel above is shown here too; the panel's own field takes the keys (this window is never
             // activated, so it cannot)
@@ -593,16 +612,21 @@ impl Render for LeftIsland {
                         None => text_14(div(), k).child(plan::initial(&app.name)).into_any_element(),
                     };
                     row = row.child(
-                        div()
-                            .id(("dock-left-pin", i))
-                            .size(px(PIN * k))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(8. * k))
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(hover))
-                            .active(move |s| s.bg(plate))
+                        hbind
+                            .wire(
+                                div()
+                                    .id(("dock-left-pin", i))
+                                    .size(px(PIN * k))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(px(8. * k))
+                                    .cursor_pointer()
+                                    .active(move |s| s.bg(plate)),
+                                super::hover_anim::key_idx("dock-left-pin", i),
+                                None,
+                                hover,
+                            )
                             .child(face)
                             .on_click(move |_, _, _| super::actions::click_app_reporting(&for_click, rf_win::dock::foreground_root(), |_| {}))
                             .on_mouse_up(MouseButton::Right, move |ev: &MouseUpEvent, window, cx| {

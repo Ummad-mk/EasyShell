@@ -65,6 +65,7 @@ mod grow_view;
 mod host;
 pub(crate) use host::dock_edge;
 pub(crate) use host::reserve_edge;
+mod hover_anim;
 mod hover_preview;
 mod island_menu;
 mod icon_levels;

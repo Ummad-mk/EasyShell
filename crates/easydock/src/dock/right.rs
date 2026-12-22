@@ -73,6 +73,8 @@ pub struct RightIsland {
     media_grace: Option<(std::time::Instant, rf_win::sysstatus::media::MediaSnapshot)>,
     media_last_playing: Option<rf_win::sysstatus::media::MediaSnapshot>,
     media_grace_task: Option<Task<()>>,
+    hwnd: isize,
+    bar_hover: super::hover_anim::BarHover,
 }
 
 /// A button held on one of the island's own buttons, from the press to the release.
@@ -183,6 +185,8 @@ impl RightIsland {
             media_grace: None,
             media_last_playing: None,
             media_grace_task: None,
+            hwnd: 0,
+            bar_hover: super::hover_anim::BarHover::default(),
         };
         cx.observe_global::<super::sysstate::SysState>(|me, cx| {
             me.on_sysstate_changed(cx);
@@ -770,7 +774,7 @@ fn paint_awake(cx: &mut App) {
 
 /// The keep-awake coffee button. A click holds the screen on for the duration chosen last (indefinitely until one is chosen).
 /// A right click opens that list. Shift+right click falls through to the island's own menu.
-fn awake_button(pal: Palette, emperor: bool, show_timer: bool, k: f32, vertical: bool, mon: MonId, glass: Rc<RefCell<IslandGlass>>, cx: &mut Context<RightIsland>) -> impl IntoElement {
+fn awake_button(pal: Palette, emperor: bool, show_timer: bool, k: f32, vertical: bool, mon: MonId, glass: Rc<RefCell<IslandGlass>>, hbind: &super::hover_anim::HoverBind, cx: &mut Context<RightIsland>) -> impl IntoElement {
     let on = rf_win::sysstatus::toggles::is_awake();
     let rem_min = (on && show_timer && !vertical)
         .then(|| rf_win::sysstatus::toggles::remaining_ms())
@@ -785,22 +789,26 @@ fn awake_button(pal: Palette, emperor: bool, show_timer: bool, k: f32, vertical:
     let icon = if emperor || on { accent } else { pal.text().hsla() };
     let mut wash = accent;
     wash.a = 0.22;
-    div()
-        .id("dock-awake")
-        .when(!vertical, |d| d.mr(px(plan::RIGHT_GAP * k)))
-        .when(vertical, |d| d.mb(px(plan::RIGHT_GAP * k)))
-        .h(px(plan::BUTTON * k))
-        .when(rem_min.is_none(), |d| d.w(px(plan::BUTTON * k)))
-        .when(rem_min.is_some(), |d| d.px(px(6. * k)).gap(px(4. * k)))
-        .flex_shrink_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(8. * k))
-        .cursor_pointer()
-        .when(on, move |d| d.bg(wash))
-        .hover(move |s| s.bg(hover))
-        .active(move |s| s.bg(pressed))
+    hbind
+        .wire(
+            div()
+                .id("dock-awake")
+                .when(!vertical, |d| d.mr(px(plan::RIGHT_GAP * k)))
+                .when(vertical, |d| d.mb(px(plan::RIGHT_GAP * k)))
+                .h(px(plan::BUTTON * k))
+                .when(rem_min.is_none(), |d| d.w(px(plan::BUTTON * k)))
+                .when(rem_min.is_some(), |d| d.px(px(6. * k)).gap(px(4. * k)))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(8. * k))
+                .cursor_pointer()
+                .active(move |s| s.bg(pressed)),
+            super::hover_anim::key("dock-awake"),
+            on.then_some(wash),
+            hover,
+        )
         .child(Icon::new(L::Coffee).size(px(STATUS_GLYPH * k)).text_color(icon))
         .when_some(rem_min, |d, mins| {
             d.child(div().text_size(px(10.5 * k)).font_weight(FontWeight::SEMIBOLD).text_color(icon).child(SharedString::from(format!("{mins}m"))))
@@ -836,30 +844,35 @@ fn awake_button(pal: Palette, emperor: bool, show_timer: bool, k: f32, vertical:
 /// One of the island's own buttons as it looks; what it does is `run_status`, started by the island when a press ends on it
 /// (`RightIsland::status_poll`), because the same press may turn into a drag. (`k` is the dock's size factor: the lengths are dock
 /// units.)
-fn icon_button_tinted(id: &'static str, icon: L, pal: Palette, emperor: bool, k: f32) -> impl IntoElement {
+fn icon_button_tinted(id: &'static str, icon: L, pal: Palette, emperor: bool, k: f32, hbind: &super::hover_anim::HoverBind) -> impl IntoElement {
     let (hover, pressed) = (pal.hover_fill().hsla(), pal.press_plate().hsla());
     let col: Hsla = if emperor { rgb(0xC59B27).into() } else { pal.text().hsla() };
-    div()
-        .id(id)
-        .size(px(plan::BUTTON * k))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(8. * k))
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover))
-        .active(move |s| s.bg(pressed))
+    hbind
+        .wire(
+            div()
+                .id(id)
+                .size(px(plan::BUTTON * k))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(8. * k))
+                .cursor_pointer()
+                .active(move |s| s.bg(pressed)),
+            super::hover_anim::key(id),
+            None,
+            hover,
+        )
         // (18, not 16: the island's symbols looked small for its height, issue 455)
         .child(Icon::new(icon).size(px(STATUS_GLYPH * k)).text_color(col))
 }
 
 /// The battery button: its symbol alone, or (`dock_battery_level`) a symbol with the percentage — side-by-side in EasyBar
 /// (`side_by_side = true`), or stacked in the compact island. Coloured when charging or low (`cc_model::battery_tone`).
-fn battery_button_tinted(cx: &App, pal: Palette, emperor: bool, side_by_side: bool, k: f32) -> gpui::AnyElement {
+fn battery_button_tinted(cx: &App, pal: Palette, emperor: bool, side_by_side: bool, k: f32, hbind: &super::hover_anim::HoverBind) -> gpui::AnyElement {
     let icon = super::sysstate::battery_icon(cx);
     let level = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_battery_level);
     let snap = cx.try_global::<super::sysstate::SysState>().map(|s| s.battery);
-    let Some(snap) = snap.filter(|_| level) else { return icon_button_tinted("dock-battery", icon, pal, emperor, k).into_any_element() };
+    let Some(snap) = snap.filter(|_| level) else { return icon_button_tinted("dock-battery", icon, pal, emperor, k, hbind).into_any_element() };
     let color: gpui::Hsla = if emperor {
         rgb(0xC59B27).into()
     } else {
@@ -872,20 +885,25 @@ fn battery_button_tinted(cx: &App, pal: Palette, emperor: bool, side_by_side: bo
     };
     let (hover, pressed) = (pal.hover_fill().hsla(), pal.press_plate().hsla());
     if side_by_side {
-        let mut b = div()
-            .id("dock-battery")
-            .h(px(plan::BUTTON * k))
-            .w(px(54. * k))
-            .px(px(4. * k))
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_center()
-            .gap(px(3. * k))
-            .rounded(px(8. * k))
-            .cursor_pointer()
-            .hover(move |s| s.bg(hover))
-            .active(move |s| s.bg(pressed))
+        let mut b = hbind
+            .wire(
+                div()
+                    .id("dock-battery")
+                    .h(px(plan::BUTTON * k))
+                    .w(px(54. * k))
+                    .px(px(4. * k))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(3. * k))
+                    .rounded(px(8. * k))
+                    .cursor_pointer()
+                    .active(move |s| s.bg(pressed)),
+                super::hover_anim::key("dock-battery"),
+                None,
+                hover,
+            )
             .on_mouse_down(MouseButton::Middle, move |_, _, cx| {
                 cx.stop_propagation();
                 super::sysstate::toggle_power_mode(cx);
@@ -898,17 +916,22 @@ fn battery_button_tinted(cx: &App, pal: Palette, emperor: bool, side_by_side: bo
         }
         return b.into_any_element();
     }
-    let mut b = div()
-        .id("dock-battery")
-        .size(px(plan::BUTTON * k))
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .rounded(px(8. * k))
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover))
-        .active(move |s| s.bg(pressed))
+    let mut b = hbind
+        .wire(
+            div()
+                .id("dock-battery")
+                .size(px(plan::BUTTON * k))
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .rounded(px(8. * k))
+                .cursor_pointer()
+                .active(move |s| s.bg(pressed)),
+            super::hover_anim::key("dock-battery"),
+            None,
+            hover,
+        )
         .child(Icon::new(icon).size(px(14. * k)).text_color(color));
     if let Some(p) = snap.percent {
         b = b.child(
@@ -931,23 +954,28 @@ fn read_language() -> rf_win::inputlang::Current {
 /// The input-language button: the language's short name ("TUR", "ENG") in a button of the others' size, as Windows' taskbar writes it.
 /// The IME's mode button is the same with the IME's symbol ("あ", "A", "中"), larger, as Windows' does (`id` tells them apart).
 /// Before the first reading with a window in front there is no name yet: the symbol stands in.
-fn lang_button(id: &'static str, code: &str, pal: Palette, emperor: bool, k: f32) -> gpui::AnyElement {
+fn lang_button(id: &'static str, code: &str, pal: Palette, emperor: bool, k: f32, hbind: &super::hover_anim::HoverBind) -> gpui::AnyElement {
     if code.is_empty() {
-        return icon_button_tinted(id, L::Languages, pal, emperor, k).into_any_element();
+        return icon_button_tinted(id, L::Languages, pal, emperor, k, hbind).into_any_element();
     }
     let (hover, pressed) = (pal.hover_fill().hsla(), pal.press_plate().hsla());
     let (size, line) = if code.chars().count() == 1 { (14., 18.) } else { (11., 14.) };
     let text_col: Hsla = if emperor { rgb(0xC59B27).into() } else { pal.text().hsla() };
-    div()
-        .id(id)
-        .size(px(plan::BUTTON * k))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(8. * k))
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover))
-        .active(move |s| s.bg(pressed))
+    hbind
+        .wire(
+            div()
+                .id(id)
+                .size(px(plan::BUTTON * k))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(8. * k))
+                .cursor_pointer()
+                .active(move |s| s.bg(pressed)),
+            super::hover_anim::key(id),
+            None,
+            hover,
+        )
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(text_col)
         .child(div().text_size(px(size * k)).line_height(px(line * k)).child(SharedString::from(code.to_string())))
@@ -957,19 +985,24 @@ fn lang_button(id: &'static str, code: &str, pal: Palette, emperor: bool, k: f32
 /// The input language's button while the window in front types through an IME: the IME in use by its own icon, as Windows' taskbar
 /// shows it (`rf_win::inputlang::active_tool`); a keyboard while the IME in use cannot be told (with "a different input method for
 /// each app window" on) or its icon is not read yet.
-fn ime_button(icon: Option<std::sync::Arc<RenderImage>>, pal: Palette, emperor: bool, k: f32) -> gpui::AnyElement {
-    let Some(icon) = icon else { return icon_button_tinted("dock-ime", L::Keyboard, pal, emperor, k).into_any_element() };
+fn ime_button(icon: Option<std::sync::Arc<RenderImage>>, pal: Palette, emperor: bool, k: f32, hbind: &super::hover_anim::HoverBind) -> gpui::AnyElement {
+    let Some(icon) = icon else { return icon_button_tinted("dock-ime", L::Keyboard, pal, emperor, k, hbind).into_any_element() };
     let (hover, pressed) = (pal.hover_fill().hsla(), pal.press_plate().hsla());
-    div()
-        .id("dock-ime")
-        .size(px(plan::BUTTON * k))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(8. * k))
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover))
-        .active(move |s| s.bg(pressed))
+    hbind
+        .wire(
+            div()
+                .id("dock-ime")
+                .size(px(plan::BUTTON * k))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(8. * k))
+                .cursor_pointer()
+                .active(move |s| s.bg(pressed)),
+            super::hover_anim::key("dock-ime"),
+            None,
+            hover,
+        )
         .child(gpui_kit::img(icon).size(px(20. * k)))
         .into_any_element()
 }
@@ -1019,16 +1052,21 @@ fn show_desktop_on(cx: &App) -> bool {
 
 /// The "Show desktop" strip: a thin bar with a hairline on its left, as at the end of Windows' taskbar. A click minimizes every window
 /// and shows the desktop, the next one brings them back (Win+D's own toggle, `shell::keylayer`).
-fn show_desktop_strip(pal: Palette, k: f32, vertical: bool) -> impl IntoElement {
-    div()
-        .id("dock-show-desktop")
-        .when(!vertical, |d| d.ml(px(plan::RIGHT_GAP * k)).w(px(plan::SHOW_DESKTOP_W * k)).h(px(plan::BUTTON * k)))
-        .when(vertical, |d| d.mt(px(plan::RIGHT_GAP * k)).h(px(plan::SHOW_DESKTOP_W * k)).w(px(plan::BUTTON * k)))
-        .flex_shrink_0()
-        .rounded(px(3. * k))
-        .border_l_1()
-        .border_color(pal.separator().hsla())
-        .hover(move |s| s.bg(pal.hover_fill().hsla()))
+fn show_desktop_strip(pal: Palette, k: f32, vertical: bool, hbind: &super::hover_anim::HoverBind) -> impl IntoElement {
+    hbind
+        .wire(
+            div()
+                .id("dock-show-desktop")
+                .when(!vertical, |d| d.ml(px(plan::RIGHT_GAP * k)).w(px(plan::SHOW_DESKTOP_W * k)).h(px(plan::BUTTON * k)))
+                .when(vertical, |d| d.mt(px(plan::RIGHT_GAP * k)).h(px(plan::SHOW_DESKTOP_W * k)).w(px(plan::BUTTON * k)))
+                .flex_shrink_0()
+                .rounded(px(3. * k))
+                .border_l_1()
+                .border_color(pal.separator().hsla()),
+            super::hover_anim::key("dock-show-desktop"),
+            None,
+            pal.hover_fill().hsla(),
+        )
         .on_click(|_, _, _| crate::shell::keylayer::toggle_show_desktop())
 }
 
@@ -1066,7 +1104,7 @@ pub fn set_dnd(on: bool) {
 
 /// The bell, wearing its badge while there are notifications (suppressed while Do Not Disturb is active).
 /// Right-click toggles Do Not Disturb (`BellOff`) without interfering with Shift+Right-click island menu.
-fn bell_button(pal: Palette, emperor: bool, dnd_pref: bool, badge: Option<usize>, k: f32, on_click: impl Fn(&mut App) + 'static) -> impl IntoElement {
+fn bell_button(pal: Palette, emperor: bool, dnd_pref: bool, badge: Option<usize>, k: f32, hbind: &super::hover_anim::HoverBind, on_click: impl Fn(&mut App) + 'static) -> impl IntoElement {
     let (hover, pressed) = (pal.hover_fill().hsla(), pal.press_plate().hsla());
     let dnd = dnd_pref || is_dnd();
     DND_ACTIVE.store(dnd, std::sync::atomic::Ordering::Relaxed);
@@ -1077,17 +1115,22 @@ fn bell_button(pal: Palette, emperor: bool, dnd_pref: bool, badge: Option<usize>
     let bell_col: Hsla = if emperor { rgb(0xC59B27).into() } else if dnd { pal.text_secondary().hsla() } else { pal.text().hsla() };
     let badge_bg: Hsla = if emperor { rgb(0xC59B27).into() } else { look.accent };
     let badge_fg: Hsla = if emperor { rgb(0xFFFFFF).into() } else { look.on_accent };
-    div()
-        .id("dock-bell")
-        .relative()
-        .size(px(plan::BUTTON * k))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(8. * k))
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover))
-        .active(move |s| s.bg(pressed))
+    hbind
+        .wire(
+            div()
+                .id("dock-bell")
+                .relative()
+                .size(px(plan::BUTTON * k))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(8. * k))
+                .cursor_pointer()
+                .active(move |s| s.bg(pressed)),
+            super::hover_anim::key("dock-bell"),
+            None,
+            hover,
+        )
         .child(Icon::new(if dnd { L::BellOff } else { L::Bell }).size(px(STATUS_GLYPH * k)).text_color(bell_col))
         .when_some(badge, |d, count| {
             d.child(
@@ -1196,6 +1239,18 @@ fn open_output_devices(cx: &mut App) {
 
 impl Render for RightIsland {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.hwnd == 0 {
+            self.hwnd = crate::look::window::hwnd_of(window);
+        }
+        let hwnd_me = self.hwnd;
+        let hbind = super::hover_anim::HoverBind::from_hover(&self.bar_hover, {
+            let me = cx.entity().downgrade();
+            move |id, on, cx| {
+                let _ = me.update(cx, |this, cx| {
+                    this.on_bar_hover(id, on, hwnd_me, cx);
+                });
+            }
+        });
         let (pal, fallback) = super::host::frame_palette_raw(&self.glass, window);
         // While a panel's glass has grown out of this island (grow_host.rs) the island's own glass is put away and the whole row stays on
         // the panel's glass: the island paints no fill of its own over it (nothing of the row fades, so no frames are asked for).
@@ -1283,18 +1338,23 @@ impl Render for RightIsland {
                 })
                 .when(tp.show_sysmon_in_idle && clock_alpha > 0.02, |d| {
                     d.child(
-                        div()
-                            .id("top-pill-idle-sysmon")
-                            .opacity(clock_alpha)
-                            .w(px(20.0))
-                            .h(px(20.0))
-                            .rounded_full()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(hover))
-                            .active(move |s| s.bg(pressed))
+                        hbind
+                            .wire(
+                                div()
+                                    .id("top-pill-idle-sysmon")
+                                    .opacity(clock_alpha)
+                                    .w(px(20.0))
+                                    .h(px(20.0))
+                                    .rounded_full()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .active(move |s| s.bg(pressed)),
+                                super::hover_anim::key("top-pill-idle-sysmon"),
+                                None,
+                                hover,
+                            )
                             .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                                 cx.stop_propagation();
                                 super::sysmon_panel::toggle(mon, cx);
@@ -1353,20 +1413,25 @@ impl Render for RightIsland {
             // Fixed-width timestamp box so changing seconds/minutes NEVER shifts other icons on EasyBar.
             let time_w = if self.seconds { 76.0 } else { 56.0 };
             let total_w = if self.seconds { 160.0 } else { 140.0 };
-            h_flex()
-                .id("dock-clock")
-                .ml(px(plan::RIGHT_SEP_GAP * k))
-                .w(px(total_w))
-                .flex_shrink_0()
-                .h(px(24.0))
-                .px(px(6.0))
-                .gap(px(6.0))
-                .items_center()
-                .justify_end()
-                .rounded(px(5.0))
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover))
-                .active(move |s| s.bg(pressed))
+            hbind
+                .wire(
+                    h_flex()
+                        .id("dock-clock")
+                        .ml(px(plan::RIGHT_SEP_GAP * k))
+                        .w(px(total_w))
+                        .flex_shrink_0()
+                        .h(px(24.0))
+                        .px(px(6.0))
+                        .gap(px(6.0))
+                        .items_center()
+                        .justify_end()
+                        .rounded(px(5.0))
+                        .cursor_pointer()
+                        .active(move |s| s.bg(pressed)),
+                    super::hover_anim::key("dock-clock"),
+                    None,
+                    hover,
+                )
                 .child(div().flex_shrink_0().text_size(px(12.0)).text_color(pal.text_secondary().hsla()).child(self.lines.date.clone()))
                 .child(
                     div()
@@ -1384,19 +1449,24 @@ impl Render for RightIsland {
                 .on_click(move |_, _, cx| open_calendar(mon, cx))
                 .into_any_element()
         } else {
-            v_flex()
-                .id("dock-clock")
-                // (the gap after the separator that follows the coffee button, and the status buttons when any are shown)
-                .when(!vertical, |d| d.ml(px(plan::RIGHT_SEP_GAP * k)).w(px(plan::clock_width(&self.lines) * k)))
-                .when(vertical, |d| d.mt(px(plan::RIGHT_SEP_GAP * k)).w_full())
-                .h(px(plan::CLOCK_H * k))
-                .px(px(plan::CLOCK_PAD / 2.0 * k))
-                .when(!vertical, |d| d.items_end()).when(vertical, |d| d.items_center())
-                .justify_center()
-                .rounded(px(8. * k))
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover))
-                .active(move |s| s.bg(pressed))
+            hbind
+                .wire(
+                    v_flex()
+                        .id("dock-clock")
+                        // (the gap after the separator that follows the coffee button, and the status buttons when any are shown)
+                        .when(!vertical, |d| d.ml(px(plan::RIGHT_SEP_GAP * k)).w(px(plan::clock_width(&self.lines) * k)))
+                        .when(vertical, |d| d.mt(px(plan::RIGHT_SEP_GAP * k)).w_full())
+                        .h(px(plan::CLOCK_H * k))
+                        .px(px(plan::CLOCK_PAD / 2.0 * k))
+                        .when(!vertical, |d| d.items_end()).when(vertical, |d| d.items_center())
+                        .justify_center()
+                        .rounded(px(8. * k))
+                        .cursor_pointer()
+                        .active(move |s| s.bg(pressed)),
+                    super::hover_anim::key("dock-clock"),
+                    None,
+                    hover,
+                )
                 .child(div().text_size(px(13. * k)).line_height(px(16. * k)).child(self.lines.time.clone()))
                 .child(div().text_size(px(12. * k)).line_height(px(15. * k)).text_color(pal.text_secondary().hsla()).child(self.lines.date.clone()))
                 .on_hover(cx.listener(|me, on: &bool, _, cx| me.own_hover(OwnTip::Clock, *on, cx)))
@@ -1412,17 +1482,17 @@ impl Render for RightIsland {
             let mut row = h_flex().relative().flex_shrink_0().items_center().when(vertical, |d| d.flex_col());
             for (i, which) in buttons.iter().copied().enumerate() {
                 let button = match which {
-                    Status::Eject => icon_button_tinted("dock-eject", L::Eject, pal, bar_emperor, k).into_any_element(),
-                    Status::Security => icon_button_tinted("dock-security", L::ShieldCheck, pal, bar_emperor, k).into_any_element(),
+                    Status::Eject => icon_button_tinted("dock-eject", L::Eject, pal, bar_emperor, k, &hbind).into_any_element(),
+                    Status::Security => icon_button_tinted("dock-security", L::ShieldCheck, pal, bar_emperor, k, &hbind).into_any_element(),
                     // (as Windows' taskbar: the IME in use by its icon while the window in front types through one, else the language)
-                    Status::Language if self.lang.ime_layout => ime_button(self.lang_icon(), pal, bar_emperor, k),
-                    Status::Language => lang_button("dock-language", &self.lang.code, pal, bar_emperor, k),
+                    Status::Language if self.lang.ime_layout => ime_button(self.lang_icon(), pal, bar_emperor, k, &hbind),
+                    Status::Language => lang_button("dock-language", &self.lang.code, pal, bar_emperor, k, &hbind),
                     // (nothing to type in: a cross drawn as the other symbols are, as Windows' taskbar draws its own, not the letter)
-                    Status::ImeMode if self.ime_off() => icon_button_tinted("dock-ime-mode", L::X, pal, bar_emperor, k).into_any_element(),
-                    Status::ImeMode => lang_button("dock-ime-mode", &self.lang.ime, pal, bar_emperor, k),
-                    Status::Network => icon_button_tinted("dock-network", network_icon, pal, bar_emperor, k).into_any_element(),
-                    Status::Volume => icon_button_tinted("dock-volume", volume_icon, pal, bar_emperor, k).into_any_element(),
-                    Status::Battery => battery_button_tinted(cx, pal, bar_emperor, menu_bar && !vertical, k),
+                    Status::ImeMode if self.ime_off() => icon_button_tinted("dock-ime-mode", L::X, pal, bar_emperor, k, &hbind).into_any_element(),
+                    Status::ImeMode => lang_button("dock-ime-mode", &self.lang.ime, pal, bar_emperor, k, &hbind),
+                    Status::Network => icon_button_tinted("dock-network", network_icon, pal, bar_emperor, k, &hbind).into_any_element(),
+                    Status::Volume => icon_button_tinted("dock-volume", volume_icon, pal, bar_emperor, k, &hbind).into_any_element(),
+                    Status::Battery => battery_button_tinted(cx, pal, bar_emperor, menu_bar && !vertical, k, &hbind),
                 };
                 row = row.child(
                     div()
@@ -1473,16 +1543,21 @@ impl Render for RightIsland {
             let secondary = if dark { gpui_kit::rgba(0xFFFFFFB8) } else { gpui_kit::rgba(0x1A1A1AB0) };
             let frames = super::start_button::StartButton::default().frames(0);
             let scale_factor = window.scale_factor();
-            let logo_btn = div()
-                .id("top-pill-start")
-                .size(px(plan::LOGO * k))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(8. * k))
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover))
-                .active(move |s| s.bg(pressed))
+            let logo_btn = hbind
+                .wire(
+                    div()
+                        .id("top-pill-start")
+                        .size(px(plan::LOGO * k))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(8. * k))
+                        .cursor_pointer()
+                        .active(move |s| s.bg(pressed)),
+                    super::hover_anim::key("top-pill-start"),
+                    None,
+                    hover,
+                )
                 .child(super::start_button::logo(frames, k, scale_factor, pal.mix, false))
                 .on_click(move |_, _, cx| super::left::press_start(mon, cx))
                 .on_mouse_up(MouseButton::Right, move |ev: &MouseUpEvent, _, cx| {
@@ -1496,18 +1571,22 @@ impl Render for RightIsland {
                     }
                 });
             let search_el = (show_field || show_btn).then(|| {
-                h_flex()
-                    .id("top-pill-search")
-                    .ml(px(plan::LOGO_GAP * k))
-                    .w(px(if show_field { plan::SEARCH_W } else { plan::SEARCH_BUTTON } * k))
-                    .h(px(if show_field { plan::SEARCH_H } else { plan::SEARCH_BUTTON } * k))
-                    .when(show_field, |d| d.px(px(plan::FIELD_PAD_X * k)).gap(px(plan::FIELD_GAP * k)))
-                    .when(show_btn, |d| d.justify_center())
-                    .items_center()
-                    .rounded_full()
-                    .bg(field_bg)
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(pressed_bg))
+                hbind
+                    .wire(
+                        h_flex()
+                            .id("top-pill-search")
+                            .ml(px(plan::LOGO_GAP * k))
+                            .w(px(if show_field { plan::SEARCH_W } else { plan::SEARCH_BUTTON } * k))
+                            .h(px(if show_field { plan::SEARCH_H } else { plan::SEARCH_BUTTON } * k))
+                            .when(show_field, |d| d.px(px(plan::FIELD_PAD_X * k)).gap(px(plan::FIELD_GAP * k)))
+                            .when(show_btn, |d| d.justify_center())
+                            .items_center()
+                            .rounded_full()
+                            .cursor_pointer(),
+                        super::hover_anim::key("top-pill-search"),
+                        Some(field_bg.into()),
+                        pressed_bg,
+                    )
                     .child(Icon::new(L::Search).size(px(plan::FIELD_ICON * k)).flex_shrink_0().text_color(secondary))
                     .when(show_field, |d| {
                         d.child(div().text_size(px(13. * k)).text_color(secondary).child(crate::t!("Ara")))
@@ -1546,18 +1625,23 @@ impl Render for RightIsland {
         // In Top Pill island mode: keep a single EasyStats Menus icon opening the tabbed box.
         let sysmon_btn = (top_pill.is_some() && !menu_bar).then(|| {
             let fg = pal.text().hsla();
-            div()
-                .id("top-pill-sysmon-btn")
-                .mr(px(plan::RIGHT_GAP * k))
-                .w(px(plan::BUTTON * k))
-                .h(px(plan::BUTTON * k))
-                .rounded_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover))
-                .active(move |s| s.bg(pressed))
+            hbind
+                .wire(
+                    div()
+                        .id("top-pill-sysmon-btn")
+                        .mr(px(plan::RIGHT_GAP * k))
+                        .w(px(plan::BUTTON * k))
+                        .h(px(plan::BUTTON * k))
+                        .rounded_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .active(move |s| s.bg(pressed)),
+                    super::hover_anim::key("top-pill-sysmon-btn"),
+                    None,
+                    hover,
+                )
                 .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                     cx.stop_propagation();
                     super::sysmon_panel::toggle(mon, cx);
@@ -1573,17 +1657,22 @@ impl Render for RightIsland {
         let bar_stats = tp_cfg.bar_show_stats_numbers.then(|| cx.try_global::<super::sysstate::SysState>().and_then(|s| s.stats)).flatten();
         let easybar_stats_btns = menu_bar.then(|| {
             let mk = |id: &'static str, icon: L, label: Option<String>, tab: super::sysmon_panel::Tab| {
-                div()
-                    .id(id)
-                    .h(px(24.0))
-                    .when(label.is_none(), |d| d.w(px(28.0)).justify_center())
-                    .when(label.is_some(), |d| d.px(px(6.0)).gap(px(4.0)))
-                    .rounded(px(6.0))
-                    .flex()
-                    .items_center()
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(hover))
-                    .active(move |s| s.bg(pressed))
+                hbind
+                    .wire(
+                        div()
+                            .id(id)
+                            .h(px(24.0))
+                            .when(label.is_none(), |d| d.w(px(28.0)).justify_center())
+                            .when(label.is_some(), |d| d.px(px(6.0)).gap(px(4.0)))
+                            .rounded(px(6.0))
+                            .flex()
+                            .items_center()
+                            .cursor_pointer()
+                            .active(move |s| s.bg(pressed)),
+                        super::hover_anim::key(id),
+                        None,
+                        hover,
+                    )
                     .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                         cx.stop_propagation();
                         super::sysmon_panel::open_tab(mon, tab, cx);
@@ -1613,17 +1702,22 @@ impl Render for RightIsland {
             let iu = cx.try_global::<super::sysstate::SysState>().map(|s| s.inuse.clone()).unwrap_or_default();
             iu.any().then(|| {
                 let icon = if !iu.camera.is_empty() { L::Video } else { L::Mic };
-                div()
-                    .id("easybar-privacy-btn")
-                    .mr(px(4.0))
-                    .px(px(6.0))
-                    .h(px(22.0))
-                    .rounded(px(6.0))
-                    .flex()
-                    .items_center()
-                    .gap(px(4.0))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(hover))
+                hbind
+                    .wire(
+                        div()
+                            .id("easybar-privacy-btn")
+                            .mr(px(4.0))
+                            .px(px(6.0))
+                            .h(px(22.0))
+                            .rounded(px(6.0))
+                            .flex()
+                            .items_center()
+                            .gap(px(4.0))
+                            .cursor_pointer(),
+                        super::hover_anim::key("easybar-privacy-btn"),
+                        None,
+                        hover,
+                    )
                     .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                         cx.stop_propagation();
                         super::panel::toggle_control_centre_on(mon, cx);
@@ -1654,17 +1748,21 @@ impl Render for RightIsland {
                     (_, false) => "Power mode: Balanced (click for Best Performance)".into(),
                 };
                 row = row.child(
-                    h_flex()
-                        .id("easybar-power-btn")
-                        .h(px(22.0))
-                        .px(px(6.0))
-                        .gap(px(3.5))
-                        .rounded(px(5.0))
-                        .items_center()
-                        .cursor_pointer()
-                        .bg(pwr_bg)
-                        .hover(move |s| s.bg(hover))
-                        .active(move |s| s.bg(pressed))
+                    hbind
+                        .wire(
+                            h_flex()
+                                .id("easybar-power-btn")
+                                .h(px(22.0))
+                                .px(px(6.0))
+                                .gap(px(3.5))
+                                .rounded(px(5.0))
+                                .items_center()
+                                .cursor_pointer()
+                                .active(move |s| s.bg(pressed)),
+                            super::hover_anim::key("easybar-power-btn"),
+                            Some(pwr_bg),
+                            hover,
+                        )
                         .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip_txt.clone()).build(w, cx))
                         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                             cx.stop_propagation();
@@ -1682,16 +1780,21 @@ impl Render for RightIsland {
             if tp_cfg.bar_show_quick_snip {
                 any = true;
                 row = row.child(
-                    div()
-                        .id("easybar-snip-btn")
-                        .w(px(26.0))
-                        .h(px(22.0))
-                        .rounded(px(5.0))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(hover))
+                    hbind
+                        .wire(
+                            div()
+                                .id("easybar-snip-btn")
+                                .w(px(26.0))
+                                .h(px(22.0))
+                                .rounded(px(5.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer(),
+                            super::hover_anim::key("easybar-snip-btn"),
+                            None,
+                            hover,
+                        )
                         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                             cx.stop_propagation();
                             super::panel_parts::open_uri("ms-screenclip:");
@@ -1703,16 +1806,21 @@ impl Render for RightIsland {
                 any = true;
                 let sys_dark = rf_win::sysstatus::toggles::is_dark();
                 row = row.child(
-                    div()
-                        .id("easybar-dark-btn")
-                        .w(px(26.0))
-                        .h(px(22.0))
-                        .rounded(px(5.0))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(hover))
+                    hbind
+                        .wire(
+                            div()
+                                .id("easybar-dark-btn")
+                                .w(px(26.0))
+                                .h(px(22.0))
+                                .rounded(px(5.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer(),
+                            super::hover_anim::key("easybar-dark-btn"),
+                            None,
+                            hover,
+                        )
                         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                             cx.stop_propagation();
                             rf_win::sysstatus::toggles::set_dark(!sys_dark);
@@ -1740,17 +1848,22 @@ impl Render for RightIsland {
                     super::plan::WeatherPicture::Thunder => L::CloudLightning,
                     super::plan::WeatherPicture::Hail => L::CloudHail,
                 };
-                div()
-                    .id("easybar-weather-btn")
-                    .mr(px(4.0))
-                    .px(px(6.0))
-                    .h(px(22.0))
-                    .rounded(px(6.0))
-                    .flex()
-                    .items_center()
-                    .gap(px(4.0))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(hover))
+                hbind
+                    .wire(
+                        div()
+                            .id("easybar-weather-btn")
+                            .mr(px(4.0))
+                            .px(px(6.0))
+                            .h(px(22.0))
+                            .rounded(px(6.0))
+                            .flex()
+                            .items_center()
+                            .gap(px(4.0))
+                            .cursor_pointer(),
+                        super::hover_anim::key("easybar-weather-btn"),
+                        None,
+                        hover,
+                    )
                     .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                         cx.stop_propagation();
                         super::actions::open_dock_settings_app(cx);
@@ -1788,18 +1901,22 @@ impl Render for RightIsland {
                 let pill_border = Hsla { a: (pill_border.a * 0.65).max(0.14), ..pill_border };
                 let pill_accent: Hsla = if bar_emperor { rgb(super::look::EMPEROR_GOLD).into() } else { bar_icon_col };
                 Some(
-                    div()
-                        .id("easybar-media-pill")
-                        .relative()
-                        .overflow_hidden()
-                        .w(px(super::now_playing::PILL_W))
-                        .h(px(22.0))
-                        .rounded(px(6.0))
-                        .bg(pill_bg)
-                        .border_1()
-                        .border_color(pill_border)
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(hover))
+                    hbind
+                        .wire(
+                            div()
+                                .id("easybar-media-pill")
+                                .relative()
+                                .overflow_hidden()
+                                .w(px(super::now_playing::PILL_W))
+                                .h(px(22.0))
+                                .rounded(px(6.0))
+                                .border_1()
+                                .border_color(pill_border)
+                                .cursor_pointer(),
+                            super::hover_anim::key("easybar-media-pill"),
+                            Some(pill_bg),
+                            hover,
+                        )
                         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                             cx.stop_propagation();
                             super::now_playing::toggle(mon, cx);
@@ -1832,16 +1949,20 @@ impl Render for RightIsland {
                                 )
                                 .when(sources > 1, |d| {
                                     d.child(
-                                        div()
-                                            .id("easybar-media-src")
-                                            .px(px(4.0))
-                                            .py(px(1.0))
-                                            .rounded(px(3.5))
-                                            .bg(hover)
-                                            .text_size(px(9.0))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(pill_accent)
-                                            .hover(move |s| s.bg(pressed))
+                                        hbind
+                                            .wire(
+                                                div()
+                                                    .id("easybar-media-src")
+                                                    .px(px(4.0))
+                                                    .py(px(1.0))
+                                                    .rounded(px(3.5))
+                                                    .text_size(px(9.0))
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(pill_accent),
+                                                super::hover_anim::key("easybar-media-src"),
+                                                Some(hover),
+                                                pressed,
+                                            )
                                             .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                                 cx.stop_propagation();
                                                 super::sysstate::media_next_source(cx);
@@ -1851,17 +1972,22 @@ impl Render for RightIsland {
                                 })
                                 .when(can_prev, |d| {
                                     d.child(
-                                        div()
-                                            .id("easybar-media-prev")
-                                            .w(px(18.0))
-                                            .h(px(18.0))
-                                            .flex_shrink_0()
-                                            .rounded(px(4.0))
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .cursor_pointer()
-                                            .hover(move |s| s.bg(pressed))
+                                        hbind
+                                            .wire(
+                                                div()
+                                                    .id("easybar-media-prev")
+                                                    .w(px(18.0))
+                                                    .h(px(18.0))
+                                                    .flex_shrink_0()
+                                                    .rounded(px(4.0))
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .cursor_pointer(),
+                                                super::hover_anim::key("easybar-media-prev"),
+                                                None,
+                                                pressed,
+                                            )
                                             .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                                                 cx.stop_propagation();
                                                 super::sysstate::media_transport(rf_win::sysstatus::media::Transport::Previous, cx);
@@ -1870,17 +1996,22 @@ impl Render for RightIsland {
                                     )
                                 })
                                 .child(
-                                    div()
-                                        .id("easybar-media-play")
-                                        .w(px(19.0))
-                                        .h(px(18.0))
-                                        .flex_shrink_0()
-                                        .rounded(px(4.0))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .cursor_pointer()
-                                        .hover(move |s| s.bg(pressed))
+                                    hbind
+                                        .wire(
+                                            div()
+                                                .id("easybar-media-play")
+                                                .w(px(19.0))
+                                                .h(px(18.0))
+                                                .flex_shrink_0()
+                                                .rounded(px(4.0))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .cursor_pointer(),
+                                            super::hover_anim::key("easybar-media-play"),
+                                            None,
+                                            pressed,
+                                        )
                                         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                                             cx.stop_propagation();
                                             super::sysstate::media_transport(rf_win::sysstatus::media::Transport::PlayPause, cx);
@@ -1888,17 +2019,22 @@ impl Render for RightIsland {
                                         .child(Icon::new(if playing { L::Pause } else { L::Play }).size(px(11.0)).text_color(pill_accent)),
                                 )
                                 .child(
-                                    div()
-                                        .id("easybar-media-next")
-                                        .w(px(18.0))
-                                        .h(px(18.0))
-                                        .flex_shrink_0()
-                                        .rounded(px(4.0))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .cursor_pointer()
-                                        .hover(move |s| s.bg(pressed))
+                                    hbind
+                                        .wire(
+                                            div()
+                                                .id("easybar-media-next")
+                                                .w(px(18.0))
+                                                .h(px(18.0))
+                                                .flex_shrink_0()
+                                                .rounded(px(4.0))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .cursor_pointer(),
+                                            super::hover_anim::key("easybar-media-next"),
+                                            None,
+                                            pressed,
+                                        )
                                         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                                             cx.stop_propagation();
                                             super::sysstate::media_transport(rf_win::sysstatus::media::Transport::Next, cx);
@@ -1944,16 +2080,21 @@ impl Render for RightIsland {
                 .gap(px(4.0))
                 .items_center()
                 .children(tp_cfg.bar_show_start.then(|| {
-                    div()
-                        .id("menubar-start-btn")
-                        .w(px(26.0))
-                        .h(px(22.0))
-                        .rounded(px(5.0))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(hover))
+                    hbind
+                        .wire(
+                            div()
+                                .id("menubar-start-btn")
+                                .w(px(26.0))
+                                .h(px(22.0))
+                                .rounded(px(5.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer(),
+                            super::hover_anim::key("menubar-start-btn"),
+                            None,
+                            hover,
+                        )
                         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                             cx.stop_propagation();
                             super::left::press_start(mon, cx);
@@ -1961,15 +2102,20 @@ impl Render for RightIsland {
                         .child(Icon::new(L::LayoutGrid).size(px(14.0)).text_color(fg))
                 }))
                 .children(tp_cfg.bar_show_brand.then(|| {
-                    div()
-                        .id("menubar-brand-btn")
-                        .px(px(8.0))
-                        .h(px(22.0))
-                        .rounded(px(5.0))
-                        .flex()
-                        .items_center()
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(hover))
+                    hbind
+                        .wire(
+                            div()
+                                .id("menubar-brand-btn")
+                                .px(px(8.0))
+                                .h(px(22.0))
+                                .rounded(px(5.0))
+                                .flex()
+                                .items_center()
+                                .cursor_pointer(),
+                            super::hover_anim::key("menubar-brand-btn"),
+                            None,
+                            hover,
+                        )
                         .text_size(px(12.0))
                         .font_weight(FontWeight::BOLD)
                         .text_color(brand_fg)
@@ -1981,18 +2127,23 @@ impl Render for RightIsland {
                 }))
                 .when_some(fg_app, |d, (hwnd, title)| {
                     d.child(
-                        div()
-                            .id("menubar-fg-app")
-                            .flex_shrink(1.0)
-                            .min_w_0()
-                            .max_w(px(150.0))
-                            .px(px(7.0))
-                            .h(px(22.0))
-                            .rounded(px(5.0))
-                            .flex()
-                            .items_center()
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(hover))
+                        hbind
+                            .wire(
+                                div()
+                                    .id("menubar-fg-app")
+                                    .flex_shrink(1.0)
+                                    .min_w_0()
+                                    .max_w(px(150.0))
+                                    .px(px(7.0))
+                                    .h(px(22.0))
+                                    .rounded(px(5.0))
+                                    .flex()
+                                    .items_center()
+                                    .cursor_pointer(),
+                                super::hover_anim::key("menubar-fg-app"),
+                                None,
+                                hover,
+                            )
                             .text_size(px(11.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(brand_fg)
@@ -2004,16 +2155,21 @@ impl Render for RightIsland {
                     )
                 })
                 .children(tp_cfg.bar_show_search.then(|| {
-                    div()
-                        .id("menubar-search-btn")
-                        .px(px(7.0))
-                        .h(px(22.0))
-                        .gap(px(4.0))
-                        .rounded(px(5.0))
-                        .flex()
-                        .items_center()
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(hover))
+                    hbind
+                        .wire(
+                            div()
+                                .id("menubar-search-btn")
+                                .px(px(7.0))
+                                .h(px(22.0))
+                                .gap(px(4.0))
+                                .rounded(px(5.0))
+                                .flex()
+                                .items_center()
+                                .cursor_pointer(),
+                            super::hover_anim::key("menubar-search-btn"),
+                            None,
+                            hover,
+                        )
                         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                             cx.stop_propagation();
                             super::left::press_start(mon, cx);
@@ -2026,7 +2182,7 @@ impl Render for RightIsland {
         // the New Year's snow on the island's glass (seasonal.rs; the box is exactly the glass), none while the merged bar has it
         let snow = (top_pill.is_none() && crate::seasonal::on(cx) && !self.glass.borrow().merged() && !super::snow_strip::covers(self.mon, cx)).then(|| crate::seasonal::snow_cap(None, rf_win::dock::layout::radius() * k, pal.mix < 0.5));
         let awake_btn = if !menu_bar || tp_cfg.bar_show_awake {
-            Some(awake_button(pal, bar_emperor, tp_cfg.bar_show_awake_timer, k, vertical, mon, self.glass.clone(), cx).into_any_element())
+            Some(awake_button(pal, bar_emperor, tp_cfg.bar_show_awake_timer, k, vertical, mon, self.glass.clone(), &hbind, cx).into_any_element())
         } else {
             None
         };
@@ -2037,7 +2193,7 @@ impl Render for RightIsland {
                     .when(!vertical, |d| d.ml(px(plan::RIGHT_GAP * k))).when(vertical, |d| d.mt(px(plan::RIGHT_GAP * k)))
                     .on_hover(cx.listener(|me, on: &bool, _, cx| me.own_hover(OwnTip::Bell, *on, cx)))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| super::tray_tip::press(cx))
-                    .child(bell_button(pal, bar_emperor, dnd_pref, badge, k, move |cx| open_notifications(mon, cx))),
+                    .child(bell_button(pal, bar_emperor, dnd_pref, badge, k, &hbind, move |cx| open_notifications(mon, cx))),
             )
         } else {
             None
@@ -2048,7 +2204,7 @@ impl Render for RightIsland {
                     .id("dock-show-desktop-tip")
                     .on_hover(cx.listener(|me, on: &bool, _, cx| me.own_hover(OwnTip::ShowDesktop, *on, cx)))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| super::tray_tip::press(cx))
-                    .child(show_desktop_strip(pal, k, vertical)),
+                    .child(show_desktop_strip(pal, k, vertical, &hbind)),
             )
         } else {
             None
@@ -2169,6 +2325,25 @@ pub(crate) fn select_active_media_pill(
 }
 
 impl RightIsland {
+    fn on_bar_hover(&mut self, id: u64, on: bool, hwnd: isize, cx: &mut Context<Self>) {
+        if on && self.hwnd == 0 {
+            self.hwnd = hwnd;
+        }
+        if self.bar_hover.set_hover(id, on, std::time::Instant::now()) {
+            self.bar_hover.ensure_loop(
+                self.hwnd,
+                cx,
+                |v| &mut v.bar_hover,
+                |v, cx| {
+                    if v.tip_on.take().is_some() {
+                        super::tray_tip::hover(None, cx);
+                    }
+                },
+            );
+            cx.notify();
+        }
+    }
+
     fn on_sysstate_changed(&mut self, cx: &mut Context<Self>) {
         let live = cx.try_global::<super::sysstate::SysState>().and_then(|s| s.media.clone());
         let active = live.as_ref().filter(|m| m.session.as_ref().is_some_and(|s| s.playing && !s.title.trim().is_empty()));
