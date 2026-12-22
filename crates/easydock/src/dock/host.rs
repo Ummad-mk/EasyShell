@@ -3461,6 +3461,7 @@ fn apply_reloaded(fresh: Option<Settings>, stamp: Option<SystemTime>, cx: &mut A
     super::weather_state::sync(cx);
     super::widgets::on_settings(cx);
     super::snow_overlay::sync(cx);
+    super::osd::start(cx);
     if ch.size || ch.side || ch.autohide {
         let ids: Vec<MonId> = cx.try_global::<Host>().map(|h| h.docks.iter().map(|d| d.id).collect()).unwrap_or_default();
         for id in ids {
@@ -3561,6 +3562,7 @@ pub fn shutdown(cx: &mut App) {
     super::band_backdrop::stop(cx);
     super::widgets::stop(cx);
     super::snow_overlay::stop(cx);
+    super::osd::stop(cx);
     let mut host = cx.remove_global::<Host>();
     // the news the Settings page read about the parts goes with the dock
     super::parts_status::stop();
@@ -3803,6 +3805,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
     super::weather_state::sync(cx);
     super::widgets::on_settings(cx);
     super::snow_overlay::sync(cx);
+    super::osd::start(cx);
     // The other programs' tray icons (nothing at all without a tray source: see tray_source.rs). After the setup job above has been queued:
     // the strip asks for a wider right island at once, and that placement must come after the first one, which was worked out for the
     // island without a strip and would otherwise be the last word.

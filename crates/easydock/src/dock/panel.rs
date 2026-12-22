@@ -1090,6 +1090,7 @@ pub fn only_panels_left(cx: &App) -> bool {
     mine.extend(super::now_playing::window_ids(cx));
     mine.extend(super::widgets::window_ids(cx));
     mine.extend(super::snow_overlay::window_ids(cx));
+    mine.extend(super::osd::window_ids(cx));
     let open: Vec<WindowId> = cx.windows().iter().map(|w| w.window_id()).collect();
     crate::shell::cover::only_these_left(&open, &mine, &crate::shell::cover::window_ids(cx))
 }

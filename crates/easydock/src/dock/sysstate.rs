@@ -298,6 +298,12 @@ pub fn toggle_power_mode(cx: &mut App) {
     if cx.try_global::<SysState>().is_some() {
         cx.update_global::<SysState, _>(|s, _| s.power_mode = Some(next));
     }
+    let label = match next {
+        rf_win::sysstatus::toggles::PowerMode::Performance => "Best Performance",
+        rf_win::sysstatus::toggles::PowerMode::Balanced => "Balanced",
+        rf_win::sysstatus::toggles::PowerMode::Efficiency => "Efficiency",
+    };
+    super::osd::show(super::osd::OsdKind::PowerMode(label));
     cx.refresh_windows();
     cx.spawn(async move |cx| {
         let verified = cx

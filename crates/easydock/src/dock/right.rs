@@ -817,6 +817,7 @@ fn awake_button(pal: Palette, emperor: bool, show_timer: bool, k: f32, vertical:
             cx.stop_propagation();
             super::tray_tip::press(cx);
             rf_win::sysstatus::toggles::set_awake(!rf_win::sysstatus::toggles::is_awake());
+            super::osd::show(super::osd::OsdKind::Toggle(L::Coffee, "EasyAwake", rf_win::sysstatus::toggles::is_awake()));
             refresh_awake(cx);
         }))
         .on_mouse_up(MouseButton::Right, cx.listener(move |_, ev: &MouseUpEvent, _, cx| {
@@ -1162,6 +1163,7 @@ fn bell_button(pal: Palette, emperor: bool, dnd_pref: bool, badge: Option<usize>
             let next = !is_dnd();
             set_dnd(next);
             crate::settings::update(cx, |st| st.dock_dnd = next);
+            super::osd::show(super::osd::OsdKind::Toggle(L::BellOff, "Do Not Disturb", next));
             cx.refresh_windows();
         })
 }

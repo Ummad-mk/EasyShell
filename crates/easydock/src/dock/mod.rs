@@ -41,6 +41,7 @@ pub mod actions;
 mod app_menu;
 mod backdrop;
 mod band_backdrop;
+pub mod osd;
 mod snow_overlay;
 mod snow_strip;
 mod split_motion;
