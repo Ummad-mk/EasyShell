@@ -15,6 +15,7 @@ use rf_win::dock::layout::Rect;
 use rf_win::dock::panel as geo;
 use rf_win::sysstatus::audio;
 use rf_win::sysstatus::media::{self, RepeatMode, Transport};
+use rf_win::sysstatus::spectrum::{self, SpectrumTap};
 
 use super::backdrop::IslandGlass;
 use super::host::{self, Kind, MonId};
@@ -236,6 +237,7 @@ struct NpView {
     shuffle_ui: bool,
     repeat_ui: RepeatMode,
     tick: Option<Task<()>>,
+    spectrum: Option<SpectrumTap>,
 }
 
 impl NpView {
@@ -253,6 +255,7 @@ impl NpView {
             shuffle_ui: false,
             repeat_ui: RepeatMode::Off,
             tick: None,
+            spectrum: None,
         }
     }
 
@@ -263,10 +266,14 @@ impl NpView {
     fn release_glass(&mut self) {
         self._watch = None;
         self.popup = None;
+        self.spectrum = None;
     }
 
     fn open(&mut self, dark: bool, cx: &mut Context<Self>) {
         self.open = true;
+        if self.spectrum.is_none() {
+            self.spectrum = Some(SpectrumTap::start());
+        }
         if self.popup.is_none() && self.hwnd != 0 {
             self.popup = Some(PopupGlass::start_dock_panel(self.hwnd, dark));
             self._watch = Some(glass_watch::watch(cx, |this: &mut Self| this.popup.as_mut()));
@@ -291,6 +298,7 @@ impl NpView {
     fn close(&mut self, cx: &mut Context<Self>) {
         self.open = false;
         self.tick = None;
+        self.spectrum = None;
         let now = self.now_ms();
         let (g, _, _) = self.spring.retarget(0.0, 140.0, 0.0, crate::settings::animations(), now);
         self.spring_gen = g;
@@ -603,7 +611,8 @@ impl Render for NpView {
                     }),
             );
 
-        // Live 32-band reactive audio spectrum visualizer
+        // Live 24-band WASAPI loopback FFT spectrum visualizer (graceful gentle wave fallback when silent)
+        let (fft_bands, fft_live) = self.spectrum.as_ref().map_or(([0.0; spectrum::NUM_BANDS], false), |tap| tap.latest());
         let spectrum_phase = elapsed_s * if playing { 5.8 } else { 0.85 };
         let amp_mul = if playing { 1.0 } else { 0.20 };
         let spectrum = canvas(
@@ -614,19 +623,24 @@ impl Render for NpView {
                 let w = f32::from(bounds.size.width);
                 let h = f32::from(bounds.size.height);
                 let mid = oy + h * 0.5;
-                let bars = 32usize;
+                let bars = spectrum::NUM_BANDS;
                 let step = w / bars as f32;
                 for i in 0..bars {
                     let u = i as f32 / (bars - 1) as f32;
                     let env = (u * std::f32::consts::PI).sin().powf(0.55);
-                    let pulse = (spectrum_phase + i as f32 * 0.62).sin() * 0.5 + (spectrum_phase * 1.65 - i as f32 * 0.88).cos() * 0.5;
-                    let bh = ((pulse.abs() * 0.78 + 0.16) * env * amp_mul * (h - 3.0)).clamp(2.5, h - 2.0);
+                    let lvl = if fft_live {
+                        fft_bands[i]
+                    } else {
+                        let pulse = (spectrum_phase + i as f32 * 0.62).sin() * 0.5 + (spectrum_phase * 1.65 - i as f32 * 0.88).cos() * 0.5;
+                        (pulse.abs() * 0.78 + 0.16) * env * amp_mul
+                    };
+                    let bh = (lvl * (h - 3.0)).clamp(2.5, h - 2.0);
                     let bx = ox + i as f32 * step + step * 0.45;
-                    let mut pb = PathBuilder::stroke(px(2.4));
+                    let mut pb = PathBuilder::stroke(px(3.0));
                     pb.move_to(point(px(bx), px(mid - bh * 0.5)));
                     pb.line_to(point(px(bx), px(mid + bh * 0.5)));
                     if let Ok(p) = pb.build() {
-                        window.paint_path(p, Hsla { a: 0.35 + 0.62 * env, ..accent });
+                        window.paint_path(p, Hsla { a: 0.42 + 0.55 * (0.4 + 0.6 * lvl), ..accent });
                     }
                 }
             },

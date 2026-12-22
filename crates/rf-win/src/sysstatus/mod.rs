@@ -40,6 +40,7 @@ pub mod inuse;
 pub mod power;
 pub mod radio;
 pub mod screentime;
+pub mod spectrum;
 pub mod toggles;
 pub mod wifi;
 pub mod world_clock;
