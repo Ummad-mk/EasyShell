@@ -92,6 +92,8 @@ fn fallback_hourly(obs: Option<Observation>) -> Vec<HourlyWeather> {
             hour_label: (*lbl).to_string(),
             temp_c: base_c + *d,
             code: if *lbl != "NOW" && *d <= -4.5 { 0 } else { code },
+            is_day: obs.is_some_and(|o| o.is_day),
+            precip_prob: None,
         })
         .collect()
 }

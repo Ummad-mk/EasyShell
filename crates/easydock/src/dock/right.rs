@@ -1654,19 +1654,52 @@ impl Render for RightIsland {
         let tp_cfg = cx.try_global::<crate::settings::Settings>().map(|s| s.dock_top_pill).unwrap_or_default();
         let dnd_pref = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_dnd);
         let temp_f = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.temp_unit_fahrenheit);
-        let bar_stats = tp_cfg.bar_show_stats_numbers.then(|| cx.try_global::<super::sysstate::SysState>().and_then(|s| s.stats)).flatten();
+        let bar_stats = cx.try_global::<super::sysstate::SysState>().and_then(|s| s.stats);
+        let bat_snap = cx.try_global::<super::sysstate::SysState>().map(|s| s.battery);
         let easybar_stats_btns = menu_bar.then(|| {
-            let mk = |id: &'static str, icon: L, label: Option<String>, tab: super::sysmon_panel::Tab| {
+            let meter_track = Hsla { a: 0.22, ..bar_icon_col };
+            let v_chars = |letters: &'static str, frac: f32, bar_col: Hsla| {
+                let f = frac.clamp(0.05, 1.0);
+                h_flex()
+                    .gap(px(2.5))
+                    .items_center()
+                    .child(
+                        v_flex()
+                            .items_center()
+                            .children(letters.chars().map(|ch| {
+                                div()
+                                    .text_size(px(6.5))
+                                    .line_height(px(6.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(Hsla { a: 0.85, ..bar_icon_col })
+                                    .child(ch.to_string())
+                            })),
+                    )
+                    .child(
+                        div()
+                            .w(px(5.0))
+                            .h(px(16.0))
+                            .rounded(px(2.5))
+                            .bg(meter_track)
+                            .border_1()
+                            .border_color(Hsla { a: 0.28, ..bar_icon_col })
+                            .flex()
+                            .flex_col()
+                            .justify_end()
+                            .overflow_hidden()
+                            .child(div().w_full().h(relative(f)).rounded(px(1.5)).bg(bar_col)),
+                    )
+            };
+            let meter_btn = |id: &'static str, tab: super::sysmon_panel::Tab, body: gpui::AnyElement| {
                 hbind
                     .wire(
-                        div()
+                        h_flex()
                             .id(id)
-                            .h(px(24.0))
-                            .when(label.is_none(), |d| d.w(px(28.0)).justify_center())
-                            .when(label.is_some(), |d| d.px(px(6.0)).gap(px(4.0)))
-                            .rounded(px(6.0))
-                            .flex()
+                            .h(px(22.0))
+                            .px(px(3.5))
+                            .rounded(px(5.0))
                             .items_center()
+                            .justify_center()
                             .cursor_pointer()
                             .active(move |s| s.bg(pressed)),
                         super::hover_anim::key(id),
@@ -1677,25 +1710,162 @@ impl Render for RightIsland {
                         cx.stop_propagation();
                         super::sysmon_panel::open_tab(mon, tab, cx);
                     })
-                    .child(Icon::new(icon).size(px(15.0)).text_color(bar_icon_col))
-                    .when_some(label, |d, txt| {
-                        d.child(div().text_size(px(11.0)).font_weight(FontWeight::MEDIUM).text_color(bar_icon_col).child(txt))
-                    })
+                    .child(body)
             };
-            let cpu_lbl = bar_stats.map(|st| format!("{}%", st.cpu_pct));
-            let mem_lbl = bar_stats.map(|st| format!("{}%", st.ram_pct));
-            let sens_lbl = bar_stats.and_then(|st| st.temp_c.map(|c| {
-                if temp_f { format!("{:.0}°", c * 9.0 / 5.0 + 32.0) } else { format!("{:.0}°", c) }
-            }));
-            let bat_lbl = bar_stats.and_then(|st| st.power_w.map(|w| format!("{:.0}W", w)));
+
+            let up_frac = bar_stats.map_or(0.05, |s| ((s.net_up_bps as f32) / (512.0 * 1024.0)).sqrt().clamp(0.08, 1.0));
+            let down_frac = bar_stats.map_or(0.05, |s| ((s.net_down_bps as f32) / (2.0 * 1024.0 * 1024.0)).sqrt().clamp(0.08, 1.0));
+            let net_meter = tp_cfg.bar_show_stats_mem.then(|| {
+                let net_body = h_flex()
+                    .gap(px(2.5))
+                    .items_center()
+                    .child(
+                        v_flex().items_center().children("NET".chars().map(|ch| {
+                            div().text_size(px(6.5)).line_height(px(6.0)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.85, ..bar_icon_col }).child(ch.to_string())
+                        })),
+                    )
+                    .child(
+                        v_flex()
+                            .w(px(5.5))
+                            .h(px(16.0))
+                            .gap(px(1.5))
+                            .child(
+                                div().w_full().flex_1().rounded(px(2.0)).bg(meter_track).flex().flex_col().justify_end().overflow_hidden()
+                                    .child(div().w_full().h(relative(up_frac)).bg(rgb(0xF43F5E))),
+                            )
+                            .child(
+                                div().w_full().flex_1().rounded(px(2.0)).bg(meter_track).flex().flex_col().justify_end().overflow_hidden()
+                                    .child(div().w_full().h(relative(down_frac)).bg(rgb(0x22D3EE))),
+                            ),
+                    )
+                    .into_any_element();
+                meter_btn("easybar-net-btn", super::sysmon_panel::Tab::Combined, net_body)
+            });
+
+            let disk_frac = bar_stats.map_or(0.25, |s| f32::from(s.disk_pct) / 100.0);
+            let ssd_meter = tp_cfg.bar_show_stats_mem.then(|| {
+                let io_hot = bar_stats.is_some_and(|s| s.disk_read_bps + s.disk_write_bps > 2 * 1024 * 1024);
+                let col = if io_hot { rgb(0xF59E0B).into() } else { bar_icon_col };
+                meter_btn("easybar-ssd-btn", super::sysmon_panel::Tab::Combined, v_chars("SSD", disk_frac, col).into_any_element())
+            });
+            let mem_pct = bar_stats.map_or(0, |s| s.ram_pct);
+            let mem_meter = tp_cfg.bar_show_stats_mem.then(|| {
+                let col = if mem_pct >= 85 { rgb(0xEF4444).into() } else { bar_icon_col };
+                meter_btn(
+                    "easybar-mem-btn",
+                    super::sysmon_panel::Tab::Memory,
+                    h_flex()
+                        .gap(px(3.0))
+                        .items_center()
+                        .child(v_chars("MEM", f32::from(mem_pct) / 100.0, col))
+                        .when(tp_cfg.bar_show_stats_numbers, |d| {
+                            d.child(div().text_size(px(10.0)).font_weight(FontWeight::MEDIUM).text_color(bar_icon_col).child(format!("{mem_pct}%")))
+                        })
+                        .into_any_element(),
+                )
+            });
+            let cpu_pct = bar_stats.map_or(0, |s| s.cpu_pct);
+            let cpu_meter = tp_cfg.bar_show_stats_cpu.then(|| {
+                let col: Hsla = if cpu_pct >= 80 { rgb(0xF43F5E).into() } else if cpu_pct >= 50 { rgb(0x22D3EE).into() } else { bar_icon_col };
+                meter_btn(
+                    "easybar-cpu-btn",
+                    super::sysmon_panel::Tab::Combined,
+                    h_flex()
+                        .gap(px(3.0))
+                        .items_center()
+                        .child(v_chars("CPU", f32::from(cpu_pct) / 100.0, col))
+                        .when(tp_cfg.bar_show_stats_numbers, |d| {
+                            d.child(div().text_size(px(10.0)).font_weight(FontWeight::MEDIUM).text_color(bar_icon_col).child(format!("{cpu_pct}%")))
+                        })
+                        .into_any_element(),
+                )
+            });
+            let gpu_pct = bar_stats.map_or(0, |s| s.gpu_pct);
+            let gpu_meter = tp_cfg.bar_show_stats_cpu.then(|| {
+                meter_btn("easybar-gpu-btn", super::sysmon_panel::Tab::Combined, v_chars("GPU", f32::from(gpu_pct) / 100.0, bar_icon_col).into_any_element())
+            });
+            let fps_val = bar_stats.and_then(|s| s.fps).map_or_else(|| "--".into(), |f| format!("{f}"));
+            let fps_meter = tp_cfg.bar_show_stats_cpu.then(|| {
+                let body = v_flex()
+                    .items_center()
+                    .justify_center()
+                    .child(div().text_size(px(6.5)).line_height(px(7.0)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.78, ..bar_icon_col }).child("FPS"))
+                    .child(div().text_size(px(10.0)).line_height(px(10.5)).font_weight(FontWeight::BOLD).text_color(bar_icon_col).child(fps_val))
+                    .into_any_element();
+                meter_btn("easybar-fps-btn", super::sysmon_panel::Tab::Combined, body)
+            });
+            let sens_lbl = bar_stats
+                .and_then(|st| st.temp_c)
+                .map_or_else(|| "--°".into(), |c| if temp_f { format!("{:.0}°", c * 9.0 / 5.0 + 32.0) } else { format!("{:.0}°", c) });
+            let temp_frac = bar_stats.and_then(|st| st.temp_c).map_or(0.3, |c| (c / 100.0).clamp(0.05, 1.0));
+            let temp_meter = tp_cfg.bar_show_stats_sensors.then(|| {
+                let body = h_flex()
+                    .gap(px(4.0))
+                    .items_center()
+                    .child(div().text_size(px(11.0)).font_weight(FontWeight::MEDIUM).text_color(bar_icon_col).child(sens_lbl))
+                    .child(
+                        canvas(
+                            move |_, _, _| {},
+                            move |bounds, _, window, _| {
+                                let cx_p = f32::from(bounds.origin.x) + f32::from(bounds.size.width) * 0.5;
+                                let cy_p = f32::from(bounds.origin.y) + f32::from(bounds.size.height) * 0.5;
+                                let r = (f32::from(bounds.size.width) * 0.5 - 1.8).max(3.0);
+                                let mut pb = PathBuilder::stroke(px(1.6));
+                                for i in 0..=16 {
+                                    let a = -2.35 + (i as f32 / 16.0) * 4.7;
+                                    let pt = point(px(cx_p + r * a.cos()), px(cy_p + r * a.sin()));
+                                    if i == 0 { pb.move_to(pt); } else { pb.line_to(pt); }
+                                }
+                                if let Ok(p) = pb.build() {
+                                    window.paint_path(p, Hsla { a: 0.35, ..bar_icon_col });
+                                }
+                                let needle = -2.35 + temp_frac * 4.7;
+                                let mut np = PathBuilder::stroke(px(1.6));
+                                np.move_to(point(px(cx_p), px(cy_p)));
+                                np.line_to(point(px(cx_p + (r - 0.8) * needle.cos()), px(cy_p + (r - 0.8) * needle.sin())));
+                                if let Ok(p) = np.build() {
+                                    window.paint_path(p, bar_icon_col);
+                                }
+                            },
+                        )
+                        .w(px(14.0))
+                        .h(px(14.0)),
+                    )
+                    .into_any_element();
+                meter_btn("easybar-sens-btn", super::sysmon_panel::Tab::Sensors, body)
+            });
+            let bat_eta_meter = (tp_cfg.bar_show_stats_battery && bat_snap.is_some_and(|b| b.present)).then(|| {
+                let b = bat_snap.unwrap_or_default();
+                let top_line = if b.charging {
+                    "CHG".to_string()
+                } else if b.on_ac {
+                    "AC".to_string()
+                } else if let Some(m) = b.minutes_left {
+                    format!("{}:{:02}", m / 60, m % 60)
+                } else {
+                    bar_stats.and_then(|s| s.power_w).map_or_else(|| "BAT".into(), |w| format!("{:.0}W", w.abs()))
+                };
+                let pct_line = b.percent.map_or_else(|| "--%".into(), |p| format!("{p}%"));
+                let body = v_flex()
+                    .items_end()
+                    .justify_center()
+                    .child(div().text_size(px(8.5)).line_height(px(9.0)).font_weight(FontWeight::MEDIUM).text_color(bar_icon_col).child(top_line))
+                    .child(div().text_size(px(8.5)).line_height(px(9.0)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.88, ..bar_icon_col }).child(pct_line))
+                    .into_any_element();
+                meter_btn("easybar-bat-btn", super::sysmon_panel::Tab::EasyBattery, body)
+            });
             h_flex()
                 .mr(px(plan::RIGHT_GAP * k))
                 .gap(px(2.0))
                 .items_center()
-                .children(tp_cfg.bar_show_stats_cpu.then(|| mk("easybar-cpu-btn", L::Activity, cpu_lbl, super::sysmon_panel::Tab::Cpu)))
-                .children(tp_cfg.bar_show_stats_mem.then(|| mk("easybar-mem-btn", L::HardDrive, mem_lbl, super::sysmon_panel::Tab::Memory)))
-                .children(tp_cfg.bar_show_stats_sensors.then(|| mk("easybar-sens-btn", L::Thermometer, sens_lbl, super::sysmon_panel::Tab::Sensors)))
-                .children(tp_cfg.bar_show_stats_battery.then(|| mk("easybar-bat-btn", L::Zap, bat_lbl, super::sysmon_panel::Tab::EasyBattery)))
+                .children(net_meter)
+                .children(ssd_meter)
+                .children(mem_meter)
+                .children(cpu_meter)
+                .children(gpu_meter)
+                .children(fps_meter)
+                .children(temp_meter)
+                .children(bat_eta_meter)
         });
 
         let easybar_privacy_pill = (menu_bar && tp_cfg.bar_show_privacy).then(|| {

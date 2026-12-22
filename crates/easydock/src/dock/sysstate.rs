@@ -22,6 +22,13 @@ use super::right::RightIsland;
 pub struct BarStatsSummary {
     pub cpu_pct: u8,
     pub ram_pct: u8,
+    pub gpu_pct: u8,
+    pub disk_pct: u8,
+    pub net_up_bps: u64,
+    pub net_down_bps: u64,
+    pub disk_read_bps: u64,
+    pub disk_write_bps: u64,
+    pub fps: Option<u32>,
     pub temp_c: Option<f32>,
     pub power_w: Option<f32>,
     pub uptime_secs: u64,
@@ -98,7 +105,16 @@ pub fn start(right: Entity<RightIsland>, cx: &mut App) {
             let (want_stats, want_inuse, want_dgpu, want_power) = cx.update(|cx| {
                 let s = cx.try_global::<crate::settings::Settings>();
                 let bar = s.is_some_and(|st| st.dock_layout_mode == crate::settings::DockLayoutMode::EdgeAndTopPill && st.dock_top_pill.menu_bar_mode);
-                let ws = bar && s.is_some_and(|st| st.dock_top_pill.bar_show_stats_numbers || st.dock_top_pill.bar_show_clock_details);
+                let ws = bar
+                    && s.is_some_and(|st| {
+                        let tp = st.dock_top_pill;
+                        tp.bar_show_stats_cpu
+                            || tp.bar_show_stats_mem
+                            || tp.bar_show_stats_sensors
+                            || tp.bar_show_stats_battery
+                            || tp.bar_show_stats_numbers
+                            || tp.bar_show_clock_details
+                    });
                 let wi = bar && s.is_some_and(|st| st.dock_top_pill.bar_show_privacy);
                 let dg = bar && crate::dock::sysmon_panel::is_shown(cx);
                 let wp = bar && s.is_some_and(|st| st.dock_top_pill.bar_show_power_cycler);
@@ -115,6 +131,13 @@ pub fn start(right: Entity<RightIsland>, cx: &mut App) {
                             Some(BarStatsSummary {
                                 cpu_pct: snap.cpu_pct,
                                 ram_pct: snap.ram_pct,
+                                gpu_pct: snap.gpu_util_pct.unwrap_or(snap.gpu_pct),
+                                disk_pct: snap.disk_pct,
+                                net_up_bps: snap.net_up_bps,
+                                net_down_bps: snap.net_down_bps,
+                                disk_read_bps: snap.disk_read_bps,
+                                disk_write_bps: snap.disk_write_bps,
+                                fps: snap.fps,
                                 temp_c: snap.cpu_temp_c,
                                 power_w: Some(snap.battery.power_w),
                                 uptime_secs: snap.uptime_secs,
