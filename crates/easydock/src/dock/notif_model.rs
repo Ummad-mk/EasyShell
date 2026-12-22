@@ -23,8 +23,8 @@ pub const GROUP_H: f32 = 32.0;
 pub const ITEM_H: f32 = 92.0;
 /// The space between the header and the list, and between the rows of the list.
 pub const GAP: f32 = 4.0;
-const MIN_H: f32 = 190.0;
-const MAX_H: f32 = 600.0;
+const MIN_H: f32 = 340.0;
+const MAX_H: f32 = 760.0;
 
 // ------------------------------------------------------------------ a notification leaving
 
@@ -86,7 +86,7 @@ pub fn height(c: Content) -> f32 {
         Content::Loading { items } => list(items.div_ceil(2), items),
         Content::List { groups, items } => list(groups, items),
     };
-    (HEADER_H + GAP + body + 2.0 * PAD).clamp(MIN_H, MAX_H)
+    (HEADER_H + GAP + body + 240.0 + 2.0 * PAD).clamp(MIN_H, MAX_H)
 }
 
 /// The list's height: the headings, the rows and the gaps between them all.

@@ -15,6 +15,7 @@ use rf_win::dock::layout::Rect;
 use rf_win::dock::panel as geo;
 use rf_win::sysstatus::audio;
 use rf_win::sysstatus::media::{self, RepeatMode, Transport};
+use rf_win::sysstatus::spectrum::{self, SpectrumTap};
 
 use super::backdrop::IslandGlass;
 use super::host::{self, Kind, MonId};
@@ -71,8 +72,23 @@ pub fn window_ids(cx: &App) -> Vec<WindowId> {
 pub fn toggle(mon: MonId, cx: &mut App) {
     if is_open(cx) {
         hide(cx);
-    } else {
+    } else if has_active_media(cx) {
         show(mon, cx);
+    }
+}
+
+/// True when SMTC currently has an actively playing session (never shown when paused/idle).
+pub fn has_active_media(cx: &App) -> bool {
+    cx.try_global::<super::sysstate::SysState>()
+        .and_then(|s| s.media.as_ref())
+        .and_then(|m| m.session.as_ref())
+        .is_some_and(|s| s.playing && !s.title.trim().is_empty())
+}
+
+/// Dismisses the popup automatically if playback stopped past the pause grace window.
+pub fn dismiss_if_idle(cx: &mut App) {
+    if is_open(cx) && !has_active_media(cx) {
+        hide(cx);
     }
 }
 
@@ -221,6 +237,7 @@ struct NpView {
     shuffle_ui: bool,
     repeat_ui: RepeatMode,
     tick: Option<Task<()>>,
+    spectrum: Option<SpectrumTap>,
 }
 
 impl NpView {
@@ -238,6 +255,7 @@ impl NpView {
             shuffle_ui: false,
             repeat_ui: RepeatMode::Off,
             tick: None,
+            spectrum: None,
         }
     }
 
@@ -248,10 +266,14 @@ impl NpView {
     fn release_glass(&mut self) {
         self._watch = None;
         self.popup = None;
+        self.spectrum = None;
     }
 
     fn open(&mut self, dark: bool, cx: &mut Context<Self>) {
         self.open = true;
+        if self.spectrum.is_none() {
+            self.spectrum = Some(SpectrumTap::start());
+        }
         if self.popup.is_none() && self.hwnd != 0 {
             self.popup = Some(PopupGlass::start_dock_panel(self.hwnd, dark));
             self._watch = Some(glass_watch::watch(cx, |this: &mut Self| this.popup.as_mut()));
@@ -276,6 +298,7 @@ impl NpView {
     fn close(&mut self, cx: &mut Context<Self>) {
         self.open = false;
         self.tick = None;
+        self.spectrum = None;
         let now = self.now_ms();
         let (g, _, _) = self.spring.retarget(0.0, 140.0, 0.0, crate::settings::animations(), now);
         self.spring_gen = g;
@@ -504,7 +527,7 @@ impl Render for NpView {
         let repeat_mode = session.as_ref().and_then(|s| s.repeat).unwrap_or(self.repeat_ui);
         let art = self.art.as_ref().map(|(_, img)| img.clone());
 
-        let studio_pinned = cx.try_global::<crate::settings::Settings>().is_some_and(|st| st.dock_widgets.now_playing_enabled);
+        let scrub_on = cx.try_global::<crate::settings::Settings>().is_none_or(|st| st.dock_media_scrub);
         let audio_snap = sys.and_then(|s| s.audio.clone()).or_else(audio::snapshot);
         let vol_frac = audio_snap.as_ref().map_or(0.65, |a| if a.muted { 0.0 } else { audio::volume_to_slider(a.volume) });
         let vol_pct = audio_snap.as_ref().map_or(65, |a| if a.muted { 0 } else { audio::percent(a.volume) });
@@ -588,7 +611,8 @@ impl Render for NpView {
                     }),
             );
 
-        // Live 32-band reactive audio spectrum visualizer
+        // Live 24-band WASAPI loopback FFT spectrum visualizer (graceful gentle wave fallback when silent)
+        let (fft_bands, fft_live) = self.spectrum.as_ref().map_or(([0.0; spectrum::NUM_BANDS], false), |tap| tap.latest());
         let spectrum_phase = elapsed_s * if playing { 5.8 } else { 0.85 };
         let amp_mul = if playing { 1.0 } else { 0.20 };
         let spectrum = canvas(
@@ -599,19 +623,24 @@ impl Render for NpView {
                 let w = f32::from(bounds.size.width);
                 let h = f32::from(bounds.size.height);
                 let mid = oy + h * 0.5;
-                let bars = 32usize;
+                let bars = spectrum::NUM_BANDS;
                 let step = w / bars as f32;
                 for i in 0..bars {
                     let u = i as f32 / (bars - 1) as f32;
                     let env = (u * std::f32::consts::PI).sin().powf(0.55);
-                    let pulse = (spectrum_phase + i as f32 * 0.62).sin() * 0.5 + (spectrum_phase * 1.65 - i as f32 * 0.88).cos() * 0.5;
-                    let bh = ((pulse.abs() * 0.78 + 0.16) * env * amp_mul * (h - 3.0)).clamp(2.5, h - 2.0);
+                    let lvl = if fft_live {
+                        fft_bands[i]
+                    } else {
+                        let pulse = (spectrum_phase + i as f32 * 0.62).sin() * 0.5 + (spectrum_phase * 1.65 - i as f32 * 0.88).cos() * 0.5;
+                        (pulse.abs() * 0.78 + 0.16) * env * amp_mul
+                    };
+                    let bh = (lvl * (h - 3.0)).clamp(2.5, h - 2.0);
                     let bx = ox + i as f32 * step + step * 0.45;
-                    let mut pb = PathBuilder::stroke(px(2.4));
+                    let mut pb = PathBuilder::stroke(px(3.0));
                     pb.move_to(point(px(bx), px(mid - bh * 0.5)));
                     pb.line_to(point(px(bx), px(mid + bh * 0.5)));
                     if let Ok(p) = pb.build() {
-                        window.paint_path(p, Hsla { a: 0.35 + 0.62 * env, ..accent });
+                        window.paint_path(p, Hsla { a: 0.42 + 0.55 * (0.4 + 0.6 * lvl), ..accent });
                     }
                 }
             },
@@ -715,29 +744,7 @@ impl Render for NpView {
                                                                 .text_color(secondary)
                                                                 .child(format!("{r:.2}x")),
                                                         )
-                                                    })
-                                                    .child(
-                                                        div()
-                                                            .id("np-pin-studio")
-                                                            .px(px(6.0))
-                                                            .py(px(2.0))
-                                                            .rounded_full()
-                                                            .bg(if studio_pinned { Hsla { a: 0.22, ..accent } } else { card_surface })
-                                                            .border_1()
-                                                            .border_color(if studio_pinned { accent } else { sep })
-                                                            .cursor_pointer()
-                                                            .hover(|s| s.bg(hover))
-                                                            .text_size(px(9.0))
-                                                            .font_weight(FontWeight::SEMIBOLD)
-                                                            .text_color(if studio_pinned { accent } else { secondary })
-                                                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                                                cx.stop_propagation();
-                                                                crate::settings::update(cx, |st| {
-                                                                    st.dock_widgets.now_playing_enabled = !st.dock_widgets.now_playing_enabled;
-                                                                });
-                                                            })
-                                                            .child(if studio_pinned { "Studio On" } else { "Pin Studio" }),
-                                                    ),
+                                                    }),
                                             ),
                                     )
                                     .child(
@@ -777,7 +784,7 @@ impl Render for NpView {
                                     .h(px(14.0))
                                     .flex()
                                     .items_center()
-                                    .when(can_seek && dur_ms_val > 0, |d| {
+                                    .when(scrub_on && can_seek && dur_ms_val > 0, |d| {
                                         d.cursor_pointer().on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, _, cx| {
                                             cx.stop_propagation();
                                             let f = ((f32::from(ev.position.x) - CARD_PAD) / track_inner_w).clamp(0.0, 1.0);
@@ -863,15 +870,17 @@ impl Render for NpView {
                                 sep,
                                 |cx| super::sysstate::media_transport(Transport::Previous, cx),
                             ))
-                            .child(skip_step_btn(
-                                "np-rw15",
-                                "-15s",
-                                if can_seek && has_track { text } else { secondary },
-                                card_surface,
-                                hover,
-                                sep,
-                                move |cx| super::sysstate::media_seek(cur_pos.saturating_sub(15_000), cx),
-                            ))
+                            .when(scrub_on, |d| {
+                                d.child(skip_step_btn(
+                                    "np-rw15",
+                                    "-15s",
+                                    if can_seek && has_track { text } else { secondary },
+                                    card_surface,
+                                    hover,
+                                    sep,
+                                    move |cx| super::sysstate::media_seek(cur_pos.saturating_sub(15_000), cx),
+                                ))
+                            })
                             .child(control_btn(
                                 "np-play",
                                 if playing { L::Pause } else { L::Play },
@@ -883,18 +892,20 @@ impl Render for NpView {
                                 sep,
                                 |cx| super::sysstate::media_transport(Transport::PlayPause, cx),
                             ))
-                            .child(skip_step_btn(
-                                "np-ff15",
-                                "+15s",
-                                if can_seek && has_track { text } else { secondary },
-                                card_surface,
-                                hover,
-                                sep,
-                                move |cx| {
-                                    let limit = if dur_ms_val > 0 { dur_ms_val } else { cur_pos + 15_000 };
-                                    super::sysstate::media_seek((cur_pos + 15_000).min(limit), cx);
-                                },
-                            ))
+                            .when(scrub_on, |d| {
+                                d.child(skip_step_btn(
+                                    "np-ff15",
+                                    "+15s",
+                                    if can_seek && has_track { text } else { secondary },
+                                    card_surface,
+                                    hover,
+                                    sep,
+                                    move |cx| {
+                                        let limit = if dur_ms_val > 0 { dur_ms_val } else { cur_pos + 15_000 };
+                                        super::sysstate::media_seek((cur_pos + 15_000).min(limit), cx);
+                                    },
+                                ))
+                            })
                             .child(control_btn(
                                 "np-next",
                                 L::SkipForward,

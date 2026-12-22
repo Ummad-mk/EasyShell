@@ -103,6 +103,10 @@ pub enum SystemEvent {
     FullscreenHint,
     /// The system time or time zone changed, or the machine woke up: show the clock again.
     TimeChanged,
+    /// The OS is entering sleep / Modern Standby (`PBT_APMSUSPEND`): pause capture, telemetry, and GPU loops cleanly.
+    Suspending,
+    /// The OS resumed from sleep / Modern Standby (`PBT_APMRESUMEAUTOMATIC` / `PBT_APMRESUMESUSPEND`): begin staggered wake recovery.
+    Resumed,
     /// The shell window came, went or is another one (Explorer closed, restarted or replaced), and the mode is now this. Sent from the
     /// watch in [`crate::shellhost::watch`]; the receiver compares the mode with the one it knows to see whether the MODE changed.
     ShellChanged(ShellMode),
@@ -732,7 +736,8 @@ unsafe fn send_to_explorer(tray: isize, pid: u32, msg: u32, d: &mut windows::Win
     let cds = COPYDATASTRUCT { dwData: crate::tray_wire::DW_APPBAR, cbData: block.len() as u32, lpData: block.as_ptr() as *mut _ };
     let mut answer = 0usize;
     // SAFETY: `cds` and `block` live until the call returns; the system copies them for the receiver.
-    let sent = unsafe { SendMessageTimeoutW(HWND(tray as *mut _), WM_COPYDATA, WPARAM(d.hWnd.0 as usize), LPARAM(&cds as *const _ as isize), SMTO_ABORTIFHUNG, BAR_SEND_MS, Some(&mut answer)) };
+    let timeout = crate::power_lifecycle::wake_timeout_ms(BAR_SEND_MS);
+    let sent = unsafe { SendMessageTimeoutW(HWND(tray as *mut _), WM_COPYDATA, WPARAM(d.hWnd.0 as usize), LPARAM(&cds as *const _ as isize), SMTO_ABORTIFHUNG, timeout, Some(&mut answer)) };
     if let Some(h) = shared {
         if sent.0 != 0 {
             // SAFETY: the block was made above with ABD_LEN bytes; it is read while locked and given back.
@@ -1131,7 +1136,9 @@ unsafe extern "system" fn wndproc(hwnd: windows::Win32::Foundation::HWND, msg: u
     };
     // WM_DWMCOLORIZATIONCOLORCHANGED
     const WM_DWM_COLOR: u32 = 0x0320;
-    // PBT_APMRESUMEAUTOMATIC
+    // PBT_APMSUSPEND / PBT_APMRESUMESUSPEND / PBT_APMRESUMEAUTOMATIC
+    const PBT_SUSPEND: usize = 0x0004;
+    const PBT_RESUME_USER: usize = 0x0007;
     const PBT_RESUME: usize = 0x0012;
     const SPI_SETWORKAREA: usize = 0x002F;
 
@@ -1273,7 +1280,14 @@ unsafe extern "system" fn wndproc(hwnd: windows::Win32::Foundation::HWND, msg: u
                 LRESULT(0)
             }
             WM_POWERBROADCAST => {
-                if wp.0 == PBT_RESUME {
+                if wp.0 == PBT_SUSPEND {
+                    crate::power_lifecycle::on_suspend();
+                    crate::glass::notify_suspend();
+                    ctx.emit(SystemEvent::Suspending);
+                } else if wp.0 == PBT_RESUME || wp.0 == PBT_RESUME_USER {
+                    crate::power_lifecycle::on_resume();
+                    crate::glass::notify_resume();
+                    ctx.emit(SystemEvent::Resumed);
                     ctx.emit(SystemEvent::TimeChanged);
                     schedule_layout(ctx);
                 }

@@ -1,18 +1,18 @@
 //! Turning a GPUI window into a dock island and placing it. Everything takes the window's `HWND` as an `isize`, like the rest of
 //! rf-win, and none of it needs a message loop of its own: call it from the UI thread after the window exists.
 
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DWMNCRP_DISABLED, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_EXCLUDED_FROM_PEEK, DWMWA_NCRENDERING_POLICY,
     DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DwmSetWindowAttribute,
 };
-use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallWindowProcW, DefWindowProcW, GCL_STYLE, GWL_EXSTYLE, GWLP_WNDPROC, GW_HWNDPREV, GetClassLongPtrW, GetShellWindow, GetWindow,
-    GetWindowLongPtrW, HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOPMOST, IsWindowVisible, MINMAXINFO, SW_HIDE, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSENDCHANGING, SWP_NOSIZE, SWP_NOZORDER, SetClassLongPtrW, SetWindowLongPtrW,
-    SetWindowPos, ShowWindow, WINDOWPOS, WM_DPICHANGED, WM_GETMINMAXINFO, WM_MOUSEACTIVATE, WM_NCCALCSIZE, WM_NCDESTROY,
-    WM_WINDOWPOSCHANGING, WNDPROC, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    CallWindowProcW, DefWindowProcW, GA_ROOT, GCL_STYLE, GWL_EXSTYLE, GWLP_WNDPROC, GW_HWNDPREV, GetAncestor, GetClassLongPtrW,
+    GetCursorPos, GetShellWindow, GetWindow, GetWindowLongPtrW, HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOPMOST, IsWindowVisible, MINMAXINFO,
+    SW_HIDE, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSENDCHANGING, SWP_NOSIZE,
+    SWP_NOZORDER, SetClassLongPtrW, SetWindowLongPtrW, SetWindowPos, ShowWindow, WINDOWPOS, WM_DPICHANGED, WM_GETMINMAXINFO,
+    WM_MOUSEACTIVATE, WM_NCCALCSIZE, WM_NCDESTROY, WM_WINDOWPOSCHANGING, WNDPROC, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WindowFromPoint,
 };
 
 use super::layout::Rect;
@@ -167,11 +167,7 @@ fn answer_mouse_activation(h: HWND) {
     PREVIOUS.lock().unwrap_or_else(|p| p.into_inner()).push((key, old));
 }
 
-/// Makes the window an island: always on top, never activated by a click, no taskbar button, not in Alt+Tab, no system corner
-/// rounding, no border colour, no shadow, and left out of Aero Peek. Does not move or resize it, does not activate it, and can be
-/// called again (it changes nothing the second time). Errors are for the window itself (not a window); the DWM attributes only exist
-/// on newer Windows and are ignored where the system does not know them.
-pub fn make_island(hwnd: isize) -> anyhow::Result<()> {
+fn configure_island(hwnd: isize, topmost: bool, frameless: bool) -> anyhow::Result<()> {
     let h = hwnd_of(hwnd);
     if !crate::window::exists(hwnd) {
         anyhow::bail!("{hwnd:#x} is not a window");
@@ -206,9 +202,49 @@ pub fn make_island(hwnd: isize) -> anyhow::Result<()> {
         set(DWMWA_NCRENDERING_POLICY, DWMNCRP_DISABLED.0 as u32);
         set(DWMWA_EXCLUDED_FROM_PEEK, 1);
         answer_mouse_activation(h);
-        let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        let mut flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+        if frameless {
+            if previous_proc(hwnd).is_none() {
+                anyhow::bail!("{hwnd:#x} has no island procedure to answer for its frame");
+            }
+            {
+                let mut list = FRAMELESS.lock().unwrap_or_else(|p| p.into_inner());
+                if !list.contains(&hwnd) {
+                    list.push(hwnd);
+                }
+            }
+            flags |= SWP_FRAMECHANGED;
+        }
+        if !topmost {
+            flags |= SWP_NOZORDER;
+        }
+        let _ = SetWindowPos(h, topmost.then_some(HWND_TOPMOST), 0, 0, 0, 0, flags);
     }
     Ok(())
+}
+
+/// Makes the window an island: always on top, never activated by a click, no taskbar button, not in Alt+Tab, no system corner
+/// rounding, no border colour, no shadow, and left out of Aero Peek. Does not move or resize it, does not activate it, and can be
+/// called again (it changes nothing the second time). Errors are for the window itself (not a window); the DWM attributes only exist
+/// on newer Windows and are ignored where the system does not know them.
+pub fn make_island(hwnd: isize) -> anyhow::Result<()> {
+    configure_island(hwnd, true, false)
+}
+
+/// True iff the physical cursor currently lands directly on top of `hwnd` (no popup/menu/desktop covers it and the pointer is inside).
+/// Used by bar hover watchdogs to prevent stuck highlights when `WS_EX_NOACTIVATE` windows miss `WM_MOUSELEAVE`.
+pub fn is_cursor_over_hwnd(hwnd: isize) -> bool {
+    if hwnd == 0 {
+        return false;
+    }
+    unsafe {
+        let mut pt = POINT::default();
+        if GetCursorPos(&mut pt).is_err() {
+            return false;
+        }
+        let hit = WindowFromPoint(pt);
+        !hit.0.is_null() && GetAncestor(hit, GA_ROOT).0 as isize == hwnd
+    }
 }
 
 /// [`make_island`] for a POP-UP that belongs to an island and has the system's round corners (the hover preview, the tray's tip): the
@@ -222,21 +258,7 @@ pub fn make_island(hwnd: isize) -> anyhow::Result<()> {
 /// with a rounded shadow around the band (seen on a user's screen over a light map, 2026-11-13). With no frame there is one rectangle:
 /// what the app draws, what the glass covers, what DWM rounds and shadows and what a DWM thumbnail's destination is measured from.
 pub fn make_popup(hwnd: isize) -> anyhow::Result<()> {
-    make_island(hwnd)?;
-    if previous_proc(hwnd).is_none() {
-        anyhow::bail!("{hwnd:#x} has no island procedure to answer for its frame");
-    }
-    {
-        let mut list = FRAMELESS.lock().unwrap_or_else(|p| p.into_inner());
-        if !list.contains(&hwnd) {
-            list.push(hwnd);
-        }
-    }
-    // (the frame is worked out again now: the window keeps its place and its outer size, the client area becomes all of it)
-    unsafe {
-        let _ = SetWindowPos(hwnd_of(hwnd), None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-    }
-    Ok(())
+    configure_island(hwnd, true, true)
 }
 
 /// Moves and sizes the island so that its CLIENT AREA is `r` (device px, screen coordinates) and keeps it on top, without activating
@@ -301,6 +323,31 @@ pub fn place_desktop(hwnd: isize, r: Rect) -> bool {
             r.width().max(1),
             r.height().max(1),
             SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING,
+        )
+        .is_ok()
+    }
+}
+
+/// Moves a desktop widget to `(left, top)` in screen pixels without querying or changing Z-order or size.
+/// Used during interactive dragging so motion stays jitter-free at display refresh rate.
+pub fn move_desktop(hwnd: isize, left: i32, top: i32) -> bool {
+    if hwnd == 0 {
+        return false;
+    }
+    if let Some(slot) = placed().iter_mut().find(|(h, _)| *h == hwnd) {
+        let w = slot.1.width().max(1);
+        let h = slot.1.height().max(1);
+        slot.1 = Rect::from_xywh(left, top, w, h);
+    }
+    unsafe {
+        SetWindowPos(
+            hwnd_of(hwnd),
+            None,
+            left,
+            top,
+            0,
+            0,
+            SWP_NOZORDER | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING,
         )
         .is_ok()
     }
@@ -380,6 +427,49 @@ pub fn set_visible(hwnd: isize, visible: bool) {
 /// The window's rectangle now, device px (to see where an island really is).
 pub fn rect(hwnd: isize) -> Option<Rect> {
     crate::window::rect(hwnd).map(|(r, _)| Rect::new(r[0], r[1], r[2], r[3]))
+}
+
+/// Configures `hwnd` as a frameless click-through overlay (`WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`)
+/// without DWM non-client borders or corner outlines, and places it behind `behind_hwnd` via [`place_behind`].
+pub fn make_clickthrough(hwnd: isize) -> windows::core::Result<()> {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
+        WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+    };
+    if hwnd == 0 || configure_island(hwnd, false, true).is_err() {
+        return Err(windows::core::Error::empty());
+    }
+    let h = hwnd_of(hwnd);
+    unsafe {
+        let ex = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
+        let next = (ex | WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0 | WS_EX_TRANSPARENT.0) & !WS_EX_APPWINDOW.0;
+        if next != ex {
+            SetWindowLongPtrW(h, GWL_EXSTYLE, next as isize);
+        }
+        SetWindowPos(h, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED)
+    }
+}
+
+/// Places a click-through overlay at `r` just behind `behind_hwnd` (`0` = `HWND_TOPMOST`).
+pub fn place_behind(hwnd: isize, r: Rect, behind_hwnd: isize) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOSENDCHANGING, SetWindowPos};
+    if hwnd == 0 {
+        return false;
+    }
+    remember(hwnd, r);
+    let after = if behind_hwnd != 0 { hwnd_of(behind_hwnd) } else { HWND_TOPMOST };
+    unsafe {
+        SetWindowPos(
+            hwnd_of(hwnd),
+            Some(after),
+            r.left,
+            r.top,
+            r.width().max(1),
+            r.height().max(1),
+            SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING,
+        )
+        .is_ok()
+    }
 }
 
 #[cfg(test)]
@@ -521,5 +611,62 @@ mod tests {
         assert!(make_island(0).is_err());
         assert!(!place(0, Rect::from_xywh(0, 0, 10, 10)));
         assert!(rect(0).is_none());
+        assert!(make_clickthrough(0).is_err());
+        assert!(!place_behind(0, Rect::from_xywh(0, 0, 10, 10), 0));
+    }
+
+    #[test]
+    fn clickthrough_overlay_lets_window_from_point_pass_through() {
+        use windows::Win32::Foundation::POINT;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
+            WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE, WindowFromPoint,
+        };
+        use windows::core::w;
+        // Layered + Transparent overlay (native UpdateLayeredWindow style) always passes WindowFromPoint through:
+        let h_layered = unsafe {
+            CreateWindowExW(
+                WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+                w!("STATIC"),
+                w!(""),
+                WS_POPUP | WS_VISIBLE,
+                10,
+                10,
+                40,
+                40,
+                None,
+                None,
+                None,
+                None,
+            )
+        }
+        .expect("layered test window");
+        let under_layered = unsafe { WindowFromPoint(POINT { x: 25, y: 25 }) };
+        let passed_layered = under_layered != h_layered;
+        unsafe { DestroyWindow(h_layered) }.ok();
+        assert!(passed_layered, "WS_EX_LAYERED | WS_EX_TRANSPARENT must pass WindowFromPoint through");
+
+        // Noreredirect + Transparent without WS_EX_LAYERED: let's observe Windows 11's actual kernel rule!
+        let h_dcomp = unsafe {
+            CreateWindowExW(
+                WS_EX_NOREDIRECTIONBITMAP | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+                w!("STATIC"),
+                w!(""),
+                WS_POPUP | WS_VISIBLE,
+                10,
+                10,
+                40,
+                40,
+                None,
+                None,
+                None,
+                None,
+            )
+        }
+        .expect("dcomp test window");
+        let under_dcomp = unsafe { WindowFromPoint(POINT { x: 25, y: 25 }) };
+        let passed_dcomp = under_dcomp != h_dcomp;
+        unsafe { DestroyWindow(h_dcomp) }.ok();
+        eprintln!("WindowFromPoint passed_layered={passed_layered} passed_dcomp={passed_dcomp}");
     }
 }

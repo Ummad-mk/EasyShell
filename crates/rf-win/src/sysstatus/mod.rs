@@ -32,14 +32,20 @@
 pub mod audio;
 pub mod bluetooth;
 pub mod brightness;
+pub mod bt_battery;
 pub mod btaudio;
+pub mod camera;
+pub mod clipboard;
 pub mod media;
 pub mod network;
 pub mod inuse;
 pub mod power;
 pub mod radio;
+pub mod screentime;
+pub mod spectrum;
 pub mod toggles;
 pub mod wifi;
+pub mod world_clock;
 
 use std::sync::Arc;
 

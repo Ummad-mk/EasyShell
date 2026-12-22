@@ -69,6 +69,12 @@ pub struct RightIsland {
     ime_icons: std::collections::HashMap<String, Option<std::sync::Arc<RenderImage>>>,
     /// A part of a wheel notch turned over the volume symbol and not used yet (a touchpad turns in small parts).
     vol_rest: f32,
+    /// Brief 1.5s pause grace holding the EasyBar media pill across track transitions; vanishes once idle.
+    media_grace: Option<(std::time::Instant, rf_win::sysstatus::media::MediaSnapshot)>,
+    media_last_playing: Option<rf_win::sysstatus::media::MediaSnapshot>,
+    media_grace_task: Option<Task<()>>,
+    hwnd: isize,
+    bar_hover: super::hover_anim::BarHover,
 }
 
 /// A button held on one of the island's own buttons, from the press to the release.
@@ -160,8 +166,33 @@ impl RightIsland {
             })
             .detach();
         }
-        let mut island = RightIsland { glass, mon, content, lines, seconds: clock_seconds_on(cx), clock_task: None, reported, tray_extra: 0.0, focus: None, drives_read: false, status_press: None, lang: Default::default(), vol_rest: 0.0, tip_on: None, ime_icons: Default::default() };
-        cx.observe_global::<super::sysstate::SysState>(|_, cx| cx.notify()).detach();
+        let mut island = RightIsland {
+            glass,
+            mon,
+            content,
+            lines,
+            seconds: clock_seconds_on(cx),
+            clock_task: None,
+            reported,
+            tray_extra: 0.0,
+            focus: None,
+            drives_read: false,
+            status_press: None,
+            lang: Default::default(),
+            vol_rest: 0.0,
+            tip_on: None,
+            ime_icons: Default::default(),
+            media_grace: None,
+            media_last_playing: None,
+            media_grace_task: None,
+            hwnd: 0,
+            bar_hover: super::hover_anim::BarHover::default(),
+        };
+        cx.observe_global::<super::sysstate::SysState>(|me, cx| {
+            me.on_sysstate_changed(cx);
+            cx.notify();
+        })
+        .detach();
         cx.observe_global::<super::weather_state::WeatherState>(|_, cx| cx.notify()).detach();
         island.start_clock(cx);
         island
@@ -743,7 +774,7 @@ fn paint_awake(cx: &mut App) {
 
 /// The keep-awake coffee button. A click holds the screen on for the duration chosen last (indefinitely until one is chosen).
 /// A right click opens that list. Shift+right click falls through to the island's own menu.
-fn awake_button(pal: Palette, emperor: bool, show_timer: bool, k: f32, vertical: bool, mon: MonId, glass: Rc<RefCell<IslandGlass>>, cx: &mut Context<RightIsland>) -> impl IntoElement {
+fn awake_button(pal: Palette, emperor: bool, show_timer: bool, k: f32, vertical: bool, mon: MonId, glass: Rc<RefCell<IslandGlass>>, hbind: &super::hover_anim::HoverBind, cx: &mut Context<RightIsland>) -> impl IntoElement {
     let on = rf_win::sysstatus::toggles::is_awake();
     let rem_min = (on && show_timer && !vertical)
         .then(|| rf_win::sysstatus::toggles::remaining_ms())
@@ -756,24 +787,26 @@ fn awake_button(pal: Palette, emperor: bool, show_timer: bool, k: f32, vertical:
         gpui_kit::rgb(super::host::env_on(mon, cx).accent).into()
     };
     let icon = if emperor || on { accent } else { pal.text().hsla() };
-    let mut wash = accent;
-    wash.a = 0.22;
-    div()
-        .id("dock-awake")
-        .when(!vertical, |d| d.mr(px(plan::RIGHT_GAP * k)))
-        .when(vertical, |d| d.mb(px(plan::RIGHT_GAP * k)))
-        .h(px(plan::BUTTON * k))
-        .when(rem_min.is_none(), |d| d.w(px(plan::BUTTON * k)))
-        .when(rem_min.is_some(), |d| d.px(px(6. * k)).gap(px(4. * k)))
-        .flex_shrink_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(8. * k))
-        .cursor_pointer()
-        .when(on, move |d| d.bg(wash))
-        .hover(move |s| s.bg(hover))
-        .active(move |s| s.bg(pressed))
+    hbind
+        .wire(
+            div()
+                .id("dock-awake")
+                .when(!vertical, |d| d.mr(px(plan::RIGHT_GAP * k)))
+                .when(vertical, |d| d.mb(px(plan::RIGHT_GAP * k)))
+                .h(px(plan::BUTTON * k))
+                .when(rem_min.is_none(), |d| d.w(px(plan::BUTTON * k)))
+                .when(rem_min.is_some(), |d| d.px(px(6. * k)).gap(px(4. * k)))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(8. * k))
+                .cursor_pointer()
+                .active(move |s| s.bg(pressed)),
+            super::hover_anim::key("dock-awake"),
+            None,
+            hover,
+        )
         .child(Icon::new(L::Coffee).size(px(STATUS_GLYPH * k)).text_color(icon))
         .when_some(rem_min, |d, mins| {
             d.child(div().text_size(px(10.5 * k)).font_weight(FontWeight::SEMIBOLD).text_color(icon).child(SharedString::from(format!("{mins}m"))))
@@ -782,6 +815,7 @@ fn awake_button(pal: Palette, emperor: bool, show_timer: bool, k: f32, vertical:
             cx.stop_propagation();
             super::tray_tip::press(cx);
             rf_win::sysstatus::toggles::set_awake(!rf_win::sysstatus::toggles::is_awake());
+            super::osd::show(super::osd::OsdKind::Toggle(L::Coffee, "EasyAwake", rf_win::sysstatus::toggles::is_awake()));
             refresh_awake(cx);
         }))
         .on_mouse_up(MouseButton::Right, cx.listener(move |_, ev: &MouseUpEvent, _, cx| {
@@ -809,30 +843,35 @@ fn awake_button(pal: Palette, emperor: bool, show_timer: bool, k: f32, vertical:
 /// One of the island's own buttons as it looks; what it does is `run_status`, started by the island when a press ends on it
 /// (`RightIsland::status_poll`), because the same press may turn into a drag. (`k` is the dock's size factor: the lengths are dock
 /// units.)
-fn icon_button_tinted(id: &'static str, icon: L, pal: Palette, emperor: bool, k: f32) -> impl IntoElement {
+fn icon_button_tinted(id: &'static str, icon: L, pal: Palette, emperor: bool, k: f32, hbind: &super::hover_anim::HoverBind) -> impl IntoElement {
     let (hover, pressed) = (pal.hover_fill().hsla(), pal.press_plate().hsla());
     let col: Hsla = if emperor { rgb(0xC59B27).into() } else { pal.text().hsla() };
-    div()
-        .id(id)
-        .size(px(plan::BUTTON * k))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(8. * k))
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover))
-        .active(move |s| s.bg(pressed))
+    hbind
+        .wire(
+            div()
+                .id(id)
+                .size(px(plan::BUTTON * k))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(8. * k))
+                .cursor_pointer()
+                .active(move |s| s.bg(pressed)),
+            super::hover_anim::key(id),
+            None,
+            hover,
+        )
         // (18, not 16: the island's symbols looked small for its height, issue 455)
         .child(Icon::new(icon).size(px(STATUS_GLYPH * k)).text_color(col))
 }
 
 /// The battery button: its symbol alone, or (`dock_battery_level`) a symbol with the percentage — side-by-side in EasyBar
 /// (`side_by_side = true`), or stacked in the compact island. Coloured when charging or low (`cc_model::battery_tone`).
-fn battery_button_tinted(cx: &App, pal: Palette, emperor: bool, side_by_side: bool, k: f32) -> gpui::AnyElement {
+fn battery_button_tinted(cx: &App, pal: Palette, emperor: bool, side_by_side: bool, k: f32, hbind: &super::hover_anim::HoverBind) -> gpui::AnyElement {
     let icon = super::sysstate::battery_icon(cx);
     let level = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_battery_level);
     let snap = cx.try_global::<super::sysstate::SysState>().map(|s| s.battery);
-    let Some(snap) = snap.filter(|_| level) else { return icon_button_tinted("dock-battery", icon, pal, emperor, k).into_any_element() };
+    let Some(snap) = snap.filter(|_| level) else { return icon_button_tinted("dock-battery", icon, pal, emperor, k, hbind).into_any_element() };
     let color: gpui::Hsla = if emperor {
         rgb(0xC59B27).into()
     } else {
@@ -845,20 +884,29 @@ fn battery_button_tinted(cx: &App, pal: Palette, emperor: bool, side_by_side: bo
     };
     let (hover, pressed) = (pal.hover_fill().hsla(), pal.press_plate().hsla());
     if side_by_side {
-        let mut b = div()
-            .id("dock-battery")
-            .h(px(plan::BUTTON * k))
-            .w(px(54. * k))
-            .px(px(4. * k))
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_center()
-            .gap(px(3. * k))
-            .rounded(px(8. * k))
-            .cursor_pointer()
-            .hover(move |s| s.bg(hover))
-            .active(move |s| s.bg(pressed))
+        let mut b = hbind
+            .wire(
+                div()
+                    .id("dock-battery")
+                    .h(px(plan::BUTTON * k))
+                    .w(px(54. * k))
+                    .px(px(4. * k))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(3. * k))
+                    .rounded(px(8. * k))
+                    .cursor_pointer()
+                    .active(move |s| s.bg(pressed)),
+                super::hover_anim::key("dock-battery"),
+                None,
+                hover,
+            )
+            .on_mouse_down(MouseButton::Middle, move |_, _, cx| {
+                cx.stop_propagation();
+                super::sysstate::toggle_power_mode(cx);
+            })
             .child(Icon::new(icon).size(px(15. * k)).text_color(color));
         if let Some(p) = snap.percent {
             b = b.child(
@@ -867,17 +915,22 @@ fn battery_button_tinted(cx: &App, pal: Palette, emperor: bool, side_by_side: bo
         }
         return b.into_any_element();
     }
-    let mut b = div()
-        .id("dock-battery")
-        .size(px(plan::BUTTON * k))
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .rounded(px(8. * k))
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover))
-        .active(move |s| s.bg(pressed))
+    let mut b = hbind
+        .wire(
+            div()
+                .id("dock-battery")
+                .size(px(plan::BUTTON * k))
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .rounded(px(8. * k))
+                .cursor_pointer()
+                .active(move |s| s.bg(pressed)),
+            super::hover_anim::key("dock-battery"),
+            None,
+            hover,
+        )
         .child(Icon::new(icon).size(px(14. * k)).text_color(color));
     if let Some(p) = snap.percent {
         b = b.child(
@@ -900,23 +953,28 @@ fn read_language() -> rf_win::inputlang::Current {
 /// The input-language button: the language's short name ("TUR", "ENG") in a button of the others' size, as Windows' taskbar writes it.
 /// The IME's mode button is the same with the IME's symbol ("あ", "A", "中"), larger, as Windows' does (`id` tells them apart).
 /// Before the first reading with a window in front there is no name yet: the symbol stands in.
-fn lang_button(id: &'static str, code: &str, pal: Palette, emperor: bool, k: f32) -> gpui::AnyElement {
+fn lang_button(id: &'static str, code: &str, pal: Palette, emperor: bool, k: f32, hbind: &super::hover_anim::HoverBind) -> gpui::AnyElement {
     if code.is_empty() {
-        return icon_button_tinted(id, L::Languages, pal, emperor, k).into_any_element();
+        return icon_button_tinted(id, L::Languages, pal, emperor, k, hbind).into_any_element();
     }
     let (hover, pressed) = (pal.hover_fill().hsla(), pal.press_plate().hsla());
     let (size, line) = if code.chars().count() == 1 { (14., 18.) } else { (11., 14.) };
     let text_col: Hsla = if emperor { rgb(0xC59B27).into() } else { pal.text().hsla() };
-    div()
-        .id(id)
-        .size(px(plan::BUTTON * k))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(8. * k))
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover))
-        .active(move |s| s.bg(pressed))
+    hbind
+        .wire(
+            div()
+                .id(id)
+                .size(px(plan::BUTTON * k))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(8. * k))
+                .cursor_pointer()
+                .active(move |s| s.bg(pressed)),
+            super::hover_anim::key(id),
+            None,
+            hover,
+        )
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(text_col)
         .child(div().text_size(px(size * k)).line_height(px(line * k)).child(SharedString::from(code.to_string())))
@@ -926,19 +984,24 @@ fn lang_button(id: &'static str, code: &str, pal: Palette, emperor: bool, k: f32
 /// The input language's button while the window in front types through an IME: the IME in use by its own icon, as Windows' taskbar
 /// shows it (`rf_win::inputlang::active_tool`); a keyboard while the IME in use cannot be told (with "a different input method for
 /// each app window" on) or its icon is not read yet.
-fn ime_button(icon: Option<std::sync::Arc<RenderImage>>, pal: Palette, emperor: bool, k: f32) -> gpui::AnyElement {
-    let Some(icon) = icon else { return icon_button_tinted("dock-ime", L::Keyboard, pal, emperor, k).into_any_element() };
+fn ime_button(icon: Option<std::sync::Arc<RenderImage>>, pal: Palette, emperor: bool, k: f32, hbind: &super::hover_anim::HoverBind) -> gpui::AnyElement {
+    let Some(icon) = icon else { return icon_button_tinted("dock-ime", L::Keyboard, pal, emperor, k, hbind).into_any_element() };
     let (hover, pressed) = (pal.hover_fill().hsla(), pal.press_plate().hsla());
-    div()
-        .id("dock-ime")
-        .size(px(plan::BUTTON * k))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(8. * k))
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover))
-        .active(move |s| s.bg(pressed))
+    hbind
+        .wire(
+            div()
+                .id("dock-ime")
+                .size(px(plan::BUTTON * k))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(8. * k))
+                .cursor_pointer()
+                .active(move |s| s.bg(pressed)),
+            super::hover_anim::key("dock-ime"),
+            None,
+            hover,
+        )
         .child(gpui_kit::img(icon).size(px(20. * k)))
         .into_any_element()
 }
@@ -988,16 +1051,21 @@ fn show_desktop_on(cx: &App) -> bool {
 
 /// The "Show desktop" strip: a thin bar with a hairline on its left, as at the end of Windows' taskbar. A click minimizes every window
 /// and shows the desktop, the next one brings them back (Win+D's own toggle, `shell::keylayer`).
-fn show_desktop_strip(pal: Palette, k: f32, vertical: bool) -> impl IntoElement {
-    div()
-        .id("dock-show-desktop")
-        .when(!vertical, |d| d.ml(px(plan::RIGHT_GAP * k)).w(px(plan::SHOW_DESKTOP_W * k)).h(px(plan::BUTTON * k)))
-        .when(vertical, |d| d.mt(px(plan::RIGHT_GAP * k)).h(px(plan::SHOW_DESKTOP_W * k)).w(px(plan::BUTTON * k)))
-        .flex_shrink_0()
-        .rounded(px(3. * k))
-        .border_l_1()
-        .border_color(pal.separator().hsla())
-        .hover(move |s| s.bg(pal.hover_fill().hsla()))
+fn show_desktop_strip(pal: Palette, k: f32, vertical: bool, hbind: &super::hover_anim::HoverBind) -> impl IntoElement {
+    hbind
+        .wire(
+            div()
+                .id("dock-show-desktop")
+                .when(!vertical, |d| d.ml(px(plan::RIGHT_GAP * k)).w(px(plan::SHOW_DESKTOP_W * k)).h(px(plan::BUTTON * k)))
+                .when(vertical, |d| d.mt(px(plan::RIGHT_GAP * k)).h(px(plan::SHOW_DESKTOP_W * k)).w(px(plan::BUTTON * k)))
+                .flex_shrink_0()
+                .rounded(px(3. * k))
+                .border_l_1()
+                .border_color(pal.separator().hsla()),
+            super::hover_anim::key("dock-show-desktop"),
+            None,
+            pal.hover_fill().hsla(),
+        )
         .on_click(|_, _, _| crate::shell::keylayer::toggle_show_desktop())
 }
 
@@ -1035,7 +1103,7 @@ pub fn set_dnd(on: bool) {
 
 /// The bell, wearing its badge while there are notifications (suppressed while Do Not Disturb is active).
 /// Right-click toggles Do Not Disturb (`BellOff`) without interfering with Shift+Right-click island menu.
-fn bell_button(pal: Palette, emperor: bool, dnd_pref: bool, badge: Option<usize>, k: f32, on_click: impl Fn(&mut App) + 'static) -> impl IntoElement {
+fn bell_button(pal: Palette, emperor: bool, dnd_pref: bool, badge: Option<usize>, k: f32, hbind: &super::hover_anim::HoverBind, on_click: impl Fn(&mut App) + 'static) -> impl IntoElement {
     let (hover, pressed) = (pal.hover_fill().hsla(), pal.press_plate().hsla());
     let dnd = dnd_pref || is_dnd();
     DND_ACTIVE.store(dnd, std::sync::atomic::Ordering::Relaxed);
@@ -1046,17 +1114,22 @@ fn bell_button(pal: Palette, emperor: bool, dnd_pref: bool, badge: Option<usize>
     let bell_col: Hsla = if emperor { rgb(0xC59B27).into() } else if dnd { pal.text_secondary().hsla() } else { pal.text().hsla() };
     let badge_bg: Hsla = if emperor { rgb(0xC59B27).into() } else { look.accent };
     let badge_fg: Hsla = if emperor { rgb(0xFFFFFF).into() } else { look.on_accent };
-    div()
-        .id("dock-bell")
-        .relative()
-        .size(px(plan::BUTTON * k))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(8. * k))
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover))
-        .active(move |s| s.bg(pressed))
+    hbind
+        .wire(
+            div()
+                .id("dock-bell")
+                .relative()
+                .size(px(plan::BUTTON * k))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(8. * k))
+                .cursor_pointer()
+                .active(move |s| s.bg(pressed)),
+            super::hover_anim::key("dock-bell"),
+            None,
+            hover,
+        )
         .child(Icon::new(if dnd { L::BellOff } else { L::Bell }).size(px(STATUS_GLYPH * k)).text_color(bell_col))
         .when_some(badge, |d, count| {
             d.child(
@@ -1088,6 +1161,7 @@ fn bell_button(pal: Palette, emperor: bool, dnd_pref: bool, badge: Option<usize>
             let next = !is_dnd();
             set_dnd(next);
             crate::settings::update(cx, |st| st.dock_dnd = next);
+            super::osd::show(super::osd::OsdKind::Toggle(L::BellOff, "Do Not Disturb", next));
             cx.refresh_windows();
         })
 }
@@ -1165,6 +1239,18 @@ fn open_output_devices(cx: &mut App) {
 
 impl Render for RightIsland {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.hwnd == 0 {
+            self.hwnd = crate::look::window::hwnd_of(window);
+        }
+        let hwnd_me = self.hwnd;
+        let hbind = super::hover_anim::HoverBind::from_hover(&self.bar_hover, {
+            let me = cx.entity().downgrade();
+            move |id, on, cx| {
+                let _ = me.update(cx, |this, cx| {
+                    this.on_bar_hover(id, on, hwnd_me, cx);
+                });
+            }
+        });
         let (pal, fallback) = super::host::frame_palette_raw(&self.glass, window);
         // While a panel's glass has grown out of this island (grow_host.rs) the island's own glass is put away and the whole row stays on
         // the panel's glass: the island paints no fill of its own over it (nothing of the row fades, so no frames are asked for).
@@ -1252,18 +1338,23 @@ impl Render for RightIsland {
                 })
                 .when(tp.show_sysmon_in_idle && clock_alpha > 0.02, |d| {
                     d.child(
-                        div()
-                            .id("top-pill-idle-sysmon")
-                            .opacity(clock_alpha)
-                            .w(px(20.0))
-                            .h(px(20.0))
-                            .rounded_full()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(hover))
-                            .active(move |s| s.bg(pressed))
+                        hbind
+                            .wire(
+                                div()
+                                    .id("top-pill-idle-sysmon")
+                                    .opacity(clock_alpha)
+                                    .w(px(20.0))
+                                    .h(px(20.0))
+                                    .rounded_full()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .active(move |s| s.bg(pressed)),
+                                super::hover_anim::key("top-pill-idle-sysmon"),
+                                None,
+                                hover,
+                            )
                             .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                                 cx.stop_propagation();
                                 super::sysmon_panel::toggle(mon, cx);
@@ -1322,20 +1413,25 @@ impl Render for RightIsland {
             // Fixed-width timestamp box so changing seconds/minutes NEVER shifts other icons on EasyBar.
             let time_w = if self.seconds { 76.0 } else { 56.0 };
             let total_w = if self.seconds { 160.0 } else { 140.0 };
-            h_flex()
-                .id("dock-clock")
-                .ml(px(plan::RIGHT_SEP_GAP * k))
-                .w(px(total_w))
-                .flex_shrink_0()
-                .h(px(24.0))
-                .px(px(6.0))
-                .gap(px(6.0))
-                .items_center()
-                .justify_end()
-                .rounded(px(5.0))
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover))
-                .active(move |s| s.bg(pressed))
+            hbind
+                .wire(
+                    h_flex()
+                        .id("dock-clock")
+                        .ml(px(plan::RIGHT_SEP_GAP * k))
+                        .w(px(total_w))
+                        .flex_shrink_0()
+                        .h(px(24.0))
+                        .px(px(6.0))
+                        .gap(px(6.0))
+                        .items_center()
+                        .justify_end()
+                        .rounded(px(5.0))
+                        .cursor_pointer()
+                        .active(move |s| s.bg(pressed)),
+                    super::hover_anim::key("dock-clock"),
+                    None,
+                    hover,
+                )
                 .child(div().flex_shrink_0().text_size(px(12.0)).text_color(pal.text_secondary().hsla()).child(self.lines.date.clone()))
                 .child(
                     div()
@@ -1353,19 +1449,24 @@ impl Render for RightIsland {
                 .on_click(move |_, _, cx| open_calendar(mon, cx))
                 .into_any_element()
         } else {
-            v_flex()
-                .id("dock-clock")
-                // (the gap after the separator that follows the coffee button, and the status buttons when any are shown)
-                .when(!vertical, |d| d.ml(px(plan::RIGHT_SEP_GAP * k)).w(px(plan::clock_width(&self.lines) * k)))
-                .when(vertical, |d| d.mt(px(plan::RIGHT_SEP_GAP * k)).w_full())
-                .h(px(plan::CLOCK_H * k))
-                .px(px(plan::CLOCK_PAD / 2.0 * k))
-                .when(!vertical, |d| d.items_end()).when(vertical, |d| d.items_center())
-                .justify_center()
-                .rounded(px(8. * k))
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover))
-                .active(move |s| s.bg(pressed))
+            hbind
+                .wire(
+                    v_flex()
+                        .id("dock-clock")
+                        // (the gap after the separator that follows the coffee button, and the status buttons when any are shown)
+                        .when(!vertical, |d| d.ml(px(plan::RIGHT_SEP_GAP * k)).w(px(plan::clock_width(&self.lines) * k)))
+                        .when(vertical, |d| d.mt(px(plan::RIGHT_SEP_GAP * k)).w_full())
+                        .h(px(plan::CLOCK_H * k))
+                        .px(px(plan::CLOCK_PAD / 2.0 * k))
+                        .when(!vertical, |d| d.items_end()).when(vertical, |d| d.items_center())
+                        .justify_center()
+                        .rounded(px(8. * k))
+                        .cursor_pointer()
+                        .active(move |s| s.bg(pressed)),
+                    super::hover_anim::key("dock-clock"),
+                    None,
+                    hover,
+                )
                 .child(div().text_size(px(13. * k)).line_height(px(16. * k)).child(self.lines.time.clone()))
                 .child(div().text_size(px(12. * k)).line_height(px(15. * k)).text_color(pal.text_secondary().hsla()).child(self.lines.date.clone()))
                 .on_hover(cx.listener(|me, on: &bool, _, cx| me.own_hover(OwnTip::Clock, *on, cx)))
@@ -1381,17 +1482,17 @@ impl Render for RightIsland {
             let mut row = h_flex().relative().flex_shrink_0().items_center().when(vertical, |d| d.flex_col());
             for (i, which) in buttons.iter().copied().enumerate() {
                 let button = match which {
-                    Status::Eject => icon_button_tinted("dock-eject", L::Eject, pal, bar_emperor, k).into_any_element(),
-                    Status::Security => icon_button_tinted("dock-security", L::ShieldCheck, pal, bar_emperor, k).into_any_element(),
+                    Status::Eject => icon_button_tinted("dock-eject", L::Eject, pal, bar_emperor, k, &hbind).into_any_element(),
+                    Status::Security => icon_button_tinted("dock-security", L::ShieldCheck, pal, bar_emperor, k, &hbind).into_any_element(),
                     // (as Windows' taskbar: the IME in use by its icon while the window in front types through one, else the language)
-                    Status::Language if self.lang.ime_layout => ime_button(self.lang_icon(), pal, bar_emperor, k),
-                    Status::Language => lang_button("dock-language", &self.lang.code, pal, bar_emperor, k),
+                    Status::Language if self.lang.ime_layout => ime_button(self.lang_icon(), pal, bar_emperor, k, &hbind),
+                    Status::Language => lang_button("dock-language", &self.lang.code, pal, bar_emperor, k, &hbind),
                     // (nothing to type in: a cross drawn as the other symbols are, as Windows' taskbar draws its own, not the letter)
-                    Status::ImeMode if self.ime_off() => icon_button_tinted("dock-ime-mode", L::X, pal, bar_emperor, k).into_any_element(),
-                    Status::ImeMode => lang_button("dock-ime-mode", &self.lang.ime, pal, bar_emperor, k),
-                    Status::Network => icon_button_tinted("dock-network", network_icon, pal, bar_emperor, k).into_any_element(),
-                    Status::Volume => icon_button_tinted("dock-volume", volume_icon, pal, bar_emperor, k).into_any_element(),
-                    Status::Battery => battery_button_tinted(cx, pal, bar_emperor, menu_bar && !vertical, k),
+                    Status::ImeMode if self.ime_off() => icon_button_tinted("dock-ime-mode", L::X, pal, bar_emperor, k, &hbind).into_any_element(),
+                    Status::ImeMode => lang_button("dock-ime-mode", &self.lang.ime, pal, bar_emperor, k, &hbind),
+                    Status::Network => icon_button_tinted("dock-network", network_icon, pal, bar_emperor, k, &hbind).into_any_element(),
+                    Status::Volume => icon_button_tinted("dock-volume", volume_icon, pal, bar_emperor, k, &hbind).into_any_element(),
+                    Status::Battery => battery_button_tinted(cx, pal, bar_emperor, menu_bar && !vertical, k, &hbind),
                 };
                 row = row.child(
                     div()
@@ -1442,16 +1543,21 @@ impl Render for RightIsland {
             let secondary = if dark { gpui_kit::rgba(0xFFFFFFB8) } else { gpui_kit::rgba(0x1A1A1AB0) };
             let frames = super::start_button::StartButton::default().frames(0);
             let scale_factor = window.scale_factor();
-            let logo_btn = div()
-                .id("top-pill-start")
-                .size(px(plan::LOGO * k))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(8. * k))
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover))
-                .active(move |s| s.bg(pressed))
+            let logo_btn = hbind
+                .wire(
+                    div()
+                        .id("top-pill-start")
+                        .size(px(plan::LOGO * k))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(8. * k))
+                        .cursor_pointer()
+                        .active(move |s| s.bg(pressed)),
+                    super::hover_anim::key("top-pill-start"),
+                    None,
+                    hover,
+                )
                 .child(super::start_button::logo(frames, k, scale_factor, pal.mix, false))
                 .on_click(move |_, _, cx| super::left::press_start(mon, cx))
                 .on_mouse_up(MouseButton::Right, move |ev: &MouseUpEvent, _, cx| {
@@ -1465,18 +1571,22 @@ impl Render for RightIsland {
                     }
                 });
             let search_el = (show_field || show_btn).then(|| {
-                h_flex()
-                    .id("top-pill-search")
-                    .ml(px(plan::LOGO_GAP * k))
-                    .w(px(if show_field { plan::SEARCH_W } else { plan::SEARCH_BUTTON } * k))
-                    .h(px(if show_field { plan::SEARCH_H } else { plan::SEARCH_BUTTON } * k))
-                    .when(show_field, |d| d.px(px(plan::FIELD_PAD_X * k)).gap(px(plan::FIELD_GAP * k)))
-                    .when(show_btn, |d| d.justify_center())
-                    .items_center()
-                    .rounded_full()
-                    .bg(field_bg)
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(pressed_bg))
+                hbind
+                    .wire(
+                        h_flex()
+                            .id("top-pill-search")
+                            .ml(px(plan::LOGO_GAP * k))
+                            .w(px(if show_field { plan::SEARCH_W } else { plan::SEARCH_BUTTON } * k))
+                            .h(px(if show_field { plan::SEARCH_H } else { plan::SEARCH_BUTTON } * k))
+                            .when(show_field, |d| d.px(px(plan::FIELD_PAD_X * k)).gap(px(plan::FIELD_GAP * k)))
+                            .when(show_btn, |d| d.justify_center())
+                            .items_center()
+                            .rounded_full()
+                            .cursor_pointer(),
+                        super::hover_anim::key("top-pill-search"),
+                        Some(field_bg.into()),
+                        pressed_bg,
+                    )
                     .child(Icon::new(L::Search).size(px(plan::FIELD_ICON * k)).flex_shrink_0().text_color(secondary))
                     .when(show_field, |d| {
                         d.child(div().text_size(px(13. * k)).text_color(secondary).child(crate::t!("Ara")))
@@ -1515,18 +1625,23 @@ impl Render for RightIsland {
         // In Top Pill island mode: keep a single EasyStats Menus icon opening the tabbed box.
         let sysmon_btn = (top_pill.is_some() && !menu_bar).then(|| {
             let fg = pal.text().hsla();
-            div()
-                .id("top-pill-sysmon-btn")
-                .mr(px(plan::RIGHT_GAP * k))
-                .w(px(plan::BUTTON * k))
-                .h(px(plan::BUTTON * k))
-                .rounded_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover))
-                .active(move |s| s.bg(pressed))
+            hbind
+                .wire(
+                    div()
+                        .id("top-pill-sysmon-btn")
+                        .mr(px(plan::RIGHT_GAP * k))
+                        .w(px(plan::BUTTON * k))
+                        .h(px(plan::BUTTON * k))
+                        .rounded_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .active(move |s| s.bg(pressed)),
+                    super::hover_anim::key("top-pill-sysmon-btn"),
+                    None,
+                    hover,
+                )
                 .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                     cx.stop_propagation();
                     super::sysmon_panel::toggle(mon, cx);
@@ -1539,60 +1654,240 @@ impl Render for RightIsland {
         let tp_cfg = cx.try_global::<crate::settings::Settings>().map(|s| s.dock_top_pill).unwrap_or_default();
         let dnd_pref = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_dnd);
         let temp_f = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.temp_unit_fahrenheit);
-        let bar_stats = tp_cfg.bar_show_stats_numbers.then(|| cx.try_global::<super::sysstate::SysState>().and_then(|s| s.stats)).flatten();
+        let bar_stats = cx.try_global::<super::sysstate::SysState>().and_then(|s| s.stats);
+        let bat_snap = cx.try_global::<super::sysstate::SysState>().map(|s| s.battery);
         let easybar_stats_btns = menu_bar.then(|| {
-            let mk = |id: &'static str, icon: L, label: Option<String>, tab: super::sysmon_panel::Tab| {
-                div()
-                    .id(id)
-                    .h(px(24.0))
-                    .when(label.is_none(), |d| d.w(px(28.0)).justify_center())
-                    .when(label.is_some(), |d| d.px(px(6.0)).gap(px(4.0)))
-                    .rounded(px(6.0))
-                    .flex()
+            let meter_track = Hsla { a: 0.22, ..bar_icon_col };
+            let v_chars = |letters: &'static str, frac: f32, bar_col: Hsla| {
+                let f = frac.clamp(0.05, 1.0);
+                h_flex()
+                    .gap(px(2.5))
                     .items_center()
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(hover))
-                    .active(move |s| s.bg(pressed))
+                    .child(
+                        v_flex()
+                            .items_center()
+                            .children(letters.chars().map(|ch| {
+                                div()
+                                    .text_size(px(6.5))
+                                    .line_height(px(6.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(Hsla { a: 0.85, ..bar_icon_col })
+                                    .child(ch.to_string())
+                            })),
+                    )
+                    .child(
+                        div()
+                            .w(px(5.0))
+                            .h(px(16.0))
+                            .rounded(px(2.5))
+                            .bg(meter_track)
+                            .border_1()
+                            .border_color(Hsla { a: 0.28, ..bar_icon_col })
+                            .flex()
+                            .flex_col()
+                            .justify_end()
+                            .overflow_hidden()
+                            .child(div().w_full().h(relative(f)).rounded(px(1.5)).bg(bar_col)),
+                    )
+            };
+            let meter_btn = |id: &'static str, tab: super::sysmon_panel::Tab, body: gpui::AnyElement| {
+                hbind
+                    .wire(
+                        h_flex()
+                            .id(id)
+                            .h(px(22.0))
+                            .px(px(3.5))
+                            .rounded(px(5.0))
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .active(move |s| s.bg(pressed)),
+                        super::hover_anim::key(id),
+                        None,
+                        hover,
+                    )
                     .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                         cx.stop_propagation();
                         super::sysmon_panel::open_tab(mon, tab, cx);
                     })
-                    .child(Icon::new(icon).size(px(15.0)).text_color(bar_icon_col))
-                    .when_some(label, |d, txt| {
-                        d.child(div().text_size(px(11.0)).font_weight(FontWeight::MEDIUM).text_color(bar_icon_col).child(txt))
-                    })
+                    .child(body)
             };
-            let cpu_lbl = bar_stats.map(|st| format!("{}%", st.cpu_pct));
-            let mem_lbl = bar_stats.map(|st| format!("{}%", st.ram_pct));
-            let sens_lbl = bar_stats.and_then(|st| st.temp_c.map(|c| {
-                if temp_f { format!("{:.0}°", c * 9.0 / 5.0 + 32.0) } else { format!("{:.0}°", c) }
-            }));
-            let bat_lbl = bar_stats.and_then(|st| st.power_w.map(|w| format!("{:.0}W", w)));
+
+            let up_frac = bar_stats.map_or(0.05, |s| ((s.net_up_bps as f32) / (512.0 * 1024.0)).sqrt().clamp(0.08, 1.0));
+            let down_frac = bar_stats.map_or(0.05, |s| ((s.net_down_bps as f32) / (2.0 * 1024.0 * 1024.0)).sqrt().clamp(0.08, 1.0));
+            let net_meter = tp_cfg.bar_show_stats_mem.then(|| {
+                let net_body = h_flex()
+                    .gap(px(2.5))
+                    .items_center()
+                    .child(
+                        v_flex().items_center().children("NET".chars().map(|ch| {
+                            div().text_size(px(6.5)).line_height(px(6.0)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.85, ..bar_icon_col }).child(ch.to_string())
+                        })),
+                    )
+                    .child(
+                        v_flex()
+                            .w(px(5.5))
+                            .h(px(16.0))
+                            .gap(px(1.5))
+                            .child(
+                                div().w_full().flex_1().rounded(px(2.0)).bg(meter_track).flex().flex_col().justify_end().overflow_hidden()
+                                    .child(div().w_full().h(relative(up_frac)).bg(rgb(0xF43F5E))),
+                            )
+                            .child(
+                                div().w_full().flex_1().rounded(px(2.0)).bg(meter_track).flex().flex_col().justify_end().overflow_hidden()
+                                    .child(div().w_full().h(relative(down_frac)).bg(rgb(0x22D3EE))),
+                            ),
+                    )
+                    .into_any_element();
+                meter_btn("easybar-net-btn", super::sysmon_panel::Tab::Combined, net_body)
+            });
+
+            let disk_frac = bar_stats.map_or(0.25, |s| f32::from(s.disk_pct) / 100.0);
+            let ssd_meter = tp_cfg.bar_show_stats_mem.then(|| {
+                let io_hot = bar_stats.is_some_and(|s| s.disk_read_bps + s.disk_write_bps > 2 * 1024 * 1024);
+                let col = if io_hot { rgb(0xF59E0B).into() } else { bar_icon_col };
+                meter_btn("easybar-ssd-btn", super::sysmon_panel::Tab::Combined, v_chars("SSD", disk_frac, col).into_any_element())
+            });
+            let mem_pct = bar_stats.map_or(0, |s| s.ram_pct);
+            let mem_meter = tp_cfg.bar_show_stats_mem.then(|| {
+                let col = if mem_pct >= 85 { rgb(0xEF4444).into() } else { bar_icon_col };
+                meter_btn(
+                    "easybar-mem-btn",
+                    super::sysmon_panel::Tab::Memory,
+                    h_flex()
+                        .gap(px(3.0))
+                        .items_center()
+                        .child(v_chars("MEM", f32::from(mem_pct) / 100.0, col))
+                        .when(tp_cfg.bar_show_stats_numbers, |d| {
+                            d.child(div().text_size(px(10.0)).font_weight(FontWeight::MEDIUM).text_color(bar_icon_col).child(format!("{mem_pct}%")))
+                        })
+                        .into_any_element(),
+                )
+            });
+            let cpu_pct = bar_stats.map_or(0, |s| s.cpu_pct);
+            let cpu_meter = tp_cfg.bar_show_stats_cpu.then(|| {
+                let col: Hsla = if cpu_pct >= 80 { rgb(0xF43F5E).into() } else if cpu_pct >= 50 { rgb(0x22D3EE).into() } else { bar_icon_col };
+                meter_btn(
+                    "easybar-cpu-btn",
+                    super::sysmon_panel::Tab::Combined,
+                    h_flex()
+                        .gap(px(3.0))
+                        .items_center()
+                        .child(v_chars("CPU", f32::from(cpu_pct) / 100.0, col))
+                        .when(tp_cfg.bar_show_stats_numbers, |d| {
+                            d.child(div().text_size(px(10.0)).font_weight(FontWeight::MEDIUM).text_color(bar_icon_col).child(format!("{cpu_pct}%")))
+                        })
+                        .into_any_element(),
+                )
+            });
+            let gpu_pct = bar_stats.map_or(0, |s| s.gpu_pct);
+            let gpu_meter = tp_cfg.bar_show_stats_cpu.then(|| {
+                meter_btn("easybar-gpu-btn", super::sysmon_panel::Tab::Combined, v_chars("GPU", f32::from(gpu_pct) / 100.0, bar_icon_col).into_any_element())
+            });
+            let fps_val = bar_stats.and_then(|s| s.fps).map_or_else(|| "--".into(), |f| format!("{f}"));
+            let fps_meter = tp_cfg.bar_show_stats_cpu.then(|| {
+                let body = v_flex()
+                    .items_center()
+                    .justify_center()
+                    .child(div().text_size(px(6.5)).line_height(px(7.0)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.78, ..bar_icon_col }).child("FPS"))
+                    .child(div().text_size(px(10.0)).line_height(px(10.5)).font_weight(FontWeight::BOLD).text_color(bar_icon_col).child(fps_val))
+                    .into_any_element();
+                meter_btn("easybar-fps-btn", super::sysmon_panel::Tab::Combined, body)
+            });
+            let sens_lbl = bar_stats
+                .and_then(|st| st.temp_c)
+                .map_or_else(|| "--°".into(), |c| if temp_f { format!("{:.0}°", c * 9.0 / 5.0 + 32.0) } else { format!("{:.0}°", c) });
+            let temp_frac = bar_stats.and_then(|st| st.temp_c).map_or(0.3, |c| (c / 100.0).clamp(0.05, 1.0));
+            let temp_meter = tp_cfg.bar_show_stats_sensors.then(|| {
+                let body = h_flex()
+                    .gap(px(4.0))
+                    .items_center()
+                    .child(div().text_size(px(11.0)).font_weight(FontWeight::MEDIUM).text_color(bar_icon_col).child(sens_lbl))
+                    .child(
+                        canvas(
+                            move |_, _, _| {},
+                            move |bounds, _, window, _| {
+                                let cx_p = f32::from(bounds.origin.x) + f32::from(bounds.size.width) * 0.5;
+                                let cy_p = f32::from(bounds.origin.y) + f32::from(bounds.size.height) * 0.5;
+                                let r = (f32::from(bounds.size.width) * 0.5 - 1.8).max(3.0);
+                                let mut pb = PathBuilder::stroke(px(1.6));
+                                for i in 0..=16 {
+                                    let a = -2.35 + (i as f32 / 16.0) * 4.7;
+                                    let pt = point(px(cx_p + r * a.cos()), px(cy_p + r * a.sin()));
+                                    if i == 0 { pb.move_to(pt); } else { pb.line_to(pt); }
+                                }
+                                if let Ok(p) = pb.build() {
+                                    window.paint_path(p, Hsla { a: 0.35, ..bar_icon_col });
+                                }
+                                let needle = -2.35 + temp_frac * 4.7;
+                                let mut np = PathBuilder::stroke(px(1.6));
+                                np.move_to(point(px(cx_p), px(cy_p)));
+                                np.line_to(point(px(cx_p + (r - 0.8) * needle.cos()), px(cy_p + (r - 0.8) * needle.sin())));
+                                if let Ok(p) = np.build() {
+                                    window.paint_path(p, bar_icon_col);
+                                }
+                            },
+                        )
+                        .w(px(14.0))
+                        .h(px(14.0)),
+                    )
+                    .into_any_element();
+                meter_btn("easybar-sens-btn", super::sysmon_panel::Tab::Sensors, body)
+            });
+            let bat_eta_meter = (tp_cfg.bar_show_stats_battery && bat_snap.is_some_and(|b| b.present)).then(|| {
+                let b = bat_snap.unwrap_or_default();
+                let top_line = if b.charging {
+                    "CHG".to_string()
+                } else if b.on_ac {
+                    "AC".to_string()
+                } else if let Some(m) = b.minutes_left {
+                    format!("{}:{:02}", m / 60, m % 60)
+                } else {
+                    bar_stats.and_then(|s| s.power_w).map_or_else(|| "BAT".into(), |w| format!("{:.0}W", w.abs()))
+                };
+                let pct_line = b.percent.map_or_else(|| "--%".into(), |p| format!("{p}%"));
+                let body = v_flex()
+                    .items_end()
+                    .justify_center()
+                    .child(div().text_size(px(8.5)).line_height(px(9.0)).font_weight(FontWeight::MEDIUM).text_color(bar_icon_col).child(top_line))
+                    .child(div().text_size(px(8.5)).line_height(px(9.0)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.88, ..bar_icon_col }).child(pct_line))
+                    .into_any_element();
+                meter_btn("easybar-bat-btn", super::sysmon_panel::Tab::EasyBattery, body)
+            });
             h_flex()
                 .mr(px(plan::RIGHT_GAP * k))
                 .gap(px(2.0))
                 .items_center()
-                .children(tp_cfg.bar_show_stats_cpu.then(|| mk("easybar-cpu-btn", L::Activity, cpu_lbl, super::sysmon_panel::Tab::Cpu)))
-                .children(tp_cfg.bar_show_stats_mem.then(|| mk("easybar-mem-btn", L::HardDrive, mem_lbl, super::sysmon_panel::Tab::Memory)))
-                .children(tp_cfg.bar_show_stats_sensors.then(|| mk("easybar-sens-btn", L::Thermometer, sens_lbl, super::sysmon_panel::Tab::Sensors)))
-                .children(tp_cfg.bar_show_stats_battery.then(|| mk("easybar-bat-btn", L::Zap, bat_lbl, super::sysmon_panel::Tab::EasyBattery)))
+                .children(net_meter)
+                .children(ssd_meter)
+                .children(mem_meter)
+                .children(cpu_meter)
+                .children(gpu_meter)
+                .children(fps_meter)
+                .children(temp_meter)
+                .children(bat_eta_meter)
         });
 
         let easybar_privacy_pill = (menu_bar && tp_cfg.bar_show_privacy).then(|| {
             let iu = cx.try_global::<super::sysstate::SysState>().map(|s| s.inuse.clone()).unwrap_or_default();
             iu.any().then(|| {
                 let icon = if !iu.camera.is_empty() { L::Video } else { L::Mic };
-                div()
-                    .id("easybar-privacy-btn")
-                    .mr(px(4.0))
-                    .px(px(6.0))
-                    .h(px(22.0))
-                    .rounded(px(6.0))
-                    .flex()
-                    .items_center()
-                    .gap(px(4.0))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(hover))
+                hbind
+                    .wire(
+                        div()
+                            .id("easybar-privacy-btn")
+                            .mr(px(4.0))
+                            .px(px(6.0))
+                            .h(px(22.0))
+                            .rounded(px(6.0))
+                            .flex()
+                            .items_center()
+                            .gap(px(4.0))
+                            .cursor_pointer(),
+                        super::hover_anim::key("easybar-privacy-btn"),
+                        None,
+                        hover,
+                    )
                     .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                         cx.stop_propagation();
                         super::panel::toggle_control_centre_on(mon, cx);
@@ -1605,40 +1900,188 @@ impl Render for RightIsland {
         let easybar_quick_utils = menu_bar.then(|| {
             let mut row = h_flex().gap(px(2.0)).items_center();
             let mut any = false;
+            if tp_cfg.bar_show_power_cycler {
+                any = true;
+                use rf_win::sysstatus::toggles::PowerMode;
+                let (pwr_mode, saver_on) = super::sysstate::power_mode(cx);
+                let (pwr_icon, pwr_tag, pwr_col, pwr_bg): (L, &'static str, Hsla, Hsla) = match pwr_mode {
+                    PowerMode::Performance => {
+                        let c: Hsla = if bar_emperor { rgb(0xE0B43E).into() } else { rgb(0xF59E0B).into() };
+                        (L::Zap, "Perf", c, Hsla { a: 0.0, ..c })
+                    }
+                    PowerMode::Efficiency => {
+                        let c: Hsla = if bar_emperor {
+                            rgb(0xE0B43E).into()
+                        } else if pal.mix < 0.5 {
+                            rgb(0x34D399).into()
+                        } else {
+                            rgb(0x16A34A).into()
+                        };
+                        (L::Leaf, "Eco", c, Hsla { a: 0.0, ..c })
+                    }
+                    PowerMode::Balanced => (L::Gauge, "Bal", bar_icon_col, Hsla { a: 0.0, ..bar_icon_col }),
+                };
+                let _ = &pwr_bg;
+                let tip_txt: SharedString = match (pwr_mode, saver_on) {
+                    (PowerMode::Performance, false) => "Power mode: Best Performance (click for Best Power Efficiency)".into(),
+                    (PowerMode::Performance, true) => "Power mode: Best Performance · Energy Saver active (click for Best Power Efficiency)".into(),
+                    (PowerMode::Efficiency, false) => "Power mode: Best Power Efficiency (click for Balanced)".into(),
+                    (PowerMode::Efficiency, true) => "Power mode: Best Power Efficiency · Energy Saver active (click for Balanced)".into(),
+                    (PowerMode::Balanced, true) => "Power mode: Balanced · Energy Saver active (click for Best Performance)".into(),
+                    (PowerMode::Balanced, false) => "Power mode: Balanced (click for Best Performance)".into(),
+                };
+                row = row.child(
+                    hbind
+                        .wire(
+                            h_flex()
+                                .id("easybar-power-btn")
+                                .h(px(22.0))
+                                .px(px(6.0))
+                                .gap(px(3.5))
+                                .rounded(px(5.0))
+                                .items_center()
+                                .cursor_pointer()
+                                .active(move |s| s.bg(pressed)),
+                            super::hover_anim::key("easybar-power-btn"),
+                            None,
+                            hover,
+                        )
+                        .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip_txt.clone()).build(w, cx))
+                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                            cx.stop_propagation();
+                            super::sysstate::toggle_power_mode(cx);
+                        })
+                        .on_mouse_up(MouseButton::Right, move |_, _, cx| {
+                            cx.stop_propagation();
+                            super::panel_parts::open_uri("ms-settings:powersleep");
+                        })
+                        .child(Icon::new(pwr_icon).size(px(13.0)).text_color(pwr_col))
+                        .child(div().text_size(px(10.5)).font_weight(FontWeight::SEMIBOLD).text_color(pwr_col).child(pwr_tag))
+                        .when(saver_on, |d| d.child(div().size(px(5.0)).rounded_full().bg(rgb(0x3fb950)))),
+                );
+            }
             if tp_cfg.bar_show_quick_snip {
                 any = true;
                 row = row.child(
-                    div()
-                        .id("easybar-snip-btn")
-                        .w(px(26.0))
-                        .h(px(22.0))
-                        .rounded(px(5.0))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(hover))
+                    hbind
+                        .wire(
+                            div()
+                                .id("easybar-snip-btn")
+                                .w(px(26.0))
+                                .h(px(22.0))
+                                .rounded(px(5.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer(),
+                            super::hover_anim::key("easybar-snip-btn"),
+                            None,
+                            hover,
+                        )
                         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                             cx.stop_propagation();
-                            super::panel_parts::open_uri("ms-screenclip:");
+                            super::snip::launch(cx);
                         })
                         .child(Icon::new(L::Scissors).size(px(14.0)).text_color(bar_icon_col)),
-                );
+                )
+                .child(
+                    hbind
+                        .wire(
+                            div()
+                                .id("easybar-clip-btn")
+                                .w(px(26.0))
+                                .h(px(22.0))
+                                .rounded(px(5.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer(),
+                            super::hover_anim::key("easybar-clip-btn"),
+                            None,
+                            hover,
+                        )
+                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                            cx.stop_propagation();
+                            super::clipboard::toggle(mon, cx);
+                        })
+                        .child(Icon::new(L::Copy).size(px(13.5)).text_color(bar_icon_col)),
+                )
+                .child(
+                    hbind
+                        .wire(
+                            div()
+                                .id("easybar-pocket-btn")
+                                .w(px(26.0))
+                                .h(px(22.0))
+                                .rounded(px(5.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer(),
+                            super::hover_anim::key("easybar-pocket-btn"),
+                            None,
+                            hover,
+                        )
+                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                            cx.stop_propagation();
+                            super::drop_pocket::toggle(mon, cx);
+                        })
+                        .child(Icon::new(L::FolderOpen).size(px(13.5)).text_color(bar_icon_col)),
+                )
+                .children({
+                    let space = rf_win::dock::spaces::current();
+                    (space.total > 1).then(|| {
+                        hbind
+                            .wire(
+                                div()
+                                    .id("easybar-space-btn")
+                                    .px(px(6.0))
+                                    .h(px(22.0))
+                                    .rounded(px(5.0))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.0))
+                                    .cursor_pointer(),
+                                super::hover_anim::key("easybar-space-btn"),
+                                None,
+                                hover,
+                            )
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                cx.stop_propagation();
+                                rf_win::dock::spaces::step(1);
+                                super::osd::show(super::osd::OsdKind::Toggle(L::Monitor, "Next Space", true));
+                            })
+                            .on_mouse_down(MouseButton::Middle, |_, _, cx| {
+                                cx.stop_propagation();
+                                rf_win::dock::spaces::step(-1);
+                            })
+                            .on_mouse_up(MouseButton::Right, |_, _, cx| {
+                                cx.stop_propagation();
+                                rf_win::dock::spaces::open_task_view();
+                            })
+                            .child(div().text_size(px(10.0)).font_weight(FontWeight::SEMIBOLD).text_color(bar_icon_col).child(space.name))
+                    })
+                });
             }
             if tp_cfg.bar_show_quick_dark {
                 any = true;
                 let sys_dark = rf_win::sysstatus::toggles::is_dark();
                 row = row.child(
-                    div()
-                        .id("easybar-dark-btn")
-                        .w(px(26.0))
-                        .h(px(22.0))
-                        .rounded(px(5.0))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(hover))
+                    hbind
+                        .wire(
+                            div()
+                                .id("easybar-dark-btn")
+                                .w(px(26.0))
+                                .h(px(22.0))
+                                .rounded(px(5.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer(),
+                            super::hover_anim::key("easybar-dark-btn"),
+                            None,
+                            hover,
+                        )
                         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                             cx.stop_propagation();
                             rf_win::sysstatus::toggles::set_dark(!sys_dark);
@@ -1666,17 +2109,22 @@ impl Render for RightIsland {
                     super::plan::WeatherPicture::Thunder => L::CloudLightning,
                     super::plan::WeatherPicture::Hail => L::CloudHail,
                 };
-                div()
-                    .id("easybar-weather-btn")
-                    .mr(px(4.0))
-                    .px(px(6.0))
-                    .h(px(22.0))
-                    .rounded(px(6.0))
-                    .flex()
-                    .items_center()
-                    .gap(px(4.0))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(hover))
+                hbind
+                    .wire(
+                        div()
+                            .id("easybar-weather-btn")
+                            .mr(px(4.0))
+                            .px(px(6.0))
+                            .h(px(22.0))
+                            .rounded(px(6.0))
+                            .flex()
+                            .items_center()
+                            .gap(px(4.0))
+                            .cursor_pointer(),
+                        super::hover_anim::key("easybar-weather-btn"),
+                        None,
+                        hover,
+                    )
                     .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                         cx.stop_propagation();
                         super::actions::open_dock_settings_app(cx);
@@ -1686,170 +2134,189 @@ impl Render for RightIsland {
             })
         }).flatten();
 
-        let easybar_center_media = (menu_bar && tp_cfg.bar_show_media).then(|| {
-            let media_snap = cx.try_global::<super::sysstate::SysState>().and_then(|s| s.media.clone()).unwrap_or_default();
-            let sess = media_snap.session;
-            let timeline = media_snap.timeline;
-            let sources = media_snap.sources;
-            let (label, playing, has_track, can_prev) = match sess.filter(|m| !m.title.trim().is_empty()) {
-                Some(m) => {
-                    let lbl = if m.artist.trim().is_empty() {
-                        m.title
-                    } else {
-                        format!("{} — {}", m.title, m.artist)
-                    };
-                    (lbl, m.playing, true, m.can_previous)
-                }
-                None => (String::from("Now Playing"), false, false, false),
-            };
-            let track_frac = timeline.map_or(0.0, |tl| tl.fraction_at(std::time::Instant::now(), playing)).clamp(0.0, 1.0);
-            let pill_bg = if bar_emperor {
-                Hsla::transparent_black()
-            } else {
-                pal.field_fill().hsla()
-            };
-            let pill_border: Hsla = if bar_emperor {
-                rgb(super::look::EMPEROR_GOLD).into()
-            } else {
-                pal.separator().hsla()
-            };
-            let pill_border = Hsla { a: (pill_border.a * 0.65).max(0.14), ..pill_border };
-            let pill_accent: Hsla = if bar_emperor { rgb(super::look::EMPEROR_GOLD).into() } else { bar_icon_col };
-            div()
-                .id("easybar-media-pill")
-                .relative()
-                .overflow_hidden()
-                .w(px(super::now_playing::PILL_W))
-                .h(px(22.0))
-                .rounded(px(6.0))
-                .bg(pill_bg)
-                .border_1()
-                .border_color(pill_border)
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover))
-                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                    cx.stop_propagation();
-                    super::now_playing::toggle(mon, cx);
-                })
-                .child(
-                    h_flex()
-                        .size_full()
-                        .px(px(6.0))
-                        .gap(px(4.0))
-                        .items_center()
-                        .justify_center()
-                        .when(has_track, |d| {
-                            d.child(
-                                div()
-                                    .size(px(5.5))
-                                    .rounded_full()
-                                    .flex_shrink_0()
-                                    .bg(if playing { pill_accent } else { Hsla { a: 0.35, ..pill_accent } }),
-                            )
-                        })
-                        .when(!has_track, |d| d.child(Icon::new(L::Music).size(px(12.0)).text_color(pill_accent)))
-                        .child(
+        let easybar_center_media = (menu_bar && tp_cfg.bar_show_media)
+            .then(|| {
+                let live_media = cx.try_global::<super::sysstate::SysState>().and_then(|s| s.media.clone());
+                let media_snap = select_active_media_pill(live_media.as_ref(), self.media_grace.as_ref(), std::time::Instant::now())?;
+                let m = media_snap.session?;
+                let timeline = media_snap.timeline;
+                let sources = media_snap.sources;
+                let playing = m.playing;
+                let can_prev = m.can_previous;
+                let label = if m.artist.trim().is_empty() {
+                    m.title
+                } else {
+                    format!("{} — {}", m.title, m.artist)
+                };
+                let track_frac = timeline.map_or(0.0, |tl| tl.fraction_at(std::time::Instant::now(), playing)).clamp(0.0, 1.0);
+                let pill_bg = if bar_emperor {
+                    Hsla::transparent_black()
+                } else {
+                    pal.field_fill().hsla()
+                };
+                let pill_border: Hsla = if bar_emperor {
+                    rgb(super::look::EMPEROR_GOLD).into()
+                } else {
+                    pal.separator().hsla()
+                };
+                let pill_border = Hsla { a: (pill_border.a * 0.65).max(0.14), ..pill_border };
+                let pill_accent: Hsla = if bar_emperor { rgb(super::look::EMPEROR_GOLD).into() } else { bar_icon_col };
+                Some(
+                    hbind
+                        .wire(
                             div()
-                                .flex_1()
-                                .min_w_0()
+                                .id("easybar-media-pill")
+                                .relative()
                                 .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
-                                .text_size(px(11.5))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(bar_icon_col)
-                                .child(label),
+                                .w(px(super::now_playing::PILL_W))
+                                .h(px(22.0))
+                                .rounded(px(6.0))
+                                .border_1()
+                                .border_color(pill_border)
+                                .cursor_pointer(),
+                            super::hover_anim::key("easybar-media-pill"),
+                            Some(pill_bg),
+                            hover,
                         )
-                        .when(sources > 1 && has_track, |d| {
-                            d.child(
-                                div()
-                                    .id("easybar-media-src")
-                                    .px(px(4.0))
-                                    .py(px(1.0))
-                                    .rounded(px(3.5))
-                                    .bg(hover)
-                                    .text_size(px(9.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(pill_accent)
-                                    .hover(move |s| s.bg(pressed))
-                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                        cx.stop_propagation();
-                                        super::sysstate::media_next_source(cx);
-                                    })
-                                    .child(format!("{}/{}", media_snap.source + 1, sources)),
-                            )
+                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                            cx.stop_propagation();
+                            super::now_playing::toggle(mon, cx);
                         })
-                        .when(has_track, |d| {
-                            d.when(can_prev, |d| {
-                                d.child(
+                        .child(
+                            h_flex()
+                                .size_full()
+                                .px(px(6.0))
+                                .gap(px(4.0))
+                                .items_center()
+                                .justify_center()
+                                .child(
                                     div()
-                                        .id("easybar-media-prev")
-                                        .w(px(18.0))
-                                        .h(px(18.0))
+                                        .size(px(5.5))
+                                        .rounded_full()
                                         .flex_shrink_0()
-                                        .rounded(px(4.0))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .cursor_pointer()
-                                        .hover(move |s| s.bg(pressed))
+                                        .bg(if playing { pill_accent } else { Hsla { a: 0.45, ..pill_accent } }),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis()
+                                        .text_size(px(11.5))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(bar_icon_col)
+                                        .child(label),
+                                )
+                                .when(sources > 1, |d| {
+                                    d.child(
+                                        hbind
+                                            .wire(
+                                                div()
+                                                    .id("easybar-media-src")
+                                                    .px(px(4.0))
+                                                    .py(px(1.0))
+                                                    .rounded(px(3.5))
+                                                    .text_size(px(9.0))
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(pill_accent),
+                                                super::hover_anim::key("easybar-media-src"),
+                                                Some(hover),
+                                                pressed,
+                                            )
+                                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                                cx.stop_propagation();
+                                                super::sysstate::media_next_source(cx);
+                                            })
+                                            .child(format!("{}/{}", media_snap.source + 1, sources)),
+                                    )
+                                })
+                                .when(can_prev, |d| {
+                                    d.child(
+                                        hbind
+                                            .wire(
+                                                div()
+                                                    .id("easybar-media-prev")
+                                                    .w(px(18.0))
+                                                    .h(px(18.0))
+                                                    .flex_shrink_0()
+                                                    .rounded(px(4.0))
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .cursor_pointer(),
+                                                super::hover_anim::key("easybar-media-prev"),
+                                                None,
+                                                pressed,
+                                            )
+                                            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                                cx.stop_propagation();
+                                                super::sysstate::media_transport(rf_win::sysstatus::media::Transport::Previous, cx);
+                                            })
+                                            .child(Icon::new(L::SkipBack).size(px(10.5)).text_color(pill_accent)),
+                                    )
+                                })
+                                .child(
+                                    hbind
+                                        .wire(
+                                            div()
+                                                .id("easybar-media-play")
+                                                .w(px(19.0))
+                                                .h(px(18.0))
+                                                .flex_shrink_0()
+                                                .rounded(px(4.0))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .cursor_pointer(),
+                                            super::hover_anim::key("easybar-media-play"),
+                                            None,
+                                            pressed,
+                                        )
                                         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                                             cx.stop_propagation();
-                                            super::sysstate::media_transport(rf_win::sysstatus::media::Transport::Previous, cx);
+                                            super::sysstate::media_transport(rf_win::sysstatus::media::Transport::PlayPause, cx);
                                         })
-                                        .child(Icon::new(L::SkipBack).size(px(10.5)).text_color(pill_accent)),
+                                        .child(Icon::new(if playing { L::Pause } else { L::Play }).size(px(11.0)).text_color(pill_accent)),
                                 )
-                            })
-                            .child(
+                                .child(
+                                    hbind
+                                        .wire(
+                                            div()
+                                                .id("easybar-media-next")
+                                                .w(px(18.0))
+                                                .h(px(18.0))
+                                                .flex_shrink_0()
+                                                .rounded(px(4.0))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .cursor_pointer(),
+                                            super::hover_anim::key("easybar-media-next"),
+                                            None,
+                                            pressed,
+                                        )
+                                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                            cx.stop_propagation();
+                                            super::sysstate::media_transport(rf_win::sysstatus::media::Transport::Next, cx);
+                                        })
+                                        .child(Icon::new(L::SkipForward).size(px(10.5)).text_color(pill_accent)),
+                                ),
+                        )
+                        .when(track_frac > 0.0, |d| {
+                            d.child(
                                 div()
-                                    .id("easybar-media-play")
-                                    .w(px(19.0))
-                                    .h(px(18.0))
-                                    .flex_shrink_0()
-                                    .rounded(px(4.0))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .cursor_pointer()
-                                    .hover(move |s| s.bg(pressed))
-                                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                                        cx.stop_propagation();
-                                        super::sysstate::media_transport(rf_win::sysstatus::media::Transport::PlayPause, cx);
-                                    })
-                                    .child(Icon::new(if playing { L::Pause } else { L::Play }).size(px(11.0)).text_color(pill_accent)),
-                            )
-                            .child(
-                                div()
-                                    .id("easybar-media-next")
-                                    .w(px(18.0))
-                                    .h(px(18.0))
-                                    .flex_shrink_0()
-                                    .rounded(px(4.0))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .cursor_pointer()
-                                    .hover(move |s| s.bg(pressed))
-                                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                                        cx.stop_propagation();
-                                        super::sysstate::media_transport(rf_win::sysstatus::media::Transport::Next, cx);
-                                    })
-                                    .child(Icon::new(L::SkipForward).size(px(10.5)).text_color(pill_accent)),
+                                    .absolute()
+                                    .bottom(px(0.0))
+                                    .left(px(0.0))
+                                    .h(px(2.0))
+                                    .w(relative(track_frac))
+                                    .bg(Hsla { a: 0.78, ..pill_accent }),
                             )
                         }),
                 )
-                .when(has_track && track_frac > 0.0, |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .bottom(px(0.0))
-                            .left(px(0.0))
-                            .h(px(2.0))
-                            .w(relative(track_frac))
-                            .bg(Hsla { a: 0.78, ..pill_accent }),
-                    )
-                })
-        });
+            })
+            .flatten();
         let bar_logical_w = f32::from(window.viewport_size().width);
 
         let menu_bar_left = menu_bar.then(|| {
@@ -1874,16 +2341,21 @@ impl Render for RightIsland {
                 .gap(px(4.0))
                 .items_center()
                 .children(tp_cfg.bar_show_start.then(|| {
-                    div()
-                        .id("menubar-start-btn")
-                        .w(px(26.0))
-                        .h(px(22.0))
-                        .rounded(px(5.0))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(hover))
+                    hbind
+                        .wire(
+                            div()
+                                .id("menubar-start-btn")
+                                .w(px(26.0))
+                                .h(px(22.0))
+                                .rounded(px(5.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer(),
+                            super::hover_anim::key("menubar-start-btn"),
+                            None,
+                            hover,
+                        )
                         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                             cx.stop_propagation();
                             super::left::press_start(mon, cx);
@@ -1891,15 +2363,20 @@ impl Render for RightIsland {
                         .child(Icon::new(L::LayoutGrid).size(px(14.0)).text_color(fg))
                 }))
                 .children(tp_cfg.bar_show_brand.then(|| {
-                    div()
-                        .id("menubar-brand-btn")
-                        .px(px(8.0))
-                        .h(px(22.0))
-                        .rounded(px(5.0))
-                        .flex()
-                        .items_center()
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(hover))
+                    hbind
+                        .wire(
+                            div()
+                                .id("menubar-brand-btn")
+                                .px(px(8.0))
+                                .h(px(22.0))
+                                .rounded(px(5.0))
+                                .flex()
+                                .items_center()
+                                .cursor_pointer(),
+                            super::hover_anim::key("menubar-brand-btn"),
+                            None,
+                            hover,
+                        )
                         .text_size(px(12.0))
                         .font_weight(FontWeight::BOLD)
                         .text_color(brand_fg)
@@ -1911,18 +2388,23 @@ impl Render for RightIsland {
                 }))
                 .when_some(fg_app, |d, (hwnd, title)| {
                     d.child(
-                        div()
-                            .id("menubar-fg-app")
-                            .flex_shrink(1.0)
-                            .min_w_0()
-                            .max_w(px(150.0))
-                            .px(px(7.0))
-                            .h(px(22.0))
-                            .rounded(px(5.0))
-                            .flex()
-                            .items_center()
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(hover))
+                        hbind
+                            .wire(
+                                div()
+                                    .id("menubar-fg-app")
+                                    .flex_shrink(1.0)
+                                    .min_w_0()
+                                    .max_w(px(150.0))
+                                    .px(px(7.0))
+                                    .h(px(22.0))
+                                    .rounded(px(5.0))
+                                    .flex()
+                                    .items_center()
+                                    .cursor_pointer(),
+                                super::hover_anim::key("menubar-fg-app"),
+                                None,
+                                hover,
+                            )
                             .text_size(px(11.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(brand_fg)
@@ -1932,18 +2414,62 @@ impl Render for RightIsland {
                             })
                             .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(title)),
                     )
+                    .when(
+                        cx.try_global::<crate::settings::Settings>().is_none_or(|st| st.dock_win_snap_actions),
+                        |d| {
+                            let snap_btn = |id: &'static str, label: &'static str, side: rf_win::dock::winops::SnapSide| {
+                                hbind
+                                    .wire(
+                                        div()
+                                            .id(id)
+                                            .px(px(4.0))
+                                            .h(px(18.0))
+                                            .rounded(px(4.0))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .cursor_pointer(),
+                                        super::hover_anim::key(id),
+                                        None,
+                                        hover,
+                                    )
+                                    .text_size(px(9.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(Hsla { a: 0.72, ..brand_fg })
+                                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                        cx.stop_propagation();
+                                        rf_win::dock::winops::snap_window(hwnd, side);
+                                    })
+                                    .child(label)
+                            };
+                            d.child(
+                                h_flex()
+                                    .flex_shrink_0()
+                                    .gap(px(1.5))
+                                    .items_center()
+                                    .child(snap_btn("menubar-snap-l", "◧", rf_win::dock::winops::SnapSide::Left))
+                                    .child(snap_btn("menubar-snap-r", "◨", rf_win::dock::winops::SnapSide::Right))
+                                    .child(snap_btn("menubar-snap-m", "□", rf_win::dock::winops::SnapSide::Maximize)),
+                            )
+                        },
+                    )
                 })
                 .children(tp_cfg.bar_show_search.then(|| {
-                    div()
-                        .id("menubar-search-btn")
-                        .px(px(7.0))
-                        .h(px(22.0))
-                        .gap(px(4.0))
-                        .rounded(px(5.0))
-                        .flex()
-                        .items_center()
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(hover))
+                    hbind
+                        .wire(
+                            div()
+                                .id("menubar-search-btn")
+                                .px(px(7.0))
+                                .h(px(22.0))
+                                .gap(px(4.0))
+                                .rounded(px(5.0))
+                                .flex()
+                                .items_center()
+                                .cursor_pointer(),
+                            super::hover_anim::key("menubar-search-btn"),
+                            None,
+                            hover,
+                        )
                         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                             cx.stop_propagation();
                             super::left::press_start(mon, cx);
@@ -1956,7 +2482,7 @@ impl Render for RightIsland {
         // the New Year's snow on the island's glass (seasonal.rs; the box is exactly the glass), none while the merged bar has it
         let snow = (top_pill.is_none() && crate::seasonal::on(cx) && !self.glass.borrow().merged() && !super::snow_strip::covers(self.mon, cx)).then(|| crate::seasonal::snow_cap(None, rf_win::dock::layout::radius() * k, pal.mix < 0.5));
         let awake_btn = if !menu_bar || tp_cfg.bar_show_awake {
-            Some(awake_button(pal, bar_emperor, tp_cfg.bar_show_awake_timer, k, vertical, mon, self.glass.clone(), cx).into_any_element())
+            Some(awake_button(pal, bar_emperor, tp_cfg.bar_show_awake_timer, k, vertical, mon, self.glass.clone(), &hbind, cx).into_any_element())
         } else {
             None
         };
@@ -1967,7 +2493,7 @@ impl Render for RightIsland {
                     .when(!vertical, |d| d.ml(px(plan::RIGHT_GAP * k))).when(vertical, |d| d.mt(px(plan::RIGHT_GAP * k)))
                     .on_hover(cx.listener(|me, on: &bool, _, cx| me.own_hover(OwnTip::Bell, *on, cx)))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| super::tray_tip::press(cx))
-                    .child(bell_button(pal, bar_emperor, dnd_pref, badge, k, move |cx| open_notifications(mon, cx))),
+                    .child(bell_button(pal, bar_emperor, dnd_pref, badge, k, &hbind, move |cx| open_notifications(mon, cx))),
             )
         } else {
             None
@@ -1978,7 +2504,7 @@ impl Render for RightIsland {
                     .id("dock-show-desktop-tip")
                     .on_hover(cx.listener(|me, on: &bool, _, cx| me.own_hover(OwnTip::ShowDesktop, *on, cx)))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| super::tray_tip::press(cx))
-                    .child(show_desktop_strip(pal, k, vertical)),
+                    .child(show_desktop_strip(pal, k, vertical, &hbind)),
             )
         } else {
             None
@@ -2082,6 +2608,65 @@ impl Render for RightIsland {
     }
 }
 
+/// Returns `Some(snapshot)` for the EasyBar Now Playing pill ONLY when media is actively playing
+/// (or briefly within a 1.5s pause grace window across track changes); returns `None` when idle.
+pub(crate) fn select_active_media_pill(
+    live: Option<&rf_win::sysstatus::media::MediaSnapshot>,
+    grace: Option<&(std::time::Instant, rf_win::sysstatus::media::MediaSnapshot)>,
+    now: std::time::Instant,
+) -> Option<rf_win::sysstatus::media::MediaSnapshot> {
+    let is_active = |m: &rf_win::sysstatus::media::MediaSnapshot| {
+        m.session.as_ref().is_some_and(|s| s.playing && !s.title.trim().is_empty())
+    };
+    if let Some(m) = live.filter(|m| is_active(m)) {
+        return Some(m.clone());
+    }
+    grace.and_then(|(until, snap)| (now < *until && snap.session.as_ref().is_some_and(|s| !s.title.trim().is_empty())).then(|| snap.clone()))
+}
+
+impl RightIsland {
+    fn on_bar_hover(&mut self, id: u64, on: bool, hwnd: isize, cx: &mut Context<Self>) {
+        if on && self.hwnd == 0 {
+            self.hwnd = hwnd;
+        }
+        if self.bar_hover.set_hover(id, on, std::time::Instant::now()) {
+            self.bar_hover.ensure_loop(
+                self.hwnd,
+                cx,
+                |v| &mut v.bar_hover,
+                |v, cx| {
+                    if v.tip_on.take().is_some() {
+                        super::tray_tip::hover(None, cx);
+                    }
+                },
+            );
+            cx.notify();
+        }
+    }
+
+    fn on_sysstate_changed(&mut self, cx: &mut Context<Self>) {
+        let live = cx.try_global::<super::sysstate::SysState>().and_then(|s| s.media.clone());
+        let active = live.as_ref().filter(|m| m.session.as_ref().is_some_and(|s| s.playing && !s.title.trim().is_empty()));
+        if let Some(m) = active {
+            self.media_last_playing = Some(m.clone());
+            self.media_grace = None;
+            self.media_grace_task = None;
+        } else if let Some(prev) = self.media_last_playing.take() {
+            let until = std::time::Instant::now() + Duration::from_millis(1_500);
+            self.media_grace = Some((until, prev));
+            self.media_grace_task = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(Duration::from_millis(1_520)).await;
+                let _ = this.update(cx, |me, cx| {
+                    me.media_grace = None;
+                    me.media_grace_task = None;
+                    super::now_playing::dismiss_if_idle(cx);
+                    cx.notify();
+                });
+            }));
+        }
+    }
+}
+
 /// Classifies a hit control index on the home right island into its menu spot.
 /// The tray overflow chevron opens the full glass menu on right-click (`for_menu = true`) since it has no right-click action of its
 /// own, while returning `None` for left double-clicks (`for_menu = false`) so rapidly toggling the overflow panel never triggers Show desktop.
@@ -2155,5 +2740,38 @@ mod tests {
         assert_eq!(super::badge_text(99), "99");
         assert_eq!(super::badge_text(100), "99+");
         assert_eq!(super::badge_text(4000), "99+");
+    }
+
+    #[test]
+    fn now_playing_pill_hides_when_idle_or_paused_past_grace() {
+        use rf_win::sysstatus::media::{MediaSession, MediaSnapshot};
+        let now = std::time::Instant::now();
+        let make = |title: &str, playing: bool| MediaSnapshot {
+            available: true,
+            session: Some(MediaSession {
+                title: title.into(),
+                artist: "Artist".into(),
+                app: "Spotify".into(),
+                playing,
+                can_previous: true,
+                can_next: true,
+                can_toggle: true,
+                ..Default::default()
+            }),
+            timeline: None,
+            source: 0,
+            sources: 1,
+        };
+        assert!(super::select_active_media_pill(None, None, now).is_none());
+        let paused = make("Track", false);
+        assert!(super::select_active_media_pill(Some(&paused), None, now).is_none(), "paused without grace must hide");
+        let empty = make("   ", true);
+        assert!(super::select_active_media_pill(Some(&empty), None, now).is_none(), "blank title must hide");
+        let playing = make("Song", true);
+        assert!(super::select_active_media_pill(Some(&playing), None, now).is_some());
+        let grace = (now + std::time::Duration::from_millis(800), make("Song", false));
+        assert!(super::select_active_media_pill(Some(&paused), Some(&grace), now).is_some(), "grace holds pill briefly across track switches");
+        let expired = (now - std::time::Duration::from_millis(10), make("Song", false));
+        assert!(super::select_active_media_pill(Some(&paused), Some(&expired), now).is_none(), "expired grace must hide");
     }
 }

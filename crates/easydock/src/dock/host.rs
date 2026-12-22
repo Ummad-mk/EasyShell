@@ -244,6 +244,18 @@ impl Prefs {
         ))
     }
 
+    /// Optional light/dark glass tone lock for Dock islands (`Some(dark)` for Light/Dark/Emperor, `None` for adaptive).
+    pub fn dock_theme_tone(&self, dock_adaptive: bool) -> Option<bool> {
+        use crate::settings::ThemePref;
+        match self.theme {
+            ThemePref::Light | ThemePref::Emperor => Some(false),
+            ThemePref::Dark | ThemePref::Black | ThemePref::EmperorDark => Some(true),
+            ThemePref::System | ThemePref::Translucent | ThemePref::Acrylic => {
+                if dock_adaptive { None } else { Some(rf_win::accent::system_is_dark()) }
+            }
+        }
+    }
+
     /// Optional light/dark glass tone lock for EasyBar (`Some(dark)` for Light/Dark/Emperor, `None` for adaptive).
     pub fn bar_theme_tone(&self, dock_adaptive: bool) -> Option<bool> {
         if !self.menu_bar_mode() {
@@ -1160,6 +1172,33 @@ pub fn home_work(cx: &App) -> Option<(f32, Rect)> {
     Some((mon.scale(), mon.work))
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(super) struct HomeMonitor {
+    pub work: Rect,
+    pub scale: f32,
+}
+
+pub(super) fn home_monitor(cx: &App) -> Option<HomeMonitor> {
+    let (mon, _) = cx.try_global::<Host>()?.area()?;
+    Some(HomeMonitor { work: mon.work, scale: mon.scale() })
+}
+
+pub(super) fn is_dark(cx: &App) -> bool {
+    cx.try_global::<Env>().is_none_or(|e| e.dark)
+}
+
+pub(super) fn lowest_island_hwnd(cx: &App) -> isize {
+    let Some(h) = cx.try_global::<Host>() else { return 0 };
+    let hwnds: Vec<isize> = h.home().placed.iter().map(|p| p.hwnd).collect();
+    rf_win::dock::band_backdrop::lowest_island(&hwnds)
+}
+
+pub(super) fn dock_window_rects(cx: &App) -> Vec<Rect> {
+    let Some(h) = cx.try_global::<Host>() else { return Vec::new() };
+    let Some(geo) = h.home().geo else { return Vec::new() };
+    [Kind::Left, Kind::Middle, Kind::Right].into_iter().map(|k| geo.glass(k)).collect()
+}
+
 /// Device px per dock unit (the monitor's scale times the dock's size) as of the last layout, for the dock on this monitor.
 /// `None` before a layout.
 pub fn dock_unit_on(mon: MonId, cx: &App) -> Option<f32> {
@@ -1597,6 +1636,7 @@ pub fn request_layout(cx: &mut App) {
         let right_plain = host.prefs.right_is_plain();
         let dock_plain = host.prefs.dock_is_plain();
         let bar_fx = host.prefs.bar_glass_effects();
+        let dock_tone = host.prefs.dock_theme_tone(adaptive);
         let bar_tone = host.prefs.bar_theme_tone(adaptive);
         let now = backdrop::now_ms();
         if let Some(dock) = host.dock_mut(id) {
@@ -1613,12 +1653,12 @@ pub fn request_layout(cx: &mut App) {
                     let mut g = p.glass.borrow_mut();
                     g.set_square(menu_bar);
                     g.set_fx_override(bar_fx);
-                    g.set_theme_tone(bar_tone, now);
+                    g.set_theme_tone(if menu_bar { bar_tone } else { dock_tone }, now);
                     g.set_plain(right_plain);
                 } else {
                     let mut g = p.glass.borrow_mut();
                     g.set_fx_override(None);
-                    g.set_theme_tone(None, now);
+                    g.set_theme_tone(dock_tone, now);
                     g.set_plain(dock_plain);
                 }
                 if own {
@@ -2152,6 +2192,40 @@ fn on_system_event(ev: SystemEvent, cx: &mut App) {
                 right.update(cx, |v, cx| v.refresh_clock(cx));
             }
         }
+        SystemEvent::Suspending => {
+            log::info!("dock: OS suspend received — pausing glass & animations");
+            super::band_backdrop::refresh(cx);
+        }
+        SystemEvent::Resumed => {
+            log::info!("dock: OS wake received — scheduling staggered recovery");
+            // Stage 1 (300 ms): light monitor/work-area/clock resync after display driver wakes.
+            cx.spawn(async move |cx| {
+                cx.background_executor().timer(Duration::from_millis(300)).await;
+                let _ = cx.update(|cx| {
+                    refresh_hide_flag(cx);
+                    let _ = sync_docks(cx);
+                    request_layout(cx);
+                    for right in right_islands(cx) {
+                        right.update(cx, |v, cx| v.refresh_clock(cx));
+                    }
+                    crate::shell::cover::layout_changed(cx);
+                });
+                // Stage 2 (700 ms): single-shot HyperGlass reset bypassing [5s, 30s, 120s] retry stall.
+                cx.background_executor().timer(Duration::from_millis(400)).await;
+                let _ = cx.update(|cx| {
+                    let now_ms = cx.try_global::<Host>().map_or(0, |h| h.now_ms());
+                    if let Some(host) = cx.try_global::<Host>() {
+                        for p in host.docks.iter().flat_map(|d| &d.placed) {
+                            p.glass.borrow_mut().force_resume_now(now_ms);
+                        }
+                    }
+                    super::band_backdrop::refresh(cx);
+                    crate::shell::cover::refresh_dock_windows(cx);
+                    cx.refresh_windows();
+                });
+            })
+            .detach();
+        }
     }
 }
 
@@ -2380,7 +2454,8 @@ struct Setup {
 fn configure_dock_glass(dock: &Dock, prefs: &Prefs, adaptive: bool) {
     let menu_bar = prefs.menu_bar_mode();
     let bar_fx = prefs.bar_glass_effects();
-    let bar_tone = prefs.bar_theme_tone(adaptive);
+    let dock_tone = prefs.dock_theme_tone(adaptive);
+    let bar_tone = if menu_bar { prefs.bar_theme_tone(adaptive) } else { dock_tone };
     let right_plain = prefs.right_is_plain();
     let dock_plain = prefs.dock_is_plain();
     let now = backdrop::now_ms();
@@ -2393,7 +2468,7 @@ fn configure_dock_glass(dock: &Dock, prefs: &Prefs, adaptive: bool) {
             g.set_plain(right_plain);
         } else {
             g.set_fx_override(None);
-            g.set_theme_tone(None, now);
+            g.set_theme_tone(dock_tone, now);
             g.set_plain(dock_plain);
         }
     }
@@ -2997,7 +3072,9 @@ fn apply_theme_effects(cx: &mut App) {
     let opacity = f32::from(host.prefs.opacity_pct.clamp(15, 85)) / 100.0;
     let bar_fx = host.prefs.bar_glass_effects();
     let adaptive = cx.try_global::<Settings>().is_none_or(|s| s.dock_adaptive_tone);
-    let bar_tone = host.prefs.bar_theme_tone(adaptive);
+    let menu_bar = host.prefs.menu_bar_mode();
+    let dock_tone = host.prefs.dock_theme_tone(adaptive);
+    let bar_tone = if menu_bar { host.prefs.bar_theme_tone(adaptive) } else { dock_tone };
     super::look::set_emperor(emperor);
     super::look::set_emperor_dark(emperor_dark);
     super::look::set_acrylic(acrylic);
@@ -3016,12 +3093,13 @@ fn apply_theme_effects(cx: &mut App) {
                 gb.set_theme_tone(bar_tone, now);
             } else {
                 gb.set_fx_override(None);
-                gb.set_theme_tone(None, now);
+                gb.set_theme_tone(dock_tone, now);
             }
             gb.refresh_theme_effects();
         }
         let _ = cx.update(|cx| {
             crate::shell::cover::refresh_dock_windows(cx);
+            super::band_backdrop::refresh(cx);
             cx.refresh_windows();
         });
     })
@@ -3034,7 +3112,9 @@ fn apply_opaque(cx: &mut App) {
     let right_plain = host.prefs.right_is_plain();
     let bar_fx = host.prefs.bar_glass_effects();
     let adaptive = cx.try_global::<Settings>().is_none_or(|s| s.dock_adaptive_tone);
-    let bar_tone = host.prefs.bar_theme_tone(adaptive);
+    let menu_bar = host.prefs.menu_bar_mode();
+    let dock_tone = host.prefs.dock_theme_tone(adaptive);
+    let bar_tone = if menu_bar { host.prefs.bar_theme_tone(adaptive) } else { dock_tone };
     super::look::set_emperor(host.prefs.is_emperor());
     super::look::set_emperor_dark(host.prefs.is_emperor_dark());
     super::look::set_plain(on);
@@ -3049,15 +3129,18 @@ fn apply_opaque(cx: &mut App) {
                 gb.set_plain(right_plain);
             } else {
                 gb.set_fx_override(None);
-                gb.set_theme_tone(None, now);
+                gb.set_theme_tone(dock_tone, now);
                 gb.set_plain(on);
             }
+            gb.refresh_theme_effects();
         }
         let _ = cx.update(|cx| {
             crate::shell::cover::refresh_dock_windows(cx);
+            super::band_backdrop::refresh(cx);
             if !on || !right_plain {
                 wake_glass_poll(cx);
             }
+            cx.refresh_windows();
         });
     })
     .detach();
@@ -3398,6 +3481,8 @@ fn apply_reloaded(fresh: Option<Settings>, stamp: Option<SystemTime>, cx: &mut A
     super::band_backdrop::on_settings(cx);
     super::weather_state::sync(cx);
     super::widgets::on_settings(cx);
+    super::osd::start(cx);
+    rf_win::sysstatus::clipboard::start();
     if ch.size || ch.side || ch.autohide {
         let ids: Vec<MonId> = cx.try_global::<Host>().map(|h| h.docks.iter().map(|d| d.id).collect()).unwrap_or_default();
         for id in ids {
@@ -3497,6 +3582,10 @@ pub fn shutdown(cx: &mut App) {
     super::bin_feed::stop(cx);
     super::band_backdrop::stop(cx);
     super::widgets::stop(cx);
+    super::clipboard::stop(cx);
+    super::drop_pocket::stop(cx);
+    super::snip::close(cx);
+    super::osd::stop(cx);
     let mut host = cx.remove_global::<Host>();
     // the news the Settings page read about the parts goes with the dock
     super::parts_status::stop();
@@ -3738,6 +3827,8 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
     super::band_backdrop::start(cx);
     super::weather_state::sync(cx);
     super::widgets::on_settings(cx);
+    super::osd::start(cx);
+    rf_win::sysstatus::clipboard::start();
     // The other programs' tray icons (nothing at all without a tray source: see tray_source.rs). After the setup job above has been queued:
     // the strip asks for a wider right island at once, and that placement must come after the first one, which was worked out for the
     // island without a strip and would otherwise be the last word.
@@ -3834,6 +3925,10 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
     // the glass of each island: looked at often until it runs, then now and then (a glass lost later is noticed)
     cx.spawn(async move |cx| {
         loop {
+            if rf_win::power_lifecycle::is_suspended() || rf_win::power_lifecycle::in_wake_window(600) {
+                cx.background_executor().timer(Duration::from_millis(250)).await;
+                continue;
+            }
             let wait = cx.update(|cx| {
                 let host = cx.try_global::<Host>()?;
                 let now = host.now_ms();
@@ -3860,6 +3955,10 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         let mut wait = TONE_EVERY;
         loop {
             cx.background_executor().timer(wait).await;
+            if rf_win::power_lifecycle::is_suspended() || rf_win::power_lifecycle::in_wake_window(700) {
+                wait = Duration::from_millis(500);
+                continue;
+            }
             let next = cx.update(|cx| {
                 let host = cx.try_global::<Host>()?;
                 let adaptive = cx.try_global::<Settings>().is_none_or(|s| s.dock_adaptive_tone);

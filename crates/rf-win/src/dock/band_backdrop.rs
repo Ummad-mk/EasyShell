@@ -118,6 +118,10 @@ pub fn ease_in_out_cubic(t: f32) -> f32 {
 /// Waits for one hardware DWM display VBlank (`DwmFlush`) so animations run locked to the monitor's exact refresh rate (60/120/144/240 Hz)
 /// instead of Windows' jittery 15.6 ms timer granularity. Falls back to an 8 ms sleep if DWM is unavailable.
 pub fn wait_vsync() {
+    if crate::power_lifecycle::is_suspended() {
+        std::thread::sleep(Duration::from_millis(250));
+        return;
+    }
     if unsafe { DwmFlush() }.is_err() {
         std::thread::sleep(Duration::from_millis(8));
     }

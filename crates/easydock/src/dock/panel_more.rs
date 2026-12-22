@@ -47,8 +47,8 @@ impl Hooks for CalHooks {
     fn on_hidden(&self, cx: &mut App) {
         let _ = self.handle.update(cx, |v, window, cx| v.on_hidden(window, cx));
     }
-    fn size(&self, _cx: &App) -> (f32, f32) {
-        cal_view::size()
+    fn size(&self, cx: &App) -> (f32, f32) {
+        cal_view::size_for(cx)
     }
     fn redraw(&self, cx: &mut App) {
         let _ = self.handle.update(cx, |_, window, _| window.refresh());
@@ -140,7 +140,7 @@ fn create(id: PanelId, cx: &mut App) -> bool {
     let display = cx.primary_display().map(|d| d.id());
     if id == CALENDAR {
         let isl = island.clone();
-        let Some(handle) = open_hidden(cal_view::size(), display, near, scale, move |window, cx| CalView::new(isl, window, cx), cx) else { return false };
+        let Some(handle) = open_hidden(cal_view::size_for(cx), display, near, scale, move |window, cx| CalView::new(isl, window, cx), cx) else { return false };
         return register(id, island, handle.window_id(), hwnd_of(&handle, cx), Rc::new(CalHooks { handle }), cx);
     }
     let isl = island.clone();

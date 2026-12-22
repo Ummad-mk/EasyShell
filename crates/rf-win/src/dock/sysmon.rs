@@ -17,6 +17,10 @@
 use std::collections::HashMap;
 use std::ffi::c_void;
 
+use super::sysmon_ext::{
+    ExternalSensors, FpsReader, NetIoReader, PdhExtReader, SensorReading,
+    read_nvme_temp_c, read_optional_hw_sensors,
+};
 use windows::Win32::Devices::DeviceAndDriverInstallation::{
     DIGCF_DEVICEINTERFACE, DIGCF_PRESENT, SP_DEVICE_INTERFACE_DATA,
     SP_DEVICE_INTERFACE_DETAIL_DATA_W, SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInterfaces,
@@ -82,13 +86,71 @@ pub struct BatteryDetail {
     pub device_name: String,
 }
 
-/// Lenovo Conservation (Bypass Charging) & Rapid Charge state via `\\.\EnergyDrv`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OemVendor {
+    Lenovo,
+    Asus,
+    Msi,
+    Dell,
+    Hp,
+    #[default]
+    Generic,
+}
+
+impl OemVendor {
+    pub const fn label(self) -> &'static str {
+        match self {
+            OemVendor::Lenovo => "Lenovo",
+            OemVendor::Asus => "ASUS",
+            OemVendor::Msi => "MSI",
+            OemVendor::Dell => "Dell",
+            OemVendor::Hp => "HP",
+            OemVendor::Generic => "PC",
+        }
+    }
+
+    pub const fn charge_tip(self) -> &'static str {
+        match self {
+            OemVendor::Lenovo => "Hardware 80% Conservation via EnergyDrv",
+            OemVendor::Asus => "Configure 80% limit in MyASUS / G-Helper",
+            OemVendor::Msi => "Configure 80% limit in MSI Center",
+            OemVendor::Dell => "Configure Primary AC limit in Dell Power Manager",
+            OemVendor::Hp => "Configure Adaptive Battery Optimizer in BIOS",
+            OemVendor::Generic => "Using Windows Battery Class telemetry",
+        }
+    }
+}
+
+pub fn detect_oem_vendor() -> OemVendor {
+    let mfg = windows_registry::LOCAL_MACHINE
+        .open(r"SYSTEM\HardwareConfig\Current")
+        .ok()
+        .and_then(|k| k.get_string("SystemManufacturer").ok())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if mfg.contains("lenovo") {
+        OemVendor::Lenovo
+    } else if mfg.contains("asus") || mfg.contains("asustek") {
+        OemVendor::Asus
+    } else if mfg.contains("micro-star") || mfg.contains("msi") {
+        OemVendor::Msi
+    } else if mfg.contains("dell") {
+        OemVendor::Dell
+    } else if mfg.contains("hp") || mfg.contains("hewlett") {
+        OemVendor::Hp
+    } else {
+        OemVendor::Generic
+    }
+}
+
+/// Multi-OEM Battery Charge Control & Lenovo Conservation (Bypass Charging) state via `\\.\EnergyDrv`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ConservationState {
     pub supported: bool,
     pub conservation_on: bool,
     pub rapid_charge_on: bool,
     pub access_denied: bool,
+    pub vendor: OemVendor,
 }
 
 /// One telemetry snapshot for EasyStats Menus.
@@ -136,6 +198,20 @@ pub struct Snapshot {
     pub sensors: Vec<ThermalSensor>,
     pub battery: BatteryDetail,
     pub conservation: ConservationState,
+    // iStat Menus 7 Extended Metrics & History Rings
+    pub cpu_hist: Vec<(u8, u8)>,
+    pub net_up_bps: u64,
+    pub net_down_bps: u64,
+    pub net_up_hist: Vec<u64>,
+    pub net_down_hist: Vec<u64>,
+    pub disk_read_bps: u64,
+    pub disk_write_bps: u64,
+    pub disk_temp_c: Option<f32>,
+    pub fps: Option<u32>,
+    pub fan_rpms: Vec<SensorReading>,
+    pub power_rails: Vec<SensorReading>,
+    pub voltage_rails: Vec<SensorReading>,
+    pub clock_rails: Vec<SensorReading>,
 }
 
 impl Snapshot {
@@ -302,6 +378,7 @@ fn open_energy_drv() -> Result<windows::Win32::Foundation::HANDLE, bool> {
 
 /// Queries Lenovo Conservation (Bypass Charging) & Rapid Charge state from `\\.\EnergyDrv`.
 pub fn query_conservation() -> ConservationState {
+    let vendor = detect_oem_vendor();
     let h = match open_energy_drv() {
         Ok(h) => h,
         Err(access_denied) => {
@@ -310,6 +387,7 @@ pub fn query_conservation() -> ConservationState {
                 conservation_on: false,
                 rapid_charge_on: false,
                 access_denied,
+                vendor,
             };
         }
     };
@@ -329,6 +407,7 @@ pub fn query_conservation() -> ConservationState {
         )
     }
     .is_ok();
+    let vendor = detect_oem_vendor();
     let denied = !ok && unsafe { GetLastError() } == ERROR_ACCESS_DENIED;
     unsafe {
         let _ = CloseHandle(h);
@@ -339,6 +418,7 @@ pub fn query_conservation() -> ConservationState {
             conservation_on: (out_val & LENOVO_CONSERVATION_BIT) != 0,
             rapid_charge_on: (out_val & LENOVO_RAPID_BIT) != 0,
             access_denied: false,
+            vendor: OemVendor::Lenovo,
         }
     } else {
         ConservationState {
@@ -346,6 +426,7 @@ pub fn query_conservation() -> ConservationState {
             conservation_on: false,
             rapid_charge_on: false,
             access_denied: denied,
+            vendor,
         }
     }
 }
@@ -1127,8 +1208,11 @@ type FnNvmlDeviceGetClock = unsafe extern "C" fn(*mut c_void, u32, *mut u32) -> 
 type FnNvmlDeviceGetPower = unsafe extern "C" fn(*mut c_void, *mut u32) -> i32;
 type FnNvmlDeviceGetFan = unsafe extern "C" fn(*mut c_void, *mut u32) -> i32;
 
+type FnNvmlShutdown = unsafe extern "C" fn() -> i32;
+
 struct NvmlSensor {
     dev: *mut c_void,
+    shutdown: Option<FnNvmlShutdown>,
     get_temp: Option<FnNvmlDeviceGetTemperature>,
     get_util: Option<FnNvmlDeviceGetUtilization>,
     get_clock: Option<FnNvmlDeviceGetClock>,
@@ -1136,11 +1220,23 @@ struct NvmlSensor {
     get_fan: Option<FnNvmlDeviceGetFan>,
 }
 
+impl Drop for NvmlSensor {
+    fn drop(&mut self) {
+        if let Some(f) = self.shutdown {
+            unsafe {
+                let _ = f();
+            }
+        }
+    }
+}
+
 impl NvmlSensor {
     fn open() -> Option<Self> {
         let dll = wide_null("nvml.dll");
         let hmod = unsafe { LoadLibraryW(PCWSTR(dll.as_ptr())).ok()? };
         let init: FnNvmlInit = unsafe { std::mem::transmute(GetProcAddress(hmod, PCSTR(b"nvmlInit_v2\0".as_ptr()))?) };
+        let shutdown: Option<FnNvmlShutdown> =
+            unsafe { GetProcAddress(hmod, PCSTR(b"nvmlShutdown\0".as_ptr())).map(|f| std::mem::transmute(f)) };
         let get_handle: FnNvmlDeviceGetHandleByIndex =
             unsafe { std::mem::transmute(GetProcAddress(hmod, PCSTR(b"nvmlDeviceGetHandleByIndex_v2\0".as_ptr()))?) };
         if unsafe { init() } != 0 {
@@ -1148,6 +1244,11 @@ impl NvmlSensor {
         }
         let mut dev: *mut c_void = std::ptr::null_mut();
         if unsafe { get_handle(0, &mut dev) } != 0 || dev.is_null() {
+            if let Some(f) = shutdown {
+                unsafe {
+                    let _ = f();
+                }
+            }
             return None;
         }
         let get_temp = unsafe { GetProcAddress(hmod, PCSTR(b"nvmlDeviceGetTemperature\0".as_ptr())).map(|f| std::mem::transmute(f)) };
@@ -1155,7 +1256,7 @@ impl NvmlSensor {
         let get_clock = unsafe { GetProcAddress(hmod, PCSTR(b"nvmlDeviceGetClockInfo\0".as_ptr())).map(|f| std::mem::transmute(f)) };
         let get_power = unsafe { GetProcAddress(hmod, PCSTR(b"nvmlDeviceGetPowerUsage\0".as_ptr())).map(|f| std::mem::transmute(f)) };
         let get_fan = unsafe { GetProcAddress(hmod, PCSTR(b"nvmlDeviceGetFanSpeed\0".as_ptr())).map(|f| std::mem::transmute(f)) };
-        Some(Self { dev, get_temp, get_util, get_clock, get_power, get_fan })
+        Some(Self { dev, shutdown, get_temp, get_util, get_clock, get_power, get_fan })
     }
 
     fn read_temp(&self) -> Option<f32> {
@@ -1211,6 +1312,15 @@ pub struct Sampler {
     cached_disk: (u8, f32, f32, f32),
     cached_battery: BatteryDetail,
     cached_conservation: ConservationState,
+    net_io: NetIoReader,
+    pdh_ext: Option<PdhExtReader>,
+    fps_reader: FpsReader,
+    cached_disk_temp: Option<f32>,
+    cached_ext_sensors: Option<ExternalSensors>,
+    cpu_hist: Vec<(u8, u8)>,
+    net_up_hist: Vec<u64>,
+    net_down_hist: Vec<u64>,
+    last_snapshot: Snapshot,
 }
 
 // SAFETY: Sampler holds Win32 handles/function pointers that are only ever accessed under exclusive `&mut self` (e.g. inside a Mutex).
@@ -1240,10 +1350,28 @@ impl Sampler {
             cached_disk: (0, 0.0, 0.0, 0.0),
             cached_battery: BatteryDetail::default(),
             cached_conservation: ConservationState::default(),
+            net_io: NetIoReader::new(),
+            pdh_ext: PdhExtReader::open(),
+            fps_reader: FpsReader::new(),
+            cached_disk_temp: None,
+            cached_ext_sensors: None,
+            cpu_hist: Vec::with_capacity(60),
+            net_up_hist: Vec::with_capacity(60),
+            net_down_hist: Vec::with_capacity(60),
+            last_snapshot: Snapshot::default(),
         }
     }
 
     pub fn sample(&mut self) -> Snapshot {
+        self.sample_with(false)
+    }
+
+    /// Samples telemetry with a D3cold-safe NVIDIA discrete GPU guard: when `want_dgpu` is false,
+    /// NVML is suppressed on DC battery and always suppressed while suspended or within 2.5s of OS wake.
+    pub fn sample_with(&mut self, want_dgpu: bool) -> Snapshot {
+        if crate::power_lifecycle::is_suspended() || crate::power_lifecycle::in_wake_window(1_500) {
+            return self.last_snapshot.clone();
+        }
         let (cpu_pct, cpu_user_pct, cpu_system_pct) = if let Some(cur) = read_cpu_times() {
             let split = if let Some(prev) = self.last {
                 cpu_split_from_deltas(
@@ -1302,24 +1430,54 @@ impl Sampler {
             self.cached_battery = read_battery_detail();
             self.cached_battery.temp_from_hardware = self.cached_battery.temp_c.is_some();
             self.cached_conservation = query_conservation();
+            self.cached_disk_temp = read_nvme_temp_c();
+            self.cached_ext_sensors = read_optional_hw_sensors();
         }
         let (gpu_pct, gpu_used_gb, gpu_total_gb, gpu_name) = self.cached_gpu.clone();
         let (disk_pct, disk_used_gb, disk_free_gb, disk_total_gb) = self.cached_disk;
+
+        let (net_down_bps, net_up_bps) = self.net_io.sample();
+        let (disk_read_bps, disk_write_bps, igpu_3d_pct) = self.pdh_ext.as_ref().map_or((0, 0, None), PdhExtReader::sample);
+        let fps = self.fps_reader.sample();
+
+        let push_ring_u8 = |v: &mut Vec<(u8, u8)>, val: (u8, u8)| {
+            if v.len() >= 60 {
+                v.remove(0);
+            }
+            v.push(val);
+        };
+        let push_ring_u64 = |v: &mut Vec<u64>, val: u64| {
+            if v.len() >= 60 {
+                v.remove(0);
+            }
+            v.push(val);
+        };
+        push_ring_u8(&mut self.cpu_hist, (cpu_user_pct, cpu_system_pct));
+        push_ring_u64(&mut self.net_up_hist, net_up_bps);
+        push_ring_u64(&mut self.net_down_hist, net_down_bps);
 
         let mut sensors = self.pdh.as_ref().map_or_else(Vec::new, PdhThermal::read_zones);
         let acpi_primary = sensors.first().map(|s| s.temp_c);
         let acpi_secondary = sensors.get(1).map(|s| s.temp_c);
 
-        let nvml_temp = self.nvml.as_ref().and_then(NvmlSensor::read_temp);
-        let gpu_util_pct = self.nvml.as_ref().and_then(NvmlSensor::read_util);
-        let gpu_ghz = self.nvml.as_ref().and_then(NvmlSensor::read_ghz);
-        let gpu_power_w = self.nvml.as_ref().and_then(NvmlSensor::read_power_w);
-        let gpu_fan_pct = self.nvml.as_ref().and_then(NvmlSensor::read_fan_pct);
+        let poll_nvml = crate::power_lifecycle::should_poll_nvml(want_dgpu);
+        let nvml_temp = if poll_nvml { self.nvml.as_ref().and_then(NvmlSensor::read_temp) } else { None };
+        let gpu_util_pct = (if poll_nvml { self.nvml.as_ref().and_then(NvmlSensor::read_util) } else { None }).or(igpu_3d_pct);
+        let gpu_ghz = if poll_nvml { self.nvml.as_ref().and_then(NvmlSensor::read_ghz) } else { None };
+        let gpu_power_w = if poll_nvml { self.nvml.as_ref().and_then(NvmlSensor::read_power_w) } else { None };
+        let gpu_fan_pct = if poll_nvml { self.nvml.as_ref().and_then(NvmlSensor::read_fan_pct) } else { None };
 
-        let cpu_temp_c = acpi_primary;
+        let cpu_temp_c = acpi_primary.or_else(|| {
+            self.cached_ext_sensors
+                .as_ref()
+                .and_then(|e| e.temps.iter().find(|t| t.name.to_ascii_lowercase().contains("cpu")).map(|t| t.value))
+        });
         let gpu_temp_c = nvml_temp.or(acpi_secondary);
         if let Some(gt) = nvml_temp {
             sensors.push(ThermalSensor { name: "GPU Core".into(), temp_c: gt });
+        }
+        if let Some(dt) = self.cached_disk_temp {
+            sensors.push(ThermalSensor { name: "SSD".into(), temp_c: dt });
         }
 
         let mut battery = self.cached_battery.clone();
@@ -1332,10 +1490,59 @@ impl Sampler {
                 sensors.push(ThermalSensor { name: "Battery".into(), temp_c: bt });
             }
         }
+        let mut fan_rpms = Vec::new();
+        if let Some(gp) = gpu_fan_pct {
+            fan_rpms.push(SensorReading { name: "GPU Fan".into(), value: gp as f32, unit: "%".into() });
+        }
+        let mut power_rails = Vec::new();
+        if battery.present {
+            power_rails.push(SensorReading { name: "Battery".into(), value: battery.power_w, unit: "W".into() });
+        }
+        if let Some(gw) = gpu_power_w {
+            power_rails.push(SensorReading { name: "Graphics".into(), value: gw, unit: "W".into() });
+        }
+        let mut voltage_rails = Vec::new();
+        if battery.present && battery.voltage_v > 0.1 {
+            voltage_rails.push(SensorReading { name: "Battery".into(), value: battery.voltage_v, unit: "V".into() });
+        }
+        let mut clock_rails = Vec::new();
+        if let Some(cg) = cpu_ghz {
+            clock_rails.push(SensorReading { name: "CPU Active".into(), value: cg, unit: "GHz".into() });
+        }
+        if let Some(gg) = gpu_ghz {
+            clock_rails.push(SensorReading { name: "Graphics".into(), value: gg, unit: "GHz".into() });
+        }
+        if let Some(ext) = &self.cached_ext_sensors {
+            for t in &ext.temps {
+                if !sensors.iter().any(|s| s.name == t.name) && sensors.len() < 32 {
+                    sensors.push(ThermalSensor { name: t.name.clone(), temp_c: t.value });
+                }
+            }
+            for f in &ext.fans {
+                if fan_rpms.len() < 12 {
+                    fan_rpms.push(f.clone());
+                }
+            }
+            for p in &ext.powers {
+                if !power_rails.iter().any(|r| r.name == p.name) && power_rails.len() < 16 {
+                    power_rails.push(p.clone());
+                }
+            }
+            for v in &ext.voltages {
+                if !voltage_rails.iter().any(|r| r.name == v.name) && voltage_rails.len() < 16 {
+                    voltage_rails.push(v.clone());
+                }
+            }
+            for c in &ext.clocks {
+                if !clock_rails.iter().any(|r| r.name == c.name) && clock_rails.len() < 16 {
+                    clock_rails.push(c.clone());
+                }
+            }
+        }
         let conservation = self.cached_conservation;
         let uptime_secs = unsafe { GetTickCount64() } / 1000;
 
-        Snapshot {
+        let snap = Snapshot {
             cpu_pct,
             cpu_user_pct,
             cpu_system_pct,
@@ -1376,7 +1583,22 @@ impl Sampler {
             sensors,
             battery,
             conservation,
-        }
+            cpu_hist: self.cpu_hist.clone(),
+            net_up_bps,
+            net_down_bps,
+            net_up_hist: self.net_up_hist.clone(),
+            net_down_hist: self.net_down_hist.clone(),
+            disk_read_bps,
+            disk_write_bps,
+            disk_temp_c: self.cached_disk_temp,
+            fps,
+            fan_rpms,
+            power_rails,
+            voltage_rails,
+            clock_rails,
+        };
+        self.last_snapshot = snap.clone();
+        snap
     }
 }
 

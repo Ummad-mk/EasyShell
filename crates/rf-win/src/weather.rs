@@ -46,6 +46,8 @@ pub struct HourlyWeather {
     pub hour_label: String,
     pub temp_c: f32,
     pub code: u8,
+    pub is_day: bool,
+    pub precip_prob: Option<u8>,
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -210,6 +212,16 @@ pub fn parse_geocode(json: &str) -> anyhow::Result<Option<Place>> {
 
 /// Fetches extended current telemetry, next 6 hourly points, and 5-day daily forecast from Open-Meteo.
 pub fn fetch_extended(latitude: f64, longitude: f64) -> Option<ExtendedForecast> {
+    let url = format!(
+        "{FORECAST}?latitude={latitude:.4}&longitude={longitude:.4}&current=relative_humidity_2m,apparent_temperature,wind_speed_10m,wind_direction_10m,surface_pressure&hourly=temperature_2m,weather_code,precipitation_probability,uv_index,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=5"
+    );
+    let body = http_get(&url, TIMEOUT_MS).ok()?;
+    let lt = crate::dock::clock::local_time();
+    let wd_today = crate::dock::clock::weekday_index(lt.year, lt.month, lt.day);
+    parse_extended_json(&body, lt.hour, wd_today)
+}
+
+pub fn parse_extended_json(body: &str, now_hour: u8, wd_today: usize) -> Option<ExtendedForecast> {
     #[derive(Deserialize)]
     struct ExtResp {
         current: Option<ExtCur>,
@@ -231,6 +243,7 @@ pub fn fetch_extended(latitude: f64, longitude: f64) -> Option<ExtendedForecast>
         weather_code: Option<Vec<i64>>,
         precipitation_probability: Option<Vec<f64>>,
         uv_index: Option<Vec<f64>>,
+        is_day: Option<Vec<i64>>,
     }
     #[derive(Deserialize)]
     struct ExtDaily {
@@ -240,11 +253,7 @@ pub fn fetch_extended(latitude: f64, longitude: f64) -> Option<ExtendedForecast>
         temperature_2m_min: Option<Vec<f64>>,
     }
 
-    let url = format!(
-        "{FORECAST}?latitude={latitude:.4}&longitude={longitude:.4}&current=relative_humidity_2m,apparent_temperature,wind_speed_10m,wind_direction_10m,surface_pressure&hourly=temperature_2m,weather_code,precipitation_probability,uv_index&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=5"
-    );
-    let body = http_get(&url, TIMEOUT_MS).ok()?;
-    let r: ExtResp = serde_json::from_str(&body).ok()?;
+    let r: ExtResp = serde_json::from_str(body).ok()?;
     let cur = r.current;
     let hr = r.hourly;
     let dy = r.daily;
@@ -258,19 +267,20 @@ pub fn fetch_extended(latitude: f64, longitude: f64) -> Option<ExtendedForecast>
         let codes = h.weather_code.unwrap_or_default();
         let probs = h.precipitation_probability.unwrap_or_default();
         let uvs = h.uv_index.unwrap_or_default();
-        let now_hour = crate::dock::clock::local_time().hour as usize;
-        let start = now_hour.min(times.len().saturating_sub(1));
+        let days = h.is_day.unwrap_or_default();
+        let start = (now_hour as usize).min(times.len().saturating_sub(1));
         precip_prob = probs.get(start).map(|v| v.round().clamp(0.0, 100.0) as u8);
         uv_index = uvs.get(start).map(|v| *v as f32);
         for (idx, i) in (start..(start + 6).min(times.len())).enumerate() {
+            let parsed_h24 = times
+                .get(i)
+                .and_then(|s| s.split('T').nth(1))
+                .and_then(|t| t.split(':').next())
+                .and_then(|hh| hh.parse::<u8>().ok());
             let label = if idx == 0 {
                 "NOW".to_string()
             } else {
-                times
-                    .get(i)
-                    .and_then(|s| s.split('T').nth(1))
-                    .and_then(|t| t.split(':').next())
-                    .and_then(|hh| hh.parse::<u8>().ok())
+                parsed_h24
                     .map(|h24| match h24 {
                         0 => "12 AM".into(),
                         1..=11 => format!("{h24} AM"),
@@ -279,10 +289,17 @@ pub fn fetch_extended(latitude: f64, longitude: f64) -> Option<ExtendedForecast>
                     })
                     .unwrap_or_else(|| format!("+{idx}h"))
             };
+            let is_day = days
+                .get(i)
+                .copied()
+                .map(|v| v != 0)
+                .unwrap_or_else(|| parsed_h24.is_some_and(|h24| (6..19).contains(&h24)));
             hourly.push(HourlyWeather {
                 hour_label: label,
                 temp_c: temps.get(i).copied().unwrap_or(0.0) as f32,
                 code: codes.get(i).copied().unwrap_or(0).clamp(0, 255) as u8,
+                is_day,
+                precip_prob: probs.get(i).map(|v| v.round().clamp(0.0, 100.0) as u8),
             });
         }
     }
@@ -297,8 +314,6 @@ pub fn fetch_extended(latitude: f64, longitude: f64) -> Option<ExtendedForecast>
         let mins = d.temperature_2m_min.unwrap_or_default();
         high_c = maxs.first().map(|v| *v as f32);
         low_c = mins.first().map(|v| *v as f32);
-        let lt = crate::dock::clock::local_time();
-        let wd_today = crate::dock::clock::weekday_index(lt.year, lt.month, lt.day);
         const NAMES: [&str; 7] = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
         for i in 0..times.len().min(5) {
             let day_label = NAMES[(wd_today + i) % 7].to_string();
@@ -714,5 +729,35 @@ mod tests {
         assert!(http_get("http://api.open-meteo.com/v1/forecast", 100).is_err());
         assert!(http_get("ftp://x/y", 100).is_err());
         assert!(http_get("https://", 100).is_err());
+    }
+
+    #[test]
+    fn parse_extended_json_extracts_hourly_is_day_and_precip_prob() {
+        let json = r#"{
+            "current":{"relative_humidity_2m":62,"apparent_temperature":11.5,"wind_speed_10m":14.0,"wind_direction_10m":180,"surface_pressure":1016.2},
+            "hourly":{
+                "time":["2026-12-22T22:00","2026-12-22T23:00","2026-12-23T00:00"],
+                "temperature_2m":[13.0,12.0,11.0],
+                "weather_code":[0,1,2],
+                "precipitation_probability":[10,20,35],
+                "uv_index":[0.0,0.0,0.0],
+                "is_day":[0,0,1]
+            },
+            "daily":{
+                "time":["2026-12-22"],
+                "weather_code":[1],
+                "temperature_2m_max":[20.0],
+                "temperature_2m_min":[9.0]
+            }
+        }"#;
+        let ext = parse_extended_json(json, 0, 2).expect("parsed");
+        assert_eq!(ext.hourly.len(), 3);
+        assert_eq!(ext.hourly[0].hour_label, "NOW");
+        assert!(!ext.hourly[0].is_day);
+        assert_eq!(ext.hourly[1].hour_label, "11 PM");
+        assert_eq!(ext.hourly[2].precip_prob, Some(35));
+        assert!(ext.hourly[2].is_day);
+        assert_eq!(ext.high_c, Some(20.0));
+        assert_eq!(ext.low_c, Some(9.0));
     }
 }

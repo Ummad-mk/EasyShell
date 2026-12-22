@@ -439,6 +439,17 @@ impl IslandGlass {
             self.attached = false;
         }
     }
+
+    /// Cleanly resets failed/stale retry state on OS wake so the island reattaches in one pass instead
+    /// of lingering across `[5s, 30s, 120s]` backoff windows.
+    pub fn force_resume_now(&mut self, now_ms: u64) {
+        if self.plain || self.hwnd == 0 {
+            return;
+        }
+        self.release();
+        self.machine = Machine::default();
+        self.attach(now_ms);
+    }
 }
 
 impl Default for IslandGlass {

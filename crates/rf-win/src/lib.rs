@@ -44,6 +44,7 @@ pub mod localized;
 pub mod organize;
 pub mod osver;
 pub mod portable;
+pub mod power_lifecycle;
 pub mod taskbar_autohide;
 pub mod taskbar_hide;
 pub mod ethernet;

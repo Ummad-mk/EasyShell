@@ -22,6 +22,13 @@ use super::right::RightIsland;
 pub struct BarStatsSummary {
     pub cpu_pct: u8,
     pub ram_pct: u8,
+    pub gpu_pct: u8,
+    pub disk_pct: u8,
+    pub net_up_bps: u64,
+    pub net_down_bps: u64,
+    pub disk_read_bps: u64,
+    pub disk_write_bps: u64,
+    pub fps: Option<u32>,
     pub temp_c: Option<f32>,
     pub power_w: Option<f32>,
     pub uptime_secs: u64,
@@ -32,6 +39,8 @@ pub struct SysState {
     pub network: Option<NetworkSnapshot>,
     /// The battery as last read (issue 149: the dock had no battery symbol, and Windows' own is not shown while it runs).
     pub battery: rf_win::sysstatus::power::BatterySnapshot,
+    pub power_mode: Option<rf_win::sysstatus::toggles::PowerMode>,
+    pub energy_saver: bool,
     pub media: Option<MediaSnapshot>,
     pub stats: Option<BarStatsSummary>,
     pub inuse: InUse,
@@ -64,6 +73,7 @@ pub fn start(right: Entity<RightIsland>, cx: &mut App) {
         let _ = to_media.unbounded_send(Event::Media(Some(s.clone())));
     });
     let battery = rf_win::sysstatus::power::read();
+    let pwr = rf_win::sysstatus::toggles::power_status();
     let laptop = battery.present;
     let mut subs = vec![a, n];
     if laptop {
@@ -76,34 +86,58 @@ pub fn start(right: Entity<RightIsland>, cx: &mut App) {
         audio: audio::snapshot(),
         network: network::snapshot(),
         battery,
+        power_mode: pwr.mode,
+        energy_saver: pwr.energy_saver,
         media: None,
         stats: None,
         inuse: InUse::default(),
         _media: Some(m),
         _subs: subs,
     });
-    // Lightweight EasyBar telemetry + mic/camera privacy sampler (active only when EasyBar widgets are enabled).
+    // Lightweight EasyBar telemetry + mic/camera privacy + power mode sampler.
     cx.spawn(async move |cx| {
         let mut sampler: Option<rf_win::dock::sysmon::Sampler> = None;
         loop {
-            let (want_stats, want_inuse) = cx.update(|cx| {
+            if rf_win::power_lifecycle::is_suspended() || rf_win::power_lifecycle::in_wake_window(1_500) {
+                cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
+                continue;
+            }
+            let (want_stats, want_inuse, want_dgpu, want_power) = cx.update(|cx| {
                 let s = cx.try_global::<crate::settings::Settings>();
                 let bar = s.is_some_and(|st| st.dock_layout_mode == crate::settings::DockLayoutMode::EdgeAndTopPill && st.dock_top_pill.menu_bar_mode);
-                let ws = bar && s.is_some_and(|st| st.dock_top_pill.bar_show_stats_numbers || st.dock_top_pill.bar_show_clock_details);
+                let ws = bar
+                    && s.is_some_and(|st| {
+                        let tp = st.dock_top_pill;
+                        tp.bar_show_stats_cpu
+                            || tp.bar_show_stats_mem
+                            || tp.bar_show_stats_sensors
+                            || tp.bar_show_stats_battery
+                            || tp.bar_show_stats_numbers
+                            || tp.bar_show_clock_details
+                    });
                 let wi = bar && s.is_some_and(|st| st.dock_top_pill.bar_show_privacy);
-                (ws, wi)
+                let dg = bar && crate::dock::sysmon_panel::is_shown(cx);
+                let wp = bar && s.is_some_and(|st| st.dock_top_pill.bar_show_power_cycler);
+                (ws, wi, dg, wp)
             });
-            if want_stats || want_inuse {
+            if want_stats || want_inuse || want_power {
                 let mut smp_in = sampler.take();
-                let (next_stats, next_inuse, smp_out) = cx
+                let (next_stats, next_inuse, next_pwr, smp_out) = cx
                     .background_executor()
                     .spawn(async move {
                         let st = if want_stats {
                             let smp = smp_in.get_or_insert_with(rf_win::dock::sysmon::Sampler::new);
-                            let snap = smp.sample();
+                            let snap = smp.sample_with(want_dgpu);
                             Some(BarStatsSummary {
                                 cpu_pct: snap.cpu_pct,
                                 ram_pct: snap.ram_pct,
+                                gpu_pct: snap.gpu_util_pct.unwrap_or(snap.gpu_pct),
+                                disk_pct: snap.disk_pct,
+                                net_up_bps: snap.net_up_bps,
+                                net_down_bps: snap.net_down_bps,
+                                disk_read_bps: snap.disk_read_bps,
+                                disk_write_bps: snap.disk_write_bps,
+                                fps: snap.fps,
                                 temp_c: snap.cpu_temp_c,
                                 power_w: Some(snap.battery.power_w),
                                 uptime_secs: snap.uptime_secs,
@@ -113,16 +147,26 @@ pub fn start(right: Entity<RightIsland>, cx: &mut App) {
                             None
                         };
                         let iu = if want_inuse { rf_win::sysstatus::inuse::read() } else { InUse::default() };
-                        (st, iu, smp_in)
+                        let pw = want_power.then(rf_win::sysstatus::toggles::power_status);
+                        (st, iu, pw, smp_in)
                     })
                     .await;
                 sampler = smp_out;
                 let _ = cx.update(|cx| {
-                    let changed = cx.try_global::<SysState>().is_some_and(|s| s.stats != next_stats || s.inuse != next_inuse);
+                    let pending_pw = rf_win::sysstatus::toggles::is_power_pending();
+                    let changed = cx.try_global::<SysState>().is_some_and(|s| {
+                        s.stats != next_stats
+                            || s.inuse != next_inuse
+                            || (!pending_pw && next_pwr.is_some_and(|pw| s.power_mode != pw.mode || s.energy_saver != pw.energy_saver))
+                    });
                     if changed {
                         cx.update_global::<SysState, _>(|s, _| {
                             s.stats = next_stats;
                             s.inuse = next_inuse;
+                            if !pending_pw && let Some(pw) = next_pwr {
+                                s.power_mode = pw.mode;
+                                s.energy_saver = pw.energy_saver;
+                            }
                         });
                     }
                 });
@@ -236,4 +280,51 @@ pub fn battery_tip(cx: &App) -> String {
 /// The right island's volume symbol: the level in steps, muted, or no sound device (before the first reading, two waves).
 pub fn volume_icon(cx: &App) -> L {
     audio(cx).map_or(L::Volume2, |a| cc_model::volume_icon(audio::glyph(&a)))
+}
+
+pub fn power_mode(cx: &App) -> (rf_win::sysstatus::toggles::PowerMode, bool) {
+    cx.try_global::<SysState>()
+        .map(|s| (s.power_mode.unwrap_or(rf_win::sysstatus::toggles::PowerMode::Balanced), s.energy_saver))
+        .unwrap_or((rf_win::sysstatus::toggles::PowerMode::Balanced, false))
+}
+
+/// 1-click 3-way switch (Balanced -> Best Performance -> Best Power Efficiency) for the EasyBar Power button
+/// (non-blocking UI + verified background write).
+pub fn toggle_power_mode(cx: &mut App) {
+    let cur = cx
+        .try_global::<SysState>()
+        .and_then(|s| s.power_mode)
+        .unwrap_or(rf_win::sysstatus::toggles::PowerMode::Balanced);
+    let next = rf_win::sysstatus::toggles::next_mode(cur);
+    if cx.try_global::<SysState>().is_some() {
+        cx.update_global::<SysState, _>(|s, _| s.power_mode = Some(next));
+    }
+    let label = match next {
+        rf_win::sysstatus::toggles::PowerMode::Performance => "Best Performance",
+        rf_win::sysstatus::toggles::PowerMode::Balanced => "Balanced",
+        rf_win::sysstatus::toggles::PowerMode::Efficiency => "Best Power Efficiency",
+    };
+    super::osd::show(super::osd::OsdKind::PowerMode(label));
+    cx.refresh_windows();
+    cx.spawn(async move |cx| {
+        let verified = cx
+            .background_executor()
+            .spawn(async move {
+                let _ = rf_win::sysstatus::toggles::set_power_mode(next);
+                rf_win::sysstatus::toggles::power_status()
+            })
+            .await;
+        let _ = cx.update(|cx| {
+            if cx.try_global::<SysState>().is_some() {
+                cx.update_global::<SysState, _>(|s, _| {
+                    if verified.mode.is_some() {
+                        s.power_mode = verified.mode;
+                    }
+                    s.energy_saver = verified.energy_saver;
+                });
+                cx.refresh_windows();
+            }
+        });
+    })
+    .detach();
 }

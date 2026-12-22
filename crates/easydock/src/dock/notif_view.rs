@@ -31,6 +31,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use crate::settings::MacWidgetId;
+
 use futures::StreamExt;
 use gpui_kit::assets::IconName as L;
 use gpui_kit::component::{Icon, h_flex, v_flex};
@@ -94,6 +96,8 @@ pub struct NotifView {
     /// The notifications on their way out, each with the moment its own leaving starts (see `leave`). One stays here, out of sight,
     /// until Windows' list no longer has it.
     leaving: Vec<(u32, Instant)>,
+    edit_widgets: bool,
+    widget_feed: Option<super::mac_widgets::MacWidgetFeed>,
 }
 
 /// What is removed when a leaving has been shown.
@@ -128,6 +132,8 @@ impl NotifView {
             pm: "PM".into(),
             reported: 0.0,
             leaving: Vec::new(),
+            edit_widgets: false,
+            widget_feed: None,
         }
     }
 
@@ -249,9 +255,24 @@ impl NotifView {
         });
         // the ages are written again now and then (a reading that finds the same list tells nobody)
         let ages = cx.spawn(async move |this, cx| {
+            let mut tick = 0u32;
             loop {
-                cx.background_executor().timer(AGE_EVERY).await;
-                if this.update(cx, |me, cx| if me.shown { cx.notify() }).is_err() {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let keep = this
+                    .update(cx, |me, cx| {
+                        if !me.shown {
+                            return false;
+                        }
+                        if tick % 3 == 0 {
+                            let dark = super::host::effective_panel_emperor(cx).1 || rf_win::accent::system_is_dark();
+                            me.widget_feed = Some(super::mac_widgets::snapshot_feed(dark, cx));
+                        }
+                        tick = tick.wrapping_add(1);
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep {
                     break;
                 }
             }
@@ -660,15 +681,206 @@ impl Render for NotifView {
         // (one answer for the header's "clear all" and every row's x, from the snapshot in hand)
         let removable = snap.as_ref().is_some_and(Snapshot::removal_offered);
         let header = self.render_header(&look, removable, cx);
-        let content = match &snap {
-            None => div().flex_1().into_any_element(),
+        let notif_section = match &snap {
+            None => div().h(px(40.0)).into_any_element(),
             Some(s) if !s.access.may_read() => self.render_message(&look, words, Some(s.access), cx),
-            Some(s) if s.toasts.is_empty() => self.render_message(&look, words, None, cx),
-            Some(s) => self.render_list(s, removable, &look, words, cx),
+            Some(s) if s.toasts.is_empty() => h_flex()
+                .w_full()
+                .px(px(12.0))
+                .py(px(10.0))
+                .rounded(px(14.0))
+                .bg(look.pal.field_fill().hsla())
+                .gap(px(8.0))
+                .items_center()
+                .child(Icon::new(L::Bell).size(px(15.0)).text_color(look.pal.text_secondary().hsla()))
+                .child(div().text_xs().text_color(look.pal.text_secondary().hsla()).child(t!("Bildirim yok")))
+                .into_any_element(),
+            Some(s) => div().max_h(px(230.0)).w_full().flex().flex_col().child(self.render_list(s, removable, &look, words, cx)).into_any_element(),
         };
         self.snapshot = snap;
 
-        let body = v_flex().size_full().p(px(notif_model::PAD)).gap(px(notif_model::GAP)).opacity(frame.opacity).mt(px(frame.drop_px)).child(header).child(content);
+        let wd_cfg = cx.try_global::<crate::settings::Settings>().map(|s| s.dock_widgets).unwrap_or_default();
+        let mut feed = self.widget_feed.clone().unwrap_or_else(|| super::mac_widgets::snapshot_feed(look.dark, cx));
+        feed.local = rf_win::dock::clock::local_time();
+        feed.dark = look.dark;
+
+        let show_clk = wd_cfg.in_drawer(MacWidgetId::DigitalClock);
+        let show_cal = wd_cfg.in_drawer(MacWidgetId::MonthCalendar);
+        let wrap_pin = |id: MacWidgetId, card: AnyElement| {
+            let pinned = wd_cfg.on_desktop(id);
+            div()
+                .relative()
+                .child(card)
+                .child(
+                    div()
+                        .id(("nc-pin-btn", id.index()))
+                        .absolute()
+                        .top(px(8.0))
+                        .right(px(8.0))
+                        .px(px(6.0))
+                        .py(px(2.0))
+                        .rounded_full()
+                        .bg(if pinned { look.accent } else { rgba(0x00000055).into() })
+                        .border_1()
+                        .border_color(rgba(0xFFFFFF2E))
+                        .cursor_pointer()
+                        .text_size(px(9.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(if pinned { look.on_accent } else { rgb(0xFFFFFF).into() })
+                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                            cx.stop_propagation();
+                            crate::settings::update(cx, |st| st.dock_widgets.set_desktop(id, !pinned));
+                        })
+                        .child(if pinned { "Pinned" } else { "Pin" }),
+                )
+        };
+
+        let widgets_stack = if self.edit_widgets {
+            v_flex()
+                .w_full()
+                .gap(px(8.0))
+                .p(px(10.0))
+                .rounded(px(16.0))
+                .bg(look.pal.field_fill().hsla())
+                .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child("EDIT MAC WIDGETS"))
+                .children(MacWidgetId::ALL.into_iter().map(|id| {
+                    let in_d = wd_cfg.in_drawer(id);
+                    let on_d = wd_cfg.on_desktop(id);
+                    h_flex()
+                        .w_full()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.0))
+                        .py(px(4.0))
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(id.title()))
+                                .child(div().text_xs().text_color(look.pal.text_secondary().hsla()).truncate().child(id.subtitle())),
+                        )
+                        .child(
+                            div()
+                                .id(("nc-ed-dr", id.index()))
+                                .px(px(8.0))
+                                .py(px(3.0))
+                                .rounded(px(7.0))
+                                .bg(if in_d { look.accent } else { look.pal.hover_fill().hsla() })
+                                .text_xs()
+                                .text_color(if in_d { look.on_accent } else { look.pal.text().hsla() })
+                                .cursor_pointer()
+                                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                    cx.stop_propagation();
+                                    crate::settings::update(cx, |st| st.dock_widgets.set_drawer(id, !in_d));
+                                })
+                                .child(if in_d { "In Drawer" } else { "Add Drawer" }),
+                        )
+                        .child(
+                            div()
+                                .id(("nc-ed-dk", id.index()))
+                                .px(px(8.0))
+                                .py(px(3.0))
+                                .rounded(px(7.0))
+                                .bg(if on_d { look.accent } else { look.pal.hover_fill().hsla() })
+                                .text_xs()
+                                .text_color(if on_d { look.on_accent } else { look.pal.text().hsla() })
+                                .cursor_pointer()
+                                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                    cx.stop_propagation();
+                                    crate::settings::update(cx, |st| st.dock_widgets.set_desktop(id, !on_d));
+                                })
+                                .child(if on_d { "Desktop On" } else { "Pin Desktop" }),
+                        )
+                }))
+                .into_any_element()
+        } else {
+            v_flex()
+                .w_full()
+                .gap(px(10.0))
+                .items_center()
+                .when(show_clk || show_cal, |d| {
+                    d.child(
+                        h_flex()
+                            .w(px(340.0))
+                            .gap(px(8.0))
+                            .justify_between()
+                            .when(show_clk, |r| r.child(wrap_pin(MacWidgetId::DigitalClock, super::mac_widgets::render_widget(MacWidgetId::DigitalClock, &feed))))
+                            .when(show_cal, |r| r.child(wrap_pin(MacWidgetId::MonthCalendar, super::mac_widgets::render_widget(MacWidgetId::MonthCalendar, &feed)))),
+                    )
+                })
+                .when(wd_cfg.in_drawer(MacWidgetId::Batteries), |d| {
+                    d.child(wrap_pin(MacWidgetId::Batteries, super::mac_widgets::render_widget(MacWidgetId::Batteries, &feed)))
+                })
+                .when(wd_cfg.in_drawer(MacWidgetId::WorldClock), |d| {
+                    d.child(wrap_pin(MacWidgetId::WorldClock, super::mac_widgets::render_widget(MacWidgetId::WorldClock, &feed)))
+                })
+                .when(wd_cfg.in_drawer(MacWidgetId::ScreenTime), |d| {
+                    d.child(wrap_pin(MacWidgetId::ScreenTime, super::mac_widgets::render_widget(MacWidgetId::ScreenTime, &feed)))
+                })
+                .when(wd_cfg.in_drawer(MacWidgetId::Weather), |d| {
+                    d.child(wrap_pin(MacWidgetId::Weather, super::mac_widgets::render_widget(MacWidgetId::Weather, &feed)))
+                })
+                .into_any_element()
+        };
+
+        let scroll_area = div()
+            .id("nc-drawer-scroll")
+            .w_full()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .child(v_flex().w_full().gap(px(10.0)).child(notif_section).child(widgets_stack));
+
+        let edit_btn_bg = if self.edit_widgets { look.accent } else { look.pal.field_fill().hsla() };
+        let edit_btn_fg = if self.edit_widgets { look.on_accent } else { look.pal.text().hsla() };
+        let footer = h_flex()
+            .w_full()
+            .flex_shrink_0()
+            .pt(px(4.0))
+            .justify_center()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .id("nc-edit-widgets-btn")
+                    .px(px(14.0))
+                    .py(px(5.0))
+                    .rounded_full()
+                    .bg(edit_btn_bg)
+                    .cursor_pointer()
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(edit_btn_fg)
+                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                        this.edit_widgets = !this.edit_widgets;
+                        cx.notify();
+                    }))
+                    .child(if self.edit_widgets { "Done" } else { "Edit Widgets" }),
+            )
+            .child(
+                div()
+                    .id("nc-close-btn")
+                    .size(px(26.0))
+                    .rounded_full()
+                    .bg(look.pal.field_fill().hsla())
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                        cx.defer(|cx| super::panel::close(CloseCause::Escape, cx));
+                    })
+                    .child(Icon::new(L::X).size(px(13.0)).text_color(look.pal.text().hsla())),
+            );
+
+        let body = v_flex()
+            .size_full()
+            .p(px(notif_model::PAD))
+            .gap(px(notif_model::GAP))
+            .opacity(frame.opacity)
+            .mt(px(frame.drop_px))
+            .child(header)
+            .child(scroll_area)
+            .child(footer);
         div()
             .id("notifications-panel")
             .relative()
