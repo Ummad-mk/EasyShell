@@ -859,6 +859,10 @@ fn battery_button_tinted(cx: &App, pal: Palette, emperor: bool, side_by_side: bo
             .cursor_pointer()
             .hover(move |s| s.bg(hover))
             .active(move |s| s.bg(pressed))
+            .on_mouse_down(MouseButton::Middle, move |_, _, cx| {
+                cx.stop_propagation();
+                super::sysstate::toggle_power_mode(cx);
+            })
             .child(Icon::new(icon).size(px(15. * k)).text_color(color));
         if let Some(p) = snap.percent {
             b = b.child(
@@ -1605,6 +1609,49 @@ impl Render for RightIsland {
         let easybar_quick_utils = menu_bar.then(|| {
             let mut row = h_flex().gap(px(2.0)).items_center();
             let mut any = false;
+            if tp_cfg.bar_show_power_cycler {
+                any = true;
+                use rf_win::sysstatus::toggles::PowerMode;
+                let (pwr_mode, saver_on) = super::sysstate::power_mode(cx);
+                let is_perf = pwr_mode == PowerMode::Performance;
+                let (pwr_icon, pwr_tag, pwr_col, pwr_bg): (L, &'static str, Hsla, Hsla) = if is_perf {
+                    let c: Hsla = if bar_emperor { rgb(0xE0B43E).into() } else { rgb(0xF59E0B).into() };
+                    (L::Zap, "Perf", c, Hsla { a: 0.16, ..c })
+                } else {
+                    (L::Gauge, "Bal", bar_icon_col, Hsla { a: 0.0, ..bar_icon_col })
+                };
+                let tip_txt: SharedString = match (pwr_mode, saver_on) {
+                    (PowerMode::Performance, false) => "Power mode: Best Performance (click for Balanced)".into(),
+                    (PowerMode::Performance, true) => "Power mode: Best Performance · Energy Saver active (click for Balanced)".into(),
+                    (_, true) => "Power mode: Balanced · Energy Saver active (click for Performance)".into(),
+                    (_, false) => "Power mode: Balanced (click for Best Performance)".into(),
+                };
+                row = row.child(
+                    h_flex()
+                        .id("easybar-power-btn")
+                        .h(px(22.0))
+                        .px(px(6.0))
+                        .gap(px(3.5))
+                        .rounded(px(5.0))
+                        .items_center()
+                        .cursor_pointer()
+                        .bg(pwr_bg)
+                        .hover(move |s| s.bg(hover))
+                        .active(move |s| s.bg(pressed))
+                        .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip_txt.clone()).build(w, cx))
+                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                            cx.stop_propagation();
+                            super::sysstate::toggle_power_mode(cx);
+                        })
+                        .on_mouse_up(MouseButton::Right, move |_, _, cx| {
+                            cx.stop_propagation();
+                            super::panel_parts::open_uri("ms-settings:powersleep");
+                        })
+                        .child(Icon::new(pwr_icon).size(px(13.0)).text_color(pwr_col))
+                        .child(div().text_size(px(10.5)).font_weight(FontWeight::SEMIBOLD).text_color(pwr_col).child(pwr_tag))
+                        .when(saver_on, |d| d.child(div().size(px(5.0)).rounded_full().bg(rgb(0x3fb950)))),
+                );
+            }
             if tp_cfg.bar_show_quick_snip {
                 any = true;
                 row = row.child(

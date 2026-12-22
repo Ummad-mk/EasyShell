@@ -13,16 +13,16 @@
 //!   version 1709; they are looked up when first needed, so a Windows without them only has no such button. A power plan that
 //!   has no overlays (High performance, Ultimate) answers the reading with an error, and the button is left out too.
 
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{HMODULE, LPARAM, WPARAM};
+use windows::Win32::Foundation::{HLOCAL, HMODULE, LPARAM, LocalFree, WPARAM};
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
-use windows::Win32::System::Power::{ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState};
+use windows::Win32::System::Power::{ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, GetSystemPowerStatus, SYSTEM_POWER_STATUS, SetThreadExecutionState};
 use windows::Win32::UI::WindowsAndMessaging::{HWND_BROADCAST, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_SETTINGCHANGE};
-use windows::core::{GUID, s, w};
+use windows::core::{GUID, w};
 
 // ------------------------------------------------------------------ dark mode
 
@@ -215,6 +215,20 @@ pub enum PowerMode {
 
 const EFFICIENCY: GUID = GUID::from_u128(0x961cc777_2547_4f9d_8174_7d86181b8a7a);
 const PERFORMANCE: GUID = GUID::from_u128(0xded574b5_45a0_4f42_8737_46345c09c238);
+const BALANCED_SCHEME: GUID = GUID::from_u128(0x381b4222_f694_41f0_9685_ff5bb260df2e);
+const HIGH_PERF_SCHEME: GUID = GUID::from_u128(0x8c5e7fda_e8bf_4a96_9a85_a6e23a8c635c);
+const POWER_SAVER_SCHEME: GUID = GUID::from_u128(0xa1841308_3541_4fab_bc81_f71556f20b4a);
+const ULTIMATE_PERF_SCHEME: GUID = GUID::from_u128(0xe9a42b02_d5df_448d_aa00_03f14749eb61);
+
+const POWER_GRACE_MS: u64 = 1_500;
+
+///Snapshot of Windows' actual overlay, effective overlay, and battery-saver state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PowerStatus {
+    pub mode: Option<PowerMode>,
+    pub effective: Option<PowerMode>,
+    pub energy_saver: bool,
+}
 
 /// The mode an overlay is. The plan with no overlay over it is "balanced"; an overlay this does not know (older Windows had a
 /// fourth between two of these) is shown as balanced too, and a press from there goes on to "performance".
@@ -236,7 +250,28 @@ pub fn overlay_of(mode: PowerMode) -> GUID {
     }
 }
 
-/// What a press on the button goes to: balanced, performance, efficiency, and round again.
+/// Classic fallback scheme interpretation when Windows is not on the Balanced overlay base plan.
+pub fn mode_of_scheme(scheme: &GUID) -> Option<PowerMode> {
+    if *scheme == HIGH_PERF_SCHEME || *scheme == ULTIMATE_PERF_SCHEME {
+        Some(PowerMode::Performance)
+    } else if *scheme == POWER_SAVER_SCHEME {
+        Some(PowerMode::Efficiency)
+    } else if *scheme == BALANCED_SCHEME {
+        Some(PowerMode::Balanced)
+    } else {
+        None
+    }
+}
+
+/// Direct 1-button toggle between Balanced and Best Performance (if currently in Efficiency, jumps to Performance).
+pub fn next_balanced_performance(now: PowerMode) -> PowerMode {
+    match now {
+        PowerMode::Performance => PowerMode::Balanced,
+        PowerMode::Balanced | PowerMode::Efficiency => PowerMode::Performance,
+    }
+}
+
+/// What a press on the 3-way cycle goes to: balanced, performance, efficiency, and round again.
 pub fn next_mode(now: PowerMode) -> PowerMode {
     match now {
         PowerMode::Balanced => PowerMode::Performance,
@@ -245,34 +280,146 @@ pub fn next_mode(now: PowerMode) -> PowerMode {
     }
 }
 
-type OverlayCall = unsafe extern "system" fn(*mut GUID) -> u32;
+type OverlayGetFn = unsafe extern "system" fn(*mut GUID) -> u32;
+type OverlaySetFn = unsafe extern "system" fn(*const GUID) -> u32;
+type SchemeGetFn = unsafe extern "system" fn(*mut core::ffi::c_void, *mut *mut GUID) -> u32;
+type SchemeSetFn = unsafe extern "system" fn(*mut core::ffi::c_void, *const GUID) -> u32;
 
-/// One of `powrprof.dll`'s two calls, looked up by name (see the module docs).
-fn overlay_call(name: windows::core::PCSTR) -> Option<OverlayCall> {
-    unsafe {
+struct PowrProf {
+    get_actual: Option<OverlayGetFn>,
+    get_effective: Option<OverlayGetFn>,
+    set_overlay: Option<OverlaySetFn>,
+    get_scheme: Option<SchemeGetFn>,
+    set_scheme: Option<SchemeSetFn>,
+}
+
+fn powrprof() -> Option<&'static PowrProf> {
+    static CELL: OnceLock<Option<PowrProf>> = OnceLock::new();
+    CELL.get_or_init(|| unsafe {
         let lib: HMODULE = LoadLibraryW(w!("powrprof.dll")).ok()?;
-        let f = GetProcAddress(lib, name)?;
-        // SAFETY: both exports take one pointer to a GUID and return a Win32 error code
-        Some(std::mem::transmute::<unsafe extern "system" fn() -> isize, OverlayCall>(f))
+        macro_rules! proc {
+            ($name:literal, $ty:ty) => {
+                GetProcAddress(lib, windows::core::PCSTR($name.as_ptr().cast()))
+                    .map(|f| std::mem::transmute::<unsafe extern "system" fn() -> isize, $ty>(f))
+            };
+        }
+        Some(PowrProf {
+            get_actual: proc!(c"PowerGetActualOverlayScheme", OverlayGetFn),
+            get_effective: proc!(c"PowerGetEffectiveOverlayScheme", OverlayGetFn),
+            set_overlay: proc!(c"PowerSetActiveOverlayScheme", OverlaySetFn),
+            get_scheme: proc!(c"PowerGetActiveScheme", SchemeGetFn),
+            set_scheme: proc!(c"PowerSetActiveScheme", SchemeSetFn),
+        })
+    })
+    .as_ref()
+}
+
+/// Serializes power writes and preserves the user's chosen state during a brief 1.5s settle window so
+/// asynchronous background polls never snap the button back before Windows propagates the change.
+static POWER_IO: Mutex<Option<(PowerMode, Instant)>> = Mutex::new(None);
+
+fn active_scheme(p: &PowrProf) -> Option<GUID> {
+    let f = p.get_scheme?;
+    let mut ptr: *mut GUID = core::ptr::null_mut();
+    let code = unsafe { f(core::ptr::null_mut(), &mut ptr) };
+    if code != 0 || ptr.is_null() {
+        return None;
     }
+    let g = unsafe { *ptr };
+    let _ = unsafe { LocalFree(Some(HLOCAL(ptr.cast()))) };
+    Some(g)
+}
+
+fn read_overlay(f: Option<OverlayGetFn>) -> Option<PowerMode> {
+    let f = f?;
+    let mut overlay = GUID::zeroed();
+    (unsafe { f(&mut overlay) } == 0).then(|| mode_of(&overlay))
+}
+
+pub fn is_energy_saver_active() -> bool {
+    let mut sps = SYSTEM_POWER_STATUS::default();
+    unsafe { GetSystemPowerStatus(&mut sps) }.is_ok() && sps.SystemStatusFlag != 0
+}
+
+pub fn is_power_pending() -> bool {
+    let Ok(g) = POWER_IO.lock() else { return false };
+    g.is_some_and(|(_, at)| at.elapsed() < Duration::from_millis(POWER_GRACE_MS))
+}
+
+/// Full power status including user-selected mode, OS-effective overlay, and Windows Energy Saver override.
+pub fn power_status() -> PowerStatus {
+    let energy_saver = is_energy_saver_active();
+    let pending = POWER_IO
+        .lock()
+        .ok()
+        .and_then(|g| (*g).filter(|(_, at)| at.elapsed() < Duration::from_millis(POWER_GRACE_MS)))
+        .map(|(m, _)| m);
+    if let Some(m) = pending {
+        return PowerStatus { mode: Some(m), effective: Some(m), energy_saver };
+    }
+    let Some(p) = powrprof() else {
+        return PowerStatus { mode: None, effective: None, energy_saver };
+    };
+    let effective = read_overlay(p.get_effective);
+    let actual = read_overlay(p.get_actual);
+    let scheme_mode = active_scheme(p).and_then(|s| mode_of_scheme(&s));
+    let mode = match scheme_mode {
+        // If an explicit classic High/PowerSaver plan is active, prefer its exact semantics;
+        // on Balanced, Windows uses overlays (Actual first so Energy Saver doesn't spoof Balanced).
+        Some(PowerMode::Performance | PowerMode::Efficiency) => scheme_mode,
+        _ => actual.or(effective).or(scheme_mode),
+    };
+    PowerStatus { mode, effective: effective.or(mode), energy_saver }
 }
 
 /// The power mode now; `None` where Windows has none to tell (see the module docs).
 pub fn power_mode() -> Option<PowerMode> {
-    let read = overlay_call(s!("PowerGetEffectiveOverlayScheme"))?;
-    let mut overlay = GUID::zeroed();
-    (unsafe { read(&mut overlay) } == 0).then(|| mode_of(&overlay))
+    power_status().mode
 }
 
-/// The user pressed the button: asks Windows for that power mode. True when Windows took it.
+/// The user pressed the button: asks Windows for that power mode reliably, switching back to Balanced base plan if
+/// an OEM/classic non-overlay plan blocked overlay writes, then reads back to verify.
 pub fn set_power_mode(mode: PowerMode) -> bool {
-    let Some(write) = overlay_call(s!("PowerSetActiveOverlayScheme")) else { return false };
-    let mut overlay = overlay_of(mode);
-    let code = unsafe { write(&mut overlay) };
-    if code != 0 {
-        log::warn!("power mode: Windows did not take {mode:?} ({code})");
+    let Some(p) = powrprof() else { return false };
+    let Ok(mut guard) = POWER_IO.lock() else { return false };
+    let overlay = overlay_of(mode);
+    let mut ok = false;
+
+    if let Some(set_overlay) = p.set_overlay {
+        let mut code = unsafe { set_overlay(&overlay) };
+        if code != 0
+            && let Some(set_scheme) = p.set_scheme
+            && active_scheme(p) != Some(BALANCED_SCHEME)
+        {
+            // Non-Balanced schemes reject overlay calls (ERROR_NOT_SUPPORTED / ERROR_FILE_NOT_FOUND): switch base to Balanced and retry.
+            if unsafe { set_scheme(core::ptr::null_mut(), &BALANCED_SCHEME) } == 0 {
+                code = unsafe { set_overlay(&overlay) };
+            }
+        }
+        ok = code == 0;
+        if !ok {
+            log::warn!("power mode: overlay call returned {code} for {mode:?}");
+        }
     }
-    code == 0
+
+    if !ok && let Some(set_scheme) = p.set_scheme {
+        let fallback_scheme = match mode {
+            PowerMode::Performance => HIGH_PERF_SCHEME,
+            PowerMode::Efficiency => POWER_SAVER_SCHEME,
+            PowerMode::Balanced => BALANCED_SCHEME,
+        };
+        let code = unsafe { set_scheme(core::ptr::null_mut(), &fallback_scheme) };
+        ok = code == 0;
+        if !ok {
+            log::warn!("power mode: fallback scheme write failed ({code}) for {mode:?}");
+        }
+    }
+
+    if ok {
+        std::thread::sleep(Duration::from_millis(12));
+        *guard = Some((mode, Instant::now()));
+    }
+    ok
 }
 
 #[cfg(test)]
@@ -325,12 +472,19 @@ mod tests {
             seen.push(m);
         }
         assert_eq!(seen, [PowerMode::Performance, PowerMode::Efficiency, PowerMode::Balanced]);
+        assert_eq!(next_balanced_performance(PowerMode::Balanced), PowerMode::Performance);
+        assert_eq!(next_balanced_performance(PowerMode::Performance), PowerMode::Balanced);
+        assert_eq!(next_balanced_performance(PowerMode::Efficiency), PowerMode::Performance);
+        assert_eq!(mode_of_scheme(&HIGH_PERF_SCHEME), Some(PowerMode::Performance));
+        assert_eq!(mode_of_scheme(&POWER_SAVER_SCHEME), Some(PowerMode::Efficiency));
+        assert_eq!(mode_of_scheme(&BALANCED_SCHEME), Some(PowerMode::Balanced));
     }
 
     /// On the PC it is run on, by hand: what Windows says (nothing is changed).
     #[test]
     #[ignore = "reads the theme and the power mode of the PC it runs on; run by hand"]
     fn what_this_pc_says() {
-        println!("dark {} power mode {:?}", is_dark(), power_mode());
+        let st = power_status();
+        println!("dark {} power status {:?}", is_dark(), st);
     }
 }

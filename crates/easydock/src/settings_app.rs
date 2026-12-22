@@ -628,7 +628,7 @@ fn build_live_search_cards(
         out.push(card(p, L::Moon, "EasyBar: Quick Dark/Light Toggle", Some("Add 1-click Windows Dark/Light mode button to EasyBar."), sw("sa-srch-bar-dark", p, tp.bar_show_quick_dark, |st, v| st.dock_top_pill.bar_show_quick_dark = v)));
     }
     if matches_q("easybar battery power mode cycler balanced performance") {
-        out.push(card(p, L::Zap, "EasyBar: Battery Power Mode Cycler", Some("Middle-click Battery icon on EasyBar to cycle Balanced/Perf/Efficiency."), sw("sa-srch-bar-pwr", p, tp.bar_show_power_cycler, |st, v| st.dock_top_pill.bar_show_power_cycler = v)));
+        out.push(card(p, L::Zap, "EasyBar: Power Mode Toggle (Balanced <-> Performance)", Some("1-click Balanced <-> Performance Power Mode button directly on EasyBar."), sw("sa-srch-bar-pwr", p, tp.bar_show_power_cycler, |st, v| st.dock_top_pill.bar_show_power_cycler = v)));
     }
     if matches_q("easybar clock details uptime week") {
         out.push(card(p, L::Clock, "EasyBar: Clock Uptime & Week Tooltip", Some("Hover/middle-click EasyBar clock for uptime & week number."), sw("sa-srch-bar-clk", p, tp.bar_show_clock_details, |st, v| st.dock_top_pill.bar_show_clock_details = v)));
@@ -1252,7 +1252,7 @@ fn build_category(
                 bento_sw("sa-bar-awake", p, L::Coffee, "Keep-Awake Timer", "Show remaining EasyAwake timer next to Coffee icon.", tp.bar_show_awake_timer, |st, v| st.dock_top_pill.bar_show_awake_timer = v),
                 bento_sw("sa-bar-snip", p, L::Scissors, "Quick Screen Snip", "1-click Screen Snip capture trigger on EasyBar.", tp.bar_show_quick_snip, |st, v| st.dock_top_pill.bar_show_quick_snip = v),
                 bento_sw("sa-bar-dark", p, L::Moon, "Quick Dark/Light Toggle", "1-click Windows system appearance switcher.", tp.bar_show_quick_dark, |st, v| st.dock_top_pill.bar_show_quick_dark = v),
-                bento_sw("sa-bar-pwr-cyc", p, L::Zap, "Power Mode Cycler", "Middle-click Battery to cycle Balanced/Perf/Efficiency.", tp.bar_show_power_cycler, |st, v| st.dock_top_pill.bar_show_power_cycler = v),
+                bento_sw("sa-bar-pwr-cyc", p, L::Zap, "Power Mode Toggle", "1-click Balanced <-> Performance button directly on EasyBar.", tp.bar_show_power_cycler, |st, v| st.dock_top_pill.bar_show_power_cycler = v),
                 bento_sw("sa-bar-clk-det", p, L::Clock, "Clock Uptime & Week", "Hover/middle-click clock for uptime & ISO week.", tp.bar_show_clock_details, |st, v| st.dock_top_pill.bar_show_clock_details = v),
             ]));
             out.push(section(p, "BUILT-IN BAR ICONS & SHELL FLYOUTS"));

@@ -79,7 +79,7 @@ enum Switch {
     Radio(RadioKind),
     Wired,
 }
-use rf_win::sysstatus::toggles::{self, PowerMode};
+use rf_win::sysstatus::toggles;
 use rf_win::sysstatus::wifi::{self, Listing, WifiSnapshot};
 
 use super::backdrop::IslandGlass;
@@ -141,8 +141,8 @@ enum Ev {
     Mic(audio::AudioSnapshot),
     /// The programs that play now, with their levels (read while the list of outputs is out).
     Mixer(Vec<rf_win::appvolume::MixerApp>),
-    /// What was read off the interface's thread: who uses the microphone and the camera, Windows' dark mode, the power mode.
-    Seen(InUse, bool, Option<PowerMode>),
+    /// What was read off the interface's thread: who uses the microphone and the camera, Windows' dark mode.
+    Seen(InUse, bool),
     Wifi(WifiSnapshot),
     Bluetooth(BluetoothSnapshot),
     Battery(BatterySnapshot),
@@ -191,9 +191,8 @@ pub struct CcView {
     /// The default input device (the microphone), as the sound card's snapshot is the default output's.
     mic: Option<audio::AudioSnapshot>,
     in_use: InUse,
-    /// Windows' dark mode and power mode as last read (a press on their buttons changes them here at once).
+    /// Windows' dark mode as last read (a press on its button changes it here at once).
     dark: bool,
-    power: Option<PowerMode>,
     wifi: Option<WifiSnapshot>,
     bluetooth: Option<BluetoothSnapshot>,
     battery: Option<BatterySnapshot>,
@@ -309,7 +308,6 @@ impl CcView {
             mic: None,
             in_use: InUse::default(),
             dark: false,
-            power: None,
             wifi: None,
             bluetooth: None,
             battery: None,
@@ -443,7 +441,7 @@ impl CcView {
     }
 
     fn quick_state(&self) -> QuickState {
-        QuickState { dark: self.dark, awake: toggles::is_awake(), power: self.power }
+        QuickState { dark: self.dark, awake: toggles::is_awake() }
     }
 
     /// The quick buttons the row shows now (`cc_model::quick_buttons`).
@@ -873,12 +871,12 @@ impl CcView {
                 }
             }
         });
-        // who uses the microphone and the camera, Windows' dark mode and the power mode: read off this thread now, and the first
-        // of them again every few seconds while the panel is open
+        // who uses the microphone and the camera and Windows' dark mode: read off this thread now, and again
+        // every few seconds while the panel is open
         let seen = cx.spawn(async move |this, cx| {
             loop {
-                let read = cx.background_executor().spawn(async { (inuse::read(), toggles::is_dark(), toggles::power_mode()) }).await;
-                if this.update(cx, |me, cx| me.apply(Ev::Seen(read.0, read.1, read.2), cx)).is_err() {
+                let read = cx.background_executor().spawn(async { (inuse::read(), toggles::is_dark()) }).await;
+                if this.update(cx, |me, cx| me.apply(Ev::Seen(read.0, read.1), cx)).is_err() {
                     break;
                 }
                 cx.background_executor().timer(IN_USE_POLL).await;
@@ -943,10 +941,9 @@ impl CcView {
                     self.mixer = mixer;
                 }
             }
-            Ev::Seen(using, dark, power) => {
+            Ev::Seen(using, dark) => {
                 self.in_use = using;
                 self.dark = dark;
-                self.power = power;
             }
             // (Windows has said what was pressed for: the pressed state has done its work)
             Ev::Wifi(w) => {
@@ -1017,13 +1014,6 @@ impl CcView {
             Quick::Awake => {
                 toggles::set_awake(!toggles::is_awake());
                 super::right::refresh_awake(cx);
-            }
-            Quick::Power => {
-                if let Some(next) = self.power.map(toggles::next_mode)
-                    && toggles::set_power_mode(next)
-                {
-                    self.power = Some(next);
-                }
             }
             // (Windows' own "project" panel is a program of Windows: started, and ours gets out of its way)
             Quick::Project => {

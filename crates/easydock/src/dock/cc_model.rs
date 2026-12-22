@@ -9,7 +9,6 @@ use gpui_kit::assets::IconName as L;
 use rf_win::sysstatus::audio::{AudioSnapshot, VolumeGlyph};
 use rf_win::sysstatus::bluetooth::{BluetoothSnapshot, Power};
 use rf_win::sysstatus::inuse::InUse;
-use rf_win::sysstatus::toggles::PowerMode;
 use rf_win::sysstatus::media::{MediaSession, Timeline};
 use rf_win::sysstatus::network::{DnsOwner, Link, NetworkGlyph, NetworkSnapshot, Reach, dns_owner, router_page, wifi_steps};
 use rf_win::sysstatus::power::BatterySnapshot;
@@ -485,13 +484,12 @@ pub fn bottom_buttons(count: usize, room: f32) -> (f32, f32) {
 
 // ------------------------------------------------------------------ the quick buttons, and what can be hidden
 
-/// One of the quick buttons of the bottom row. Three switch something themselves (Windows' dark mode, keeping the PC awake, the power mode);
+/// One of the quick buttons of the bottom row. Two switch something themselves (Windows' dark mode, keeping the PC awake);
 /// the others open the page or the panel of Windows that does (Windows has no switch a program may press for them).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Quick {
     Dark,
     Awake,
-    Power,
     NightLight,
     Focus,
     Airplane,
@@ -499,24 +497,21 @@ pub enum Quick {
     Cast,
 }
 
-/// What the three switching buttons are at now.
+/// What the switching buttons are at now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct QuickState {
     pub dark: bool,
     pub awake: bool,
-    /// `None`: Windows tells no power mode here, and there is no such button.
-    pub power: Option<PowerMode>,
 }
 
 impl Quick {
-    pub const ALL: [Quick; 8] = [Quick::Dark, Quick::Awake, Quick::Power, Quick::NightLight, Quick::Focus, Quick::Airplane, Quick::Project, Quick::Cast];
+    pub const ALL: [Quick; 7] = [Quick::Dark, Quick::Awake, Quick::NightLight, Quick::Focus, Quick::Airplane, Quick::Project, Quick::Cast];
 
     /// Its name in the settings' list of what is hidden.
     pub fn key(self) -> &'static str {
         match self {
             Quick::Dark => "quick.dark",
             Quick::Awake => "quick.awake",
-            Quick::Power => "quick.power",
             Quick::NightLight => "quick.nightlight",
             Quick::Focus => "quick.focus",
             Quick::Airplane => "quick.airplane",
@@ -529,7 +524,6 @@ impl Quick {
         (w.tr)(match self {
             Quick::Dark => "Koyu tema",
             Quick::Awake => "Uyanık tut",
-            Quick::Power => "Güç modu",
             Quick::NightLight => "Gece ışığı",
             Quick::Focus => "Rahatsız etmeyin",
             Quick::Airplane => "Uçak modu",
@@ -538,27 +532,21 @@ impl Quick {
         })
     }
 
-    /// The page of Windows it opens; `None` for the three that switch something themselves and for "project", which is a panel of
-    /// Windows started as a program.
+    /// The page of Windows it opens; `None` for the switches and "project", which starts a panel program.
     pub fn page(self) -> Option<&'static str> {
         match self {
             Quick::NightLight => Some("ms-settings:nightlight"),
             Quick::Focus => Some("ms-settings:notifications"),
             Quick::Airplane => Some("ms-settings:network-airplanemode"),
             Quick::Cast => Some("ms-settings-connectabledevices:devicediscovery"),
-            Quick::Dark | Quick::Awake | Quick::Power | Quick::Project => None,
+            Quick::Dark | Quick::Awake | Quick::Project => None,
         }
     }
 
-    pub fn icon(self, s: &QuickState) -> L {
+    pub fn icon(self, _s: &QuickState) -> L {
         match self {
             Quick::Dark => L::Moon,
             Quick::Awake => L::Coffee,
-            Quick::Power => match s.power {
-                Some(PowerMode::Efficiency) => L::Leaf,
-                Some(PowerMode::Performance) => L::Zap,
-                _ => L::Gauge,
-            },
             Quick::NightLight => L::Sunset,
             Quick::Focus => L::BellOff,
             Quick::Airplane => L::Plane,
@@ -567,24 +555,18 @@ impl Quick {
         }
     }
 
-    /// Lit: the thing is on (a power mode that is not the balanced one counts as on).
+    /// Lit: the thing is on.
     pub fn lit(self, s: &QuickState) -> bool {
         match self {
             Quick::Dark => s.dark,
             Quick::Awake => s.awake,
-            Quick::Power => s.power.is_some_and(|m| m != PowerMode::Balanced),
             _ => false,
         }
     }
 
-    /// What the button says under the pointer: its name, and for the power mode which one it is at.
-    pub fn tip(self, s: &QuickState, w: Words) -> &'static str {
-        match (self, s.power) {
-            (Quick::Power, Some(PowerMode::Efficiency)) => (w.tr)("Güç modu: en iyi verimlilik"),
-            (Quick::Power, Some(PowerMode::Performance)) => (w.tr)("Güç modu: en iyi performans"),
-            (Quick::Power, _) => (w.tr)("Güç modu: dengeli"),
-            _ => self.name(w),
-        }
+    /// What the button says under the pointer.
+    pub fn tip(self, _s: &QuickState, w: Words) -> &'static str {
+        self.name(w)
     }
 }
 
@@ -609,12 +591,12 @@ pub fn part_name(key: &str, w: Words) -> &'static str {
     })
 }
 
-/// The quick buttons the bottom row shows: the ones that are not hidden, and the power mode's only where Windows tells one.
-pub fn quick_buttons(hidden: &dyn Fn(&str) -> bool, s: &QuickState) -> Vec<Quick> {
+/// The quick buttons the bottom row shows: the ones that are not hidden (power mode lives directly on EasyBar).
+pub fn quick_buttons(hidden: &dyn Fn(&str) -> bool, _s: &QuickState) -> Vec<Quick> {
     if hidden("quick") {
         return Vec::new();
     }
-    Quick::ALL.into_iter().filter(|q| !hidden(q.key()) && (*q != Quick::Power || s.power.is_some())).collect()
+    Quick::ALL.into_iter().filter(|q| !hidden(q.key())).collect()
 }
 
 /// The settings' list of what is hidden with `key` hidden or shown again: each name once, the parts first and then the buttons,
@@ -1416,30 +1398,22 @@ mod tests {
     #[test]
     fn the_quick_buttons_are_the_ones_not_hidden_and_say_what_they_are_at() {
         let none = |_: &str| false;
-        let state = QuickState { dark: true, awake: false, power: Some(PowerMode::Balanced) };
+        let state = QuickState { dark: true, awake: false };
         assert_eq!(quick_buttons(&none, &state), Quick::ALL);
-        // no power mode told by Windows: no such button
-        let no_power = QuickState { power: None, ..state };
-        assert!(!quick_buttons(&none, &no_power).contains(&Quick::Power));
-        assert_eq!(quick_buttons(&none, &no_power).len(), 7);
         // hidden one by one, or the whole row
         let some = |k: &str| k == "quick.cast" || k == "quick.dark";
-        assert_eq!(quick_buttons(&some, &state), [Quick::Awake, Quick::Power, Quick::NightLight, Quick::Focus, Quick::Airplane, Quick::Project]);
+        assert_eq!(quick_buttons(&some, &state), [Quick::Awake, Quick::NightLight, Quick::Focus, Quick::Airplane, Quick::Project]);
         assert!(quick_buttons(&|k| k == "quick", &state).is_empty());
         // lit, symbol and words
-        assert!(Quick::Dark.lit(&state) && !Quick::Awake.lit(&state) && !Quick::Power.lit(&state) && !Quick::Cast.lit(&state));
-        let fast = QuickState { power: Some(PowerMode::Performance), awake: true, dark: false };
-        assert!(Quick::Power.lit(&fast) && Quick::Awake.lit(&fast) && !Quick::Dark.lit(&fast));
-        assert_eq!([Quick::Power.icon(&state), Quick::Power.icon(&fast), Quick::Power.icon(&QuickState { power: Some(PowerMode::Efficiency), ..state })], [L::Gauge, L::Zap, L::Leaf]);
-        assert_eq!(Quick::Power.tip(&state, TR), "Güç modu: dengeli");
-        assert_eq!(Quick::Power.tip(&fast, EN), "Power mode: best performance");
-        assert_eq!(Quick::Power.tip(&QuickState { power: Some(PowerMode::Efficiency), ..state }, EN), "Power mode: best power efficiency");
+        assert!(Quick::Dark.lit(&state) && !Quick::Awake.lit(&state) && !Quick::Cast.lit(&state));
+        let fast = QuickState { awake: true, dark: false };
+        assert!(Quick::Awake.lit(&fast) && !Quick::Dark.lit(&fast));
         // every button has a name in both languages, a key of its own, and either switches something itself or opens a page
         let mut keys = std::collections::HashSet::new();
         for q in Quick::ALL {
             assert!(!q.name(TR).is_empty() && !q.name(EN).is_empty() && q.name(TR) != q.name(EN), "{q:?}");
             assert!(q.key().starts_with("quick.") && keys.insert(q.key()), "{q:?}");
-            assert_eq!(q.tip(&no_power, TR).is_empty(), false);
+            assert_eq!(q.tip(&state, TR).is_empty(), false);
         }
         assert_eq!(Quick::ALL.iter().filter(|q| q.page().is_some()).count(), 4);
         assert_eq!(Quick::NightLight.page(), Some("ms-settings:nightlight"));
