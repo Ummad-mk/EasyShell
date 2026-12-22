@@ -1855,7 +1855,7 @@ impl Render for RightIsland {
                 meter_btn("easybar-bat-btn", super::sysmon_panel::Tab::EasyBattery, body)
             });
             h_flex()
-                .mr(px(plan::RIGHT_GAP * k))
+                .ml(px(6.0))
                 .gap(px(2.0))
                 .items_center()
                 .children(net_meter)
@@ -2469,6 +2469,7 @@ impl Render for RightIsland {
                         .child(Icon::new(L::Search).size(px(13.0)).text_color(fg))
                         .child(div().text_size(px(11.5)).text_color(if bar_emperor { fg } else { Hsla { a: 0.80, ..brand_fg } }).child("Search"))
                 }))
+                .children(easybar_stats_btns)
         });
 
         // the New Year's snow on the island's glass (seasonal.rs; the box is exactly the glass), none while the merged bar has it
@@ -2507,7 +2508,6 @@ impl Render for RightIsland {
                 .children(easybar_privacy_pill)
                 .children(easybar_quick_utils)
                 .children(sysmon_btn)
-                .children(easybar_stats_btns)
                 .children(tray.filter(|_| !menu_bar || tp_cfg.bar_show_tray))
                 .children(awake_btn)
                 .children(status_row.filter(|_| !menu_bar || tp_cfg.bar_show_status_icons))
