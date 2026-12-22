@@ -1922,14 +1922,7 @@ impl Render for RightIsland {
                     PowerMode::Balanced => (L::Gauge, "Bal", bar_icon_col, Hsla { a: 0.0, ..bar_icon_col }),
                 };
                 let _ = &pwr_bg;
-                let tip_txt: SharedString = match (pwr_mode, saver_on) {
-                    (PowerMode::Performance, false) => "Power mode: Best Performance (click for Best Power Efficiency)".into(),
-                    (PowerMode::Performance, true) => "Power mode: Best Performance · Energy Saver active (click for Best Power Efficiency)".into(),
-                    (PowerMode::Efficiency, false) => "Power mode: Best Power Efficiency (click for Balanced)".into(),
-                    (PowerMode::Efficiency, true) => "Power mode: Best Power Efficiency · Energy Saver active (click for Balanced)".into(),
-                    (PowerMode::Balanced, true) => "Power mode: Balanced · Energy Saver active (click for Best Performance)".into(),
-                    (PowerMode::Balanced, false) => "Power mode: Balanced (click for Best Performance)".into(),
-                };
+                let _ = (pwr_mode, saver_on);
                 row = row.child(
                     hbind
                         .wire(
@@ -1946,7 +1939,6 @@ impl Render for RightIsland {
                             None,
                             hover,
                         )
-                        .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip_txt.clone()).build(w, cx))
                         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                             cx.stop_propagation();
                             super::sysstate::toggle_power_mode(cx);
