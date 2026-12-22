@@ -2323,6 +2323,45 @@ impl Render for RightIsland {
                             })
                             .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(title)),
                     )
+                    .when(
+                        cx.try_global::<crate::settings::Settings>().is_none_or(|st| st.dock_win_snap_actions),
+                        |d| {
+                            let snap_btn = |id: &'static str, label: &'static str, side: rf_win::dock::winops::SnapSide| {
+                                hbind
+                                    .wire(
+                                        div()
+                                            .id(id)
+                                            .px(px(4.0))
+                                            .h(px(18.0))
+                                            .rounded(px(4.0))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .cursor_pointer(),
+                                        super::hover_anim::key(id),
+                                        None,
+                                        hover,
+                                    )
+                                    .text_size(px(9.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(Hsla { a: 0.72, ..brand_fg })
+                                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                        cx.stop_propagation();
+                                        rf_win::dock::winops::snap_window(hwnd, side);
+                                    })
+                                    .child(label)
+                            };
+                            d.child(
+                                h_flex()
+                                    .flex_shrink_0()
+                                    .gap(px(1.5))
+                                    .items_center()
+                                    .child(snap_btn("menubar-snap-l", "◧", rf_win::dock::winops::SnapSide::Left))
+                                    .child(snap_btn("menubar-snap-r", "◨", rf_win::dock::winops::SnapSide::Right))
+                                    .child(snap_btn("menubar-snap-m", "□", rf_win::dock::winops::SnapSide::Maximize)),
+                            )
+                        },
+                    )
                 })
                 .children(tp_cfg.bar_show_search.then(|| {
                     hbind

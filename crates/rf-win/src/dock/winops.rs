@@ -208,6 +208,55 @@ pub fn toggle_minimize_hwnd(hwnd: isize) {
     }
 }
 
+/// Target alignment for quick window snapping actions on EasyBar and Dock menus.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SnapSide {
+    Left,
+    Right,
+    Maximize,
+    Center,
+}
+
+/// Computes `[left, top, right, bottom]` inside a monitor `work` rectangle for `side`.
+pub fn snap_rect(work: super::layout::Rect, side: SnapSide) -> [i32; 4] {
+    let mid_x = work.left + work.width() / 2;
+    match side {
+        SnapSide::Left => [work.left, work.top, mid_x, work.bottom],
+        SnapSide::Right => [mid_x, work.top, work.right, work.bottom],
+        SnapSide::Maximize => [work.left, work.top, work.right, work.bottom],
+        SnapSide::Center => {
+            let dx = (work.width() as f32 * 0.14).round() as i32;
+            let dy = (work.height() as f32 * 0.10).round() as i32;
+            [work.left + dx, work.top + dy, work.right - dx, work.bottom - dy]
+        }
+    }
+}
+
+/// Snaps top-level window `hwnd` cleanly to a monitor half, center, or maximized frame without hanging if the app is busy.
+pub fn snap_window(hwnd: isize, side: SnapSide) {
+    if hwnd == 0 {
+        return;
+    }
+    unsafe {
+        use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
+        use windows::Win32::UI::WindowsAndMessaging::{SW_MAXIMIZE, ShowWindowAsync};
+        let h_win = h(hwnd);
+        if !IsWindow(Some(h_win)).as_bool() {
+            return;
+        }
+        if side == SnapSide::Maximize {
+            let _ = ShowWindowAsync(h_win, SW_MAXIMIZE);
+            return;
+        }
+        let hmon = MonitorFromWindow(h_win, MONITOR_DEFAULTTONEAREST);
+        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if GetMonitorInfoW(hmon, &mut mi).as_bool() {
+            let w = super::layout::Rect::new(mi.rcWork.left, mi.rcWork.top, mi.rcWork.right, mi.rcWork.bottom);
+            crate::window::place(hwnd, snap_rect(w, side));
+        }
+    }
+}
+
 /// Ends a single process by `pid` (ignoring system/own/shell PIDs).
 pub fn end_pid(pid: u32) -> bool {
     if pid <= 4 || pid == unsafe { GetCurrentProcessId() } || Some(pid) == shell_pid() {
@@ -269,6 +318,16 @@ mod tests {
 
     fn fake(windows: Vec<(isize, u32, bool)>) -> Fake {
         Fake { windows, posted: RefCell::new(Vec::new()) }
+    }
+
+    #[test]
+    fn snap_rect_splits_and_centers_work_area() {
+        let w = crate::dock::layout::Rect::new(0, 40, 1920, 1080);
+        assert_eq!(super::snap_rect(w, super::SnapSide::Left), [0, 40, 960, 1080]);
+        assert_eq!(super::snap_rect(w, super::SnapSide::Right), [960, 40, 1920, 1080]);
+        assert_eq!(super::snap_rect(w, super::SnapSide::Maximize), [0, 40, 1920, 1080]);
+        let ctr = super::snap_rect(w, super::SnapSide::Center);
+        assert!(ctr[0] > 0 && ctr[2] < 1920 && ctr[1] > 40 && ctr[3] < 1080);
     }
 
     #[test]

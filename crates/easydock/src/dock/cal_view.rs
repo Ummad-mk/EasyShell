@@ -21,6 +21,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use gpui_kit::assets::IconName as L;
@@ -46,6 +47,7 @@ const NAV_H: f32 = 36.0;
 const HEAD_H: f32 = 24.0;
 const TIME_H: f32 = 52.0;
 const LINK_H: f32 = 40.0;
+const TIMER_H: f32 = 62.0;
 const GAP: f32 = 8.0;
 /// A line of one of Windows' additional clocks, under the time.
 const OTHER_H: f32 = 22.0;
@@ -56,14 +58,80 @@ const AGENDA_H: f32 = AGENDA_LINES as f32 * AGENDA_LINE_H + AGENDA_LINE_H;
 
 /// The panel's height, logical px: the same whatever the month, as the grid always has six rows; a line more for each of Windows'
 /// additional clocks that is on (issue 767).
-pub fn height() -> f32 {
+pub fn height_for(show_timer: bool) -> f32 {
     let others = clock::other_clocks().len() as f32;
     let agenda = if super::cal_feed::has_feed() { AGENDA_H + GAP } else { 0.0 };
-    2.0 * PAD + DATE_H + NAV_H + HEAD_H + 6.0 * CELL_H + TIME_H + LINK_H + 4.0 * GAP + others * OTHER_H + agenda
+    let timer = if show_timer { TIMER_H + GAP } else { 0.0 };
+    2.0 * PAD + DATE_H + NAV_H + HEAD_H + 6.0 * CELL_H + TIME_H + LINK_H + 4.0 * GAP + others * OTHER_H + agenda + timer
 }
 
-pub fn size() -> (f32, f32) {
-    (WIDTH, height())
+pub fn height() -> f32 {
+    height_for(false)
+}
+
+pub fn size_for(cx: &App) -> (f32, f32) {
+    let show_timer = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_cal_timer);
+    (WIDTH, height_for(show_timer))
+}
+
+#[derive(Clone, Debug)]
+struct FocusTimerState {
+    preset_secs: u64,
+    remaining_secs: u64,
+    running: bool,
+    last_tick: Instant,
+}
+
+impl Default for FocusTimerState {
+    fn default() -> Self {
+        Self { preset_secs: 25 * 60, remaining_secs: 25 * 60, running: false, last_tick: Instant::now() }
+    }
+}
+
+static FOCUS_TIMER: Mutex<Option<FocusTimerState>> = Mutex::new(None);
+
+fn timer_snapshot() -> FocusTimerState {
+    let mut g = FOCUS_TIMER.lock().unwrap_or_else(|e| e.into_inner());
+    let st = g.get_or_insert_with(FocusTimerState::default);
+    if st.running {
+        let now = Instant::now();
+        let dt = now.duration_since(st.last_tick).as_secs();
+        if dt > 0 {
+            st.remaining_secs = st.remaining_secs.saturating_sub(dt);
+            st.last_tick = now;
+            if st.remaining_secs == 0 {
+                st.running = false;
+            }
+        }
+    }
+    st.clone()
+}
+
+fn timer_toggle() {
+    let mut g = FOCUS_TIMER.lock().unwrap_or_else(|e| e.into_inner());
+    let st = g.get_or_insert_with(FocusTimerState::default);
+    if st.remaining_secs == 0 {
+        st.remaining_secs = st.preset_secs;
+    }
+    st.running = !st.running;
+    st.last_tick = Instant::now();
+}
+
+fn timer_set_mins(mins: u64) {
+    let mut g = FOCUS_TIMER.lock().unwrap_or_else(|e| e.into_inner());
+    let st = g.get_or_insert_with(FocusTimerState::default);
+    st.preset_secs = mins.saturating_mul(60);
+    st.remaining_secs = st.preset_secs;
+    st.running = false;
+    st.last_tick = Instant::now();
+}
+
+fn timer_reset() {
+    let mut g = FOCUS_TIMER.lock().unwrap_or_else(|e| e.into_inner());
+    let st = g.get_or_insert_with(FocusTimerState::default);
+    st.remaining_secs = st.preset_secs;
+    st.running = false;
+    st.last_tick = Instant::now();
 }
 
 /// The language of the names.
@@ -466,6 +534,108 @@ impl CalView {
         Some(col.into_any_element())
     }
 
+    fn render_timer(&self, look: &Look, cx: &App) -> Option<AnyElement> {
+        let on = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_cal_timer);
+        if !on {
+            return None;
+        }
+        let st = timer_snapshot();
+        let mm = st.remaining_secs / 60;
+        let ss = st.remaining_secs % 60;
+        let hover = look.pal.hover_fill().hsla();
+        let sec_col = look.pal.text_secondary().hsla();
+        let txt_col = look.pal.text().hsla();
+        let preset_pill = |id: &'static str, mins: u64| {
+            let active = st.preset_secs == mins * 60;
+            div()
+                .id(id)
+                .px(px(6.0))
+                .py(px(2.5))
+                .rounded_full()
+                .bg(if active { look.accent } else { look.pal.field_fill().hsla() })
+                .text_size(px(10.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(if active { look.on_accent } else { sec_col })
+                .cursor_pointer()
+                .hover(move |s| s.bg(if active { look.accent } else { hover }))
+                .on_click(move |_, _, cx| {
+                    timer_set_mins(mins);
+                    cx.refresh_windows();
+                })
+                .child(format!("{mins}m"))
+        };
+        Some(
+            h_flex()
+                .h(px(TIMER_H))
+                .flex_shrink_0()
+                .px(px(10.0))
+                .py(px(8.0))
+                .gap(px(8.0))
+                .items_center()
+                .justify_between()
+                .rounded(px(10.0))
+                .bg(look.pal.field_fill().hsla())
+                .child(
+                    v_flex()
+                        .gap(px(3.0))
+                        .child(
+                            div()
+                                .text_size(px(16.0))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(if st.running { look.accent } else { txt_col })
+                                .child(format!("{mm:02}:{ss:02}")),
+                        )
+                        .child(
+                            h_flex()
+                                .gap(px(4.0))
+                                .child(preset_pill("cal-tmr-25", 25))
+                                .child(preset_pill("cal-tmr-15", 15))
+                                .child(preset_pill("cal-tmr-5", 5)),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .gap(px(6.0))
+                        .items_center()
+                        .child(
+                            div()
+                                .id("cal-tmr-play")
+                                .size(px(28.0))
+                                .rounded_full()
+                                .bg(look.accent)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .hover(|s| s.opacity(0.88))
+                                .on_click(|_, _, cx| {
+                                    timer_toggle();
+                                    cx.refresh_windows();
+                                })
+                                .child(Icon::new(if st.running { L::Pause } else { L::Play }).size(px(13.0)).text_color(look.on_accent)),
+                        )
+                        .child(
+                            div()
+                                .id("cal-tmr-reset")
+                                .size(px(26.0))
+                                .rounded_full()
+                                .bg(look.pal.hover_fill().hsla())
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(hover))
+                                .on_click(|_, _, cx| {
+                                    timer_reset();
+                                    cx.refresh_windows();
+                                })
+                                .child(Icon::new(L::RotateCcw).size(px(12.0)).text_color(sec_col)),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+
     fn render_link(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
         let focus = self.stop("cal-settings", 0, cx);
         let (hover, pressed, ring) = (look.pal.hover_fill().hsla(), look.pal.pressed_fill().hsla(), look.accent);
@@ -537,6 +707,7 @@ impl Render for CalView {
                     .child(self.time_text()),
             )
             .children(self.render_others(&look))
+            .children(self.render_timer(&look, cx))
             .child(self.render_link(&look, cx));
         div()
             .id("calendar-panel")
@@ -645,6 +816,17 @@ mod tests {
         assert_eq!(ms_to_next_second(250), 750);
         assert_eq!(ms_to_next_second(999), 1);
         assert_eq!(ms_to_next_second(5000), 1, "a bad reading still waits");
+    }
+
+    #[test]
+    fn focus_timer_resets_and_increases_calendar_height() {
+        assert!(super::height_for(true) > super::height_for(false) + 50.0);
+        super::timer_set_mins(15);
+        assert_eq!(super::timer_snapshot().remaining_secs, 15 * 60);
+        super::timer_toggle();
+        assert!(super::timer_snapshot().running);
+        super::timer_reset();
+        assert!(!super::timer_snapshot().running);
     }
 
     #[test]

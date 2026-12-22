@@ -519,7 +519,7 @@ impl Render for NpView {
         let repeat_mode = session.as_ref().and_then(|s| s.repeat).unwrap_or(self.repeat_ui);
         let art = self.art.as_ref().map(|(_, img)| img.clone());
 
-        let studio_pinned = cx.try_global::<crate::settings::Settings>().is_some_and(|st| st.dock_widgets.now_playing_enabled);
+        let scrub_on = cx.try_global::<crate::settings::Settings>().is_none_or(|st| st.dock_media_scrub);
         let audio_snap = sys.and_then(|s| s.audio.clone()).or_else(audio::snapshot);
         let vol_frac = audio_snap.as_ref().map_or(0.65, |a| if a.muted { 0.0 } else { audio::volume_to_slider(a.volume) });
         let vol_pct = audio_snap.as_ref().map_or(65, |a| if a.muted { 0 } else { audio::percent(a.volume) });
@@ -730,29 +730,7 @@ impl Render for NpView {
                                                                 .text_color(secondary)
                                                                 .child(format!("{r:.2}x")),
                                                         )
-                                                    })
-                                                    .child(
-                                                        div()
-                                                            .id("np-pin-studio")
-                                                            .px(px(6.0))
-                                                            .py(px(2.0))
-                                                            .rounded_full()
-                                                            .bg(if studio_pinned { Hsla { a: 0.22, ..accent } } else { card_surface })
-                                                            .border_1()
-                                                            .border_color(if studio_pinned { accent } else { sep })
-                                                            .cursor_pointer()
-                                                            .hover(|s| s.bg(hover))
-                                                            .text_size(px(9.0))
-                                                            .font_weight(FontWeight::SEMIBOLD)
-                                                            .text_color(if studio_pinned { accent } else { secondary })
-                                                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                                                cx.stop_propagation();
-                                                                crate::settings::update(cx, |st| {
-                                                                    st.dock_widgets.now_playing_enabled = !st.dock_widgets.now_playing_enabled;
-                                                                });
-                                                            })
-                                                            .child(if studio_pinned { "Studio On" } else { "Pin Studio" }),
-                                                    ),
+                                                    }),
                                             ),
                                     )
                                     .child(
@@ -792,7 +770,7 @@ impl Render for NpView {
                                     .h(px(14.0))
                                     .flex()
                                     .items_center()
-                                    .when(can_seek && dur_ms_val > 0, |d| {
+                                    .when(scrub_on && can_seek && dur_ms_val > 0, |d| {
                                         d.cursor_pointer().on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, _, cx| {
                                             cx.stop_propagation();
                                             let f = ((f32::from(ev.position.x) - CARD_PAD) / track_inner_w).clamp(0.0, 1.0);
@@ -878,15 +856,17 @@ impl Render for NpView {
                                 sep,
                                 |cx| super::sysstate::media_transport(Transport::Previous, cx),
                             ))
-                            .child(skip_step_btn(
-                                "np-rw15",
-                                "-15s",
-                                if can_seek && has_track { text } else { secondary },
-                                card_surface,
-                                hover,
-                                sep,
-                                move |cx| super::sysstate::media_seek(cur_pos.saturating_sub(15_000), cx),
-                            ))
+                            .when(scrub_on, |d| {
+                                d.child(skip_step_btn(
+                                    "np-rw15",
+                                    "-15s",
+                                    if can_seek && has_track { text } else { secondary },
+                                    card_surface,
+                                    hover,
+                                    sep,
+                                    move |cx| super::sysstate::media_seek(cur_pos.saturating_sub(15_000), cx),
+                                ))
+                            })
                             .child(control_btn(
                                 "np-play",
                                 if playing { L::Pause } else { L::Play },
@@ -898,18 +878,20 @@ impl Render for NpView {
                                 sep,
                                 |cx| super::sysstate::media_transport(Transport::PlayPause, cx),
                             ))
-                            .child(skip_step_btn(
-                                "np-ff15",
-                                "+15s",
-                                if can_seek && has_track { text } else { secondary },
-                                card_surface,
-                                hover,
-                                sep,
-                                move |cx| {
-                                    let limit = if dur_ms_val > 0 { dur_ms_val } else { cur_pos + 15_000 };
-                                    super::sysstate::media_seek((cur_pos + 15_000).min(limit), cx);
-                                },
-                            ))
+                            .when(scrub_on, |d| {
+                                d.child(skip_step_btn(
+                                    "np-ff15",
+                                    "+15s",
+                                    if can_seek && has_track { text } else { secondary },
+                                    card_surface,
+                                    hover,
+                                    sep,
+                                    move |cx| {
+                                        let limit = if dur_ms_val > 0 { dur_ms_val } else { cur_pos + 15_000 };
+                                        super::sysstate::media_seek((cur_pos + 15_000).min(limit), cx);
+                                    },
+                                ))
+                            })
                             .child(control_btn(
                                 "np-next",
                                 L::SkipForward,
