@@ -1208,8 +1208,11 @@ type FnNvmlDeviceGetClock = unsafe extern "C" fn(*mut c_void, u32, *mut u32) -> 
 type FnNvmlDeviceGetPower = unsafe extern "C" fn(*mut c_void, *mut u32) -> i32;
 type FnNvmlDeviceGetFan = unsafe extern "C" fn(*mut c_void, *mut u32) -> i32;
 
+type FnNvmlShutdown = unsafe extern "C" fn() -> i32;
+
 struct NvmlSensor {
     dev: *mut c_void,
+    shutdown: Option<FnNvmlShutdown>,
     get_temp: Option<FnNvmlDeviceGetTemperature>,
     get_util: Option<FnNvmlDeviceGetUtilization>,
     get_clock: Option<FnNvmlDeviceGetClock>,
@@ -1217,11 +1220,23 @@ struct NvmlSensor {
     get_fan: Option<FnNvmlDeviceGetFan>,
 }
 
+impl Drop for NvmlSensor {
+    fn drop(&mut self) {
+        if let Some(f) = self.shutdown {
+            unsafe {
+                let _ = f();
+            }
+        }
+    }
+}
+
 impl NvmlSensor {
     fn open() -> Option<Self> {
         let dll = wide_null("nvml.dll");
         let hmod = unsafe { LoadLibraryW(PCWSTR(dll.as_ptr())).ok()? };
         let init: FnNvmlInit = unsafe { std::mem::transmute(GetProcAddress(hmod, PCSTR(b"nvmlInit_v2\0".as_ptr()))?) };
+        let shutdown: Option<FnNvmlShutdown> =
+            unsafe { GetProcAddress(hmod, PCSTR(b"nvmlShutdown\0".as_ptr())).map(|f| std::mem::transmute(f)) };
         let get_handle: FnNvmlDeviceGetHandleByIndex =
             unsafe { std::mem::transmute(GetProcAddress(hmod, PCSTR(b"nvmlDeviceGetHandleByIndex_v2\0".as_ptr()))?) };
         if unsafe { init() } != 0 {
@@ -1229,6 +1244,11 @@ impl NvmlSensor {
         }
         let mut dev: *mut c_void = std::ptr::null_mut();
         if unsafe { get_handle(0, &mut dev) } != 0 || dev.is_null() {
+            if let Some(f) = shutdown {
+                unsafe {
+                    let _ = f();
+                }
+            }
             return None;
         }
         let get_temp = unsafe { GetProcAddress(hmod, PCSTR(b"nvmlDeviceGetTemperature\0".as_ptr())).map(|f| std::mem::transmute(f)) };
@@ -1236,7 +1256,7 @@ impl NvmlSensor {
         let get_clock = unsafe { GetProcAddress(hmod, PCSTR(b"nvmlDeviceGetClockInfo\0".as_ptr())).map(|f| std::mem::transmute(f)) };
         let get_power = unsafe { GetProcAddress(hmod, PCSTR(b"nvmlDeviceGetPowerUsage\0".as_ptr())).map(|f| std::mem::transmute(f)) };
         let get_fan = unsafe { GetProcAddress(hmod, PCSTR(b"nvmlDeviceGetFanSpeed\0".as_ptr())).map(|f| std::mem::transmute(f)) };
-        Some(Self { dev, get_temp, get_util, get_clock, get_power, get_fan })
+        Some(Self { dev, shutdown, get_temp, get_util, get_clock, get_power, get_fan })
     }
 
     fn read_temp(&self) -> Option<f32> {

@@ -120,5 +120,8 @@ mod tests {
         on_resume();
         assert!(!is_suspended());
         assert!(ms_since_resume().is_some());
+        // Restore process-global wake state so parallel tests (e.g. `sysmon::live_sampler_smoke_test`) do not observe a fake resume window.
+        LAST_RESUME_MS.store(0, Ordering::Release);
+        SUSPENDED.store(false, Ordering::Release);
     }
 }
