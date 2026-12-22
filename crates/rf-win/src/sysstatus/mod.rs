@@ -34,6 +34,7 @@ pub mod bluetooth;
 pub mod brightness;
 pub mod bt_battery;
 pub mod btaudio;
+pub mod camera;
 pub mod clipboard;
 pub mod media;
 pub mod network;

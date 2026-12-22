@@ -157,6 +157,12 @@ pub fn render(
         format!("{total_w:.1} W")
     };
     let heat_limit_str = format_temp(HEAT_LIMIT_C, st.fahrenheit, true);
+    let oem_tip = if c.supported {
+        format!("{} · Hardware 80% Limit Active", c.vendor.label())
+    } else {
+        format!("{} · {}", c.vendor.label(), c.vendor.charge_tip())
+    };
+
     let flow_sub: String = if !b.present {
         "No Battery".into()
     } else if st.heat_tripped {
@@ -661,6 +667,7 @@ pub fn render(
                                     .child(Icon::new(L::Coffee).size(px(13.0)).text_color(if st.awake_on { rgb(AMBER_RGB).into() } else { fg }))
                                     .child(div().text_size(px(10.5)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child("EasyAwake")),
                             )
+                            .child(div().text_size(px(9.5)).text_color(Hsla { a: 0.65, ..fg }).child(oem_tip))
                             .child(toggle_pill(st.awake_on, AMBER_RGB, track)),
                     ),
             )

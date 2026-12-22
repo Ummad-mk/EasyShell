@@ -22,6 +22,7 @@
 
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
+use std::time::Instant;
 
 use windows::Win32::Devices::Display::{DISPLAY_BRIGHTNESS, IOCTL_VIDEO_QUERY_DISPLAY_BRIGHTNESS, IOCTL_VIDEO_SET_DISPLAY_BRIGHTNESS};
 use windows::Win32::Devices::Display::{DestroyPhysicalMonitors, GetMonitorBrightness, GetNumberOfPhysicalMonitorsFromHMONITOR, GetPhysicalMonitorsFromHMONITOR, PHYSICAL_MONITOR, SetMonitorBrightness};
@@ -34,6 +35,55 @@ use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, HDC, HMONITOR, MONITOR_
 use windows::core::BOOL;
 
 use super::{Shared, Subscription, init_mta};
+
+/// Preset display profile applying coordinated brightness & DDC/CI contrast levels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DisplayProfile {
+    Work,
+    Movie,
+    Night,
+}
+
+impl DisplayProfile {
+    pub const fn label(self) -> &'static str {
+        match self {
+            DisplayProfile::Work => "Work",
+            DisplayProfile::Movie => "Movie",
+            DisplayProfile::Night => "Night",
+        }
+    }
+
+    pub const fn brightness_pct(self) -> u32 {
+        match self {
+            DisplayProfile::Work => 82,
+            DisplayProfile::Movie => 65,
+            DisplayProfile::Night => 28,
+        }
+    }
+
+    pub const fn contrast_pct(self) -> u32 {
+        match self {
+            DisplayProfile::Work => 72,
+            DisplayProfile::Movie => 86,
+            DisplayProfile::Night => 54,
+        }
+    }
+}
+
+/// Standard MCCS VCP `0x60` Monitor Input Source codes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DisplayInput {
+    DisplayPort1 = 15,
+    Hdmi1 = 17,
+    Hdmi2 = 18,
+    UsbC = 27,
+}
+
+impl DisplayInput {
+    pub const fn vcp_value(self) -> u32 {
+        self as u32
+    }
+}
 
 /// What the slider draws the brightness from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -83,6 +133,7 @@ pub struct Brightness {
 
 enum Msg {
     Write,
+    Vcp { index: usize, code: u8, value: u32 },
     Quit,
 }
 
@@ -175,6 +226,18 @@ impl Screens {
         }
         let _ = self.wake.send(Msg::Write);
     }
+
+    /// Writes an arbitrary DDC/CI MCCS VCP register (e.g. Contrast `0x12`, Input Source `0x60`) asynchronously.
+    pub fn set_vcp(&self, index: usize, code: u8, value: u32) {
+        let _ = self.wake.send(Msg::Vcp { index, code, value });
+    }
+
+    /// Applies a display preset (brightness + DDC/CI contrast) to display `index`.
+    pub fn apply_profile(&self, index: usize, profile: DisplayProfile, snap: &BrightnessSnapshot) {
+        let br = snap.value_at(profile.brightness_pct() as f32 / 100.0);
+        self.set(index, br);
+        self.set_vcp(index, VCP_CONTRAST, profile.contrast_pct());
+    }
 }
 
 /// The displays in the order of the panel's rows: the primary one first, the others as Windows lists them.
@@ -258,20 +321,30 @@ pub fn open_all(callback: impl Fn(&[BrightnessSnapshot]) + Send + 'static) -> Sc
             return;
         }
         while let Ok(msg) = rx.recv() {
-            if matches!(msg, Msg::Quit) {
-                break;
-            }
-            let asked: Vec<Option<u32>> = q.lock().map(|mut q| q.iter_mut().map(Option::take).collect()).unwrap_or_default();
-            for (i, v) in asked.into_iter().enumerate() {
-                let Some(v) = v else { continue };
-                if i < first_ddc {
-                    if let Some((panel, snap)) = &lcd {
-                        panel.write(v.clamp(snap.min, snap.max));
+            match msg {
+                Msg::Quit => break,
+                Msg::Vcp { index, code, value } => {
+                    if index >= first_ddc
+                        && let Some((Some(m), snap)) = opened.get(index - first_ddc)
+                        && snap.available
+                    {
+                        m.write_vcp(code, value);
                     }
-                } else if let Some((Some(m), snap)) = opened.get(i - first_ddc)
-                    && snap.available
-                {
-                    m.write(v.clamp(snap.min, snap.max));
+                }
+                Msg::Write => {
+                    let asked: Vec<Option<u32>> = q.lock().map(|mut q| q.iter_mut().map(Option::take).collect()).unwrap_or_default();
+                    for (i, v) in asked.into_iter().enumerate() {
+                        let Some(v) = v else { continue };
+                        if i < first_ddc {
+                            if let Some((panel, snap)) = &lcd {
+                                panel.write(v.clamp(snap.min, snap.max));
+                            }
+                        } else if let Some((Some(m), snap)) = opened.get(i - first_ddc)
+                            && snap.available
+                        {
+                            m.write(v.clamp(snap.min, snap.max));
+                        }
+                    }
                 }
             }
         }
@@ -321,6 +394,8 @@ const WRITE_GAP: std::time::Duration = std::time::Duration::from_millis(150);
 
 /// The luminance control of the DDC/CI command set.
 const VCP_LUMINANCE: u8 = 0x10;
+pub const VCP_CONTRAST: u8 = 0x12;
+pub const VCP_INPUT_SOURCE: u8 = 0x60;
 
 impl Monitors {
     fn primary() -> Option<Monitors> {
@@ -378,7 +453,19 @@ impl Monitors {
                 let _ = SetMonitorBrightness(handle, value);
             }
         }
-        self.last_write.set(Some(std::time::Instant::now()));
+        self.last_write.set(Some(Instant::now()));
+    }
+
+    fn write_vcp(&self, code: u8, value: u32) {
+        let Some((i, _)) = self.answered.get() else { return };
+        let Some(m) = self.all.get(i) else { return };
+        if let Some(wait) = self.last_write.get().and_then(|t| WRITE_GAP.checked_sub(t.elapsed())) {
+            std::thread::sleep(wait);
+        }
+        unsafe {
+            let _ = SetVCPFeature(m.hPhysicalMonitor, code, value);
+        }
+        self.last_write.set(Some(Instant::now()));
     }
 }
 
@@ -450,5 +537,15 @@ mod tests {
     #[test]
     fn a_monitor_that_does_not_answer_is_not_available() {
         assert!(!BrightnessSnapshot::default().available);
+    }
+
+    #[test]
+    fn display_profiles_and_input_codes_match_mccs_spec() {
+        assert_eq!(DisplayInput::DisplayPort1.vcp_value(), 15);
+        assert_eq!(DisplayInput::Hdmi1.vcp_value(), 17);
+        assert_eq!(DisplayInput::Hdmi2.vcp_value(), 18);
+        assert_eq!(DisplayInput::UsbC.vcp_value(), 27);
+        assert!(DisplayProfile::Work.brightness_pct() > DisplayProfile::Night.brightness_pct());
+        assert_eq!(DisplayProfile::Movie.contrast_pct(), 86);
     }
 }

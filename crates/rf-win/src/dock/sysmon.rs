@@ -86,13 +86,71 @@ pub struct BatteryDetail {
     pub device_name: String,
 }
 
-/// Lenovo Conservation (Bypass Charging) & Rapid Charge state via `\\.\EnergyDrv`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OemVendor {
+    Lenovo,
+    Asus,
+    Msi,
+    Dell,
+    Hp,
+    #[default]
+    Generic,
+}
+
+impl OemVendor {
+    pub const fn label(self) -> &'static str {
+        match self {
+            OemVendor::Lenovo => "Lenovo",
+            OemVendor::Asus => "ASUS",
+            OemVendor::Msi => "MSI",
+            OemVendor::Dell => "Dell",
+            OemVendor::Hp => "HP",
+            OemVendor::Generic => "PC",
+        }
+    }
+
+    pub const fn charge_tip(self) -> &'static str {
+        match self {
+            OemVendor::Lenovo => "Hardware 80% Conservation via EnergyDrv",
+            OemVendor::Asus => "Configure 80% limit in MyASUS / G-Helper",
+            OemVendor::Msi => "Configure 80% limit in MSI Center",
+            OemVendor::Dell => "Configure Primary AC limit in Dell Power Manager",
+            OemVendor::Hp => "Configure Adaptive Battery Optimizer in BIOS",
+            OemVendor::Generic => "Using Windows Battery Class telemetry",
+        }
+    }
+}
+
+pub fn detect_oem_vendor() -> OemVendor {
+    let mfg = windows_registry::LOCAL_MACHINE
+        .open(r"SYSTEM\HardwareConfig\Current")
+        .ok()
+        .and_then(|k| k.get_string("SystemManufacturer").ok())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if mfg.contains("lenovo") {
+        OemVendor::Lenovo
+    } else if mfg.contains("asus") || mfg.contains("asustek") {
+        OemVendor::Asus
+    } else if mfg.contains("micro-star") || mfg.contains("msi") {
+        OemVendor::Msi
+    } else if mfg.contains("dell") {
+        OemVendor::Dell
+    } else if mfg.contains("hp") || mfg.contains("hewlett") {
+        OemVendor::Hp
+    } else {
+        OemVendor::Generic
+    }
+}
+
+/// Multi-OEM Battery Charge Control & Lenovo Conservation (Bypass Charging) state via `\\.\EnergyDrv`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ConservationState {
     pub supported: bool,
     pub conservation_on: bool,
     pub rapid_charge_on: bool,
     pub access_denied: bool,
+    pub vendor: OemVendor,
 }
 
 /// One telemetry snapshot for EasyStats Menus.
@@ -320,6 +378,7 @@ fn open_energy_drv() -> Result<windows::Win32::Foundation::HANDLE, bool> {
 
 /// Queries Lenovo Conservation (Bypass Charging) & Rapid Charge state from `\\.\EnergyDrv`.
 pub fn query_conservation() -> ConservationState {
+    let vendor = detect_oem_vendor();
     let h = match open_energy_drv() {
         Ok(h) => h,
         Err(access_denied) => {
@@ -328,6 +387,7 @@ pub fn query_conservation() -> ConservationState {
                 conservation_on: false,
                 rapid_charge_on: false,
                 access_denied,
+                vendor,
             };
         }
     };
@@ -347,6 +407,7 @@ pub fn query_conservation() -> ConservationState {
         )
     }
     .is_ok();
+    let vendor = detect_oem_vendor();
     let denied = !ok && unsafe { GetLastError() } == ERROR_ACCESS_DENIED;
     unsafe {
         let _ = CloseHandle(h);
@@ -357,6 +418,7 @@ pub fn query_conservation() -> ConservationState {
             conservation_on: (out_val & LENOVO_CONSERVATION_BIT) != 0,
             rapid_charge_on: (out_val & LENOVO_RAPID_BIT) != 0,
             access_denied: false,
+            vendor: OemVendor::Lenovo,
         }
     } else {
         ConservationState {
@@ -364,6 +426,7 @@ pub fn query_conservation() -> ConservationState {
             conservation_on: false,
             rapid_charge_on: false,
             access_denied: denied,
+            vendor,
         }
     }
 }
