@@ -1969,9 +1969,31 @@ impl Render for RightIsland {
                         )
                         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                             cx.stop_propagation();
-                            super::panel_parts::open_uri("ms-screenclip:");
+                            super::snip::launch(cx);
                         })
                         .child(Icon::new(L::Scissors).size(px(14.0)).text_color(bar_icon_col)),
+                )
+                .child(
+                    hbind
+                        .wire(
+                            div()
+                                .id("easybar-clip-btn")
+                                .w(px(26.0))
+                                .h(px(22.0))
+                                .rounded(px(5.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer(),
+                            super::hover_anim::key("easybar-clip-btn"),
+                            None,
+                            hover,
+                        )
+                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                            cx.stop_propagation();
+                            super::clipboard::toggle(mon, cx);
+                        })
+                        .child(Icon::new(L::Copy).size(px(13.5)).text_color(bar_icon_col)),
                 );
             }
             if tp_cfg.bar_show_quick_dark {
