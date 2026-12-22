@@ -2152,6 +2152,40 @@ fn on_system_event(ev: SystemEvent, cx: &mut App) {
                 right.update(cx, |v, cx| v.refresh_clock(cx));
             }
         }
+        SystemEvent::Suspending => {
+            log::info!("dock: OS suspend received — pausing glass & animations");
+            super::band_backdrop::refresh(cx);
+        }
+        SystemEvent::Resumed => {
+            log::info!("dock: OS wake received — scheduling staggered recovery");
+            // Stage 1 (300 ms): light monitor/work-area/clock resync after display driver wakes.
+            cx.spawn(async move |cx| {
+                cx.background_executor().timer(Duration::from_millis(300)).await;
+                let _ = cx.update(|cx| {
+                    refresh_hide_flag(cx);
+                    let _ = sync_docks(cx);
+                    request_layout(cx);
+                    for right in right_islands(cx) {
+                        right.update(cx, |v, cx| v.refresh_clock(cx));
+                    }
+                    crate::shell::cover::layout_changed(cx);
+                });
+                // Stage 2 (700 ms): single-shot HyperGlass reset bypassing [5s, 30s, 120s] retry stall.
+                cx.background_executor().timer(Duration::from_millis(400)).await;
+                let _ = cx.update(|cx| {
+                    let now_ms = cx.try_global::<Host>().map_or(0, |h| h.now_ms());
+                    if let Some(host) = cx.try_global::<Host>() {
+                        for p in host.docks.iter().flat_map(|d| &d.placed) {
+                            p.glass.borrow_mut().force_resume_now(now_ms);
+                        }
+                    }
+                    super::band_backdrop::refresh(cx);
+                    crate::shell::cover::refresh_dock_windows(cx);
+                    cx.refresh_windows();
+                });
+            })
+            .detach();
+        }
     }
 }
 
@@ -3834,6 +3868,10 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
     // the glass of each island: looked at often until it runs, then now and then (a glass lost later is noticed)
     cx.spawn(async move |cx| {
         loop {
+            if rf_win::power_lifecycle::is_suspended() || rf_win::power_lifecycle::in_wake_window(600) {
+                cx.background_executor().timer(Duration::from_millis(250)).await;
+                continue;
+            }
             let wait = cx.update(|cx| {
                 let host = cx.try_global::<Host>()?;
                 let now = host.now_ms();
@@ -3860,6 +3898,10 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         let mut wait = TONE_EVERY;
         loop {
             cx.background_executor().timer(wait).await;
+            if rf_win::power_lifecycle::is_suspended() || rf_win::power_lifecycle::in_wake_window(700) {
+                wait = Duration::from_millis(500);
+                continue;
+            }
             let next = cx.update(|cx| {
                 let host = cx.try_global::<Host>()?;
                 let adaptive = cx.try_global::<Settings>().is_none_or(|s| s.dock_adaptive_tone);

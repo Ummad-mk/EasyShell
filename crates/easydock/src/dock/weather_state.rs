@@ -123,6 +123,14 @@ pub fn sync(cx: &mut App) {
         let mut failures = 0u32;
         let mut good_at: Option<Instant> = None;
         loop {
+            if let Some(wait) = rf_win::power_lifecycle::post_wake_remaining(3_500) {
+                cx.background_executor().timer(wait).await;
+                continue;
+            }
+            if !rf_win::power_lifecycle::has_internet() {
+                cx.background_executor().timer(std::time::Duration::from_secs(4)).await;
+                continue;
+            }
             let want_ext = cx.update(|cx| {
                 let ok = cx.try_global::<WeatherState>().is_some_and(|w| w.active && w.gen_id == gen_id);
                 let ext = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_widgets.weather_enabled);

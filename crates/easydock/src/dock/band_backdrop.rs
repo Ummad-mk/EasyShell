@@ -693,7 +693,7 @@ fn advance_mon(entry: &mut MonAnim, live_inp: Option<MonInput>, want: f32, anima
 
 fn sync_animator(wanted: bool, cx: &mut App) {
     let Some(h) = me(cx) else { return };
-    if !wanted {
+    if !wanted || rf_win::power_lifecycle::is_suspended() {
         VSYNC_ON.store(false, Ordering::Release);
         h.anim_task = None;
         h.anim_alive = false;

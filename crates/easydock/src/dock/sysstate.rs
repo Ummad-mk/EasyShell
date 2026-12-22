@@ -86,12 +86,17 @@ pub fn start(right: Entity<RightIsland>, cx: &mut App) {
     cx.spawn(async move |cx| {
         let mut sampler: Option<rf_win::dock::sysmon::Sampler> = None;
         loop {
-            let (want_stats, want_inuse) = cx.update(|cx| {
+            if rf_win::power_lifecycle::is_suspended() || rf_win::power_lifecycle::in_wake_window(1_500) {
+                cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
+                continue;
+            }
+            let (want_stats, want_inuse, want_dgpu) = cx.update(|cx| {
                 let s = cx.try_global::<crate::settings::Settings>();
                 let bar = s.is_some_and(|st| st.dock_layout_mode == crate::settings::DockLayoutMode::EdgeAndTopPill && st.dock_top_pill.menu_bar_mode);
                 let ws = bar && s.is_some_and(|st| st.dock_top_pill.bar_show_stats_numbers || st.dock_top_pill.bar_show_clock_details);
                 let wi = bar && s.is_some_and(|st| st.dock_top_pill.bar_show_privacy);
-                (ws, wi)
+                let dg = bar && crate::dock::sysmon_panel::is_shown(cx);
+                (ws, wi, dg)
             });
             if want_stats || want_inuse {
                 let mut smp_in = sampler.take();
@@ -100,7 +105,7 @@ pub fn start(right: Entity<RightIsland>, cx: &mut App) {
                     .spawn(async move {
                         let st = if want_stats {
                             let smp = smp_in.get_or_insert_with(rf_win::dock::sysmon::Sampler::new);
-                            let snap = smp.sample();
+                            let snap = smp.sample_with(want_dgpu);
                             Some(BarStatsSummary {
                                 cpu_pct: snap.cpu_pct,
                                 ram_pct: snap.ram_pct,
