@@ -24,6 +24,8 @@ pub const ITEM_H: f32 = 92.0;
 /// The space between the header and the list, and between the rows of the list.
 pub const GAP: f32 = 4.0;
 const MIN_H: f32 = 340.0;
+const MIN_NO_WIDGETS_H: f32 = 200.0;
+const FOOTER_H: f32 = 34.0;
 const MAX_H: f32 = 760.0;
 
 // ------------------------------------------------------------------ a notification leaving
@@ -79,6 +81,11 @@ pub enum Content {
 /// The window's height for what it shows: the header, the content as estimated, the padding; held between a small and a large size
 /// (the list scrolls inside). The panel is placed with this, 8 px above its island, and grows upwards.
 pub fn height(c: Content) -> f32 {
+    height_for(c, true)
+}
+
+/// Height sized dynamically depending on whether drawer Mac Widgets (or the Edit Widgets view) are visible.
+pub fn height_for(c: Content, has_widgets: bool) -> f32 {
     let body = match c {
         Content::Loading { items: 0 } | Content::Empty => 96.0,
         Content::NoAccess => 120.0,
@@ -86,7 +93,11 @@ pub fn height(c: Content) -> f32 {
         Content::Loading { items } => list(items.div_ceil(2), items),
         Content::List { groups, items } => list(groups, items),
     };
-    (HEADER_H + GAP + body + 240.0 + 2.0 * PAD).clamp(MIN_H, MAX_H)
+    if has_widgets {
+        (HEADER_H + GAP + body + 240.0 + 2.0 * PAD).clamp(MIN_H, MAX_H)
+    } else {
+        (HEADER_H + GAP + body + GAP + FOOTER_H + 2.0 * PAD).clamp(MIN_NO_WIDGETS_H, MAX_H)
+    }
 }
 
 /// The list's height: the headings, the rows and the gaps between them all.
@@ -274,5 +285,13 @@ mod tests {
         assert_eq!(child_index(&g, &list, 3), Some(3));
         assert_eq!(child_index(&g, &list, 1), Some(4));
         assert_eq!(child_index(&g, &list, 9), None);
+    }
+
+    #[test]
+    fn height_without_widgets_omits_empty_widget_gap() {
+        let with_w = height_for(Content::List { groups: 1, items: 2 }, true);
+        let no_w = height_for(Content::List { groups: 1, items: 2 }, false);
+        assert!(with_w > no_w + 150.0, "with={with_w}, without={no_w}");
+        assert!(height_for(Content::Empty, false) < MIN_H);
     }
 }
