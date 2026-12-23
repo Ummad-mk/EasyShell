@@ -2083,11 +2083,13 @@ impl Render for RightIsland {
                         )
                         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                             cx.stop_propagation();
-                            super::clipboard::toggle(mon, cx);
+                            // EasyClip opens Windows' native Clipboard History (Win+V).
+                            rf_win::dock::triggers::clipboard_history();
                         })
                         .child(Icon::new(L::Copy).size(px(13.5)).text_color(bar_icon_col)),
                 )
-                .child(
+                .child({
+                    let pocket_open = super::drop_pocket::is_open(cx);
                     hbind
                         .wire(
                             div()
@@ -2100,15 +2102,19 @@ impl Render for RightIsland {
                                 .justify_center()
                                 .cursor_pointer(),
                             super::hover_anim::key("easybar-pocket-btn"),
-                            None,
+                            pocket_open.then_some(hover),
                             hover,
                         )
                         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                             cx.stop_propagation();
                             super::drop_pocket::toggle(mon, cx);
                         })
-                        .child(Icon::new(L::FolderOpen).size(px(13.5)).text_color(bar_icon_col)),
-                )
+                        .child(Icon::new(L::FolderOpen).size(px(13.5)).text_color(if pocket_open {
+                            if bar_emperor { rgb(super::look::EMPEROR_GOLD).into() } else { bar_icon_col }
+                        } else {
+                            bar_icon_col
+                        }))
+                })
                 .children({
                     let space = rf_win::dock::spaces::current();
                     (space.total > 1).then(|| {

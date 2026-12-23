@@ -18,6 +18,7 @@ pub const VK_LWIN: u16 = 0x5B;
 pub const VK_A: u16 = 0x41;
 pub const VK_N: u16 = 0x4E;
 pub const VK_S: u16 = 0x53;
+pub const VK_V: u16 = 0x56;
 
 /// The steps of "hold the Windows key, tap `key`, release the Windows key" (no `key`: the Windows key alone).
 pub fn win_chord(key: Option<u16>) -> Vec<KeyStep> {
@@ -98,6 +99,16 @@ pub fn start_menu() -> bool {
 /// Windows' own menu of system tools (what a right click on its Start button gives): Win+X.
 pub fn power_user_menu() -> bool {
     send(&win_chord(Some(0x58)))
+}
+
+/// Native Windows Clipboard History (EasyClip): Win+V.
+pub fn clipboard_history_steps() -> Vec<KeyStep> {
+    win_chord(Some(VK_V))
+}
+
+/// Opens native Windows Clipboard History (`Win+V`) on behalf of the EasyClip button.
+pub fn clipboard_history() -> bool {
+    send(&clipboard_history_steps())
 }
 
 /// The user clicked the network or the volume glyph: open quick settings.

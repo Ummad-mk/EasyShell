@@ -91,8 +91,8 @@ impl Render for ClipView {
         let fill = glass_watch::dock_panel_fill(dark, fallback);
         let text = pal.text().hsla();
         let secondary = pal.text_secondary().hsla();
-        let hover = pal.hover_fill().hsla();
-        let field = pal.field_fill().hsla();
+        let hover: Hsla = if dark { rgba(0xFFFFFF2E).into() } else { rgba(0x00000018).into() };
+        let field = if dark { rgba(0xFFFFFF12).into() } else { pal.field_fill().hsla() };
         let sep = pal.separator().hsla();
         let accent = if emperor { rgb(super::look::EMPEROR_GOLD).into() } else { theme.accent };
 

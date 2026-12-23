@@ -2129,7 +2129,6 @@ impl CcView {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if let Some(ref live) = this.live {
                         live.brightness.apply_profile(open, live_prof, &active_snap);
-                        super::osd::show(super::osd::OsdKind::Brightness(live_prof.brightness_pct() as u8));
                     }
                     cx.notify();
                 }))

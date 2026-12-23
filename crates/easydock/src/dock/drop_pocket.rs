@@ -238,11 +238,16 @@ impl Render for PocketView {
         let gold: Hsla = rgb(super::look::EMPEROR_GOLD).into();
         let text = pal.text().hsla();
         let secondary = pal.text_secondary().hsla();
-        let hover = pal.hover_fill().hsla();
-        let field = if dark { rgba(0xFFFFFF12).into() } else { pal.field_fill().hsla() };
+        let field: Hsla = if dark { rgba(0xFFFFFF12).into() } else { rgba(0x00000009).into() };
+        let btn_bg: Hsla = if dark { rgba(0xFFFFFF18).into() } else { rgba(0x0000000E).into() };
+        let btn_hover: Hsla = if dark { rgba(0xFFFFFF30).into() } else { rgba(0x0000001C).into() };
+        let row_hover: Hsla = if dark { rgba(0xFFFFFF22).into() } else { rgba(0x00000014).into() };
+        let drop_hover: Hsla = if dark { rgba(0xFFFFFF1E).into() } else { rgba(0x00000010).into() };
         let sep = if emperor { Hsla { a: 0.45, ..gold } } else { pal.separator().hsla() };
         let sep_soft = Hsla { a: (sep.a * 0.60).clamp(0.08, 0.30), ..sep };
         let accent: Hsla = if emperor { gold } else { theme.accent };
+        let del_hover_bg: Hsla = rgba(0xEF444434).into();
+        let del_hover_fg: Hsla = rgb(0xF87171).into();
 
         let items = self.store.items().to_vec();
         let all_files = self.store.file_paths();
@@ -260,7 +265,7 @@ impl Render for PocketView {
             .border_1()
             .border_color(if emperor { gold } else { sep })
             .text_color(text)
-            .drag_over::<ExternalPaths>(move |s, _, _, _| s.border_color(accent).bg(hover))
+            .drag_over::<ExternalPaths>(move |s, _, _, _| s.border_color(accent).bg(drop_hover))
             .on_drop(cx.listener(|me, paths: &ExternalPaths, _, cx| {
                 me.store.add_paths(paths.paths());
                 cx.notify();
@@ -339,6 +344,7 @@ impl Render for PocketView {
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(accent)
                                         .cursor_grab()
+                                        .hover(move |s| s.bg(Hsla { a: 0.30, ..accent }).border_color(accent))
                                         .on_mouse_down(MouseButton::Left, cx.listener(move |me, ev: &MouseDownEvent, _, cx| {
                                             cx.stop_propagation();
                                             me.press = Some(PocketPress {
@@ -356,14 +362,17 @@ impl Render for PocketView {
                                 d.child(
                                     div()
                                         .id("dp-clear")
-                                        .px(px(8.0))
+                                        .px(px(9.0))
                                         .py(px(3.0))
                                         .rounded_full()
-                                        .bg(field)
+                                        .bg(btn_bg)
+                                        .border_1()
+                                        .border_color(sep_soft)
                                         .text_size(px(10.0))
+                                        .font_weight(FontWeight::MEDIUM)
                                         .text_color(secondary)
                                         .cursor_pointer()
-                                        .hover(move |s| s.bg(hover))
+                                        .hover(move |s| s.bg(btn_hover).border_color(sep).text_color(text))
                                         .on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| {
                                             cx.stop_propagation();
                                             me.store.clear();
@@ -422,7 +431,7 @@ impl Render for PocketView {
                             .border_color(sep_soft)
                             .when(is_file, |d| d.cursor_grab())
                             .when(!is_file, |d| d.cursor_pointer())
-                            .hover(move |s| s.bg(hover).border_color(Hsla { a: 0.40, ..accent }))
+                            .hover(move |s| s.bg(row_hover).border_color(Hsla { a: 0.55, ..accent }))
                             .on_mouse_down(MouseButton::Left, cx.listener(move |me, ev: &MouseDownEvent, _, cx| {
                                 cx.stop_propagation();
                                 me.press = Some(PocketPress {
@@ -474,14 +483,15 @@ impl Render for PocketView {
                                     .items_center()
                                     .justify_center()
                                     .cursor_pointer()
-                                    .hover(move |s| s.bg(hover))
+                                    .text_color(secondary)
+                                    .hover(move |s| s.bg(del_hover_bg).text_color(del_hover_fg))
                                     .on_mouse_down(MouseButton::Left, cx.listener(move |me, _, _, cx| {
                                         cx.stop_propagation();
                                         me.press = None;
                                         me.store.remove(id);
                                         cx.notify();
                                     }))
-                                    .child(Icon::new(L::X).size(px(11.0)).text_color(secondary)),
+                                    .child(Icon::new(L::X).size(px(11.0))),
                             )
                     })),
             )
@@ -514,6 +524,10 @@ impl Render for PocketView {
             })
             .into_any_element()
     }
+}
+
+pub fn is_open(cx: &App) -> bool {
+    cx.try_global::<PocketHost>().is_some_and(|s| s.shown)
 }
 
 pub fn toggle(mon: MonId, cx: &mut App) {
@@ -553,6 +567,7 @@ pub fn toggle(mon: MonId, cx: &mut App) {
     let handle = cx.global::<PocketHost>().handle;
     let _ = handle.update(cx, |v, _, cx| v.open(dark, cx));
     cx.global_mut::<PocketHost>().shown = true;
+    cx.refresh_windows();
     let hwnd = handle.update(cx, |_, window, _| crate::look::window::hwnd_of(window)).unwrap_or(0);
     if hwnd != 0 {
         host::on_message_loop(cx, move || {
@@ -569,6 +584,7 @@ pub fn dismiss(cx: &mut App) {
     let handle = cx.global::<PocketHost>().handle;
     let _ = handle.update(cx, |v, _, cx| v.close(cx));
     cx.global_mut::<PocketHost>().shown = false;
+    cx.refresh_windows();
     let hwnd = handle.update(cx, |_, window, _| crate::look::window::hwnd_of(window)).unwrap_or(0);
     if hwnd != 0 {
         host::on_message_loop(cx, move || rf_win::dock::island::set_visible(hwnd, false));

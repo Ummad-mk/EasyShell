@@ -1,6 +1,7 @@
-//! Unified HyperGlass OSD HUD: floating click-through glass pill displaying hardware & shell changes
-//! (Volume, Mute, Power Mode Efficiency/Balanced/Performance, EasyAwake, DND, Caps/Num/Scroll Lock, Brightness)
+//! Unified rounded-capsule OSD pill displaying EasyShell's own actions
+//! (EasyPower Mode, EasyAwake, Do Not Disturb, EasySnip, EasyPocket, EasySpaces)
 //! without stealing focus or blocking mouse input. Supports all 8 EasyShell themes.
+//! System hardware OSDs (Volume, Brightness, Caps/Num/Scroll/Fn Lock) are intentionally left to Windows.
 
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -12,10 +13,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use rf_win::dock::island;
 use rf_win::dock::layout::Rect;
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CAPITAL, VK_NUMLOCK, VK_SCROLL};
 
 use super::host;
-use crate::glass_watch::{self, PopupGlass};
 use crate::settings::ThemePref;
 
 const OSD_W: f32 = 308.0;
@@ -86,23 +85,17 @@ fn signal_osd() {
     }
 }
 
-/// Pushes an OSD pill notification from any Dock control or watcher.
+/// Pushes an OSD pill notification from any EasyShell control.
+/// System OSDs (Volume, Brightness, Caps/Num/Scroll/Fn Lock) are ignored so Windows' native overlays handle them.
 pub fn show(kind: OsdKind) {
+    if matches!(kind, OsdKind::Volume(..) | OsdKind::Brightness(..) | OsdKind::LockKey(..)) {
+        return;
+    }
     let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed).wrapping_add(1);
     let mut g = PENDING.lock().unwrap_or_else(|e| e.into_inner());
     *g = Some(OsdEvent { kind, seq });
     drop(g);
     signal_osd();
-}
-
-fn lock_key_states() -> [bool; 3] {
-    unsafe {
-        [
-            (GetKeyState(VK_CAPITAL.0 as i32) & 1) != 0,
-            (GetKeyState(VK_NUMLOCK.0 as i32) & 1) != 0,
-            (GetKeyState(VK_SCROLL.0 as i32) & 1) != 0,
-        ]
-    }
 }
 
 /// Computes OSD placement rectangle (physical device px) centered near top EasyBar or bottom work area.
@@ -294,14 +287,12 @@ fn style_for(theme: ThemePref, dark: bool, op: f32, kind: &OsdKind, sys_accent: 
 struct OsdState {
     window: AnyWindowHandle,
     _task: Task<()>,
-    _obs: Subscription,
 }
 
 impl Global for OsdState {}
 
 struct OsdView {
     hwnd: isize,
-    popup: Option<PopupGlass>,
     kind: Option<OsdKind>,
     shown_at: Option<Instant>,
     theme: ThemePref,
@@ -314,7 +305,6 @@ impl OsdView {
     fn new(hwnd: isize) -> Self {
         Self {
             hwnd,
-            popup: None,
             kind: None,
             shown_at: None,
             theme: ThemePref::System,
@@ -324,17 +314,7 @@ impl OsdView {
         }
     }
 
-    fn ensure_glass(&mut self) {
-        let needs_glass = !matches!(self.theme, ThemePref::Black | ThemePref::Emperor | ThemePref::EmperorDark);
-        if needs_glass && self.popup.is_none() && self.hwnd != 0 {
-            self.popup = Some(PopupGlass::start_dock_panel(self.hwnd, self.dark));
-        } else if !needs_glass && self.popup.is_some() {
-            self.popup = None;
-        }
-    }
-
-    fn drop_glass(&mut self) {
-        self.popup = None;
+    fn reset_hold(&mut self) {
         self.hold_scheduled_for = None;
     }
 }
@@ -383,14 +363,9 @@ impl Render for OsdView {
             }
         };
         let st = style_for(self.theme, self.dark, self.opacity, kind, sys_pal.accent);
-        let fallback = self.popup.as_ref().is_none_or(|g| g.fallback());
-        let bg = if !fallback && matches!(self.theme, ThemePref::Translucent | ThemePref::Acrylic | ThemePref::System | ThemePref::Light | ThemePref::Dark) {
-            let mut w = glass_watch::dock_panel_fill(self.dark, false);
-            w.a = (w.a + 0.25).clamp(0.42, 0.85);
-            w
-        } else {
-            st.bg
-        };
+        // Never attach PopupGlass to the wider OSD host HWND; paint ONLY the exact rounded-full capsule pill
+        // so zero rectangular glass halo ever appears around the pill across all 8 themes.
+        let bg = st.bg;
 
         let icon = kind.icon();
         let _label = kind.label();
@@ -579,68 +554,6 @@ pub(super) fn start(cx: &mut App) {
         *g = Some(wake_tx.clone());
     }
 
-    // Wake OSD immediately when SysState volume changes without polling the UI thread.
-    let mut last_vol = cx.try_global::<super::sysstate::SysState>().and_then(|s| s.audio.as_ref()).map(|a| {
-        let pct = if a.muted { 0 } else { (a.volume * 100.0).round().clamp(0.0, 100.0) as u8 };
-        (pct, a.muted)
-    });
-    let obs = cx.observe_global::<super::sysstate::SysState>(move |cx| {
-        let cur = cx.try_global::<super::sysstate::SysState>().and_then(|s| s.audio.as_ref()).map(|a| {
-            let pct = if a.muted { 0 } else { (a.volume * 100.0).round().clamp(0.0, 100.0) as u8 };
-            (pct, a.muted)
-        });
-        if let (Some(prev), Some(now)) = (last_vol, cur)
-            && prev != now
-        {
-            last_vol = Some(now);
-            let mut g = PENDING.lock().unwrap_or_else(|e| e.into_inner());
-            if g.is_none() {
-                let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed).wrapping_add(1);
-                *g = Some(OsdEvent { kind: OsdKind::Volume(now.0, now.1), seq });
-            }
-            drop(g);
-            signal_osd();
-        } else if cur.is_some() {
-            last_vol = cur;
-        }
-    });
-
-    // Background lock-key monitor: runs off UI thread and NEVER calls cx.update unless lock state changed.
-    std::thread::Builder::new().name("rf-osd-locks".into()).spawn(move || {
-        rf_win::power_lifecycle::apply_eco_qos();
-        let mut last_locks = lock_key_states();
-        loop {
-            if rf_win::power_lifecycle::is_suspended() {
-                rf_win::power_lifecycle::wait_while_suspended(Duration::from_secs(60));
-                last_locks = lock_key_states();
-                continue;
-            }
-            let wait = rf_win::power_lifecycle::tier_duration(
-                Duration::from_millis(250),
-                Duration::from_millis(450),
-                Duration::from_millis(650),
-            );
-            std::thread::sleep(wait);
-            if rf_win::power_lifecycle::is_suspended() || rf_win::power_lifecycle::in_wake_window(1_200) {
-                continue;
-            }
-            let cur_locks = lock_key_states();
-            if cur_locks != last_locks {
-                for (i, (&now_on, &was_on)) in cur_locks.iter().zip(&last_locks).enumerate() {
-                    if now_on != was_on {
-                        let name = match i {
-                            0 => "Caps Lock",
-                            1 => "Num Lock",
-                            _ => "Scroll Lock",
-                        };
-                        show(OsdKind::LockKey(name, now_on));
-                    }
-                }
-                last_locks = cur_locks;
-            }
-        }
-    }).ok();
-
     let any_win: AnyWindowHandle = win.into();
     let entity = win.entity(cx).ok();
     let task = cx.spawn(async move |cx| {
@@ -701,7 +614,6 @@ pub(super) fn start(cx: &mut App) {
                             v.theme = theme;
                             v.opacity = opacity;
                             v.dark = dark;
-                            v.ensure_glass();
                             cx.notify();
                         });
                     }
@@ -724,7 +636,7 @@ pub(super) fn start(cx: &mut App) {
                     if let Some(ref ent) = entity {
                         let _ = ent.update(cx, |v, cx| {
                             v.kind = None;
-                            v.drop_glass();
+                            v.reset_hold();
                             cx.notify();
                         });
                     }
@@ -741,7 +653,7 @@ pub(super) fn start(cx: &mut App) {
             }
         }
     });
-    cx.set_global(OsdState { window: any_win, _task: task, _obs: obs });
+    cx.set_global(OsdState { window: any_win, _task: task });
 }
 
 pub(super) fn stop(cx: &mut App) {
