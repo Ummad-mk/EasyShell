@@ -585,9 +585,11 @@ impl Render for WidgetView {
                         .items_center()
                         .justify_center()
                         .cursor_pointer()
-                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                             cx.stop_propagation();
+                            window.remove_window();
                             crate::settings::update(cx, |st| st.dock_widgets.set_desktop(id, false));
+                            cx.defer(|cx| super::widgets::on_settings(cx));
                         })
                         .child(Icon::new(L::X).size(px(11.0)).text_color(rgb(0xFFFFFF))),
                 )
