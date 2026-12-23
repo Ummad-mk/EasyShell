@@ -263,6 +263,7 @@ pub fn has_battery(cx: &App) -> bool {
 }
 
 /// The battery button's symbol: the level in steps, charging, low.
+#[allow(dead_code)]
 pub fn battery_icon(cx: &App) -> L {
     cx.try_global::<SysState>().map_or(L::Battery, |s| cc_model::battery_icon(&s.battery))
 }

@@ -304,8 +304,12 @@ impl RightIsland {
             return Vec::new();
         }
         let (removable, languages, mode) = (!super::eject_view::drives(cx).is_empty(), self.lang.languages(), !self.lang.ime.is_empty() || self.ime_off());
+        let menu_bar = super::host::bar_visuals(cx).is_some();
         let list = match cx.try_global::<crate::settings::Settings>() {
-            Some(s) => status_order::drawn(&s.dock_status_order, &s.dock_status_hidden, removable, languages, mode, super::sysstate::has_battery(cx)),
+            Some(s) => {
+                let show_bat = super::sysstate::has_battery(cx) && !(menu_bar && s.dock_top_pill.bar_show_stats_battery);
+                status_order::drawn(&s.dock_status_order, &s.dock_status_hidden, removable, languages, mode, show_bat)
+            }
             None => status_order::drawn(&[], &[], removable, languages, mode, super::sysstate::has_battery(cx)),
         };
         // the tray strip leaves Windows Security's own icon out while this button is drawn (tray_feed: no second shield)
@@ -878,10 +882,56 @@ fn battery_tone_color(snap: &rf_win::sysstatus::power::BatterySnapshot, pal: Pal
     }
 }
 
+/// Crisp proportional battery gauge: rounded shell with terminal nub, exact fill bar, and charging/AC badge.
+fn battery_glyph(snap: &rf_win::sysstatus::power::BatterySnapshot, color: Hsla, k: f32) -> gpui::AnyElement {
+    let pct = snap.percent.unwrap_or(50).min(100);
+    let frac = (f32::from(pct) / 100.0).clamp(0.08, 1.0);
+    let fill_col = Hsla { a: if snap.charging || snap.on_ac { 0.88 } else { 0.94 }, ..color };
+    let border_col = Hsla { a: 0.72, ..color };
+    let nub_col = Hsla { a: 0.62, ..color };
+    let badge = if snap.charging {
+        Some(L::Zap)
+    } else if snap.on_ac {
+        Some(L::PlugZap)
+    } else {
+        None
+    };
+
+    h_flex()
+        .items_center()
+        .gap(px(1.2 * k))
+        .flex_shrink_0()
+        .child(
+            div()
+                .relative()
+                .w(px(20.0 * k))
+                .h(px(11.0 * k))
+                .p(px(1.5 * k))
+                .rounded(px(3.0 * k))
+                .border_1()
+                .border_color(border_col)
+                .flex()
+                .items_center()
+                .child(div().w(relative(frac)).h_full().rounded(px(1.5 * k)).bg(fill_col))
+                .when_some(badge, |d, ic| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(Icon::new(ic).size(px(8.0 * k)).text_color(rgb(0xFFFFFF))),
+                    )
+                }),
+        )
+        .child(div().w(px(1.8 * k)).h(px(5.0 * k)).rounded_r(px(1.2 * k)).bg(nub_col))
+        .into_any_element()
+}
+
 /// The battery button: its symbol alone, or (`dock_battery_level`) a symbol with the percentage — side-by-side in EasyBar
 /// (`side_by_side = true`), or stacked in the compact island. Colour-coded across charging, AC bypass, <40% orange, and <20% red.
 fn battery_button_tinted(cx: &App, pal: Palette, emperor: bool, side_by_side: bool, k: f32, hbind: &super::hover_anim::HoverBind) -> gpui::AnyElement {
-    let icon = super::sysstate::battery_icon(cx);
     let level = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_battery_level);
     let snap = cx.try_global::<super::sysstate::SysState>().map(|s| s.battery).unwrap_or_default();
     let color = battery_tone_color(&snap, pal, emperor);
@@ -906,7 +956,7 @@ fn battery_button_tinted(cx: &App, pal: Palette, emperor: bool, side_by_side: bo
                 cx.stop_propagation();
                 super::sysstate::toggle_power_mode(cx);
             })
-            .child(Icon::new(icon).size(px(STATUS_GLYPH * k)).text_color(color))
+            .child(battery_glyph(&snap, color, k * 1.05))
             .into_any_element();
     }
     if side_by_side {
@@ -915,13 +965,13 @@ fn battery_button_tinted(cx: &App, pal: Palette, emperor: bool, side_by_side: bo
                 div()
                     .id("dock-battery")
                     .h(px(plan::BUTTON * k))
-                    .w(px(54. * k))
+                    .w(px(58. * k))
                     .px(px(4. * k))
                     .flex()
                     .flex_row()
                     .items_center()
                     .justify_center()
-                    .gap(px(3. * k))
+                    .gap(px(4. * k))
                     .rounded(px(8. * k))
                     .cursor_pointer()
                     .active(move |s| s.bg(pressed)),
@@ -933,7 +983,7 @@ fn battery_button_tinted(cx: &App, pal: Palette, emperor: bool, side_by_side: bo
                 cx.stop_propagation();
                 super::sysstate::toggle_power_mode(cx);
             })
-            .child(Icon::new(icon).size(px(15. * k)).text_color(color));
+            .child(battery_glyph(&snap, color, k * 0.92));
         if let Some(p) = snap.percent {
             b = b.child(
                 div().text_size(px(11. * k)).line_height(px(12. * k)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(color).child(SharedString::from(format!("{p}%"))),
@@ -950,6 +1000,7 @@ fn battery_button_tinted(cx: &App, pal: Palette, emperor: bool, side_by_side: bo
                 .flex_col()
                 .items_center()
                 .justify_center()
+                .gap(px(2. * k))
                 .rounded(px(8. * k))
                 .cursor_pointer()
                 .active(move |s| s.bg(pressed)),
@@ -957,7 +1008,7 @@ fn battery_button_tinted(cx: &App, pal: Palette, emperor: bool, side_by_side: bo
             None,
             hover,
         )
-        .child(Icon::new(icon).size(px(14. * k)).text_color(color));
+        .child(battery_glyph(&snap, color, k * 0.85));
     if let Some(p) = snap.percent {
         b = b.child(
             div().text_size(px(9. * k)).line_height(px(10. * k)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(color).child(SharedString::from(format!("{p}%"))),
@@ -1862,7 +1913,6 @@ impl Render for RightIsland {
             });
             let bat_eta_meter = (tp_cfg.bar_show_stats_battery && bat_snap.is_some_and(|b| b.present)).then(|| {
                 let b = bat_snap.unwrap_or_default();
-                let bat_icon = super::cc_model::battery_icon(&b);
                 let bat_col = battery_tone_color(&b, pal, bar_emperor);
                 let top_line = if b.charging {
                     "CHG".to_string()
@@ -1875,9 +1925,9 @@ impl Render for RightIsland {
                 };
                 let pct_line = b.percent.map_or_else(|| "--%".into(), |p| format!("{p}%"));
                 let body = h_flex()
-                    .gap(px(3.5))
+                    .gap(px(4.5))
                     .items_center()
-                    .child(Icon::new(bat_icon).size(px(13.5)).text_color(bat_col))
+                    .child(battery_glyph(&b, bat_col, 0.92))
                     .child(
                         v_flex()
                             .items_end()
