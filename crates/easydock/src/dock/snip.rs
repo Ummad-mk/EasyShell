@@ -30,6 +30,7 @@ struct SnipView {
     cap: Arc<CapturedScreen>,
     bounds: Rect,
     scale: f32,
+    focus_handle: FocusHandle,
     drag_mode: DragMode,
     start_px: (i32, i32),
     cur_px: (i32, i32),
@@ -38,11 +39,12 @@ struct SnipView {
 }
 
 impl SnipView {
-    fn new(cap: CapturedScreen, bounds: Rect, scale: f32) -> Self {
+    fn new(cap: CapturedScreen, bounds: Rect, scale: f32, cx: &mut Context<Self>) -> Self {
         Self {
             cap: Arc::new(cap),
             bounds,
             scale: scale.max(0.5),
+            focus_handle: cx.focus_handle(),
             drag_mode: DragMode::None,
             start_px: (0, 0),
             cur_px: (0, 0),
@@ -84,11 +86,18 @@ impl Render for SnipView {
 
         let mut root = div()
             .id("snip-overlay")
+            .track_focus(&self.focus_handle)
             .relative()
             .w(px(w_lp))
             .h(px(h_lp))
             .cursor_crosshair()
             .bg(rgba(0x00000068))
+            .on_key_down(|ev: &KeyDownEvent, window, cx| {
+                if ev.keystroke.key == "escape" {
+                    cx.stop_propagation();
+                    dismiss(window, cx);
+                }
+            })
             .on_mouse_down(MouseButton::Left, cx.listener(|me, ev: &MouseDownEvent, _, cx| {
                 cx.stop_propagation();
                 let pt = me.to_phys(ev.position);
@@ -118,9 +127,9 @@ impl Render for SnipView {
                     cx.notify();
                 }
             }))
-            .on_mouse_down(MouseButton::Right, |_, _, cx| {
+            .on_mouse_down(MouseButton::Right, |_, window, cx| {
                 cx.stop_propagation();
-                close(cx);
+                dismiss(window, cx);
             });
 
         // Eyedropper & Esc hint HUD pill top-center
@@ -151,12 +160,14 @@ impl Render for SnipView {
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(rgb(0x38BDF8))
                         .cursor_pointer()
-                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                             cx.stop_propagation();
                             if rf_win::sysstatus::clipboard::copy_text_to_clipboard(&picked.0) {
                                 super::osd::show(super::osd::OsdKind::Toggle(L::Sparkles, "Color Copied", true));
+                            } else {
+                                super::osd::show(super::osd::OsdKind::Toggle(L::Sparkles, "Copy Failed", false));
                             }
-                            close(cx);
+                            dismiss(window, cx);
                         })
                         .child("Copy Hex"),
                 )
@@ -225,12 +236,14 @@ impl Render for SnipView {
                             .bg(rgba(0x0F172AEF))
                             .border_1()
                             .border_color(rgba(0xFFFFFF2A))
-                            .child(act_btn("snip-act-copy", L::Copy, "Copy", true).on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                            .child(act_btn("snip-act-copy", L::Copy, "Copy", true).on_mouse_down(MouseButton::Left, move |_, window, cx| {
                                 cx.stop_propagation();
                                 if cap_copy.copy_crop_to_clipboard(sx, sy, sw, sh) {
                                     super::osd::show(super::osd::OsdKind::Toggle(L::Scissors, "Snip Copied", true));
+                                } else {
+                                    super::osd::show(super::osd::OsdKind::Toggle(L::Scissors, "Copy Failed", false));
                                 }
-                                close(cx);
+                                dismiss(window, cx);
                             }))
                             .child(act_btn("snip-act-ocr", L::FileText, if ocr_busy { "OCR..." } else { "OCR Text" }, false).on_mouse_down(
                                 MouseButton::Left,
@@ -264,17 +277,26 @@ impl Render for SnipView {
                                     .detach();
                                 }),
                             ))
-                            .child(act_btn("snip-act-save", L::Download, "Save PNG", false).on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                            .child(act_btn("snip-act-save", L::Download, "Save PNG", false).on_mouse_down(MouseButton::Left, move |_, window, cx| {
                                 cx.stop_propagation();
+                                dismiss(window, cx);
+                                let cap = Arc::clone(&cap_save);
                                 let out = screenshot_save_path();
-                                if cap_save.save_crop_png(sx, sy, sw, sh, &out).is_ok() {
-                                    super::osd::show(super::osd::OsdKind::Toggle(L::Download, "Saved Screenshot", true));
-                                }
-                                close(cx);
+                                cx.spawn(async move |cx| {
+                                    let res = cx.background_executor().spawn(async move { cap.save_crop_png(sx, sy, sw, sh, &out) }).await;
+                                    match res {
+                                        Ok(()) => super::osd::show(super::osd::OsdKind::Toggle(L::Download, "Saved Screenshot", true)),
+                                        Err(e) => {
+                                            log::warn!("snip save failed: {e}");
+                                            super::osd::show(super::osd::OsdKind::Toggle(L::Download, "Save Failed", false));
+                                        }
+                                    }
+                                })
+                                .detach();
                             }))
-                            .child(act_btn("snip-act-close", L::X, "Cancel", false).on_mouse_down(MouseButton::Left, |_, _, cx| {
+                            .child(act_btn("snip-act-close", L::X, "Cancel", false).on_mouse_down(MouseButton::Left, |_, window, cx| {
                                 cx.stop_propagation();
-                                close(cx);
+                                dismiss(window, cx);
                             })),
                     )
                 });
@@ -290,7 +312,11 @@ pub fn launch(cx: &mut App) {
         return;
     }
     let Some(home) = host::home_monitor(cx) else { return };
-    let bounds = home.work;
+    let bounds = rf_win::dock::monitors::displays()
+        .into_iter()
+        .find(|d| d.primary)
+        .map(|d| d.info.rect)
+        .unwrap_or(home.work);
     let Some(cap) = snip_ocr::capture_screen(bounds) else {
         super::panel_parts::open_uri("ms-screenclip:");
         return;
@@ -309,7 +335,13 @@ pub fn launch(cx: &mut App) {
         window_decorations: Some(WindowDecorations::Client),
         ..Default::default()
     };
-    let Ok(win) = cx.open_window(opts, move |_, cx| cx.new(move |_| SnipView::new(cap, bounds, scale))) else {
+    let Ok(win) = cx.open_window(opts, move |window, cx| {
+        let view = cx.new(move |cx| SnipView::new(cap, bounds, scale, cx));
+        let fh = view.read(cx).focus_handle.clone();
+        window.focus(&fh, cx);
+        window.activate_window();
+        view
+    }) else {
         return;
     };
     let hwnd = win
@@ -317,17 +349,28 @@ pub fn launch(cx: &mut App) {
         .unwrap_or(0);
     if hwnd != 0 {
         host::on_message_loop(cx, move || {
-            let _ = rf_win::dock::island::make_popup(hwnd);
             let _ = rf_win::dock::island::place_behind(hwnd, bounds, 0);
         });
     }
     cx.set_global(SnipState { window: win.into() });
 }
 
+fn dismiss(window: &mut Window, cx: &mut App) {
+    if cx.has_global::<SnipState>() {
+        cx.remove_global::<SnipState>();
+    }
+    window.remove_window();
+}
+
 pub fn close(cx: &mut App) {
     if cx.has_global::<SnipState>() {
         let s = cx.remove_global::<SnipState>();
-        let _ = s.window.update(cx, |_, window, _| window.remove_window());
+        let win = s.window;
+        if win.update(cx, |_, window, _| window.remove_window()).is_err() {
+            cx.defer(move |cx| {
+                let _ = win.update(cx, |_, window, _| window.remove_window());
+            });
+        }
     }
 }
 
