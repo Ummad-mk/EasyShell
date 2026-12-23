@@ -1246,7 +1246,7 @@ fn build_category(
                 card(
                     p,
                     L::ShieldCheck,
-                    "EasySleep Shield (v1.0.5)",
+                    "EasySleep Shield (v1.0.6)",
                     Some("Staggered post-wake GPU recovery, D3cold NVMe guard & 120ms taskbar timeout active to prevent wake lag."),
                     pill_tag(p, "Armed", true),
                 ),
@@ -1633,14 +1633,14 @@ fn build_category(
                     .child(div().text_xs().text_color(p.text_secondary).child(body))
                     .into_any_element()
             };
-            out.push(section(p, "EASY GUIDE (v1.0.5)"));
+            out.push(section(p, "EASY GUIDE (v1.0.6)"));
             out.extend(bento_pairs(vec![
                 guide(L::Zap, "EasyPower 3-Way Mode", "Click EasyBar Power to cycle Balanced -> Best Performance -> Best Power Efficiency cleanly using Windows power overlays."),
                 guide(L::LayoutGrid, "EasyWidgets Drag & Snap", "Hover any pinned EasyWidget and drag anywhere to snap cleanly to screen edges or neighbor widgets (hold Alt for free placement)."),
                 guide(L::Music, "EasyPlay Active Pill", "The EasyBar media pill appears automatically only while audio is actively playing (with 1.5s switch grace)."),
                 guide(L::FolderOpen, "EasyPocket Copy-Out Shelf", "Drop files into EasyPocket to stage across windows, then drag any file (or Drag All) into any folder to copy—originals stay safe."),
                 guide(L::Scissors, "EasySnip & OCR", "Click EasySnip on EasyBar for a subtle-outline capture overlay with Copy, Windows OCR text extraction, Save PNG, and hex eyedropper."),
-                guide(L::Copy, "EasyClip Safe History", "Privacy-safe clipboard history that automatically skips password manager entries and excluded formats."),
+                guide(L::Copy, "EasyClip (Windows Clipboard)", "Click EasyClip on EasyBar to open native Windows Clipboard History (Win+V) with zero duplicate background polling."),
             ]));
             out
         }
