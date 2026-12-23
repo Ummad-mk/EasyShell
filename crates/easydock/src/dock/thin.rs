@@ -50,7 +50,7 @@ use super::plan::{self, DockPicture};
 use crate::settings::Settings;
 
 /// How often the cursor is looked at while a maximised window is seen (ms).
-const POLL_MS: u64 = 60;
+const POLL_MS: u64 = 90;
 /// ... and while the dock is grown under the pointer: the look that sees the pointer leave starts the way back to thin, and it must
 /// come in the frame the magnification starts to go out, or the user sees two motions. Two system calls every frame, only for as
 /// long as the pointer is at the dock.
@@ -519,6 +519,10 @@ fn sync_poller(cx: &mut App) {
         let mut wait = POLL_MS;
         loop {
             cx.background_executor().timer(Duration::from_millis(wait)).await;
+            if rf_win::power_lifecycle::is_suspended() {
+                wait = 1_000;
+                continue;
+            }
             match cx.update(poll) {
                 Some(next) => wait = next,
                 None => break,
@@ -570,7 +574,21 @@ fn poll(cx: &mut App) -> Option<u64> {
 /// The time to the next look at the cursor: every frame while the pointer is at a dock (grown under it, or over the thin glass
 /// and not yet at rest), else [`POLL_MS`].
 fn next_poll(near: bool) -> u64 {
-    if near { POLL_NEAR_MS } else { POLL_MS }
+    if near {
+        rf_win::power_lifecycle::tier_duration(
+            Duration::from_millis(POLL_NEAR_MS),
+            Duration::from_millis(32),
+            Duration::from_millis(48),
+        )
+        .as_millis() as u64
+    } else {
+        rf_win::power_lifecycle::tier_duration(
+            Duration::from_millis(POLL_MS),
+            Duration::from_millis(160),
+            Duration::from_millis(240),
+        )
+        .as_millis() as u64
+    }
 }
 
 /// Something of the MIDDLE island is open: an app's menu, a hover preview, the island's own right-click menu. The panels of the side

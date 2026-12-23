@@ -55,6 +55,7 @@ enum Event {
     Network(NetworkSnapshot),
     Power(rf_win::sysstatus::power::BatterySnapshot),
     Media(Option<MediaSnapshot>),
+    InUse(InUse),
 }
 
 /// Starts following the sound, network, and battery. Called once, when the dock's islands exist.
@@ -71,6 +72,10 @@ pub fn start(right: Entity<RightIsland>, cx: &mut App) {
     let to_media = tx.clone();
     let m = media::subscribe(move |s| {
         let _ = to_media.unbounded_send(Event::Media(Some(s.clone())));
+    });
+    let to_inuse = tx.clone();
+    let iu_watch = rf_win::sysstatus::inuse::subscribe(move |iu| {
+        let _ = to_inuse.unbounded_send(Event::InUse(iu));
     });
     let battery = rf_win::sysstatus::power::read();
     let pwr = rf_win::sysstatus::toggles::power_status();
@@ -94,40 +99,55 @@ pub fn start(right: Entity<RightIsland>, cx: &mut App) {
         _media: Some(m),
         _subs: subs,
     });
-    // Lightweight EasyBar telemetry + mic/camera privacy + power mode sampler.
+    // Keep the ConsentStore registry watcher alive for the life of SysState without any polling.
+    std::mem::forget(iu_watch);
+    // Battery/tier-aware EasyBar telemetry + power mode sampler (no process/FPS/inuse polling on idle).
     cx.spawn(async move |cx| {
         let mut sampler: Option<rf_win::dock::sysmon::Sampler> = None;
         loop {
             if rf_win::power_lifecycle::is_suspended() || rf_win::power_lifecycle::in_wake_window(1_500) {
-                cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
+                cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
                 continue;
             }
-            let (want_stats, want_inuse, want_dgpu, want_power) = cx.update(|cx| {
+            let (mask_opt, want_power) = cx.update(|cx| {
                 let s = cx.try_global::<crate::settings::Settings>();
                 let bar = s.is_some_and(|st| st.dock_layout_mode == crate::settings::DockLayoutMode::EdgeAndTopPill && st.dock_top_pill.menu_bar_mode);
-                let ws = bar
-                    && s.is_some_and(|st| {
+                let mask = if bar {
+                    s.and_then(|st| {
                         let tp = st.dock_top_pill;
-                        tp.bar_show_stats_cpu
+                        let ws = tp.bar_show_stats_cpu
                             || tp.bar_show_stats_mem
                             || tp.bar_show_stats_sensors
                             || tp.bar_show_stats_battery
                             || tp.bar_show_stats_numbers
-                            || tp.bar_show_clock_details
-                    });
-                let wi = bar && s.is_some_and(|st| st.dock_top_pill.bar_show_privacy);
-                let dg = bar && crate::dock::sysmon_panel::is_shown(cx);
+                            || tp.bar_show_clock_details;
+                        ws.then(|| rf_win::dock::sysmon::SampleMask {
+                            want_dgpu: crate::dock::sysmon_panel::is_shown(cx),
+                            procs: false,
+                            net_disk_pdh: tp.bar_show_stats_mem || tp.bar_show_stats_cpu,
+                            gpu_vram: tp.bar_show_stats_cpu,
+                            disk_space: tp.bar_show_stats_mem,
+                            thermals: tp.bar_show_stats_sensors,
+                            battery_detail: tp.bar_show_stats_battery,
+                            nvme_temp: false,
+                            ext_sensors: tp.bar_show_stats_sensors,
+                            fps: false,
+                        })
+                    })
+                } else {
+                    None
+                };
                 let wp = bar && s.is_some_and(|st| st.dock_top_pill.bar_show_power_cycler);
-                (ws, wi, dg, wp)
+                (mask, wp)
             });
-            if want_stats || want_inuse || want_power {
+            if mask_opt.is_some() || want_power {
                 let mut smp_in = sampler.take();
-                let (next_stats, next_inuse, next_pwr, smp_out) = cx
+                let (next_stats, next_pwr, smp_out) = cx
                     .background_executor()
                     .spawn(async move {
-                        let st = if want_stats {
+                        let st = if let Some(mask) = mask_opt {
                             let smp = smp_in.get_or_insert_with(rf_win::dock::sysmon::Sampler::new);
-                            let snap = smp.sample_with(want_dgpu);
+                            let snap = smp.sample_masked(mask);
                             Some(BarStatsSummary {
                                 cpu_pct: snap.cpu_pct,
                                 ram_pct: snap.ram_pct,
@@ -137,7 +157,7 @@ pub fn start(right: Entity<RightIsland>, cx: &mut App) {
                                 net_down_bps: snap.net_down_bps,
                                 disk_read_bps: snap.disk_read_bps,
                                 disk_write_bps: snap.disk_write_bps,
-                                fps: snap.fps,
+                                fps: None,
                                 temp_c: snap.cpu_temp_c,
                                 power_w: Some(snap.battery.power_w),
                                 uptime_secs: snap.uptime_secs,
@@ -146,9 +166,8 @@ pub fn start(right: Entity<RightIsland>, cx: &mut App) {
                             smp_in = None;
                             None
                         };
-                        let iu = if want_inuse { rf_win::sysstatus::inuse::read() } else { InUse::default() };
                         let pw = want_power.then(rf_win::sysstatus::toggles::power_status);
-                        (st, iu, pw, smp_in)
+                        (st, pw, smp_in)
                     })
                     .await;
                 sampler = smp_out;
@@ -156,13 +175,11 @@ pub fn start(right: Entity<RightIsland>, cx: &mut App) {
                     let pending_pw = rf_win::sysstatus::toggles::is_power_pending();
                     let changed = cx.try_global::<SysState>().is_some_and(|s| {
                         s.stats != next_stats
-                            || s.inuse != next_inuse
                             || (!pending_pw && next_pwr.is_some_and(|pw| s.power_mode != pw.mode || s.energy_saver != pw.energy_saver))
                     });
                     if changed {
                         cx.update_global::<SysState, _>(|s, _| {
                             s.stats = next_stats;
-                            s.inuse = next_inuse;
                             if !pending_pw && let Some(pw) = next_pwr {
                                 s.power_mode = pw.mode;
                                 s.energy_saver = pw.energy_saver;
@@ -173,7 +190,12 @@ pub fn start(right: Entity<RightIsland>, cx: &mut App) {
             } else {
                 sampler = None;
             }
-            cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
+            let wait = rf_win::power_lifecycle::tier_duration(
+                std::time::Duration::from_secs(2),
+                std::time::Duration::from_secs(4),
+                std::time::Duration::from_secs(6),
+            );
+            cx.background_executor().timer(wait).await;
         }
     })
     .detach();
@@ -204,12 +226,16 @@ pub fn start(right: Entity<RightIsland>, cx: &mut App) {
                 if matches!(&ev, Event::Power(b) if cx.try_global::<SysState>().is_some_and(|s| s.battery == *b)) {
                     return;
                 }
+                if matches!(&ev, Event::InUse(iu) if cx.try_global::<SysState>().is_some_and(|s| s.inuse == *iu)) {
+                    return;
+                }
                 // Updating the global notifies all observers (RightIsland + Control Centre) in a single pass.
                 cx.update_global::<SysState, _>(|s, _| match ev {
                     Event::Audio(a) => s.audio = Some(a),
                     Event::Network(n) => s.network = Some(n),
                     Event::Power(b) => s.battery = b,
                     Event::Media(m) => s.media = m,
+                    Event::InUse(iu) => s.inuse = iu,
                 });
             });
         }

@@ -26,6 +26,12 @@ pub fn current(cx: &App) -> Option<Observation> {
     cx.try_global::<WeatherState>().and_then(|w| w.observation)
 }
 
+/// True when `WeatherState` already manages background polling for `(city, location)`.
+pub fn is_handling(cx: &App, city: &str, location: bool) -> bool {
+    cx.try_global::<WeatherState>()
+        .is_some_and(|w| w.active && w.location == location && w.city == city)
+}
+
 pub fn publish(obs: Option<Observation>, cx: &mut App) {
     if !cx.has_global::<WeatherState>() {
         cx.set_global(WeatherState {
@@ -124,8 +130,17 @@ pub fn sync(cx: &mut App) {
     cx.spawn(async move |cx| {
         let mut feed = LocatedWeather::new(&city, location);
         let mut failures = 0u32;
+        let mut offline_tries = 0u32;
         let mut good_at: Option<Instant> = None;
         loop {
+            if rf_win::power_lifecycle::is_suspended() {
+                cx.background_executor()
+                    .spawn(async {
+                        rf_win::power_lifecycle::wait_while_suspended(std::time::Duration::from_secs(300));
+                    })
+                    .await;
+                continue;
+            }
             if let Some(wait) = rf_win::power_lifecycle::post_wake_remaining(3_500) {
                 cx.background_executor().timer(wait).await;
                 continue;
@@ -135,9 +150,16 @@ pub fn sync(cx: &mut App) {
                 .spawn(async { rf_win::power_lifecycle::has_internet() })
                 .await;
             if !online {
-                cx.background_executor().timer(std::time::Duration::from_secs(4)).await;
+                offline_tries = offline_tries.saturating_add(1);
+                let backoff = match offline_tries {
+                    1 => 15,
+                    2 => 30,
+                    _ => 60,
+                };
+                cx.background_executor().timer(std::time::Duration::from_secs(backoff)).await;
                 continue;
             }
+            offline_tries = 0;
             let want_ext = cx.update(|cx| {
                 let ok = cx.try_global::<WeatherState>().is_some_and(|w| w.active && w.gen_id == gen_id);
                 let ext = cx.try_global::<crate::settings::Settings>().is_some_and(|s| {

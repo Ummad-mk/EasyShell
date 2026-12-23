@@ -29,7 +29,6 @@ const MERGE_MS: u64 = 520;
 const ARM_TIMEOUT_MS: u64 = 220;
 const DISARM_TIMEOUT_MS: u64 = 120;
 const DISARM_SOLID_TICKS: u8 = 3;
-const WATCH_EVERY: Duration = Duration::from_secs(2);
 
 /// False from [`stop`] on: an update still waiting in the message loop must not recreate the windows.
 static ON: AtomicBool = AtomicBool::new(false);
@@ -311,7 +310,12 @@ fn start_running(cx: &mut App) {
     });
     let slow = cx.spawn(async move |cx| {
         loop {
-            cx.background_executor().timer(WATCH_EVERY).await;
+            let wait = rf_win::power_lifecycle::tier_duration(
+                Duration::from_secs(5),
+                Duration::from_secs(10),
+                Duration::from_secs(15),
+            );
+            cx.background_executor().timer(wait).await;
             if rf_win::power_lifecycle::is_suspended() {
                 continue;
             }

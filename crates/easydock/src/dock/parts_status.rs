@@ -174,7 +174,12 @@ pub fn start(cx: &mut App) {
                     break;
                 }
             }
-            cx.background_executor().timer(HOST_EVERY).await;
+            let wait = rf_win::power_lifecycle::tier_duration(
+                HOST_EVERY,
+                Duration::from_secs(10),
+                Duration::from_secs(15),
+            );
+            cx.background_executor().timer(wait).await;
         }
     })
     .detach();

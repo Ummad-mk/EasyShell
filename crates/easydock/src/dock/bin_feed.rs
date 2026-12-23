@@ -15,7 +15,7 @@ use rf_win::dock::Place;
 
 use super::plan;
 
-const RECHECK_EVERY: Duration = Duration::from_secs(30);
+const RECHECK_EVERY: Duration = Duration::from_secs(180);
 /// The most the shell is waited for (it is asked on the shell thread, like the dock's icons).
 const SHELL_LIMIT: Duration = Duration::from_secs(5);
 

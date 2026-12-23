@@ -453,7 +453,13 @@ fn start(cx: &mut App) {
     });
     let beat = cx.spawn(async move |cx| {
         loop {
-            let sleep_ms = if rf_win::power_lifecycle::is_suspended() { 500 } else { HEARTBEAT_EVERY_MS };
+            let sleep_ms = if rf_win::power_lifecycle::is_suspended() {
+                2_000
+            } else if rf_win::power_lifecycle::system_on_ac() {
+                HEARTBEAT_EVERY_MS
+            } else {
+                HEARTBEAT_EVERY_MS.max(1_500)
+            };
             cx.background_executor().timer(Duration::from_millis(sleep_ms)).await;
             if !cx.update(beat_once) {
                 break;

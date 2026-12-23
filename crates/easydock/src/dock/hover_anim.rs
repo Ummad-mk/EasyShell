@@ -14,7 +14,6 @@ use gpui_kit::*;
 const EASE_IN_SECS: f32 = 0.095;
 const EASE_OUT_SECS: f32 = 0.180;
 const FRAME_MS: u64 = 16;
-const WATCH_IDLE_MS: u64 = 32;
 
 /// Deterministic 64-bit FNV-1a ID key for bar buttons.
 pub const fn key(tag: &str) -> u64 {
@@ -164,11 +163,15 @@ impl BarHover {
             loop {
                 let suspended = rf_win::power_lifecycle::is_suspended();
                 let delay = if suspended {
-                    Duration::from_millis(500)
+                    Duration::from_millis(1_000)
                 } else if fast {
                     Duration::from_millis(FRAME_MS)
                 } else {
-                    Duration::from_millis(WATCH_IDLE_MS)
+                    rf_win::power_lifecycle::tier_duration(
+                        Duration::from_millis(64),
+                        Duration::from_millis(120),
+                        Duration::from_millis(180),
+                    )
                 };
                 cx.background_executor().timer(delay).await;
                 if rf_win::power_lifecycle::is_suspended() {

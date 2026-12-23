@@ -273,22 +273,26 @@ impl NotifView {
                             return None;
                         }
                         let emp_dark = super::host::effective_panel_emperor(cx).1;
-                        let cities = cx
+                        let w = cx
                             .try_global::<crate::settings::Settings>()
-                            .map_or([0, 10, 11, 3], |st| st.dock_widgets.world_cities);
-                        Some((emp_dark, cities))
+                            .map(|st| st.dock_widgets)
+                            .unwrap_or_default();
+                        let need_sec = w.in_drawer(crate::settings::MacWidgetId::DigitalClock)
+                            || w.in_drawer(crate::settings::MacWidgetId::WorldClock);
+                        let need = super::mac_widgets::NeedBgFeeds::for_drawer(&w);
+                        Some((emp_dark, w.world_cities, need_sec, need))
                     })
                     .ok()
                     .flatten();
-                let Some((emp_dark, cities)) = req else {
+                let Some((emp_dark, cities, need_sec, need)) = req else {
                     break;
                 };
-                if tick % 3 == 0 && !rf_win::power_lifecycle::in_wake_window(2_500) {
+                if (!need_sec || tick % 3 == 0) && !rf_win::power_lifecycle::in_wake_window(2_500) {
                     let (dark, bg) = cx
                         .background_executor()
                         .spawn(async move {
                             let dark = emp_dark || rf_win::accent::system_is_dark();
-                            let bg = super::mac_widgets::read_bg_snapshot(cities);
+                            let bg = super::mac_widgets::read_bg_snapshot_for(cities, need);
                             (dark, bg)
                         })
                         .await;
@@ -320,7 +324,8 @@ impl NotifView {
                     }
                 }
                 tick = tick.wrapping_add(1);
-                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let step = if need_sec { Duration::from_secs(1) } else { AGE_EVERY };
+                cx.background_executor().timer(step).await;
             }
         });
         self._tasks = vec![events, ages];

@@ -23,6 +23,8 @@ const MAX_BYTES: usize = 8 * 1024 * 1024;
 static STATE: RwLock<(String, Vec<Event>)> = RwLock::new((String::new(), Vec::new()));
 /// Bumped at every change of the address: a fetching thread of an older address stops.
 static GENERATION: AtomicU64 = AtomicU64::new(0);
+static WAKE_SYNC: std::sync::LazyLock<(std::sync::Mutex<()>, std::sync::Condvar)> =
+    std::sync::LazyLock::new(|| (std::sync::Mutex::new(()), std::sync::Condvar::new()));
 
 /// Whether an address is set (the panel has room for the events then).
 pub fn has_feed() -> bool {
@@ -52,6 +54,7 @@ pub fn sync(url: &str) {
         return;
     }
     let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    WAKE_SYNC.1.notify_all();
     let cached = if url.is_empty() { Vec::new() } else { read_cache(&url) };
     *STATE.write() = (url.clone(), cached);
     if url.is_empty() {
@@ -59,7 +62,18 @@ pub fn sync(url: &str) {
         return;
     }
     let _ = std::thread::Builder::new().name("rf-calendar-feed".into()).spawn(move || {
+        rf_win::power_lifecycle::apply_eco_qos();
         while GENERATION.load(Ordering::SeqCst) == generation {
+            if rf_win::power_lifecycle::is_suspended() {
+                rf_win::power_lifecycle::wait_while_suspended(Duration::from_secs(300));
+                continue;
+            }
+            if !rf_win::power_lifecycle::has_internet() {
+                if let Ok(g) = WAKE_SYNC.0.lock() {
+                    let _ = WAKE_SYNC.1.wait_timeout(g, Duration::from_secs(60));
+                }
+                continue;
+            }
             match fetch(&url) {
                 Ok(text) => {
                     let events = ical::parse(&text);
@@ -72,12 +86,8 @@ pub fn sync(url: &str) {
                 // (the error says the host at most, never the address)
                 Err(e) => log::warn!("calendar: the published calendar could not be fetched: {e:#}"),
             }
-            // a sleep in short steps, so that a new address ends this thread soon
-            for _ in 0..(EVERY.as_secs() / 5) {
-                if GENERATION.load(Ordering::SeqCst) != generation {
-                    return;
-                }
-                std::thread::sleep(Duration::from_secs(5));
+            if let Ok(g) = WAKE_SYNC.0.lock() {
+                let _ = WAKE_SYNC.1.wait_timeout_while(g, EVERY, |_| GENERATION.load(Ordering::SeqCst) == generation);
             }
         }
     });
