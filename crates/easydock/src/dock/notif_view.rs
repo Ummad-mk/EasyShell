@@ -97,6 +97,7 @@ pub struct NotifView {
     /// until Windows' list no longer has it.
     leaving: Vec<(u32, Instant)>,
     edit_widgets: bool,
+    last_has_widgets: bool,
     widget_feed: Option<super::mac_widgets::MacWidgetFeed>,
 }
 
@@ -133,6 +134,7 @@ impl NotifView {
             reported: 0.0,
             leaving: Vec::new(),
             edit_widgets: false,
+            last_has_widgets: true,
             widget_feed: None,
         }
     }
@@ -152,9 +154,13 @@ impl NotifView {
         }
     }
 
+    fn has_drawer_widgets(&self, cx: &App) -> bool {
+        self.edit_widgets || cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_widgets.mac_drawer_mask != 0)
+    }
+
     /// The window's height now, logical px.
     pub fn height(&self, cx: &App) -> f32 {
-        notif_model::height(self.content(cx))
+        notif_model::height_for(self.content(cx), self.has_drawer_widgets(cx))
     }
 
     fn refit(&mut self, cx: &mut Context<Self>) {
@@ -488,6 +494,8 @@ impl NotifView {
             .id(("notif", id as usize))
             .group("notif-row")
             .w_full()
+            .min_w_0()
+            .overflow_hidden()
             .flex_shrink_0()
             // (on its way out: it slides to the side and fades)
             .when(alpha < 1.0 || slide > 0.0, |d| d.relative().left(px(slide)).opacity(alpha))
@@ -525,7 +533,7 @@ impl NotifView {
         let (now, secondary) = (toasts::now_unix(), look.pal.text_secondary().hsla());
         let today = toasts::local_day(now);
         let groups = self.groups.clone();
-        let mut column = v_flex().id("notif-list").w_full().flex_1().min_h_0().gap(px(notif_model::GAP)).overflow_y_scroll().track_scroll(&self.scroll);
+        let mut column = v_flex().id("notif-list").w_full().min_w_0().flex_1().min_h_0().gap(px(notif_model::GAP)).overflow_y_scroll().overflow_x_hidden().track_scroll(&self.scroll);
         let at = Instant::now();
         for g in &groups {
             let name = if g.app.trim().is_empty() { notif_model::unknown_app(words).to_string() } else { g.app.clone() };
@@ -534,6 +542,8 @@ impl NotifView {
             let heading = g.items.iter().map(|&i| self.leave_state(snap.toasts[i].id, at).0).fold(0.0f32, f32::max);
             column = column.child(
                 h_flex()
+                    .w_full()
+                    .min_w_0()
                     .h(px(GROUP_H))
                     .flex_shrink_0()
                     .when(heading < 1.0, |d| d.opacity(heading))
@@ -676,6 +686,15 @@ impl Render for NotifView {
             window.request_animation_frame();
         }
 
+        let wd_cfg = cx.try_global::<crate::settings::Settings>().map(|s| s.dock_widgets).unwrap_or_default();
+        let has_widgets = self.edit_widgets || wd_cfg.mac_drawer_mask != 0;
+        if has_widgets != self.last_has_widgets {
+            self.last_has_widgets = has_widgets;
+            cx.spawn(async move |this, cx| {
+                let _ = this.update(cx, |me, cx| me.refit(cx));
+            })
+            .detach();
+        }
         // (the snapshot is taken out for the drawing, which needs `self` for the pictures, and put back)
         let snap = self.snapshot.take();
         // (one answer for the header's "clear all" and every row's x, from the snapshot in hand)
@@ -695,11 +714,18 @@ impl Render for NotifView {
                 .child(Icon::new(L::Bell).size(px(15.0)).text_color(look.pal.text_secondary().hsla()))
                 .child(div().text_xs().text_color(look.pal.text_secondary().hsla()).child(t!("Bildirim yok")))
                 .into_any_element(),
-            Some(s) => div().max_h(px(230.0)).w_full().flex().flex_col().child(self.render_list(s, removable, &look, words, cx)).into_any_element(),
+            Some(s) => div()
+                .when(has_widgets, |d| d.max_h(px(280.0)))
+                .w_full()
+                .min_w_0()
+                .overflow_hidden()
+                .flex()
+                .flex_col()
+                .child(self.render_list(s, removable, &look, words, cx))
+                .into_any_element(),
         };
         self.snapshot = snap;
 
-        let wd_cfg = cx.try_global::<crate::settings::Settings>().map(|s| s.dock_widgets).unwrap_or_default();
         let mut feed = self.widget_feed.clone().unwrap_or_else(|| super::mac_widgets::snapshot_feed(look.dark, cx));
         feed.local = rf_win::dock::clock::local_time();
         feed.dark = look.dark;
@@ -793,17 +819,20 @@ impl Render for NotifView {
                         )
                 }))
                 .into_any_element()
-        } else {
+        } else if has_widgets {
             v_flex()
                 .w_full()
+                .min_w_0()
+                .overflow_x_hidden()
                 .gap(px(10.0))
                 .items_center()
                 .when(show_clk || show_cal, |d| {
                     d.child(
                         h_flex()
-                            .w(px(340.0))
+                            .w_full()
+                            .max_w(px(340.0))
                             .gap(px(8.0))
-                            .justify_between()
+                            .justify_center()
                             .when(show_clk, |r| r.child(wrap_pin(MacWidgetId::DigitalClock, super::mac_widgets::render_widget(MacWidgetId::DigitalClock, &feed))))
                             .when(show_cal, |r| r.child(wrap_pin(MacWidgetId::MonthCalendar, super::mac_widgets::render_widget(MacWidgetId::MonthCalendar, &feed)))),
                     )
@@ -821,15 +850,19 @@ impl Render for NotifView {
                     d.child(wrap_pin(MacWidgetId::Weather, super::mac_widgets::render_widget(MacWidgetId::Weather, &feed)))
                 })
                 .into_any_element()
+        } else {
+            div().into_any_element()
         };
 
         let scroll_area = div()
             .id("nc-drawer-scroll")
             .w_full()
+            .min_w_0()
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .child(v_flex().w_full().gap(px(10.0)).child(notif_section).child(widgets_stack));
+            .overflow_x_hidden()
+            .child(v_flex().w_full().min_w_0().gap(px(10.0)).child(notif_section).child(widgets_stack));
 
         let edit_btn_bg = if self.edit_widgets { look.accent } else { look.pal.field_fill().hsla() };
         let edit_btn_fg = if self.edit_widgets { look.on_accent } else { look.pal.text().hsla() };

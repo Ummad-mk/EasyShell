@@ -132,6 +132,8 @@ pub struct Prefs {
     pub theme: crate::settings::ThemePref,
     /// Translucent/Acrylic opacity percent (`15..=85`).
     pub opacity_pct: u8,
+    /// Whether glass tone adapts dynamically to underlying brightness.
+    pub adaptive_tone: bool,
 }
 
 impl Prefs {
@@ -163,6 +165,7 @@ impl Prefs {
             motion: s.dock_motion,
             theme: s.dock_theme,
             opacity_pct: (s.translucent_opacity.clamp(0.15, 0.85) * 100.0).round() as u8,
+            adaptive_tone: s.dock_adaptive_tone,
         }
     }
 
@@ -357,6 +360,7 @@ pub fn changes(old: &Prefs, new: &Prefs) -> Changes {
             || old.bar_is_emperor_dark() != new.bar_is_emperor_dark(),
         theme_fx: old.theme != new.theme
             || old.opacity_pct != new.opacity_pct
+            || old.adaptive_tone != new.adaptive_tone
             || old.top_pill.menu_bar_theme != new.top_pill.menu_bar_theme
             || old.top_pill.bar_opaque != new.top_pill.bar_opaque
             || old.top_pill.bar_opacity != new.top_pill.bar_opacity
@@ -757,7 +761,7 @@ fn geo_for_split(mon: &MonitorInfo, widths: Widths, size: f32, side_size: f32, p
     let middle_pl = layout::Placement { window: union_pl.window, glass: middle_glass };
 
     let (top_rect, top_pl) = if prefs.menu_bar_mode() {
-        let bar_h = (MENU_BAR_HEIGHT * scale).round().max(24.0) as i32;
+        let bar_h = menu_bar_height_px(scale, side_size);
         let bar_rect = Rect::from_xywh(mon.rect.left, mon.rect.top, mon.rect.width(), bar_h);
         (bar_rect, layout::Placement { window: bar_rect, glass: bar_rect })
     } else {
@@ -997,6 +1001,11 @@ fn animate_edge_panel(mon: MonId, open: bool, cx: &mut App) {
 }
 
 pub const MENU_BAR_HEIGHT: f32 = 30.0;
+
+/// Device-pixel height of EasyBar for a given monitor scale and Bar Size factor (`0.5..=1.5`).
+pub fn menu_bar_height_px(scale: f32, side_size: f32) -> i32 {
+    (MENU_BAR_HEIGHT * side_size.clamp(0.5, 1.5) * scale).round().max(18.0) as i32
+}
 
 pub fn menu_bar_mode(cx: &App) -> bool {
     cx.try_global::<Host>().is_some_and(|h| h.prefs.menu_bar_mode())
@@ -2071,7 +2080,8 @@ pub(super) fn apply_secondary_bands(cx: &mut App) {
                     let name = d.name.clone()?;
                     let (scale, size) = host.scale_size_of(d)?;
                     if host.prefs.menu_bar_mode() {
-                        let thickness = (MENU_BAR_HEIGHT * scale).round().max(24.0) as i32;
+                        let side_size = host.scale_side_size_of(d).map_or(size, |(_, z)| z);
+                        let thickness = menu_bar_height_px(scale, side_size);
                         return Some((name, thickness));
                     }
                     let unit = rf_win::dock::size::unit(scale, size);
@@ -2110,8 +2120,8 @@ fn apply_home_reserve(cx: &mut App) {
     let Some(host) = cx.try_global::<Host>() else { return };
     let Some(system) = host.system.as_ref() else { return };
     let band = if host.prefs.menu_bar_mode() {
-        let scale = host.area().map_or(1.0, |(m, _)| m.scale());
-        let thickness = (MENU_BAR_HEIGHT * scale).round().max(24.0) as i32;
+        let (scale, side_size) = host.area().map_or((1.0, 1.0), |(m, _)| (m.scale(), fitted_side_factor(&host.prefs, &m)));
+        let thickness = menu_bar_height_px(scale, side_size);
         system.reserve_on(Some(thickness), DockEdge::Top);
         Some(thickness)
     } else if host.prefs.reserves() {
@@ -2173,6 +2183,8 @@ fn on_system_event(ev: SystemEvent, cx: &mut App) {
         SystemEvent::ThemeChanged => {
             let scale = cx.try_global::<Env>().map_or(1.0, |e| e.scale);
             publish_env(scale, cx);
+            // Re-sync fixed/system-following theme tones (e.g. Translucent/Acrylic with adaptive tone off) when OS dark mode changes.
+            apply_surface_changes(false, true, cx);
         }
         SystemEvent::Fullscreen(on) => {
             if let Some(host) = host_mut(cx)
@@ -3063,8 +3075,10 @@ fn apply_glass_refraction(s: &Settings) {
     rf_win::glass::set_look(look);
 }
 
-fn apply_theme_effects(cx: &mut App) {
+fn apply_surface_changes(apply_plain: bool, apply_fx: bool, cx: &mut App) {
     let Some(host) = cx.try_global::<Host>() else { return };
+    let on = host.prefs.dock_is_plain();
+    let right_plain = host.prefs.right_is_plain();
     let acrylic = host.prefs.theme == crate::settings::ThemePref::Acrylic;
     let translucent = host.prefs.theme == crate::settings::ThemePref::Translucent;
     let emperor = host.prefs.is_emperor();
@@ -3075,49 +3089,21 @@ fn apply_theme_effects(cx: &mut App) {
     let menu_bar = host.prefs.menu_bar_mode();
     let dock_tone = host.prefs.dock_theme_tone(adaptive);
     let bar_tone = if menu_bar { host.prefs.bar_theme_tone(adaptive) } else { dock_tone };
+
     super::look::set_emperor(emperor);
     super::look::set_emperor_dark(emperor_dark);
-    super::look::set_acrylic(acrylic);
-    super::look::set_translucent(translucent);
-    super::look::set_translucent_opacity(opacity);
-    if let Some(s) = cx.try_global::<Settings>() {
-        apply_glass_refraction(s);
+    if apply_plain {
+        super::look::set_plain(on);
     }
-    let glasses: Vec<(Kind, Rc<RefCell<IslandGlass>>)> = host.docks.iter().flat_map(|d| d.placed.iter().map(|p| (p.kind, p.glass.clone()))).collect();
-    cx.spawn(async move |cx| {
-        let now = backdrop::now_ms();
-        for (kind, g) in glasses {
-            let mut gb = g.borrow_mut();
-            if kind == Kind::Right {
-                gb.set_fx_override(bar_fx);
-                gb.set_theme_tone(bar_tone, now);
-            } else {
-                gb.set_fx_override(None);
-                gb.set_theme_tone(dock_tone, now);
-            }
-            gb.refresh_theme_effects();
+    if apply_fx {
+        super::look::set_acrylic(acrylic);
+        super::look::set_translucent(translucent);
+        super::look::set_translucent_opacity(opacity);
+        if let Some(s) = cx.try_global::<Settings>() {
+            apply_glass_refraction(s);
         }
-        let _ = cx.update(|cx| {
-            crate::shell::cover::refresh_dock_windows(cx);
-            super::band_backdrop::refresh(cx);
-            cx.refresh_windows();
-        });
-    })
-    .detach();
-}
+    }
 
-fn apply_opaque(cx: &mut App) {
-    let Some(host) = cx.try_global::<Host>() else { return };
-    let on = host.prefs.dock_is_plain();
-    let right_plain = host.prefs.right_is_plain();
-    let bar_fx = host.prefs.bar_glass_effects();
-    let adaptive = cx.try_global::<Settings>().is_none_or(|s| s.dock_adaptive_tone);
-    let menu_bar = host.prefs.menu_bar_mode();
-    let dock_tone = host.prefs.dock_theme_tone(adaptive);
-    let bar_tone = if menu_bar { host.prefs.bar_theme_tone(adaptive) } else { dock_tone };
-    super::look::set_emperor(host.prefs.is_emperor());
-    super::look::set_emperor_dark(host.prefs.is_emperor_dark());
-    super::look::set_plain(on);
     let glasses: Vec<(Kind, Rc<RefCell<IslandGlass>>)> = host.docks.iter().flat_map(|d| d.placed.iter().map(|p| (p.kind, p.glass.clone()))).collect();
     cx.spawn(async move |cx| {
         let now = backdrop::now_ms();
@@ -3126,18 +3112,22 @@ fn apply_opaque(cx: &mut App) {
             if kind == Kind::Right {
                 gb.set_fx_override(bar_fx);
                 gb.set_theme_tone(bar_tone, now);
-                gb.set_plain(right_plain);
+                if apply_plain {
+                    gb.set_plain(right_plain);
+                }
             } else {
                 gb.set_fx_override(None);
                 gb.set_theme_tone(dock_tone, now);
-                gb.set_plain(on);
+                if apply_plain {
+                    gb.set_plain(on);
+                }
             }
             gb.refresh_theme_effects();
         }
         let _ = cx.update(|cx| {
             crate::shell::cover::refresh_dock_windows(cx);
             super::band_backdrop::refresh(cx);
-            if !on || !right_plain {
+            if apply_plain && (!on || !right_plain) {
                 wake_glass_poll(cx);
             }
             cx.refresh_windows();
@@ -3378,11 +3368,8 @@ fn apply_reloaded(fresh: Option<Settings>, stamp: Option<SystemTime>, cx: &mut A
     if ch.autohide {
         sync_autohide(cx);
     }
-    if ch.opaque {
-        apply_opaque(cx);
-    }
-    if ch.theme_fx {
-        apply_theme_effects(cx);
+    if ch.opaque || ch.theme_fx {
+        apply_surface_changes(ch.opaque, ch.theme_fx, cx);
     }
     let compact_updates: Vec<(MonId, f32)> = cx
         .try_global::<Host>()
@@ -4081,7 +4068,7 @@ mod tests {
     }
 
     fn prefs(reserve: bool, city: &str) -> Prefs {
-        Prefs { reserve, maximized_backdrop: Default::default(), backdrop_always: false, position: rf_win::dock::layout::DockEdge::Bottom, city: city.into(), location: false, size: Default::default(), all_monitors: true, apps_where: crate::settings::DockAppsWhere::All, pins_left: false, apps_left: false, side_tall: false, side_same: true, side_size: 100, status: Default::default(), search: Default::default(), start_main_only: false, autohide: false, theme: Default::default(), opaque: false, opacity_pct: 38, radius: 24, layout_mode: Default::default(), edge_panel: Default::default(), top_pill: Default::default(), motion: Default::default() }
+        Prefs { reserve, maximized_backdrop: Default::default(), backdrop_always: false, position: rf_win::dock::layout::DockEdge::Bottom, city: city.into(), location: false, size: Default::default(), all_monitors: true, apps_where: crate::settings::DockAppsWhere::All, pins_left: false, apps_left: false, side_tall: false, side_same: true, side_size: 100, status: Default::default(), search: Default::default(), start_main_only: false, autohide: false, theme: Default::default(), opaque: false, opacity_pct: 38, adaptive_tone: true, radius: 24, layout_mode: Default::default(), edge_panel: Default::default(), top_pill: Default::default(), motion: Default::default() }
     }
 
     #[test]

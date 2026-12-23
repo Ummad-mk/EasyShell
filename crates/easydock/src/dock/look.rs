@@ -242,7 +242,7 @@ pub fn glass_wash(dark: bool) -> Option<Tint> {
     } else if translucent() {
         crate::settings::ThemePref::Translucent
     } else {
-        crate::settings::theme_override()
+        crate::settings::dock_theme_override()
     };
     glass_wash_for(dark, theme, translucent_opacity(), plain())
 }
@@ -279,7 +279,7 @@ pub fn fallback_fill(dark: bool) -> Tint {
     if emperor() {
         return if emperor_dark() { Tint::new(0x09090B, 1.0) } else { Tint::new(0xFFFFFF, 1.0) };
     }
-    fallback_fill_for(dark, crate::settings::theme_override(), crate::settings::translucent_opacity(), plain())
+    fallback_fill_for(dark, crate::settings::dock_theme_override(), crate::settings::translucent_opacity(), plain())
 }
 
 pub fn text(dark: bool) -> Tint {

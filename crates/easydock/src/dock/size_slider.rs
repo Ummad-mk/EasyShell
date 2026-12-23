@@ -27,8 +27,12 @@ use crate::theme::Palette;
 
 /// The slider's id among the app's sliders (the HyperGlass ones are 0..=4).
 pub(crate) const SLIDER_ID: usize = 5;
+/// The independent Bar Size slider's id (`5` is Dock Size, `10..=24` are `live_slider_row`).
+pub(crate) const BAR_SLIDER_ID: usize = 6;
+/// Default Bar Size percentage (`dock_side_size` default in Settings).
+const BAR_DEFAULT_PERCENT: u8 = 100;
 
-/// The control of the size row: slider, percentage, "Sıfırla".
+/// The control of the Dock Size row: slider, percentage, "Sıfırla" (scales Apps Dock / Edge Panel).
 pub(crate) fn control(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
     let value = s.dock_size;
     let focus = hg_focus(cx, SLIDER_ID);
@@ -41,6 +45,68 @@ pub(crate) fn control(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
         .child(div().w(px(44.)).flex_shrink_0().text_right().text_sm().text_color(p.text_secondary).child(value.percent_text(crate::i18n::is_tr())))
         .child(button("dock-size-reset", p, t!("Sıfırla"), |_, cx| reset(cx)))
         .into_any_element()
+}
+
+/// The control of the Bar Size row: slider, percentage, "Sıfırla" (scales EasyBar / Top Pill independently).
+pub(crate) fn bar_control(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
+    let permille = effective_bar_permille(s);
+    let focus = hg_focus(cx, BAR_SLIDER_ID);
+    let dragging = slider_dragged(cx, BAR_SLIDER_ID);
+    let slider = slider_for(bar_spec(), p, live::position_of(permille), focus, dragging);
+    h_flex()
+        .gap_3()
+        .items_center()
+        .child(slider)
+        .child(
+            div()
+                .w(px(44.))
+                .flex_shrink_0()
+                .text_right()
+                .text_sm()
+                .text_color(p.text_secondary)
+                .child(live::percent_text(permille, crate::i18n::is_tr())),
+        )
+        .child(button("bar-size-reset", p, t!("Sıfırla"), |_, cx| bar_reset(cx)))
+        .into_any_element()
+}
+
+fn effective_bar_permille(s: &Settings) -> u16 {
+    super::size_pref::side_permille(s.dock_side_same, s.dock_side_size, s.dock_size)
+}
+
+fn effective_bar_percent(s: &Settings) -> u8 {
+    (effective_bar_permille(s) / 10).clamp(50, 150) as u8
+}
+
+fn bar_spec() -> SliderSpec {
+    SliderSpec {
+        id: BAR_SLIDER_ID,
+        max: live::POSITIONS,
+        big: 4,
+        get: Rc::new(|cx| live::position_of(effective_bar_permille(cx.global::<Settings>()))),
+        apply: Rc::new(|position, cx| bar_step((live::at_position(position) / 10) as u8, cx)),
+        release: None,
+    }
+}
+
+fn bar_step(pct: u8, cx: &mut App) {
+    let clamped = pct.clamp(50, 150);
+    let s = cx.global::<Settings>();
+    if !s.dock_side_same && s.dock_side_size == clamped {
+        return;
+    }
+    settings::update_live(cx, |s| {
+        s.dock_side_same = false;
+        s.dock_side_size = clamped;
+    });
+}
+
+fn bar_reset(cx: &mut App) {
+    let s = cx.global::<Settings>();
+    if !s.dock_side_same && s.dock_side_size == BAR_DEFAULT_PERCENT {
+        return;
+    }
+    bar_step(BAR_DEFAULT_PERCENT, cx);
 }
 
 /// What the slider is bound to.
@@ -56,12 +122,20 @@ fn spec() -> SliderSpec {
     }
 }
 
-/// One step of the slider: the size is set (the file follows once the steps settle) and the dock is told at once.
+/// One step of the slider: detaches Bar Size at its current visual percent if still linked, sets `dock_size`, and notifies the dock.
 fn step(size: DockSizePref, cx: &mut App) {
-    if cx.global::<Settings>().dock_size == size {
+    let s = cx.global::<Settings>();
+    if s.dock_size == size && !s.dock_side_same {
         return;
     }
-    settings::update_live(cx, |s| s.dock_size = size);
+    let preserved_bar = effective_bar_percent(s);
+    settings::update_live(cx, |s| {
+        if s.dock_side_same {
+            s.dock_side_size = preserved_bar;
+            s.dock_side_same = false;
+        }
+        s.dock_size = size;
+    });
     send(size.permille(), false, cx);
 }
 
@@ -149,7 +223,23 @@ fn deliver(m: Msg) {
 #[cfg(test)]
 mod tests {
     // (not `super::*`: the glob of gpui_kit up there brings a `test` of its own that would shadow `#[test]`)
-    use super::{DockSizePref, SLIDER_ID, next_stamp, reset_does_anything, spec};
+    use super::{BAR_SLIDER_ID, DockSizePref, SLIDER_ID, bar_spec, effective_bar_percent, effective_bar_permille, next_stamp, reset_does_anything, spec};
+
+    #[test]
+    fn bar_slider_id_is_distinct_and_effective_percent_stays_in_range() {
+        assert_ne!(BAR_SLIDER_ID, SLIDER_ID);
+        assert!(BAR_SLIDER_ID > 4 && BAR_SLIDER_ID < 10);
+        let mut s = super::Settings::default();
+        assert_eq!(effective_bar_percent(&s), 85);
+        assert_eq!(effective_bar_permille(&s), 850);
+        s.dock_side_same = false;
+        s.dock_side_size = 120;
+        assert_eq!(effective_bar_percent(&s), 120);
+        assert_eq!(effective_bar_permille(&s), 1200);
+        let b = bar_spec();
+        assert_eq!(b.id, BAR_SLIDER_ID);
+        assert_eq!(b.max, 20);
+    }
 
     #[test]
     fn a_reset_at_the_default_sends_nothing() {

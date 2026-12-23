@@ -351,11 +351,60 @@ struct WidgetView {
     size: (f32, f32),
     drag: Option<DragState>,
     hovered: bool,
+    hover_watch: Option<Task<()>>,
 }
 
 impl WidgetView {
     fn new(id: MacWidgetId, hwnd: isize, size: (f32, f32)) -> Self {
-        Self { id, hwnd, size, drag: None, hovered: false }
+        Self { id, hwnd, size, drag: None, hovered: false, hover_watch: None }
+    }
+
+    fn sync_hover(&mut self, on: bool, cx: &mut Context<Self>) {
+        if !on {
+            self.hovered = false;
+            self.hover_watch = None;
+            cx.notify();
+            return;
+        }
+        let hwnd = self.hwnd;
+        if hwnd != 0 && !island::is_cursor_over_hwnd(hwnd) {
+            self.hovered = false;
+            self.hover_watch = None;
+            cx.notify();
+            return;
+        }
+        self.hovered = true;
+        cx.notify();
+        if hwnd == 0 || self.hover_watch.is_some() {
+            return;
+        }
+        self.hover_watch = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(70)).await;
+                let cont = cx.update(|cx| {
+                    this.update(cx, |v, cx| {
+                        if !v.hovered {
+                            v.hover_watch = None;
+                            return false;
+                        }
+                        if v.drag.is_some() {
+                            return true;
+                        }
+                        if !island::is_cursor_over_hwnd(hwnd) {
+                            v.hovered = false;
+                            v.hover_watch = None;
+                            cx.notify();
+                            return false;
+                        }
+                        true
+                    })
+                    .unwrap_or(false)
+                });
+                if !cont {
+                    break;
+                }
+            }
+        }));
     }
 
     fn begin_drag(&mut self, cx: &mut Context<Self>) {
@@ -404,8 +453,13 @@ impl WidgetView {
                         return false;
                     };
                     if !down {
+                        let still_over = hwnd != 0 && island::is_cursor_over_hwnd(hwnd);
                         let _ = this.update(cx, |v, cx| {
                             v.drag = None;
+                            if !still_over {
+                                v.hovered = false;
+                                v.hover_watch = None;
+                            }
                             cx.notify();
                         });
                         if cx.has_global::<WidgetsHost>() {
@@ -464,6 +518,10 @@ impl Render for WidgetView {
 
         let id = self.id;
         let active_drag = self.drag.is_some();
+        if self.hovered && !active_drag && self.hwnd != 0 && !island::is_cursor_over_hwnd(self.hwnd) {
+            self.hovered = false;
+            self.hover_watch = None;
+        }
         div()
             .id(("mac-desktop-widget", id.index()))
             .relative()
@@ -472,8 +530,7 @@ impl Render for WidgetView {
             .when(active_drag, |d| d.cursor_grabbing())
             .when(!active_drag, |d| d.cursor_grab())
             .on_hover(cx.listener(|me, on: &bool, _, cx| {
-                me.hovered = *on;
-                cx.notify();
+                me.sync_hover(*on, cx);
             }))
             .on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| {
                 cx.stop_propagation();

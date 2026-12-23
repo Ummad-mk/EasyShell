@@ -907,7 +907,7 @@ fn build_live_search_cards(
     on_startup_toggle: impl Fn(&mut Window, &mut App) + 'static,
     cons: rf_win::dock::sysmon::ConservationState,
     view: WeakEntity<SettingsAppView>,
-    _cx: &mut App,
+    cx: &mut App,
 ) -> Vec<AnyElement> {
     let words: Vec<&str> = query.split_whitespace().collect();
     let matches_q = |hay: &str| words.iter().all(|w| hay.contains(w));
@@ -979,6 +979,10 @@ fn build_live_search_cards(
     }
     if matches_q("easybar macos menu bar top bar edge to edge reserve space") {
         out.push(card(p, L::Monitor, "EasyBar (Edge-to-Edge Top Bar)", Some("Replace floating Top Pill with sharp edge-to-edge EasyBar."), sw("sa-srch-menubar", p, tp.menu_bar_mode, |st, v| st.dock_top_pill.menu_bar_mode = v)));
+    }
+    if matches_q("dock size bar size easybar top pill height scale width meters") {
+        out.push(card(p, L::Maximize2, "Dock Size", Some("Scale the Apps Dock / Edge Panel icons, pills, and spacing from 50% to 150%."), crate::dock::size_slider::control(p, s, cx)));
+        out.push(card(p, L::PanelTop, "Bar Size", Some("Scale EasyBar / Top Pill height, status items, and icons from 50% to 150%."), crate::dock::size_slider::bar_control(p, s, cx)));
     }
     for (id, _short, icon, label, desc, kw, get, set) in bar_core_items() {
         if matches_q(kw) {
@@ -1286,7 +1290,8 @@ fn build_category(
                 surface_preset_row("sa-app-surface", p, s),
                 theme_swatch_grid("sa-dock-sw", p, s.dock_theme, dock_swatches, apply_shell_theme),
                 live_slider_row(p, 15, L::Eye, "Glass / Acrylic Opacity", "Surface tint opacity for Translucent & Acrylic glass (15% to 85%).", format!("{op_pct}%"), op_pos, 14, 2, Rc::new(|cx| ((cx.global::<Settings>().translucent_opacity.clamp(0.15, 0.85) * 100.0 - 15.0) / 5.0).round() as u8), Rc::new(|pos, cx| settings::update_live(cx, |st| st.translucent_opacity = (f32::from(pos) * 5.0 + 15.0) / 100.0)), cx),
-                card(p, L::Maximize2, "Dock Size", Some("Scale icons, pills, and spacing from 50% to 150%."), crate::dock::size_slider::control(p, s, cx)),
+                card(p, L::Maximize2, "Dock Size", Some("Scale the Apps Dock / Edge Panel icons, pills, and spacing from 50% to 150%."), crate::dock::size_slider::control(p, s, cx)),
+                card(p, L::PanelTop, "Bar Size", Some("Scale EasyBar / Top Pill height, status items, and icons from 50% to 150%."), crate::dock::size_slider::bar_control(p, s, cx)),
             ];
             out.extend(bento_pairs(vec![
                 card(p, L::Square, "Corner Roundness", Some("Corner radius of islands & Edge Panel."), dropdown("sa-radius", p, s.dock_corner_radius, radius_opts, |st, v| st.dock_corner_radius = v)),

@@ -2618,6 +2618,7 @@ impl Global for Settings {}
 pub const HG_DEFAULT: [u8; 5] = [52, 50, 67, 62, 50];
 
 static THEME: AtomicU8 = AtomicU8::new(0);
+static DOCK_THEME: AtomicU8 = AtomicU8::new(0);
 static TRANSLUCENT_OPACITY_PCT: AtomicU8 = AtomicU8::new(38);
 static WINDOWS_FILE_EXPLORER_THEME: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static COMPACT_WINDOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -2757,9 +2758,8 @@ pub fn hg_surface() -> u8 {
     HG_SURFACE.load(Ordering::Relaxed)
 }
 
-/// Read by `Palette::for_window` without needing an `App`.
-pub fn theme_override() -> ThemePref {
-    match THEME.load(Ordering::Relaxed) {
+fn theme_pref_from_u8(v: u8) -> ThemePref {
+    match v {
         1 => ThemePref::Light,
         2 => ThemePref::Dark,
         3 => ThemePref::Black,
@@ -2769,6 +2769,29 @@ pub fn theme_override() -> ThemePref {
         7 => ThemePref::EmperorDark,
         _ => ThemePref::System,
     }
+}
+
+fn theme_pref_to_u8(t: ThemePref) -> u8 {
+    match t {
+        ThemePref::System => 0,
+        ThemePref::Light => 1,
+        ThemePref::Dark => 2,
+        ThemePref::Black => 3,
+        ThemePref::Translucent => 4,
+        ThemePref::Acrylic => 5,
+        ThemePref::Emperor => 6,
+        ThemePref::EmperorDark => 7,
+    }
+}
+
+/// Read by `Palette::for_window` without needing an `App`.
+pub fn theme_override() -> ThemePref {
+    theme_pref_from_u8(THEME.load(Ordering::Relaxed))
+}
+
+/// Dock & island shell theme atomic (`Settings::dock_theme`), independent of the Hub window theme.
+pub fn dock_theme_override() -> ThemePref {
+    theme_pref_from_u8(DOCK_THEME.load(Ordering::Relaxed))
 }
 
 /// Surface opacity for `ThemePref::Translucent`, clamped to `[0.15, 0.85]`.
@@ -2878,9 +2901,9 @@ impl Settings {
             Ok(t) => t,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return FileRead::Missing,
             Err(e) => {
-                // unreadable (not UTF-8, locked): keep it aside rather than overwrite it
+                // Only set aside files that are genuinely corrupt/non-UTF-8; transient OS lock/permission errors must not wipe user settings.
                 log::warn!("settings: {e}");
-                if set_aside_bad {
+                if set_aside_bad && e.kind() == std::io::ErrorKind::InvalidData {
                     rf_core::backup_corrupt(&p);
                 }
                 return FileRead::Bad;
@@ -3120,19 +3143,8 @@ impl Settings {
             ThemePref::Light | ThemePref::Emperor => Some(false),
             ThemePref::Dark | ThemePref::Black | ThemePref::EmperorDark => Some(true),
         });
-        THEME.store(
-            match self.theme {
-                ThemePref::System => 0,
-                ThemePref::Light => 1,
-                ThemePref::Dark => 2,
-                ThemePref::Black => 3,
-                ThemePref::Translucent => 4,
-                ThemePref::Acrylic => 5,
-                ThemePref::Emperor => 6,
-                ThemePref::EmperorDark => 7,
-            },
-            Ordering::Relaxed,
-        );
+        THEME.store(theme_pref_to_u8(self.theme), Ordering::Relaxed);
+        DOCK_THEME.store(theme_pref_to_u8(self.dock_theme), Ordering::Relaxed);
         let opacity_pct = (self.translucent_opacity.clamp(0.15, 0.85) * 100.0).round() as u8;
         TRANSLUCENT_OPACITY_PCT.store(opacity_pct, Ordering::Relaxed);
         set_effective_dark(compute_effective_dark());

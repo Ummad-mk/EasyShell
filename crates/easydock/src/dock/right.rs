@@ -865,24 +865,50 @@ fn icon_button_tinted(id: &'static str, icon: L, pal: Palette, emperor: bool, k:
         .child(Icon::new(icon).size(px(STATUS_GLYPH * k)).text_color(col))
 }
 
+fn battery_tone_color(snap: &rf_win::sysstatus::power::BatterySnapshot, pal: Palette, emperor: bool) -> gpui::Hsla {
+    if emperor {
+        return rgb(0xC59B27).into();
+    }
+    match super::cc_model::battery_tone(snap) {
+        super::cc_model::BatteryTone::Plain => pal.text().hsla(),
+        super::cc_model::BatteryTone::Charging => gpui::rgb(0x22C55E).into(),
+        super::cc_model::BatteryTone::PluggedBypass => gpui::rgb(0x38BDF8).into(),
+        super::cc_model::BatteryTone::Low => gpui::rgb(0xF59E0B).into(),
+        super::cc_model::BatteryTone::Critical => gpui::rgb(0xEF4444).into(),
+    }
+}
+
 /// The battery button: its symbol alone, or (`dock_battery_level`) a symbol with the percentage — side-by-side in EasyBar
-/// (`side_by_side = true`), or stacked in the compact island. Coloured when charging or low (`cc_model::battery_tone`).
+/// (`side_by_side = true`), or stacked in the compact island. Colour-coded across charging, AC bypass, <40% orange, and <20% red.
 fn battery_button_tinted(cx: &App, pal: Palette, emperor: bool, side_by_side: bool, k: f32, hbind: &super::hover_anim::HoverBind) -> gpui::AnyElement {
     let icon = super::sysstate::battery_icon(cx);
     let level = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_battery_level);
-    let snap = cx.try_global::<super::sysstate::SysState>().map(|s| s.battery);
-    let Some(snap) = snap.filter(|_| level) else { return icon_button_tinted("dock-battery", icon, pal, emperor, k, hbind).into_any_element() };
-    let color: gpui::Hsla = if emperor {
-        rgb(0xC59B27).into()
-    } else {
-        match super::cc_model::battery_tone(&snap) {
-            super::cc_model::BatteryTone::Plain => pal.text().hsla(),
-            super::cc_model::BatteryTone::Charging => gpui::rgb(0x3fb950).into(),
-            super::cc_model::BatteryTone::Low => gpui::rgb(0xf0a030).into(),
-            super::cc_model::BatteryTone::Critical => gpui::rgb(0xf0504a).into(),
-        }
-    };
+    let snap = cx.try_global::<super::sysstate::SysState>().map(|s| s.battery).unwrap_or_default();
+    let color = battery_tone_color(&snap, pal, emperor);
     let (hover, pressed) = (pal.hover_fill().hsla(), pal.press_plate().hsla());
+    if !level {
+        return hbind
+            .wire(
+                div()
+                    .id("dock-battery")
+                    .size(px(plan::BUTTON * k))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(8. * k))
+                    .cursor_pointer()
+                    .active(move |s| s.bg(pressed)),
+                super::hover_anim::key("dock-battery"),
+                None,
+                hover,
+            )
+            .on_mouse_down(MouseButton::Middle, move |_, _, cx| {
+                cx.stop_propagation();
+                super::sysstate::toggle_power_mode(cx);
+            })
+            .child(Icon::new(icon).size(px(STATUS_GLYPH * k)).text_color(color))
+            .into_any_element();
+    }
     if side_by_side {
         let mut b = hbind
             .wire(
@@ -1836,6 +1862,8 @@ impl Render for RightIsland {
             });
             let bat_eta_meter = (tp_cfg.bar_show_stats_battery && bat_snap.is_some_and(|b| b.present)).then(|| {
                 let b = bat_snap.unwrap_or_default();
+                let bat_icon = super::cc_model::battery_icon(&b);
+                let bat_col = battery_tone_color(&b, pal, bar_emperor);
                 let top_line = if b.charging {
                     "CHG".to_string()
                 } else if b.on_ac {
@@ -1846,16 +1874,22 @@ impl Render for RightIsland {
                     bar_stats.and_then(|s| s.power_w).map_or_else(|| "BAT".into(), |w| format!("{:.0}W", w.abs()))
                 };
                 let pct_line = b.percent.map_or_else(|| "--%".into(), |p| format!("{p}%"));
-                let body = v_flex()
-                    .items_end()
-                    .justify_center()
-                    .child(div().text_size(px(8.5)).line_height(px(9.0)).font_weight(FontWeight::MEDIUM).text_color(bar_icon_col).child(top_line))
-                    .child(div().text_size(px(8.5)).line_height(px(9.0)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.88, ..bar_icon_col }).child(pct_line))
+                let body = h_flex()
+                    .gap(px(3.5))
+                    .items_center()
+                    .child(Icon::new(bat_icon).size(px(13.5)).text_color(bat_col))
+                    .child(
+                        v_flex()
+                            .items_end()
+                            .justify_center()
+                            .child(div().text_size(px(8.5)).line_height(px(9.0)).font_weight(FontWeight::SEMIBOLD).text_color(bat_col).child(top_line))
+                            .child(div().text_size(px(8.5)).line_height(px(9.0)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.92, ..bat_col }).child(pct_line)),
+                    )
                     .into_any_element();
                 meter_btn("easybar-bat-btn", super::sysmon_panel::Tab::EasyBattery, body)
             });
             h_flex()
-                .mr(px(plan::RIGHT_GAP * k))
+                .ml(px(6.0))
                 .gap(px(2.0))
                 .items_center()
                 .children(net_meter)
@@ -1922,14 +1956,7 @@ impl Render for RightIsland {
                     PowerMode::Balanced => (L::Gauge, "Bal", bar_icon_col, Hsla { a: 0.0, ..bar_icon_col }),
                 };
                 let _ = &pwr_bg;
-                let tip_txt: SharedString = match (pwr_mode, saver_on) {
-                    (PowerMode::Performance, false) => "Power mode: Best Performance (click for Best Power Efficiency)".into(),
-                    (PowerMode::Performance, true) => "Power mode: Best Performance · Energy Saver active (click for Best Power Efficiency)".into(),
-                    (PowerMode::Efficiency, false) => "Power mode: Best Power Efficiency (click for Balanced)".into(),
-                    (PowerMode::Efficiency, true) => "Power mode: Best Power Efficiency · Energy Saver active (click for Balanced)".into(),
-                    (PowerMode::Balanced, true) => "Power mode: Balanced · Energy Saver active (click for Best Performance)".into(),
-                    (PowerMode::Balanced, false) => "Power mode: Balanced (click for Best Performance)".into(),
-                };
+                let _ = (pwr_mode, saver_on);
                 row = row.child(
                     hbind
                         .wire(
@@ -1946,7 +1973,6 @@ impl Render for RightIsland {
                             None,
                             hover,
                         )
-                        .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip_txt.clone()).build(w, cx))
                         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                             cx.stop_propagation();
                             super::sysstate::toggle_power_mode(cx);
@@ -2477,6 +2503,7 @@ impl Render for RightIsland {
                         .child(Icon::new(L::Search).size(px(13.0)).text_color(fg))
                         .child(div().text_size(px(11.5)).text_color(if bar_emperor { fg } else { Hsla { a: 0.80, ..brand_fg } }).child("Search"))
                 }))
+                .children(easybar_stats_btns)
         });
 
         // the New Year's snow on the island's glass (seasonal.rs; the box is exactly the glass), none while the merged bar has it
@@ -2515,7 +2542,6 @@ impl Render for RightIsland {
                 .children(easybar_privacy_pill)
                 .children(easybar_quick_utils)
                 .children(sysmon_btn)
-                .children(easybar_stats_btns)
                 .children(tray.filter(|_| !menu_bar || tp_cfg.bar_show_tray))
                 .children(awake_btn)
                 .children(status_row.filter(|_| !menu_bar || tp_cfg.bar_show_status_icons))
