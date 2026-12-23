@@ -91,7 +91,7 @@ impl Render for SnipView {
             .w(px(w_lp))
             .h(px(h_lp))
             .cursor_crosshair()
-            .bg(rgba(0x00000068))
+            .bg(rgba(0x0000005C))
             .on_key_down(|ev: &KeyDownEvent, window, cx| {
                 if ev.keystroke.key == "escape" {
                     cx.stop_propagation();
@@ -132,38 +132,49 @@ impl Render for SnipView {
                 dismiss(window, cx);
             });
 
-        // Eyedropper & Esc hint HUD pill top-center
+        // Subtle glass EasySnip HUD pill top-center (eyecatcher-free neutral styling)
         root = root.child(
             h_flex()
                 .id("snip-hud")
                 .absolute()
                 .top(px(18.0))
-                .left(px((w_lp - 340.0).max(16.0) * 0.5))
+                .left(px((w_lp - 404.0).max(16.0) * 0.5))
                 .h(px(36.0))
-                .px(px(12.0))
+                .px(px(13.0))
                 .gap(px(10.0))
                 .items_center()
                 .rounded_full()
-                .bg(rgba(0x0F172AE6))
+                .bg(rgba(0x111318E8))
                 .border_1()
-                .border_color(rgba(0xFFFFFF2A))
-                .child(div().size(px(14.0)).rounded_full().bg(swatch).border_1().border_color(rgb(0xFFFFFF)))
-                .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(rgb(0xF8FAFC)).child(picked.0.clone()))
+                .border_color(rgba(0xFFFFFF24))
+                .child(
+                    h_flex()
+                        .gap(px(5.0))
+                        .items_center()
+                        .child(Icon::new(L::Scissors).size(px(12.5)).text_color(rgba(0xE2E8F0FF)))
+                        .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(0xF8FAFC)).child("EasySnip")),
+                )
+                .child(div().w(px(1.0)).h(px(14.0)).bg(rgba(0xFFFFFF1F)))
+                .child(div().size(px(13.0)).rounded_full().bg(swatch).border_1().border_color(rgba(0xFFFFFFCC)))
+                .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(rgb(0xE5E7EB)).child(picked.0.clone()))
                 .child(
                     div()
                         .id("snip-copy-hex")
-                        .px(px(7.0))
+                        .px(px(8.0))
                         .py(px(2.5))
                         .rounded_full()
-                        .bg(rgba(0x38BDF82E))
+                        .bg(rgba(0xFFFFFF18))
+                        .border_1()
+                        .border_color(rgba(0xFFFFFF20))
                         .text_size(px(10.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(0x38BDF8))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(0xF8FAFC))
                         .cursor_pointer()
+                        .hover(|s| s.bg(rgba(0xFFFFFF28)))
                         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                             cx.stop_propagation();
                             if rf_win::sysstatus::clipboard::copy_text_to_clipboard(&picked.0) {
-                                super::osd::show(super::osd::OsdKind::Toggle(L::Sparkles, "Color Copied", true));
+                                super::osd::show(super::osd::OsdKind::Toggle(L::Sparkles, "EasySnip Color Copied", true));
                             } else {
                                 super::osd::show(super::osd::OsdKind::Toggle(L::Sparkles, "Copy Failed", false));
                             }
@@ -171,7 +182,7 @@ impl Render for SnipView {
                         })
                         .child("Copy Hex"),
                 )
-                .child(div().text_size(px(10.5)).text_color(rgba(0x94A3B8FF)).child("Drag to snip · Right-click cancel")),
+                .child(div().text_size(px(10.0)).text_color(rgba(0x9CA3AFFF)).child("Drag · Right-click or Esc")),
         );
 
         if let Some((sx, sy, sw, sh)) = sel {
@@ -184,23 +195,28 @@ impl Render for SnipView {
             let cap_save = Arc::clone(&self.cap);
             let ocr_busy = self.ocr_busy;
 
-            let act_btn = |id: &'static str, icon: L, label: &'static str, accent_bg: bool| {
+            let act_btn = |id: &'static str, icon: L, label: &'static str, primary: bool| {
                 h_flex()
                     .id(id)
                     .h(px(28.0))
-                    .px(px(9.0))
+                    .px(px(9.5))
                     .gap(px(5.0))
                     .items_center()
-                    .rounded(px(6.0))
-                    .bg(if accent_bg { rgb(0x0284C7) } else { rgba(0xFFFFFF18) })
+                    .rounded(px(7.0))
+                    .bg(if primary { rgb(0xF4F4F5) } else { rgba(0xFFFFFF14) })
+                    .border_1()
+                    .border_color(if primary { rgb(0xFFFFFF) } else { rgba(0xFFFFFF1A) })
                     .cursor_pointer()
                     .hover(|s| s.opacity(0.88))
-                    .child(Icon::new(icon).size(px(12.5)).text_color(rgb(0xFFFFFF)))
-                    .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(rgb(0xFFFFFF)).child(label))
+                    .child(Icon::new(icon).size(px(12.0)).text_color(if primary { rgb(0x09090B) } else { rgb(0xF4F4F5) }))
+                    .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(if primary { rgb(0x09090B) } else { rgb(0xF4F4F5) }).child(label))
             };
 
             let bar_y = if ly + lh + 48.0 < h_lp { ly + lh + 10.0 } else { (ly - 44.0).max(16.0) };
-            let bar_x = (lx + lw - 310.0).max(16.0).min((w_lp - 320.0).max(16.0));
+            let bar_x = (lx + lw - 318.0).max(16.0).min((w_lp - 328.0).max(16.0));
+            let corner_len = 12.0_f32.min(lw * 0.25).min(lh * 0.25).max(4.0);
+            let corner_col = rgba(0xFFFFFFD8);
+            let dims_top = if ly >= 26.0 { px(-24.0) } else { px(6.0) };
 
             root = root
                 .child(
@@ -210,16 +226,40 @@ impl Render for SnipView {
                         .top(px(ly))
                         .w(px(lw))
                         .h(px(lh))
-                        .border_2()
-                        .border_color(rgb(0x38BDF8))
-                        .bg(rgba(0xFFFFFF0C))
+                        .border_1()
+                        .border_color(rgba(0xFFFFFF80))
+                        .bg(rgba(0xFFFFFF06))
+                        // Subtle dark outer halo for crisp legibility on bright wallpapers without harsh blue
                         .child(
                             div()
-                                .px(px(6.0))
+                                .absolute()
+                                .inset(px(-1.0))
+                                .border_1()
+                                .border_color(rgba(0x00000040)),
+                        )
+                        // Subtle L-corner precision crop brackets
+                        .child(div().absolute().left(px(-1.0)).top(px(-1.0)).w(px(corner_len)).h(px(1.75)).bg(corner_col))
+                        .child(div().absolute().left(px(-1.0)).top(px(-1.0)).w(px(1.75)).h(px(corner_len)).bg(corner_col))
+                        .child(div().absolute().right(px(-1.0)).top(px(-1.0)).w(px(corner_len)).h(px(1.75)).bg(corner_col))
+                        .child(div().absolute().right(px(-1.0)).top(px(-1.0)).w(px(1.75)).h(px(corner_len)).bg(corner_col))
+                        .child(div().absolute().left(px(-1.0)).bottom(px(-1.0)).w(px(corner_len)).h(px(1.75)).bg(corner_col))
+                        .child(div().absolute().left(px(-1.0)).bottom(px(-1.0)).w(px(1.75)).h(px(corner_len)).bg(corner_col))
+                        .child(div().absolute().right(px(-1.0)).bottom(px(-1.0)).w(px(corner_len)).h(px(1.75)).bg(corner_col))
+                        .child(div().absolute().right(px(-1.0)).bottom(px(-1.0)).w(px(1.75)).h(px(corner_len)).bg(corner_col))
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px(4.0))
+                                .top(dims_top)
+                                .px(px(7.0))
                                 .py(px(2.0))
-                                .bg(rgba(0x0F172AD8))
+                                .rounded(px(5.0))
+                                .bg(rgba(0x111318CC))
+                                .border_1()
+                                .border_color(rgba(0xFFFFFF22))
                                 .text_size(px(10.0))
-                                .text_color(rgb(0xE2E8F0))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgb(0xE5E7EB))
                                 .child(format!("{sw} × {sh}")),
                         ),
                 )
@@ -233,13 +273,13 @@ impl Render for SnipView {
                             .p(px(5.0))
                             .gap(px(5.0))
                             .rounded(px(10.0))
-                            .bg(rgba(0x0F172AEF))
+                            .bg(rgba(0x111318F0))
                             .border_1()
-                            .border_color(rgba(0xFFFFFF2A))
+                            .border_color(rgba(0xFFFFFF24))
                             .child(act_btn("snip-act-copy", L::Copy, "Copy", true).on_mouse_down(MouseButton::Left, move |_, window, cx| {
                                 cx.stop_propagation();
                                 if cap_copy.copy_crop_to_clipboard(sx, sy, sw, sh) {
-                                    super::osd::show(super::osd::OsdKind::Toggle(L::Scissors, "Snip Copied", true));
+                                    super::osd::show(super::osd::OsdKind::Toggle(L::Scissors, "EasySnip Copied", true));
                                 } else {
                                     super::osd::show(super::osd::OsdKind::Toggle(L::Scissors, "Copy Failed", false));
                                 }
@@ -261,13 +301,13 @@ impl Render for SnipView {
                                             match res {
                                                 Ok(txt) if !txt.is_empty() => {
                                                     rf_win::sysstatus::clipboard::copy_text_to_clipboard(&txt);
-                                                    super::osd::show(super::osd::OsdKind::Toggle(L::FileText, "OCR Text Copied", true));
+                                                    super::osd::show(super::osd::OsdKind::Toggle(L::FileText, "EasySnip OCR Copied", true));
                                                 }
                                                 Ok(_) => {
                                                     super::osd::show(super::osd::OsdKind::Toggle(L::FileText, "No Text Detected", false));
                                                 }
                                                 Err(e) => {
-                                                    log::warn!("snip ocr failed: {e}");
+                                                    log::warn!("easysnip ocr failed: {e}");
                                                     super::osd::show(super::osd::OsdKind::Toggle(L::FileText, "OCR Failed", false));
                                                 }
                                             }
@@ -285,9 +325,9 @@ impl Render for SnipView {
                                 cx.spawn(async move |cx| {
                                     let res = cx.background_executor().spawn(async move { cap.save_crop_png(sx, sy, sw, sh, &out) }).await;
                                     match res {
-                                        Ok(()) => super::osd::show(super::osd::OsdKind::Toggle(L::Download, "Saved Screenshot", true)),
+                                        Ok(()) => super::osd::show(super::osd::OsdKind::Toggle(L::Download, "EasySnip Saved", true)),
                                         Err(e) => {
-                                            log::warn!("snip save failed: {e}");
+                                            log::warn!("easysnip save failed: {e}");
                                             super::osd::show(super::osd::OsdKind::Toggle(L::Download, "Save Failed", false));
                                         }
                                     }

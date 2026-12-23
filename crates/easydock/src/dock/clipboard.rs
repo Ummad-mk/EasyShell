@@ -124,8 +124,8 @@ impl Render for ClipView {
                             .gap(px(6.0))
                             .items_center()
                             .child(Icon::new(L::Copy).size(px(15.0)).text_color(accent))
-                            .child(div().text_sm().font_weight(FontWeight::BOLD).child("Clipboard History"))
-                            .child(div().text_size(px(10.0)).text_color(secondary).child("Zero-Leak Safe")),
+                            .child(div().text_sm().font_weight(FontWeight::BOLD).child("EasyClip"))
+                            .child(div().text_size(px(10.0)).text_color(secondary).child("Privacy-Safe History")),
                     )
                     .child(
                         h_flex()

@@ -1,6 +1,7 @@
-//! Drop Pocket Staging Shelf (`drop_pocket.rs`): floating HyperGlass pocket triggered from EasyBar
-//! where users can drag & drop files (`ExternalPaths`) or stage text/paths across windows, then copy paths,
-//! open files/folders, or remove items cleanly.
+//! EasyPocket Staging Shelf (`drop_pocket.rs`): floating HyperGlass pocket triggered from EasyBar
+//! where users can drag & drop files (`ExternalPaths`) to stage across windows and drag any staged
+//! file (or all staged files at once) back out to any folder to **COPY** (`DROPEFFECT_COPY` only —
+//! never cut/move). Originals remain safely staged in EasyPocket.
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -17,8 +18,9 @@ use super::host::{self, Kind, MonId};
 use super::popup_win;
 use crate::glass_watch::{self, PopupGlass};
 
-const CARD_W: f32 = 310.0;
-const CARD_H: f32 = 330.0;
+const CARD_W: f32 = 332.0;
+const CARD_H: f32 = 368.0;
+const DRAG_THRESHOLD_PX: f32 = 5.0;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StagedItem {
@@ -75,6 +77,17 @@ impl PocketStore {
     pub fn items(&self) -> &[StagedItem] {
         &self.items
     }
+
+    pub fn file_paths(&self) -> Vec<PathBuf> {
+        self.items.iter().filter_map(|i| i.path.clone()).collect()
+    }
+}
+
+/// Pure distance check for initiating a copy-out OLE drag from EasyPocket.
+pub(crate) fn drag_crossed(from: (f32, f32), to: (f32, f32)) -> bool {
+    let dx = to.0 - from.0;
+    let dy = to.1 - from.1;
+    (dx * dx + dy * dy).sqrt() >= DRAG_THRESHOLD_PX
 }
 
 struct PocketHost {
@@ -84,6 +97,13 @@ struct PocketHost {
 
 impl Global for PocketHost {}
 
+struct PocketPress {
+    id: Option<u64>,
+    origin: (f32, f32),
+    paths: Vec<PathBuf>,
+    fallback_text: Option<String>,
+}
+
 struct PocketView {
     hwnd: isize,
     island: Rc<RefCell<IslandGlass>>,
@@ -91,11 +111,22 @@ struct PocketView {
     _watch: Option<Task<()>>,
     open: bool,
     store: PocketStore,
+    press: Option<PocketPress>,
+    dragging: bool,
 }
 
 impl PocketView {
     fn new(hwnd: isize, island: Rc<RefCell<IslandGlass>>) -> Self {
-        Self { hwnd, island, popup: None, _watch: None, open: false, store: PocketStore::default() }
+        Self {
+            hwnd,
+            island,
+            popup: None,
+            _watch: None,
+            open: false,
+            store: PocketStore::default(),
+            press: None,
+            dragging: false,
+        }
     }
 
     fn open(&mut self, dark: bool, cx: &mut Context<Self>) {
@@ -109,8 +140,57 @@ impl PocketView {
 
     fn close(&mut self, cx: &mut Context<Self>) {
         self.open = false;
+        self.press = None;
+        self.dragging = false;
         self._watch = None;
         self.popup = None;
+        cx.notify();
+    }
+
+    fn start_copy_drag(&mut self, files: Vec<PathBuf>, cx: &mut Context<Self>) {
+        if self.dragging || files.is_empty() {
+            return;
+        }
+        let existing: Vec<PathBuf> = files.into_iter().filter(|p| p.exists()).collect();
+        if existing.is_empty() {
+            super::osd::show(super::osd::OsdKind::Toggle(L::Copy, "File Not Found", false));
+            return;
+        }
+        self.dragging = true;
+        self.press = None;
+        let ui_thread = unsafe { windows::Win32::System::Threading::GetCurrentThreadId() };
+        unsafe {
+            let _ = windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture();
+        }
+        let count = existing.len();
+        let (tx, rx) = futures::channel::oneshot::channel::<Result<u32, String>>();
+        rf_win::sta::run_drag(move |owner| {
+            let done = rf_win::dnd::drag_out_strict_copy(owner, ui_thread, &existing)
+                .map(|effect| effect.0)
+                .map_err(|e| format!("{e:#}"));
+            let _ = tx.send(done);
+        });
+        cx.spawn(async move |this, cx| {
+            let res = rx.await;
+            let _ = this.update(cx, |me, cx| {
+                me.dragging = false;
+                if let Ok(Ok(effect)) = res {
+                    if (effect & 1) != 0 {
+                        let msg = if count == 1 {
+                            "Copied from EasyPocket"
+                        } else {
+                            "Copied Files from EasyPocket"
+                        };
+                        super::osd::show(super::osd::OsdKind::Toggle(L::Copy, msg, true));
+                    }
+                } else if let Ok(Err(e)) = res {
+                    log::warn!("easypocket copy drag failed: {e}");
+                    super::osd::show(super::osd::OsdKind::Toggle(L::Copy, "Copy Drag Failed", false));
+                }
+                cx.notify();
+            });
+        })
+        .detach();
         cx.notify();
     }
 }
@@ -120,74 +200,178 @@ impl Render for PocketView {
         if !self.open {
             return div().size_full().into_any_element();
         }
+        let theme_pref = host::effective_panel_theme(cx);
+        let opacity = host::effective_panel_opacity(cx);
         let (emperor, emp_dark) = host::effective_panel_emperor(cx);
         let (pal, _) = host::frame_palette_raw(&self.island, window);
-        let pal = if emperor { super::look::Palette { mix: if emp_dark { 0.0 } else { 1.0 } } } else { pal };
-        let dark = if emperor { emp_dark } else { pal.mix < 0.5 };
-        let theme = if emperor {
-            if emp_dark { crate::theme::Palette::emperor_dark() } else { crate::theme::Palette::emperor() }
-        } else if dark {
-            crate::theme::Palette::dark()
-        } else {
-            crate::theme::Palette::light()
+        let pal = match theme_pref {
+            crate::settings::ThemePref::Light | crate::settings::ThemePref::Emperor => super::look::Palette { mix: 1.0 },
+            crate::settings::ThemePref::Dark | crate::settings::ThemePref::Black | crate::settings::ThemePref::EmperorDark => super::look::Palette { mix: 0.0 },
+            _ => if emperor {
+                super::look::Palette { mix: if emp_dark { 0.0 } else { 1.0 } }
+            } else {
+                pal
+            },
+        };
+        let dark = match theme_pref {
+            crate::settings::ThemePref::Light | crate::settings::ThemePref::Emperor => false,
+            crate::settings::ThemePref::Dark | crate::settings::ThemePref::Black | crate::settings::ThemePref::EmperorDark => true,
+            _ => if emperor { emp_dark } else { pal.mix < 0.5 },
+        };
+        let theme = match theme_pref {
+            crate::settings::ThemePref::Emperor => crate::theme::Palette::emperor(),
+            crate::settings::ThemePref::EmperorDark => crate::theme::Palette::emperor_dark(),
+            crate::settings::ThemePref::Black => crate::theme::Palette::black(),
+            crate::settings::ThemePref::Light => crate::theme::Palette::light(),
+            crate::settings::ThemePref::Dark => crate::theme::Palette::dark(),
+            crate::settings::ThemePref::Translucent => crate::theme::Palette::translucent(dark, opacity),
+            crate::settings::ThemePref::Acrylic => crate::theme::Palette::acrylic(dark, opacity),
+            crate::settings::ThemePref::System => if dark { crate::theme::Palette::dark() } else { crate::theme::Palette::light() },
         };
         let fallback = self.popup.as_ref().is_none_or(|g| g.fallback());
-        let fill = glass_watch::dock_panel_fill(dark, fallback);
+        let fill: Hsla = match theme_pref {
+            crate::settings::ThemePref::Black => gpui_kit::rgb(0x000000).into(),
+            crate::settings::ThemePref::Emperor => gpui_kit::rgb(0xFFFFFF).into(),
+            crate::settings::ThemePref::EmperorDark => gpui_kit::rgb(0x09090B).into(),
+            _ => glass_watch::dock_panel_fill(dark, fallback),
+        };
+        let gold: Hsla = rgb(super::look::EMPEROR_GOLD).into();
         let text = pal.text().hsla();
         let secondary = pal.text_secondary().hsla();
         let hover = pal.hover_fill().hsla();
-        let field = pal.field_fill().hsla();
-        let sep = pal.separator().hsla();
-        let accent = if emperor { rgb(super::look::EMPEROR_GOLD).into() } else { theme.accent };
+        let field = if dark { rgba(0xFFFFFF12).into() } else { pal.field_fill().hsla() };
+        let sep = if emperor { Hsla { a: 0.45, ..gold } } else { pal.separator().hsla() };
+        let sep_soft = Hsla { a: (sep.a * 0.60).clamp(0.08, 0.30), ..sep };
+        let accent: Hsla = if emperor { gold } else { theme.accent };
 
         let items = self.store.items().to_vec();
+        let all_files = self.store.file_paths();
+        let file_count = all_files.len();
+        let dragging = self.dragging;
 
         v_flex()
             .id("drop-pocket-card")
             .w(px(CARD_W))
             .h(px(CARD_H))
             .p(px(14.0))
-            .gap(px(10.0))
+            .gap(px(9.0))
             .rounded(crate::theme::RADIUS)
             .bg(fill)
             .border_1()
-            .border_color(if emperor { rgb(super::look::EMPEROR_GOLD).into() } else { sep })
+            .border_color(if emperor { gold } else { sep })
             .text_color(text)
             .drag_over::<ExternalPaths>(move |s, _, _, _| s.border_color(accent).bg(hover))
             .on_drop(cx.listener(|me, paths: &ExternalPaths, _, cx| {
                 me.store.add_paths(paths.paths());
                 cx.notify();
             }))
+            .on_mouse_move(cx.listener(|me, ev: &MouseMoveEvent, _, cx| {
+                if ev.pressed_button != Some(MouseButton::Left) || me.dragging {
+                    if ev.pressed_button.is_none() {
+                        me.press = None;
+                    }
+                    return;
+                }
+                let pt = (f32::from(ev.position.x), f32::from(ev.position.y));
+                let should_drag = me.press.as_ref().is_some_and(|p| !p.paths.is_empty() && drag_crossed(p.origin, pt));
+                if should_drag {
+                    if let Some(p) = me.press.take() {
+                        me.start_copy_drag(p.paths, cx);
+                    }
+                }
+            }))
+            .on_mouse_up(MouseButton::Left, cx.listener(|me, _, _, _| {
+                if !me.dragging {
+                    if let Some(p) = me.press.take() {
+                        if p.id.is_some() {
+                            if let Some(first) = p.paths.first() {
+                                super::actions::open_in_explorer(first, true);
+                            } else if let Some(txt) = p.fallback_text {
+                                rf_win::sysstatus::clipboard::copy_text_to_clipboard(&txt);
+                                super::osd::show(super::osd::OsdKind::Toggle(L::Copy, "Copied from EasyPocket", true));
+                            }
+                        }
+                    }
+                }
+            }))
             .child(
                 h_flex()
                     .w_full()
                     .items_center()
                     .justify_between()
+                    .gap(px(6.0))
                     .child(
                         h_flex()
                             .gap(px(6.0))
                             .items_center()
                             .child(Icon::new(L::FolderOpen).size(px(15.0)).text_color(accent))
-                            .child(div().text_sm().font_weight(FontWeight::BOLD).child("Drop Pocket"))
-                            .child(div().text_size(px(10.0)).text_color(secondary).child(format!("{} staged", items.len()))),
+                            .child(div().text_sm().font_weight(FontWeight::BOLD).child("EasyPocket"))
+                            .child(
+                                div()
+                                    .px(px(6.0))
+                                    .py(px(1.5))
+                                    .rounded_full()
+                                    .bg(field)
+                                    .text_size(px(9.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(secondary)
+                                    .child(format!("{} staged", items.len())),
+                            ),
                     )
                     .child(
-                        div()
-                            .id("dp-clear")
-                            .px(px(8.0))
-                            .py(px(3.0))
-                            .rounded_full()
-                            .bg(field)
-                            .text_size(px(10.0))
-                            .text_color(secondary)
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(hover))
-                            .on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| {
-                                cx.stop_propagation();
-                                me.store.clear();
-                                cx.notify();
-                            }))
-                            .child("Clear"),
+                        h_flex()
+                            .gap(px(5.0))
+                            .items_center()
+                            .when(file_count >= 2, |d| {
+                                let files_drag = all_files.clone();
+                                d.child(
+                                    h_flex()
+                                        .id("dp-drag-all")
+                                        .px(px(8.0))
+                                        .py(px(3.0))
+                                        .gap(px(4.0))
+                                        .items_center()
+                                        .rounded_full()
+                                        .bg(Hsla { a: 0.16, ..accent })
+                                        .border_1()
+                                        .border_color(Hsla { a: 0.35, ..accent })
+                                        .text_size(px(9.5))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(accent)
+                                        .cursor_grab()
+                                        .on_mouse_down(MouseButton::Left, cx.listener(move |me, ev: &MouseDownEvent, _, cx| {
+                                            cx.stop_propagation();
+                                            me.press = Some(PocketPress {
+                                                id: None,
+                                                origin: (f32::from(ev.position.x), f32::from(ev.position.y)),
+                                                paths: files_drag.clone(),
+                                                fallback_text: None,
+                                            });
+                                        }))
+                                        .child(Icon::new(L::Copy).size(px(10.0)).text_color(accent))
+                                        .child("Drag All"),
+                                )
+                            })
+                            .when(!items.is_empty(), |d| {
+                                d.child(
+                                    div()
+                                        .id("dp-clear")
+                                        .px(px(8.0))
+                                        .py(px(3.0))
+                                        .rounded_full()
+                                        .bg(field)
+                                        .text_size(px(10.0))
+                                        .text_color(secondary)
+                                        .cursor_pointer()
+                                        .hover(move |s| s.bg(hover))
+                                        .on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| {
+                                            cx.stop_propagation();
+                                            me.store.clear();
+                                            cx.notify();
+                                        }))
+                                        .child("Clear"),
+                                )
+                            }),
                     ),
             )
             .child(
@@ -204,43 +388,61 @@ impl Render for PocketView {
                                 .flex_1()
                                 .items_center()
                                 .justify_center()
-                                .py(px(46.0))
+                                .py(px(52.0))
                                 .px(px(16.0))
-                                .gap(px(6.0))
-                                .rounded(px(10.0))
+                                .gap(px(7.0))
+                                .rounded(px(11.0))
+                                .bg(field)
                                 .border_1()
-                                .border_color(sep)
+                                .border_color(sep_soft)
                                 .child(Icon::new(L::Download).size(px(22.0)).text_color(accent))
-                                .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child("Drag & drop files or folders here"))
-                                .child(div().text_size(px(10.0)).text_color(secondary).child("Hold staged files across apps & spaces")),
+                                .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child("Drop files or folders here"))
+                                .child(
+                                    div()
+                                        .text_size(px(10.0))
+                                        .text_color(secondary)
+                                        .child("Drag out to any folder to copy — never cuts"),
+                                ),
                         )
                     })
                     .children(items.into_iter().map(|it| {
                         let id = it.id;
-                        let path_opt = it.path.clone();
-                        let copy_val = path_opt.as_ref().map_or_else(|| it.title.clone(), |p| p.display().to_string());
+                        let is_file = it.path.is_some();
+                        let drag_paths = it.path.clone().into_iter().collect::<Vec<_>>();
+                        let copy_val = it.path.as_ref().map_or_else(|| it.title.clone(), |p| p.display().to_string());
                         h_flex()
                             .id(("dp-item", id as usize))
                             .w_full()
                             .p(px(8.0))
                             .gap(px(8.0))
                             .items_center()
-                            .rounded(px(9.0))
+                            .rounded(px(10.0))
                             .bg(field)
                             .border_1()
-                            .border_color(sep)
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(hover))
-                            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                            .border_color(sep_soft)
+                            .when(is_file, |d| d.cursor_grab())
+                            .when(!is_file, |d| d.cursor_pointer())
+                            .hover(move |s| s.bg(hover).border_color(Hsla { a: 0.40, ..accent }))
+                            .on_mouse_down(MouseButton::Left, cx.listener(move |me, ev: &MouseDownEvent, _, cx| {
                                 cx.stop_propagation();
-                                if let Some(ref p) = path_opt {
-                                    super::actions::open_in_explorer(p, true);
-                                } else {
-                                    rf_win::sysstatus::clipboard::copy_text_to_clipboard(&copy_val);
-                                    super::osd::show(super::osd::OsdKind::Toggle(L::Copy, "Copied from Pocket", true));
-                                }
-                            })
-                            .child(Icon::new(if it.path.is_some() { L::FileText } else { L::Copy }).size(px(14.0)).text_color(accent))
+                                me.press = Some(PocketPress {
+                                    id: Some(id),
+                                    origin: (f32::from(ev.position.x), f32::from(ev.position.y)),
+                                    paths: drag_paths.clone(),
+                                    fallback_text: Some(copy_val.clone()),
+                                });
+                            }))
+                            .child(
+                                div()
+                                    .size(px(28.0))
+                                    .flex_shrink_0()
+                                    .rounded(px(7.0))
+                                    .bg(Hsla { a: 0.14, ..accent })
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(Icon::new(if is_file { L::FileText } else { L::Copy }).size(px(14.0)).text_color(accent)),
+                            )
                             .child(
                                 v_flex()
                                     .flex_1()
@@ -249,17 +451,33 @@ impl Render for PocketView {
                                     .child(div().text_xs().font_weight(FontWeight::MEDIUM).truncate().child(it.title))
                                     .child(div().text_size(px(9.5)).text_color(secondary).truncate().child(it.detail)),
                             )
+                            .when(is_file, |d| {
+                                d.child(
+                                    div()
+                                        .px(px(5.0))
+                                        .py(px(1.5))
+                                        .rounded(px(4.5))
+                                        .bg(Hsla { a: 0.10, ..accent })
+                                        .text_size(px(8.5))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(accent)
+                                        .child("COPY"),
+                                )
+                            })
                             .child(
                                 div()
                                     .id(("dp-del", id as usize))
                                     .size(px(22.0))
+                                    .flex_shrink_0()
                                     .rounded(px(5.0))
                                     .flex()
                                     .items_center()
                                     .justify_center()
+                                    .cursor_pointer()
                                     .hover(move |s| s.bg(hover))
                                     .on_mouse_down(MouseButton::Left, cx.listener(move |me, _, _, cx| {
                                         cx.stop_propagation();
+                                        me.press = None;
                                         me.store.remove(id);
                                         cx.notify();
                                     }))
@@ -267,6 +485,33 @@ impl Render for PocketView {
                             )
                     })),
             )
+            .when(file_count > 0, |d| {
+                d.child(
+                    h_flex()
+                        .w_full()
+                        .pt(px(6.0))
+                        .border_t_1()
+                        .border_color(sep_soft)
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            h_flex()
+                                .gap(px(5.0))
+                                .items_center()
+                                .child(Icon::new(L::Copy).size(px(10.5)).text_color(accent))
+                                .child(
+                                    div()
+                                        .text_size(px(9.5))
+                                        .text_color(secondary)
+                                        .child(if dragging {
+                                            "Drop into any folder to copy..."
+                                        } else {
+                                            "Drag to any folder to copy · click to reveal"
+                                        }),
+                                ),
+                        ),
+                )
+            })
             .into_any_element()
     }
 }
@@ -343,7 +588,7 @@ pub fn window_ids(cx: &App) -> Vec<WindowId> {
 
 #[cfg(test)]
 mod tests {
-    use super::PocketStore;
+    use super::{PocketStore, drag_crossed};
     use std::path::PathBuf;
 
     #[test]
@@ -352,10 +597,19 @@ mod tests {
         s.add_paths(&[PathBuf::from(r"C:\Temp\a.txt"), PathBuf::from(r"C:\Temp\a.txt")]);
         assert_eq!(s.items().len(), 1);
         assert_eq!(s.items()[0].title, "a.txt");
+        assert_eq!(s.file_paths(), vec![PathBuf::from(r"C:\Temp\a.txt")]);
         s.add_text("hello staging".into());
         assert_eq!(s.items().len(), 2);
+        assert_eq!(s.file_paths().len(), 1, "text items are excluded from file drag list");
         let id = s.items()[0].id;
         s.remove(id);
         assert_eq!(s.items().len(), 1);
+    }
+
+    #[test]
+    fn drag_threshold_triggers_only_after_intentional_move() {
+        assert!(!drag_crossed((10.0, 10.0), (12.0, 12.0)));
+        assert!(drag_crossed((10.0, 10.0), (16.0, 10.0)));
+        assert!(drag_crossed((10.0, 10.0), (14.0, 14.0)));
     }
 }

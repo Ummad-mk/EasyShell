@@ -42,10 +42,10 @@ impl HubPreset {
 
     pub const fn title(self) -> &'static str {
         match self {
-            HubPreset::MacSequoia => "macOS Sequoia Pure",
-            HubPreset::WinMinimal => "Windows 11 Minimal",
-            HubPreset::DevPro => "Developer Pro",
-            HubPreset::BatterySaver => "Battery Saver",
+            HubPreset::MacSequoia => "EasySequoia Pure",
+            HubPreset::WinMinimal => "EasyMinimal Classic",
+            HubPreset::DevPro => "EasyStats Pro",
+            HubPreset::BatterySaver => "EasyEco Saver",
         }
     }
 
@@ -53,16 +53,16 @@ impl HubPreset {
         match self {
             HubPreset::MacSequoia => "Glass · EasyBar",
             HubPreset::WinMinimal => "3-Island Classic",
-            HubPreset::DevPro => "Full iStat · Dark",
+            HubPreset::DevPro => "EasyStats · Dark",
             HubPreset::BatterySaver => "Low Draw · Crisp",
         }
     }
 
     pub const fn desc(self) -> &'static str {
         match self {
-            HubPreset::MacSequoia => "Edge-to-edge Liquid Glass EasyBar, live Now Playing pill, weather & all 6 Mac drawer widgets.",
-            HubPreset::WinMinimal => "Clean floating bottom Acrylic dock with subtle zoom magnification and uncluttered status icons.",
-            HubPreset::DevPro => "Dark workspace with iStat bar meters, numeric CPU/RAM/Temp/Watt readouts, GPU fan & snap tools.",
+            HubPreset::MacSequoia => "Edge-to-edge Liquid Glass EasyBar, live EasyPlay pill, EasyWeather & all 6 EasyWidgets.",
+            HubPreset::WinMinimal => "Clean floating bottom Acrylic EasyDock with subtle zoom magnification and uncluttered status icons.",
+            HubPreset::DevPro => "Dark workspace with EasyStats bar meters, numeric CPU/RAM/Temp/Watt readouts, GPU fan & snap tools.",
             HubPreset::BatterySaver => "Zero transparency overhead, crisp solid contrast, disabled animations & paused snow FX for max runtime.",
         }
     }
@@ -269,30 +269,30 @@ impl Category {
 
     fn tab_label(self) -> &'static str {
         match self {
-            Category::Home => "Home & Presets",
-            Category::BarAndDock => "Bar & Dock",
-            Category::Widgets => "Mac Widgets",
-            Category::Performance => "Power & Battery",
-            Category::SystemAndHelp => "System & Help",
+            Category::Home => "EasyHome & Presets",
+            Category::BarAndDock => "EasyBar & Dock",
+            Category::Widgets => "EasyWidgets",
+            Category::Performance => "EasyPower & Battery",
+            Category::SystemAndHelp => "EasySystem & Guide",
         }
     }
 
     fn title(self) -> &'static str {
         match self {
             Category::Home => "EasyShell Studio Home",
-            Category::BarAndDock => "Bar, Dock & Themes",
-            Category::Widgets => "Mac Sonoma & Sequoia Widgets",
-            Category::Performance => "Power Mode, Battery & Stats",
-            Category::SystemAndHelp => "Startup, Springs & Guide",
+            Category::BarAndDock => "EasyBar, EasyDock & Themes",
+            Category::Widgets => "EasyWidgets Gallery",
+            Category::Performance => "EasyPower, EasyBattery & EasyStats",
+            Category::SystemAndHelp => "EasyStartup, Springs & EasyGuide",
         }
     }
 
     fn subtitle(self) -> &'static str {
         match self {
-            Category::Home => "Pick a 1-click desktop preset, preview your workspace live, and check Sleep/Wake Shield health.",
+            Category::Home => "Pick a 1-click desktop preset, preview your workspace live, and check EasySleep Shield health.",
             Category::BarAndDock => "Click EasyBar modules directly to toggle them on or off, choose themes/glass, and tune advanced layout.",
-            Category::Widgets => "Pin translucent macOS Sonoma/Sequoia widgets onto your desktop or Notification Center drawer.",
-            Category::Performance => "Efficiency <-> Balanced <-> Performance lives on EasyBar (1 click); tune 80% battery bypass, thermal units & telemetry here.",
+            Category::Widgets => "Pin translucent EasyWidgets onto your desktop or Notification Center drawer.",
+            Category::Performance => "Efficiency <-> Balanced <-> Performance lives on EasyBar (1 click); tune 80% EasyBattery bypass, thermal units & EasyStats here.",
             Category::SystemAndHelp => "Instant zero-delay Windows startup, Emergency Taskbar Restore, Apple HIG spring physics, and guide.",
         }
     }
@@ -319,26 +319,26 @@ fn bar_core_items() -> Vec<(
     fn(&mut Settings, bool),
 )> {
     vec![
-        ("sa-bar-c-start", "Start", L::LayoutGrid, "Start Grid Icon", "Show the Start menu grid trigger on left of EasyBar.", "easybar start grid left", |t| t.bar_show_start, |s, v| s.dock_top_pill.bar_show_start = v),
-        ("sa-bar-c-brand", "Hub", L::AppWindow, "EasyShell Brand", "Show the bold EasyShell Hub shortcut on EasyBar.", "easybar easyshell brand title left", |t| t.bar_show_brand, |s, v| s.dock_top_pill.bar_show_brand = v),
-        ("sa-bar-c-search", "Search", L::Search, "Search Trigger", "Show the quick Search button on left of EasyBar.", "easybar search button left", |t| t.bar_show_search, |s, v| s.dock_top_pill.bar_show_search = v),
-        ("sa-bar-app", "App", L::AppWindow, "Active App", "Show focused app title & quick window snap menu.", "easybar active app name window menu", |t| t.bar_show_app_name, |s, v| s.dock_top_pill.bar_show_app_name = v),
-        ("sa-bar-media", "Media", L::Music, "Now Playing", "Active-playback-only centered media pill & deck.", "easybar now playing media", |t| t.bar_show_media, |s, v| s.dock_top_pill.bar_show_media = v),
-        ("sa-bar-pwr", "Power", L::Zap, "Power Button", "1-click Balanced <-> Performance button on EasyBar.", "easybar power balanced performance", |t| t.bar_show_power_cycler, |s, v| s.dock_top_pill.bar_show_power_cycler = v),
-        ("sa-bar-c-cpu", "CPU", L::Activity, "CPU Meter", "Show live CPU meter & iStat graph icon.", "easybar stats cpu icon", |t| t.bar_show_stats_cpu, |s, v| s.dock_top_pill.bar_show_stats_cpu = v),
-        ("sa-bar-c-mem", "RAM", L::HardDrive, "Memory Meter", "Show live RAM pressure meter & icon.", "easybar stats memory ram icon", |t| t.bar_show_stats_mem, |s, v| s.dock_top_pill.bar_show_stats_mem = v),
-        ("sa-bar-c-sens", "Temp", L::Thermometer, "Thermal Icon", "Show Sensors thermal & fan readout trigger.", "easybar stats sensors temp icon", |t| t.bar_show_stats_sensors, |s, v| s.dock_top_pill.bar_show_stats_sensors = v),
-        ("sa-bar-c-bat", "Bat", L::BatteryCharging, "Battery Icon", "Show EasyBattery lightning / health icon.", "easybar stats battery power icon", |t| t.bar_show_stats_battery, |s, v| s.dock_top_pill.bar_show_stats_battery = v),
+        ("sa-bar-c-start", "EasyStart", L::LayoutGrid, "EasyStart Grid", "Show the EasyStart menu grid trigger on left of EasyBar.", "easybar start grid left", |t| t.bar_show_start, |s, v| s.dock_top_pill.bar_show_start = v),
+        ("sa-bar-c-brand", "EasyHub", L::AppWindow, "EasyShell Hub", "Show the bold EasyShell Hub shortcut on EasyBar.", "easybar easyshell brand title left", |t| t.bar_show_brand, |s, v| s.dock_top_pill.bar_show_brand = v),
+        ("sa-bar-c-search", "EasySearch", L::Search, "EasySearch Trigger", "Show the quick EasySearch button on left of EasyBar.", "easybar search button left easysearch", |t| t.bar_show_search, |s, v| s.dock_top_pill.bar_show_search = v),
+        ("sa-bar-app", "EasyApp", L::AppWindow, "EasyApp Title", "Show focused app title & quick window snap menu.", "easybar active app name window menu", |t| t.bar_show_app_name, |s, v| s.dock_top_pill.bar_show_app_name = v),
+        ("sa-bar-media", "EasyPlay", L::Music, "EasyPlay Media", "Active-playback-only centered EasyPlay pill & deck.", "easybar now playing media easyplay", |t| t.bar_show_media, |s, v| s.dock_top_pill.bar_show_media = v),
+        ("sa-bar-pwr", "EasyPower", L::Zap, "EasyPower Button", "1-click Balanced <-> Performance button on EasyBar.", "easybar power balanced performance easypower", |t| t.bar_show_power_cycler, |s, v| s.dock_top_pill.bar_show_power_cycler = v),
+        ("sa-bar-c-cpu", "EasyCPU", L::Activity, "EasyCPU Meter", "Show live CPU meter & EasyStats graph icon.", "easybar stats cpu icon easystats", |t| t.bar_show_stats_cpu, |s, v| s.dock_top_pill.bar_show_stats_cpu = v),
+        ("sa-bar-c-mem", "EasyRAM", L::HardDrive, "EasyRAM Meter", "Show live RAM pressure meter & icon.", "easybar stats memory ram icon", |t| t.bar_show_stats_mem, |s, v| s.dock_top_pill.bar_show_stats_mem = v),
+        ("sa-bar-c-sens", "EasyTemp", L::Thermometer, "EasyTemp Icon", "Show thermal & fan readout trigger.", "easybar stats sensors temp icon", |t| t.bar_show_stats_sensors, |s, v| s.dock_top_pill.bar_show_stats_sensors = v),
+        ("sa-bar-c-bat", "EasyBat", L::BatteryCharging, "EasyBattery Icon", "Show EasyBattery gauge, % & status text.", "easybar stats battery power icon easybattery", |t| t.bar_show_stats_battery, |s, v| s.dock_top_pill.bar_show_stats_battery = v),
         ("sa-bar-stats-num", "Stats#", L::Gauge, "Numeric Readouts", "Display % / W / ° numbers beside meters.", "easybar live stats numbers", |t| t.bar_show_stats_numbers, |s, v| s.dock_top_pill.bar_show_stats_numbers = v),
-        ("sa-bar-weather", "Weather", L::Sun, "Weather Chip", "Inline weather temperature & forecast chip.", "easybar weather temperature chip", |t| t.bar_show_weather, |s, v| s.dock_top_pill.bar_show_weather = v),
-        ("sa-bar-privacy", "Privacy", L::Mic, "Mic/Cam Dot", "Indicator when mic or camera is capturing.", "easybar privacy mic camera indicator", |t| t.bar_show_privacy, |s, v| s.dock_top_pill.bar_show_privacy = v),
-        ("sa-bar-c-snip", "Snip", L::Scissors, "Quick Snip", "1-click Screen Snip, OCR & Eyedropper.", "easybar quick snip screenshot", |t| t.bar_show_quick_snip, |s, v| s.dock_top_pill.bar_show_quick_snip = v),
-        ("sa-bar-c-dark", "Theme", L::Moon, "Dark/Light", "1-click Windows Dark/Light switch on bar.", "easybar quick dark light toggle", |t| t.bar_show_quick_dark, |s, v| s.dock_top_pill.bar_show_quick_dark = v),
-        ("sa-bar-c-awake", "Awake", L::Coffee, "EasyAwake", "Show Keep-Screen-Awake Coffee button.", "easybar easyawake coffee icon", |t| t.bar_show_awake, |s, v| s.dock_top_pill.bar_show_awake = v),
-        ("sa-bar-c-tray", "Tray", L::ChevronUp, "System Tray", "Show Windows tray icons & overflow chevron.", "easybar system tray icons", |t| t.bar_show_tray, |s, v| s.dock_top_pill.bar_show_tray = v),
-        ("sa-bar-c-status", "Status", L::Wifi, "Status Icons", "Wi-Fi, Bluetooth, Volume, Language & CC.", "easybar wifi volume battery status", |t| t.bar_show_status_icons, |s, v| s.dock_top_pill.bar_show_status_icons = v),
-        ("sa-bar-c-clock", "Clock", L::Clock, "Date & Clock", "Fixed-width inline Date & Time readout.", "easybar clock time date", |t| t.bar_show_clock, |s, v| s.dock_top_pill.bar_show_clock = v),
-        ("sa-bar-c-bell", "Bell", L::Bell, "Notifications", "Notification Center drawer & widget deck.", "easybar bell notifications dnd", |t| t.bar_show_bell, |s, v| s.dock_top_pill.bar_show_bell = v),
+        ("sa-bar-weather", "EasyWeather", L::Sun, "EasyWeather Chip", "Inline weather temperature & forecast chip.", "easybar weather temperature chip easyweather", |t| t.bar_show_weather, |s, v| s.dock_top_pill.bar_show_weather = v),
+        ("sa-bar-privacy", "EasyPrivacy", L::Mic, "EasyPrivacy Dot", "Indicator when mic or camera is capturing.", "easybar privacy mic camera indicator easyprivacy", |t| t.bar_show_privacy, |s, v| s.dock_top_pill.bar_show_privacy = v),
+        ("sa-bar-c-snip", "EasySnip", L::Scissors, "EasySnip", "1-click EasySnip screenshot, OCR & Eyedropper.", "easybar quick snip screenshot easysnip", |t| t.bar_show_quick_snip, |s, v| s.dock_top_pill.bar_show_quick_snip = v),
+        ("sa-bar-c-dark", "EasyTheme", L::Moon, "EasyTheme Switch", "1-click Windows Dark/Light switch on bar.", "easybar quick dark light toggle easytheme", |t| t.bar_show_quick_dark, |s, v| s.dock_top_pill.bar_show_quick_dark = v),
+        ("sa-bar-c-awake", "EasyAwake", L::Coffee, "EasyAwake", "Show Keep-Screen-Awake Coffee button.", "easybar easyawake coffee icon", |t| t.bar_show_awake, |s, v| s.dock_top_pill.bar_show_awake = v),
+        ("sa-bar-c-tray", "EasyTray", L::ChevronUp, "EasyTray", "Show Windows tray icons & overflow chevron.", "easybar system tray icons easytray", |t| t.bar_show_tray, |s, v| s.dock_top_pill.bar_show_tray = v),
+        ("sa-bar-c-status", "EasyStatus", L::Wifi, "EasyStatus Icons", "Wi-Fi, Bluetooth, Volume, Language & CC.", "easybar wifi volume battery status easystatus", |t| t.bar_show_status_icons, |s, v| s.dock_top_pill.bar_show_status_icons = v),
+        ("sa-bar-c-clock", "EasyClock", L::Clock, "EasyClock", "Fixed-width inline Date & Time readout.", "easybar clock time date easyclock", |t| t.bar_show_clock, |s, v| s.dock_top_pill.bar_show_clock = v),
+        ("sa-bar-c-bell", "EasyBell", L::Bell, "EasyNotifications", "Notification Center drawer & EasyWidgets deck.", "easybar bell notifications dnd easybell", |t| t.bar_show_bell, |s, v| s.dock_top_pill.bar_show_bell = v),
     ]
 }
 
@@ -594,7 +594,7 @@ fn interactive_mini_desktop_preview(p: &Palette, s: &Settings, view: WeakEntity<
                                 }
                             })
                             .child(div().text_size(px(9.)).font_weight(FontWeight::BOLD).text_color(rgb(0xFFFFFF)).child(format!("{pinned_count} Pinned")))
-                            .child(div().text_size(px(8.5)).text_color(rgba(0xFFFFFFAA)).child("Mac Widgets")),
+                            .child(div().text_size(px(8.5)).text_color(rgba(0xFFFFFFAA)).child("EasyWidgets")),
                     ),
             )
             .child(
@@ -1246,7 +1246,7 @@ fn build_category(
                 card(
                     p,
                     L::ShieldCheck,
-                    "Sleep / Wake Shield (v1.0.1-beta)",
+                    "EasySleep Shield (v1.0.5)",
                     Some("Staggered post-wake GPU recovery, D3cold NVMe guard & 120ms taskbar timeout active to prevent wake lag."),
                     pill_tag(p, "Armed", true),
                 ),
@@ -1444,7 +1444,7 @@ fn build_category(
                     p,
                     L::RotateCcw,
                     "Reset Desktop Widget Positions",
-                    Some("Restore all 6 Mac Widgets to their default starter coordinates."),
+                    Some("Restore all 6 EasyWidgets to their default starter coordinates."),
                     button("sa-mw-reset-pos", p, "Reset Positions", |_, cx| settings::update(cx, |st| st.dock_widgets.reset_positions())),
                 ));
             }
@@ -1633,12 +1633,14 @@ fn build_category(
                     .child(div().text_xs().text_color(p.text_secondary).child(body))
                     .into_any_element()
             };
-            out.push(section(p, "QUICK REFERENCE GUIDE (v1.0.1-beta)"));
+            out.push(section(p, "EASY GUIDE (v1.0.5)"));
             out.extend(bento_pairs(vec![
-                guide(L::Zap, "3-Way Power Mode Button", "Click EasyBar Power to cycle Balanced -> Best Performance -> Best Power Efficiency cleanly using Windows power overlays."),
-                guide(L::LayoutGrid, "Easy-Drag Desktop Widgets", "Hover any pinned Mac widget and drag anywhere to snap cleanly to screen edges or neighbor widgets (hold Alt for free placement)."),
-                guide(L::Music, "Active-Only Now Playing Pill", "The EasyBar media pill appears automatically only while audio is actively playing (with 1.5s switch grace)."),
-                guide(L::Sparkles, "6 macOS Desktop & Drawer Widgets", "Digital Clock ticks, Month Calendar, Bluetooth + PC Batteries, 4 World Clocks, Screen Time & Weather live in Notification Center or desktop."),
+                guide(L::Zap, "EasyPower 3-Way Mode", "Click EasyBar Power to cycle Balanced -> Best Performance -> Best Power Efficiency cleanly using Windows power overlays."),
+                guide(L::LayoutGrid, "EasyWidgets Drag & Snap", "Hover any pinned EasyWidget and drag anywhere to snap cleanly to screen edges or neighbor widgets (hold Alt for free placement)."),
+                guide(L::Music, "EasyPlay Active Pill", "The EasyBar media pill appears automatically only while audio is actively playing (with 1.5s switch grace)."),
+                guide(L::FolderOpen, "EasyPocket Copy-Out Shelf", "Drop files into EasyPocket to stage across windows, then drag any file (or Drag All) into any folder to copy—originals stay safe."),
+                guide(L::Scissors, "EasySnip & OCR", "Click EasySnip on EasyBar for a subtle-outline capture overlay with Copy, Windows OCR text extraction, Save PNG, and hex eyedropper."),
+                guide(L::Copy, "EasyClip Safe History", "Privacy-safe clipboard history that automatically skips password manager entries and excluded formats."),
             ]));
             out
         }
