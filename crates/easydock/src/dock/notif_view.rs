@@ -816,7 +816,7 @@ impl Render for NotifView {
                 .p(px(10.0))
                 .rounded(px(16.0))
                 .bg(look.pal.field_fill().hsla())
-                .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child("EDIT MAC WIDGETS"))
+                .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child("EDIT EASYWIDGETS"))
                 .children(MacWidgetId::ALL.into_iter().map(|id| {
                     let in_d = wd_cfg.in_drawer(id);
                     let on_d = wd_cfg.on_desktop(id);

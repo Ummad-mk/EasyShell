@@ -88,6 +88,33 @@ pub fn drag_out_copy_only(owner: HWND, ui_thread: u32, items: &[PathBuf]) -> any
     r
 }
 
+/// [`drag_out`] restricted strictly to `DROPEFFECT_COPY` (never move/cut, never link).
+/// Supports dragging one file, multiple files from one folder (`SHCreateDataObject`), or multiple
+/// files staged from different folders (`CIDLData_CreateFromIDArray`). Used by EasyPocket.
+pub fn drag_out_strict_copy(owner: HWND, ui_thread: u32, items: &[PathBuf]) -> anyhow::Result<DROPEFFECT> {
+    anyhow::ensure!(!items.is_empty(), "no items");
+    let data = data_object_multi(items)?;
+    mark_copy_only(items, DRAG_LIMIT);
+    let r = drag_data(owner, ui_thread, data, DROPEFFECT_COPY);
+    mark_copy_only(items, AFTER_DRAG);
+    r
+}
+
+/// Builds a shell `IDataObject` for items from one folder or across multiple folders.
+pub fn data_object_multi(items: &[PathBuf]) -> anyhow::Result<IDataObject> {
+    use windows::Win32::UI::Shell::CIDLData_CreateFromIDArray;
+    anyhow::ensure!(!items.is_empty(), "no items");
+    let first_parent = items[0].parent();
+    if items.iter().all(|p| p.parent() == first_parent) {
+        return data_object(items);
+    }
+    let pidls: Vec<Pidl> = items.iter().filter_map(|p| parse(p).ok()).collect();
+    anyhow::ensure!(!pidls.is_empty(), "no valid shell items");
+    let raw: Vec<*const ITEMIDLIST> = pidls.iter().map(|p| p.0 as *const _).collect();
+    let root = ITEMIDLIST::default();
+    Ok(unsafe { CIDLData_CreateFromIDArray(&root, Some(&raw))? })
+}
+
 /// How long a copy-only drag may last before its paths stop being marked (a drag that never returns must not mark them for good).
 const DRAG_LIMIT: Duration = Duration::from_secs(600);
 /// How long the paths stay marked after the drag's loop has ended.
