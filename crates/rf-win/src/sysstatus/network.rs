@@ -278,8 +278,16 @@ fn run(rx: Receiver<Msg>, tx: Sender<Msg>, hub: Hub<NetworkSnapshot>) {
     }
     hub.publish(read());
     while rx.recv().is_ok() {
-        // a connection coming up is several events in a row
-        while rx.recv_timeout(BURST).is_ok() {}
+        // Coalesce wake/DHCP bursts up to a bounded window.
+        let burst_end = std::time::Instant::now() + BURST * 5;
+        while let Some(rem) = burst_end.checked_duration_since(std::time::Instant::now()) {
+            if rx.recv_timeout(BURST.min(rem)).is_err() {
+                break;
+            }
+        }
+        if crate::power_lifecycle::is_suspended() {
+            continue;
+        }
         hub.publish(read());
     }
     if let Some(t) = token {

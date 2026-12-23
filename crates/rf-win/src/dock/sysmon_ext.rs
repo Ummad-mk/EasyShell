@@ -446,8 +446,25 @@ fn read_hwinfo_shm() -> Option<ExternalSensors> {
 }
 
 fn read_lhm_http() -> Option<ExternalSensors> {
+    static LAST_PROBE: std::sync::Mutex<Option<(std::time::Instant, bool)>> = std::sync::Mutex::new(None);
+    if let Ok(g) = LAST_PROBE.lock()
+        && let Some((at, up)) = *g
+    {
+        let cooldown = if up { Duration::from_secs(3) } else { Duration::from_secs(60) };
+        if at.elapsed() < cooldown {
+            return None;
+        }
+    }
     let addr: SocketAddr = "127.0.0.1:8085".parse().ok()?;
-    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(18)).ok()?;
+    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(18)) else {
+        if let Ok(mut g) = LAST_PROBE.lock() {
+            *g = Some((std::time::Instant::now(), false));
+        }
+        return None;
+    };
+    if let Ok(mut g) = LAST_PROBE.lock() {
+        *g = Some((std::time::Instant::now(), true));
+    }
     let _ = stream.set_read_timeout(Some(Duration::from_millis(120)));
     stream.write_all(b"GET /data.json HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n").ok()?;
     let mut raw = Vec::with_capacity(64 * 1024);

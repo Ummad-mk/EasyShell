@@ -70,13 +70,17 @@ pub fn ime_symbol(lang: u16, open: bool, conv: u32) -> &'static str {
 
 /// Sends a `WM_IME_CONTROL` request to the IME window of `focus`; `None` when there is none or it did not answer in time.
 fn ime_ask(focus: HWND, request: usize, value: isize) -> Option<usize> {
+    if crate::power_lifecycle::is_suspended() {
+        return None;
+    }
     unsafe {
         let ime = ImmGetDefaultIMEWnd(focus);
         if ime.0.is_null() {
             return None;
         }
         let mut out = 0usize;
-        let ok = SendMessageTimeoutW(ime, WM_IME_CONTROL, WPARAM(request), LPARAM(value), SMTO_ABORTIFHUNG | SMTO_BLOCK, IME_ASK_MS, Some(&mut out));
+        let timeout = crate::power_lifecycle::wake_timeout_ms(IME_ASK_MS);
+        let ok = SendMessageTimeoutW(ime, WM_IME_CONTROL, WPARAM(request), LPARAM(value), SMTO_ABORTIFHUNG | SMTO_BLOCK, timeout, Some(&mut out));
         (ok.0 != 0).then_some(out)
     }
 }
@@ -343,6 +347,7 @@ pub fn session_profile() -> Option<Option<(String, String)>> {
     static STARTED: OnceLock<()> = OnceLock::new();
     STARTED.get_or_init(|| {
         let _ = std::thread::Builder::new().name("ime-session".into()).spawn(|| {
+            crate::power_lifecycle::apply_eco_qos();
             if let Err(e) = watch_session_profile(|now| *NOW.lock().unwrap_or_else(|p| p.into_inner()) = Some(now)) {
                 log::info!("inputlang: the session's IME cannot be read ({e}); the dock shows a keyboard for it");
             }
@@ -370,11 +375,19 @@ fn watch_session_profile(tell: impl Fn(Option<(String, String)>)) -> windows::co
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
+            if crate::power_lifecycle::is_suspended() {
+                crate::power_lifecycle::wait_while_suspended(std::time::Duration::from_secs(60));
+                continue;
+            }
             let mut p = TF_INPUTPROCESSORPROFILE::default();
             if profiles.GetActiveProfile(&GUID_TFCAT_TIP_KEYBOARD, &mut p).is_ok() {
                 tell((p.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR).then(|| (format!("{{{:?}}}", p.clsid), format!("{{{:?}}}", p.guidProfile))));
             }
-            std::thread::sleep(std::time::Duration::from_millis(250));
+            std::thread::sleep(crate::power_lifecycle::tier_duration(
+                std::time::Duration::from_millis(500),
+                std::time::Duration::from_millis(1000),
+                std::time::Duration::from_millis(1500),
+            ));
         }
     }
 }

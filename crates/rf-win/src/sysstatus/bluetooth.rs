@@ -153,7 +153,9 @@ pub fn subscribe(callback: impl Fn(&BluetoothSnapshot) + Send + Sync + 'static) 
                 Ok(msg) => msg,
                 // (music or voice can come or go with no word from the connection watchers: look again; the same reading is not told)
                 Err(RecvTimeoutError::Timeout) => {
-                    tell(read());
+                    if !crate::power_lifecycle::is_suspended() && !crate::power_lifecycle::in_wake_window(2_500) {
+                        tell(read());
+                    }
                     continue;
                 }
                 Err(RecvTimeoutError::Disconnected) => break,
@@ -161,8 +163,9 @@ pub fn subscribe(callback: impl Fn(&BluetoothSnapshot) + Send + Sync + 'static) 
             if matches!(msg, Msg::Quit) {
                 break;
             }
-            loop {
-                match rx.recv_timeout(BURST) {
+            let burst_end = std::time::Instant::now() + BURST * 5;
+            while let Some(rem) = burst_end.checked_duration_since(std::time::Instant::now()) {
+                match rx.recv_timeout(BURST.min(rem)) {
                     Ok(Msg::Quit) => {
                         keep.stop();
                         return;

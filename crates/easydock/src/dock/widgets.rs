@@ -15,7 +15,7 @@ use rf_win::dock::panel as geo;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_MENU};
 
 use super::host;
-use super::mac_widgets::{MacWidgetFeed, render_widget, snapshot_feed};
+use super::mac_widgets::{MacWidgetFeed, NeedBgFeeds, assemble_feed, cached_fallback_feed, read_bg_snapshot_for, render_widget};
 use super::plan;
 use crate::settings::MacWidgetId;
 
@@ -269,7 +269,15 @@ fn sync(cx: &mut App) {
     let needs_restack = cx.global::<WidgetsHost>().restack_task.is_none();
     if needs_restack {
         let task = cx.spawn(async move |cx| loop {
-            cx.background_executor().timer(Duration::from_secs(2)).await;
+            let wait = rf_win::power_lifecycle::tier_duration(
+                Duration::from_secs(10),
+                Duration::from_secs(15),
+                Duration::from_secs(20),
+            );
+            cx.background_executor().timer(wait).await;
+            if rf_win::power_lifecycle::is_suspended() {
+                continue;
+            }
             let (dragging, hwnds): (bool, Vec<isize>) = cx.update(|cx| {
                 cx.try_global::<WidgetsHost>()
                     .map(|h| (h.dragging.is_some(), h.slots.iter().map(|s| s.hwnd).filter(|&w| w != 0).collect()))
@@ -297,19 +305,43 @@ fn sync(cx: &mut App) {
         let feed_task = cx.spawn(async move |cx| {
             let mut tick = 0u32;
             loop {
-                let alive = cx.update(|cx| cx.try_global::<WidgetsHost>().is_some_and(|h| !h.slots.is_empty()));
-                if !alive {
+                let req = cx.update(|cx| {
+                    let h = cx.try_global::<WidgetsHost>()?;
+                    if h.slots.is_empty() {
+                        return None;
+                    }
+                    let emp_dark = host::effective_panel_emperor(cx).1;
+                    let s = cx.try_global::<crate::settings::Settings>();
+                    let w = s.map(|st| st.dock_widgets).unwrap_or_default();
+                    let need_sec = w.on_desktop(crate::settings::MacWidgetId::DigitalClock)
+                        || w.on_desktop(crate::settings::MacWidgetId::WorldClock);
+                    let need = NeedBgFeeds::for_desktop(&w);
+                    Some((h.dragging.is_some(), emp_dark, w.world_cities, need_sec, need))
+                });
+                let Some((dragging, emp_dark, city_idxs, need_sec, need)) = req else {
                     break;
+                };
+                if rf_win::power_lifecycle::is_suspended() {
+                    cx.background_executor().timer(Duration::from_secs(2)).await;
+                    continue;
                 }
-                if cx.update(|cx| cx.try_global::<WidgetsHost>().is_some_and(|h| h.dragging.is_some())) {
-                tick = tick.wrapping_add(1);
-                cx.background_executor().timer(Duration::from_secs(1)).await;
-                continue;
-            }
-            if tick % 3 == 0 {
-                    let dark = cx.update(|cx| host::effective_panel_emperor(cx).1 || rf_win::accent::system_is_dark());
-                    let next = cx.update(|cx| snapshot_feed(dark, cx));
+                if dragging {
+                    tick = tick.wrapping_add(1);
+                    cx.background_executor().timer(Duration::from_secs(1)).await;
+                    continue;
+                }
+                let step_s: u64 = if need_sec { 1 } else { 15 };
+                if (!need_sec || tick % 3 == 0) && !rf_win::power_lifecycle::in_wake_window(2_500) {
+                    let (dark, bg) = cx
+                        .background_executor()
+                        .spawn(async move {
+                            let dark = emp_dark || rf_win::accent::system_is_dark();
+                            let bg = read_bg_snapshot_for(city_idxs, need);
+                            (dark, bg)
+                        })
+                        .await;
                     cx.update(|cx| {
+                        let next = assemble_feed(dark, bg, cx);
                         let handles: Vec<WindowHandle<WidgetView>> = cx
                             .try_global::<WidgetsHost>()
                             .map(|h| h.slots.iter().map(|s| s.handle).collect())
@@ -333,7 +365,7 @@ fn sync(cx: &mut App) {
                     });
                 }
                 tick = tick.wrapping_add(1);
-                cx.background_executor().timer(Duration::from_secs(1)).await;
+                cx.background_executor().timer(Duration::from_secs(step_s)).await;
             }
         });
         cx.update_global::<WidgetsHost, _>(|h, _| h.feed_task = Some(feed_task));
@@ -512,7 +544,7 @@ impl Render for WidgetView {
         let mut feed = cx
             .try_global::<WidgetsHost>()
             .and_then(|h| h.feed.clone())
-            .unwrap_or_else(|| snapshot_feed(dark, cx));
+            .unwrap_or_else(|| cached_fallback_feed(dark, cx));
         feed.local = rf_win::dock::clock::local_time();
         feed.dark = dark;
 
@@ -585,9 +617,11 @@ impl Render for WidgetView {
                         .items_center()
                         .justify_center()
                         .cursor_pointer()
-                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                             cx.stop_propagation();
+                            window.remove_window();
                             crate::settings::update(cx, |st| st.dock_widgets.set_desktop(id, false));
+                            cx.defer(|cx| super::widgets::on_settings(cx));
                         })
                         .child(Icon::new(L::X).size(px(11.0)).text_color(rgb(0xFFFFFF))),
                 )

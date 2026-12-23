@@ -440,10 +440,14 @@ impl IslandGlass {
         }
     }
 
-    /// Cleanly resets failed/stale retry state on OS wake so the island reattaches in one pass instead
-    /// of lingering across `[5s, 30s, 120s]` backoff windows.
+    /// Cleanly resets failed/detached retry state on OS wake so failed islands reattach in one pass instead
+    /// of lingering across `[5s, 30s, 120s]` backoff windows. Already-attached islands are left intact because
+    /// `rf_win::glass::notify_resume()` refreshes capture sessions in place without tearing down DComp targets.
     pub fn force_resume_now(&mut self, now_ms: u64) {
         if self.plain || self.hwnd == 0 {
+            return;
+        }
+        if self.attached && !matches!(self.machine.phase, Phase::Failed { .. }) {
             return;
         }
         self.release();

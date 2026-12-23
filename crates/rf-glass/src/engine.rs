@@ -116,11 +116,11 @@ const FROZEN_NET: Duration = Duration::from_millis(1000);
 /// The pauses before a capture session that could not be opened again (after it had worked in this run) is tried once more. A failure
 /// after the last of them is a real one: the process goes over to Desktop Duplication.
 const REOPEN_PAUSES: [Duration; 3] = [Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(5)];
-const POWER_CHECK_EVERY: Duration = Duration::from_secs(5);
+const POWER_CHECK_EVERY: Duration = Duration::from_secs(15);
 const STATS_EVERY: Duration = Duration::from_secs(5);
-const DEVICE_CHECK_EVERY: Duration = Duration::from_secs(1);
+const DEVICE_CHECK_EVERY: Duration = Duration::from_secs(2);
 /// How often a running session backend looks again at the permission it was started on (reading it is a cheap, silent query).
-const ACCESS_CHECK_EVERY: Duration = Duration::from_secs(10);
+const ACCESS_CHECK_EVERY: Duration = Duration::from_secs(60);
 /// How often the input desktop is looked at while a capture waits for the user's ordinary one.
 const INPUT_DESKTOP_CHECK_EVERY: Duration = Duration::from_millis(250);
 
@@ -1207,6 +1207,10 @@ impl Engine {
             Cmd::Suspend => {
                 self.suspended = true;
                 self.instant_flushes = 0;
+                // Release live WGC / Desktop Duplication capture sessions so DWM and GPU stay idle during sleep/display-off.
+                self.mons.clear();
+                self.access_job = None;
+                self.throttle = None;
                 log::info!("glass: suspended for OS sleep");
             }
             Cmd::Resume => {
@@ -1217,7 +1221,14 @@ impl Engine {
                 self.input_desktop = None;
                 self.throttle = None;
                 self.cover_due = true;
-                self.last_device_check = Instant::now();
+                // Stagger background capability probe so resume doesn't contend with Capability Broker on frame 1.
+                self.last_access_check = Instant::now();
+                // Check device-removed immediately instead of delaying by DEVICE_CHECK_EVERY; a reset GPU must rebuild D3D11
+                // before `open_monitor` fails and falls back to `CaptureMode::Affinity`.
+                if self.gfx.as_ref().is_some_and(|g| unsafe { g.r.g.dev.GetDeviceRemovedReason() }.is_err()) {
+                    log::info!("glass: D3D11 device reset during sleep; releasing for clean rebuild");
+                    self.release_gfx();
+                }
                 // Drop stale DXGI/WGC monitor captures from before sleep so `sync_monitors` opens fresh ones once.
                 self.mons.clear();
                 for w in self.wins.values_mut() {
@@ -1232,7 +1243,7 @@ impl Engine {
     /// How long until a window that is held back (it is not in front and drew a moment ago) may draw: the turn must not wait longer.
     fn draw_wait(&self) -> Option<Duration> {
         let now = Instant::now();
-        let gap = rest::gap_for(rest::behind_fps());
+        let gap = rest::gap_for(rest::behind_fps_for(self.power));
         self.wins
             .values()
             // (a window whose shape is moving is not held back: `Win::draw_due`)
@@ -1438,6 +1449,10 @@ impl Engine {
                 Ok(c) => self.command(c),
                 Err(_) => return false,
             }
+        } else if self.suspended {
+            if !self.wait_command(Duration::from_millis(5_000)) {
+                return false;
+            }
         } else if !self.wins.values().any(|w| w.active()) {
             // Nobody can see any glass. A window that is only covered is looked at often (it may come into view any moment); one that
             // is hidden is waited for as before.
@@ -1453,7 +1468,7 @@ impl Engine {
             return true;
         }
         if self.suspended {
-            return self.wait_command(Duration::from_millis(5_000));
+            return true;
         }
         if let Some(deadline) = self.reveal_until {
             let now = Instant::now();
@@ -1875,7 +1890,14 @@ impl Engine {
     /// the capture the ones that lie above one of ours: two glass windows of two processes that read each other build up a flat red and
     /// blue (see `crossproc.rs`). One walk of the top-level windows, a property test per window.
     fn scan_foreign(&mut self, now: Instant) {
-        if !std::mem::take(&mut self.scan_now) && now.saturating_duration_since(self.last_scan) < crossproc::SCAN_EVERY {
+        let every = if self.foreign_seen {
+            crossproc::SCAN_EVERY
+        } else if self.power == wgc::Power::Battery {
+            Duration::from_millis(250)
+        } else {
+            Duration::from_millis(150)
+        };
+        if !std::mem::take(&mut self.scan_now) && now.saturating_duration_since(self.last_scan) < every {
             return;
         }
         let seen: Vec<&Win> = self.wins.values().filter(|w| w.active()).collect();
@@ -2001,7 +2023,7 @@ impl Engine {
 
     fn draw_dirty(&mut self) {
         let now = Instant::now();
-        let gap = rest::gap_for(rest::behind_fps());
+        let gap = rest::gap_for(rest::behind_fps_for(self.power));
         let todo: Vec<isize> =
             self.wins.values().filter(|w| w.active() && w.dirty && w.draw_due(now, gap)).map(|w| w.hwnd).collect();
         for k in todo {

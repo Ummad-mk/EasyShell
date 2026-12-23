@@ -442,13 +442,17 @@ pub fn subscribe(callback: impl Fn(&WifiSnapshot) + Send + Sync + 'static) -> Wi
             if matches!(msg, Msg::Quit) {
                 break;
             }
-            loop {
-                match rx.recv_timeout(BURST) {
+            let burst_end = std::time::Instant::now() + BURST * 5;
+            while let Some(rem) = burst_end.checked_duration_since(std::time::Instant::now()) {
+                match rx.recv_timeout(BURST.min(rem)) {
                     Ok(Msg::Quit) => break 'follow,
                     Ok(Msg::Scan) => want_scan = true,
                     Ok(Msg::Read) => continue,
                     Err(_) => break,
                 }
+            }
+            if crate::power_lifecycle::is_suspended() {
+                continue;
             }
             if want_scan {
                 scan(&wlan);

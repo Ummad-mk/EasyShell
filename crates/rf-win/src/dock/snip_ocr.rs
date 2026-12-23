@@ -8,7 +8,7 @@ use std::path::Path;
 use windows::Graphics::Imaging::{BitmapAlphaMode, BitmapPixelFormat, SoftwareBitmap};
 use windows::Media::Ocr::OcrEngine;
 use windows::Storage::Streams::DataWriter;
-use windows::Win32::Foundation::HANDLE;
+use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CAPTUREBLT, CreateCompatibleBitmap, CreateCompatibleDC,
     DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, ReleaseDC, SRCCOPY, SelectObject,
@@ -92,7 +92,15 @@ impl CapturedScreen {
             ..Default::default()
         };
         unsafe {
-            if OpenClipboard(None).is_err() {
+            let mut opened = false;
+            for _ in 0..3 {
+                if OpenClipboard(None).is_ok() {
+                    opened = true;
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            if !opened {
                 return false;
             }
             struct CloseGuard;
@@ -112,12 +120,17 @@ impl CapturedScreen {
             };
             let dst = GlobalLock(hmem) as *mut u8;
             if dst.is_null() {
+                let _ = GlobalFree(Some(hmem));
                 return false;
             }
             std::ptr::copy_nonoverlapping(&hdr as *const BITMAPINFOHEADER as *const u8, dst, hdr_size);
             std::ptr::copy_nonoverlapping(crop.as_ptr(), dst.add(hdr_size), crop.len());
             let _ = GlobalUnlock(hmem);
-            SetClipboardData(CF_DIB, Some(HANDLE(hmem.0 as *mut c_void))).is_ok()
+            if SetClipboardData(CF_DIB, Some(HANDLE(hmem.0 as *mut c_void))).is_err() {
+                let _ = GlobalFree(Some(HGLOBAL(hmem.0)));
+                return false;
+            }
+            true
         }
     }
 
@@ -145,6 +158,7 @@ impl CapturedScreen {
 }
 
 fn run_windows_ocr(bgra: &[u8], width: i32, height: i32) -> Result<String, String> {
+    crate::sysstatus::init_mta();
     let engine = OcrEngine::TryCreateFromUserProfileLanguages().map_err(|e| format!("Windows OCR unavailable: {e}"))?;
     let writer = DataWriter::new().map_err(|e| e.to_string())?;
     writer.WriteBytes(bgra).map_err(|e| e.to_string())?;

@@ -64,22 +64,36 @@ struct RegTzi {
 }
 
 fn read_tzi(tz_id: &str) -> Option<TIME_ZONE_INFORMATION> {
-    let subkey = format!(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Time Zones\{tz_id}");
-    let key = windows_registry::LOCAL_MACHINE.open(&subkey).ok()?;
-    let val = key.get_value("TZI").ok()?;
-    let bytes: &[u8] = &val;
-    if bytes.len() < size_of::<RegTzi>() {
-        return None;
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<HashMap<String, Option<TIME_ZONE_INFORMATION>>>> = OnceLock::new();
+    let lock = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(g) = lock.lock()
+        && let Some(&cached) = g.get(tz_id)
+    {
+        return cached;
     }
-    let tzi = unsafe { std::ptr::read_unaligned(bytes.as_ptr().cast::<RegTzi>()) };
-    Some(TIME_ZONE_INFORMATION {
-        Bias: tzi.bias,
-        StandardBias: tzi.standard_bias,
-        DaylightBias: tzi.daylight_bias,
-        StandardDate: tzi.standard_date,
-        DaylightDate: tzi.daylight_date,
-        ..Default::default()
-    })
+    let subkey = format!(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Time Zones\{tz_id}");
+    let val_opt = windows_registry::LOCAL_MACHINE.open(&subkey).ok().and_then(|key| {
+        let val = key.get_value("TZI").ok()?;
+        let bytes: &[u8] = &val;
+        if bytes.len() < size_of::<RegTzi>() {
+            return None;
+        }
+        let tzi = unsafe { std::ptr::read_unaligned(bytes.as_ptr().cast::<RegTzi>()) };
+        Some(TIME_ZONE_INFORMATION {
+            Bias: tzi.bias,
+            StandardBias: tzi.standard_bias,
+            DaylightBias: tzi.daylight_bias,
+            StandardDate: tzi.standard_date,
+            DaylightDate: tzi.daylight_date,
+            ..Default::default()
+        })
+    });
+    if let Ok(mut g) = lock.lock() {
+        g.insert(tz_id.to_string(), val_opt);
+    }
+    val_opt
 }
 
 /// Computes day difference (`-1`, `0`, `+1`) and formatted hour offset string (`"+14HRS"`, `"-3HRS"`, `"+0HRS"`)

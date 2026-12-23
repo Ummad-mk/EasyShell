@@ -482,7 +482,7 @@ pub(super) fn interval_for(hz: u32, power: Power) -> i64 {
 
 /// [`interval_for`] for a monitor whose glass is not in front: the same policy, and never faster than `rest::BEHIND_FPS` (see `rest.rs`).
 pub(super) fn interval_for_pace(hz: u32, power: Power, pace: Pace) -> i64 {
-    super::rest::interval_ticks(interval_for_full(hz, power), pace, super::rest::behind_fps())
+    super::rest::interval_ticks(interval_for_full(hz, power), pace, super::rest::behind_fps_for(power))
 }
 
 fn interval_for_full(hz: u32, power: Power) -> i64 {

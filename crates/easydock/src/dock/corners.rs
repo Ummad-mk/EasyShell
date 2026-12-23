@@ -12,8 +12,6 @@ use rf_win::dock::corners::Corner;
 
 use super::host::{self, MonId};
 
-const WATCH_EVERY: Duration = Duration::from_secs(2);
-
 /// False from [`stop`] on: an update still waiting in the message loop must not make the windows again.
 static ON: AtomicBool = AtomicBool::new(false);
 
@@ -38,7 +36,15 @@ pub(super) fn start(cx: &mut App) {
     });
     let slow = cx.spawn(async move |cx| {
         loop {
-            cx.background_executor().timer(WATCH_EVERY).await;
+            let wait = rf_win::power_lifecycle::tier_duration(
+                Duration::from_secs(5),
+                Duration::from_secs(10),
+                Duration::from_secs(15),
+            );
+            cx.background_executor().timer(wait).await;
+            if rf_win::power_lifecycle::is_suspended() {
+                continue;
+            }
             cx.update(refresh);
         }
     });

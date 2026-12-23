@@ -301,17 +301,61 @@ impl LeftIsland {
             return;
         }
         let generation = self.weather_gen;
+        if super::weather_state::is_handling(cx, &city, location) {
+            self.weather = super::weather_state::current(cx);
+            self.report_width(cx);
+            cx.observe_global::<super::weather_state::WeatherState>(|me, cx| {
+                if super::weather_state::is_handling(cx, &me.city, me.location) {
+                    let next = super::weather_state::current(cx);
+                    if me.weather != next {
+                        me.weather = next;
+                        me.report_width(cx);
+                        cx.notify();
+                    }
+                }
+            })
+            .detach();
+            return;
+        }
         cx.spawn(async move |this, cx| {
             let mut feed = LocatedWeather::new(&city, location);
             let mut failures = 0u32;
+            let mut offline_tries = 0u32;
             // when the reading on the screen was fetched (see `plan::keeps_last_reading`)
             let mut good_at: Option<Instant> = None;
             loop {
+                if rf_win::power_lifecycle::is_suspended() {
+                    cx.background_executor()
+                        .spawn(async {
+                            rf_win::power_lifecycle::wait_while_suspended(std::time::Duration::from_secs(300));
+                        })
+                        .await;
+                    continue;
+                }
+                if let Some(wait) = rf_win::power_lifecycle::post_wake_remaining(3_500) {
+                    cx.background_executor().timer(wait).await;
+                    continue;
+                }
                 // Still the city the user wants? Checked before every request, also after the long wait: a city that was cleared or
                 // changed while this task slept must not cost one more request.
                 if !matches!(this.update(cx, |me, _| me.weather_gen == generation), Ok(true)) {
                     break;
                 }
+                let online = cx
+                    .background_executor()
+                    .spawn(async { rf_win::power_lifecycle::has_internet() })
+                    .await;
+                if !online {
+                    offline_tries = offline_tries.saturating_add(1);
+                    let backoff = match offline_tries {
+                        1 => 15,
+                        2 => 30,
+                        _ => 60,
+                    };
+                    cx.background_executor().timer(std::time::Duration::from_secs(backoff)).await;
+                    continue;
+                }
+                offline_tries = 0;
                 // the requests block (and so does Windows' answer about the position): a worker thread; the feed comes back with what it holds
                 let (back, outcome) = cx
                     .background_executor()

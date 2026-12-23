@@ -25,7 +25,7 @@ use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, M
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_SHOW, GetClassNameW, GetMessageW, GetWindowRect, MSG, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
-    SetWindowPos, TranslateMessage, WINEVENT_OUTOFCONTEXT,
+    SetWindowPos, TranslateMessage, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
 };
 
 /// A banner is narrower and lower than this (physical px); the notification centre is not.
@@ -48,19 +48,28 @@ pub fn lift_for(win: RECT, work_bottom: i32, screen_bottom: i32) -> i32 {
     if (1..=MAX_LIFT).contains(&gap) || (gap < 0 && win.top < work_bottom) { gap } else { 0 }
 }
 
+static CORE_CLASS_U16: [u16; 26] = [
+    b'W' as u16, b'i' as u16, b'n' as u16, b'd' as u16, b'o' as u16, b'w' as u16, b's' as u16, b'.' as u16, b'U' as u16, b'I' as u16, b'.' as u16, b'C' as u16, b'o' as u16, b'r' as u16, b'e' as u16,
+    b'.' as u16, b'C' as u16, b'o' as u16, b'r' as u16, b'e' as u16, b'W' as u16, b'i' as u16, b'n' as u16, b'd' as u16, b'o' as u16, b'w' as u16,
+];
+
 fn is_core_window(hwnd: HWND) -> bool {
     let mut buf = [0u16; 64];
     let n = unsafe { GetClassNameW(hwnd, &mut buf) } as usize;
-    String::from_utf16_lossy(&buf[..n]) == "Windows.UI.Core.CoreWindow"
+    buf[..n] == CORE_CLASS_U16
 }
 
 /// Whether the window belongs to ShellExperienceHost (the banners' host; the class alone is shared by every Store app).
 fn is_shell_experience(hwnd: HWND) -> bool {
     let mut pid = 0u32;
     unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    if pid == 0 {
+        return false;
+    }
     static KNOWN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    if pid != 0 && KNOWN.load(std::sync::atomic::Ordering::Relaxed) == pid {
-        return true;
+    let known = KNOWN.load(std::sync::atomic::Ordering::Relaxed);
+    if known != 0 {
+        return known == pid;
     }
     let yes = crate::tasklist::process_exe_path(pid).and_then(|p| p.file_name().map(|n| n.to_string_lossy().eq_ignore_ascii_case("ShellExperienceHost.exe"))).unwrap_or(false);
     if yes {
@@ -92,7 +101,7 @@ fn place(hwnd: HWND) {
 
 unsafe extern "system" fn on_event(_h: HWINEVENTHOOK, _event: u32, hwnd: HWND, id_object: i32, id_child: i32, _thread: u32, _time: u32) {
     // whole windows only (the caret and the pointer move all the time)
-    if id_object == 0 && id_child == 0 && !hwnd.is_invalid() {
+    if id_object == 0 && id_child == 0 && !hwnd.is_invalid() && !crate::power_lifecycle::is_suspended() {
         place(hwnd);
     }
 }
@@ -104,8 +113,9 @@ pub fn start() {
         return;
     }
     let spawned = std::thread::Builder::new().name("rf-dock-toasts".into()).spawn(|| unsafe {
-        let a = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, None, Some(on_event), 0, 0, WINEVENT_OUTOFCONTEXT);
-        let b = SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, None, Some(on_event), 0, 0, WINEVENT_OUTOFCONTEXT);
+        let flags = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS;
+        let a = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, None, Some(on_event), 0, 0, flags);
+        let b = SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, None, Some(on_event), 0, 0, flags);
         if a.is_invalid() && b.is_invalid() {
             log::warn!("dock: cannot watch Windows' notification banners");
             return;

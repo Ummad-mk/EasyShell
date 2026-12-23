@@ -627,11 +627,12 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             let (dw_data, cb, ptr) = unsafe { ((*cds).dwData, (*cds).cbData as usize, (*cds).lpData as *const u8) };
             let bytes: &[u8] = if cb == 0 || ptr.is_null() { &[] } else { unsafe { std::slice::from_raw_parts(ptr, cb) } };
             let answer = core.on_copydata(dw_data, bytes, Raw { msg, wparam: wp.0, lparam: lp.0 });
-            // Explorer had the request and raised its own window meanwhile: ours goes back in front BEFORE the sender gets its
-            // answer, or its next call finds Explorer's window first (see `Lifecycle::keep_first`). The tick alone came too late.
-            let raised = LIFE.with(|l| l.try_borrow_mut().ok().and_then(|mut g| g.as_mut().map(|life| life.keep_first()))).unwrap_or(false);
-            if raised {
-                bump(&core.shared.counters.raised);
+            // Avoid synchronous z-order thrashing with Explorer on every WM_COPYDATA while asleep or during the wake burst.
+            if !crate::power_lifecycle::is_suspended() && !crate::power_lifecycle::in_wake_window(8_000) {
+                let raised = LIFE.with(|l| l.try_borrow_mut().ok().and_then(|mut g| g.as_mut().map(|life| life.keep_first()))).unwrap_or(false);
+                if raised {
+                    bump(&core.shared.counters.raised);
+                }
             }
             LRESULT(answer)
         }
@@ -733,6 +734,9 @@ fn note_local(msg: u32) {
 fn tick() {
     let Some(core) = core_rc() else { return };
     core.shared.beat();
+    if crate::power_lifecycle::is_suspended() {
+        return;
+    }
     // (Explorer's window is asked for outside the lifecycle's cell: the lookup can enumerate windows)
     let explorer = core.explorer_tray();
     let work = LIFE.with(|l| l.try_borrow_mut().ok().and_then(|mut g| g.as_mut().map(|life| life.tick(explorer))));
@@ -806,6 +810,7 @@ pub(crate) fn request_close(hwnd: isize) {
 }
 
 fn host_thread(cfg: &TrayHostConfig, shared: Arc<Shared>, hs: &Handshake, ready: &crossbeam_channel::Sender<Result<(), String>>) {
+    crate::power_lifecycle::apply_eco_qos();
     unsafe {
         // physical pixels: the rectangles copied from Explorer's windows must match what programs compute from them
         let _ = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);

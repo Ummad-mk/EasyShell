@@ -1442,6 +1442,24 @@ pub fn effective_panel_emperor(cx: &App) -> (bool, bool) {
     }
 }
 
+/// Active theme preference for panels, widgets, and the OSD pill (respecting EasyBar theme override when in bar mode).
+pub fn effective_panel_theme(cx: &App) -> crate::settings::ThemePref {
+    if let Some((bar_theme, ..)) = bar_visuals(cx) {
+        bar_theme
+    } else {
+        crate::settings::dock_theme_override()
+    }
+}
+
+/// Active Translucent/Acrylic surface opacity for panels, widgets, and the OSD pill.
+pub fn effective_panel_opacity(cx: &App) -> f32 {
+    if let Some((_, op, ..)) = bar_visuals(cx) {
+        op
+    } else {
+        crate::settings::translucent_opacity()
+    }
+}
+
 /// Raw glass palette and fallback state without global Emperor override (for per-bar theming).
 pub fn frame_palette_raw(glass: &RefCell<IslandGlass>, window: &mut Window) -> (Palette, bool) {
     let now = backdrop::now_ms();
@@ -2209,10 +2227,15 @@ fn on_system_event(ev: SystemEvent, cx: &mut App) {
             super::band_backdrop::refresh(cx);
         }
         SystemEvent::Resumed => {
+            static RESUME_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let resume_seq = RESUME_GEN.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
             log::info!("dock: OS wake received — scheduling staggered recovery");
             // Stage 1 (300 ms): light monitor/work-area/clock resync after display driver wakes.
             cx.spawn(async move |cx| {
                 cx.background_executor().timer(Duration::from_millis(300)).await;
+                if RESUME_GEN.load(std::sync::atomic::Ordering::Acquire) != resume_seq || rf_win::power_lifecycle::is_suspended() {
+                    return;
+                }
                 let _ = cx.update(|cx| {
                     refresh_hide_flag(cx);
                     let _ = sync_docks(cx);
@@ -2222,8 +2245,11 @@ fn on_system_event(ev: SystemEvent, cx: &mut App) {
                     }
                     crate::shell::cover::layout_changed(cx);
                 });
-                // Stage 2 (700 ms): single-shot HyperGlass reset bypassing [5s, 30s, 120s] retry stall.
+                // Stage 2 (700 ms): reattach any failed/detached island glass bypassing [5s, 30s, 120s] retry stall.
                 cx.background_executor().timer(Duration::from_millis(400)).await;
+                if RESUME_GEN.load(std::sync::atomic::Ordering::Acquire) != resume_seq || rf_win::power_lifecycle::is_suspended() {
+                    return;
+                }
                 let _ = cx.update(|cx| {
                     let now_ms = cx.try_global::<Host>().map_or(0, |h| h.now_ms());
                     if let Some(host) = cx.try_global::<Host>() {
@@ -2575,7 +2601,15 @@ fn sync_secondary_watch(cx: &mut App) {
     }
     let task = cx.spawn(async move |cx| {
         loop {
-            cx.background_executor().timer(SECONDARY_FULLSCREEN_EVERY).await;
+            let wait = rf_win::power_lifecycle::tier_duration(
+                SECONDARY_FULLSCREEN_EVERY,
+                Duration::from_millis(1_200),
+                Duration::from_millis(2_000),
+            );
+            cx.background_executor().timer(wait).await;
+            if rf_win::power_lifecycle::is_suspended() {
+                continue;
+            }
             let alive = cx.update(look_for_fullscreen);
             if !alive {
                 break;
@@ -2636,6 +2670,10 @@ fn sync_autohide(cx: &mut App) {
         let mut wait = if split { SPLIT_HOVER_IDLE } else { AUTOHIDE_EVERY };
         loop {
             cx.background_executor().timer(wait).await;
+            if rf_win::power_lifecycle::is_suspended() {
+                wait = Duration::from_millis(1_000);
+                continue;
+            }
             let Some(next) = cx.update(autohide_step) else {
                 break;
             };
@@ -2842,7 +2880,11 @@ fn autohide_step(cx: &mut App) -> Option<Duration> {
     for id in changed {
         slide_tuck(id, cx);
     }
-    Some(AUTOHIDE_EVERY)
+    Some(rf_win::power_lifecycle::tier_duration(
+        AUTOHIDE_EVERY,
+        Duration::from_millis(140),
+        Duration::from_millis(220),
+    ))
 }
 
 /// Pure hit-zone check for the Apps Edge Panel.
@@ -2883,7 +2925,12 @@ fn split_hover_step(cx: &mut App) -> Option<Duration> {
     if !host.prefs.split_mode() {
         return None;
     }
-    let Some((cx_px, cy_px)) = cursor_px() else { return Some(SPLIT_HOVER_IDLE) };
+    let idle_split_wait = rf_win::power_lifecycle::tier_duration(
+        SPLIT_HOVER_IDLE,
+        Duration::from_millis(240),
+        Duration::from_millis(360),
+    );
+    let Some((cx_px, cy_px)) = cursor_px() else { return Some(idle_split_wait) };
     let active = host.active_dock().id;
     let edge_busy = super::app_menu::is_open(cx) || super::hover_preview::is_shown(cx) || super::island_menu::is_open_on(Kind::Middle, cx);
     let top_busy = super::panel::is_open(cx)
@@ -2918,8 +2965,9 @@ fn split_hover_step(cx: &mut App) -> Option<Duration> {
         }
 
         if !menu_bar && !d.top_pill_open && d.top_spring.value <= 0.001 {
+            let max_every = if rf_win::power_lifecycle::system_on_ac() { 500 } else { 1_200 };
             if tp.idle_style == crate::settings::TopPillIdleStyle::Adaptive
-                && now_ms.saturating_sub(d.top_last_max_check_ms) >= 500
+                && now_ms.saturating_sub(d.top_last_max_check_ms) >= max_every
             {
                 d.top_last_max_check_ms = now_ms;
                 let has_max = rf_win::dock::zoomwatch::maximized_on(mon_handle);
@@ -3912,8 +3960,8 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
     // the glass of each island: looked at often until it runs, then now and then (a glass lost later is noticed)
     cx.spawn(async move |cx| {
         loop {
-            if rf_win::power_lifecycle::is_suspended() || rf_win::power_lifecycle::in_wake_window(600) {
-                cx.background_executor().timer(Duration::from_millis(250)).await;
+            if rf_win::power_lifecycle::is_suspended() || rf_win::power_lifecycle::in_wake_window(1_500) {
+                cx.background_executor().timer(Duration::from_millis(500)).await;
                 continue;
             }
             let wait = cx.update(|cx| {
@@ -3929,7 +3977,11 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
                 if changed {
                     crate::shell::cover::refresh_dock_windows(cx);
                 }
-                Some(Duration::from_millis(if all_settled { 1000 } else { 100 }))
+                Some(Duration::from_millis(if all_settled {
+                    if rf_win::power_lifecycle::system_on_ac() { 1_000 } else { 2_000 }
+                } else {
+                    100
+                }))
             });
             let Some(wait) = wait else { break };
             cx.background_executor().timer(wait).await;
@@ -3953,7 +4005,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
                 let right_plain = host.prefs.right_is_plain();
                 let bar_adapt = host.prefs.top_pill.bar_adaptive_tone.unwrap_or(adaptive);
                 if (dock_plain || !adaptive) && (right_plain || !bar_adapt) {
-                    return Some(Duration::from_millis(1000));
+                    return Some(Duration::from_secs(3));
                 }
                 let now = backdrop::now_ms();
                 let mut changed = false;
@@ -3973,11 +4025,23 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
                     crate::shell::cover::refresh_dock_windows(cx);
                 }
                 Some(if menu_bar {
-                    Duration::from_millis(1000)
+                    rf_win::power_lifecycle::tier_duration(
+                        Duration::from_millis(1_000),
+                        Duration::from_millis(2_000),
+                        Duration::from_millis(3_000),
+                    )
                 } else if idle_split {
-                    Duration::from_millis(600)
+                    rf_win::power_lifecycle::tier_duration(
+                        Duration::from_millis(600),
+                        Duration::from_millis(1_200),
+                        Duration::from_millis(2_000),
+                    )
                 } else {
-                    TONE_EVERY
+                    rf_win::power_lifecycle::tier_duration(
+                        TONE_EVERY,
+                        Duration::from_millis(500),
+                        Duration::from_millis(800),
+                    )
                 })
             });
             let Some(next) = next else { break };
@@ -3986,19 +4050,52 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
     })
     .detach();
 
-    // the settings file, for edits made by hand or by a rustyfiles that could not reach us
+    // the settings file, for edits made by hand or by a rustyfiles that could not reach us (event-driven via ReadDirectoryChangesW)
     cx.spawn(async move |cx| {
-        loop {
-            cx.background_executor().timer(Duration::from_secs(5)).await;
-            let alive = cx.update(|cx| {
-                let Some(host) = cx.try_global::<Host>() else { return false };
-                if file_changed(host.settings_stamp, file_stamp()) {
-                    reload(cx);
-                }
-                true
+        use futures::StreamExt as _;
+        let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
+        let _watch = crate::settings::path()
+            .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+            .and_then(|dir| {
+                rf_win::watch::watch_dir(&dir, Duration::from_millis(200), move || {
+                    let _ = tx.unbounded_send(());
+                })
+                .ok()
             });
-            if !alive {
-                break;
+        if _watch.is_some() {
+            while rx.next().await.is_some() {
+                cx.background_executor().timer(Duration::from_millis(150)).await;
+                while rx.try_recv().is_ok() {}
+                if rf_win::power_lifecycle::is_suspended() {
+                    continue;
+                }
+                let alive = cx.update(|cx| {
+                    let Some(host) = cx.try_global::<Host>() else { return false };
+                    if file_changed(host.settings_stamp, file_stamp()) {
+                        reload(cx);
+                    }
+                    true
+                });
+                if !alive {
+                    break;
+                }
+            }
+        } else {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(15)).await;
+                if rf_win::power_lifecycle::is_suspended() {
+                    continue;
+                }
+                let alive = cx.update(|cx| {
+                    let Some(host) = cx.try_global::<Host>() else { return false };
+                    if file_changed(host.settings_stamp, file_stamp()) {
+                        reload(cx);
+                    }
+                    true
+                });
+                if !alive {
+                    break;
+                }
             }
         }
     })

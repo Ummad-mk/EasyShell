@@ -392,8 +392,9 @@ pub fn subscribe(callback: impl Fn(&MediaSnapshot) + Send + Sync + 'static) -> M
                 Msg::NextSource => state.turn(&mgr),
                 Msg::Read => {}
             }
-            loop {
-                match rx.recv_timeout(BURST) {
+            let burst_end = std::time::Instant::now() + BURST * 5;
+            while let Some(rem) = burst_end.checked_duration_since(std::time::Instant::now()) {
+                match rx.recv_timeout(BURST.min(rem)) {
                     Ok(Msg::Quit) => break 'run,
                     Ok(Msg::Transport(t)) => state.send(t),
                     Ok(Msg::SeekMs(ms)) => state.seek_ms(ms),
@@ -403,6 +404,9 @@ pub fn subscribe(callback: impl Fn(&MediaSnapshot) + Send + Sync + 'static) -> M
                     Ok(Msg::Read) => continue,
                     Err(_) => break,
                 }
+            }
+            if crate::power_lifecycle::is_suspended() {
+                continue;
             }
             tell(state.read(&mgr), &mut last);
         }

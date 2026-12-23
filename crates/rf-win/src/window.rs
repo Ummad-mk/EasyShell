@@ -401,8 +401,8 @@ pub fn screen_color(hwnd: isize, x: i32, y0: i32, y1: i32) -> Option<[u8; 3]> {
 
 /// A window for a log line: handle, process, class and title.
 pub fn describe(hwnd: isize) -> String {
-    use windows::Win32::Foundation::HWND;
-    use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetWindowTextW, GetWindowThreadProcessId};
+    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetWindowThreadProcessId, SMTO_ABORTIFHUNG, SMTO_BLOCK, SendMessageTimeoutW, WM_GETTEXT};
     if hwnd == 0 {
         return "none".into();
     }
@@ -414,11 +414,21 @@ pub fn describe(hwnd: isize) -> String {
         let mut class = [0u16; 128];
         let n = GetClassNameW(h, &mut class);
         let mut title = [0u16; 128];
-        let t = GetWindowTextW(h, &mut title);
+        let mut t = 0usize;
+        let ok = SendMessageTimeoutW(
+            h,
+            WM_GETTEXT,
+            WPARAM(title.len()),
+            LPARAM(title.as_mut_ptr() as isize),
+            SMTO_ABORTIFHUNG | SMTO_BLOCK,
+            crate::power_lifecycle::wake_timeout_ms(50),
+            Some(&mut t),
+        );
+        let t_len = if ok.0 != 0 { t.min(title.len() - 1) } else { 0 };
         format!(
             "0x{hwnd:x} {exe}[{pid}] {} '{}'",
             String::from_utf16_lossy(&class[..n.max(0) as usize]),
-            String::from_utf16_lossy(&title[..t.max(0) as usize])
+            String::from_utf16_lossy(&title[..t_len])
         )
     }
 }

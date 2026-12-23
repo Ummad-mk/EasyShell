@@ -263,24 +263,69 @@ impl NotifView {
         let ages = cx.spawn(async move |this, cx| {
             let mut tick = 0u32;
             loop {
-                cx.background_executor().timer(Duration::from_secs(1)).await;
-                let keep = this
+                if rf_win::power_lifecycle::is_suspended() {
+                    cx.background_executor().timer(Duration::from_secs(1)).await;
+                    continue;
+                }
+                let req = this
                     .update(cx, |me, cx| {
                         if !me.shown {
-                            return false;
+                            return None;
                         }
-                        if tick % 3 == 0 {
-                            let dark = super::host::effective_panel_emperor(cx).1 || rf_win::accent::system_is_dark();
-                            me.widget_feed = Some(super::mac_widgets::snapshot_feed(dark, cx));
-                        }
-                        tick = tick.wrapping_add(1);
-                        cx.notify();
-                        true
+                        let emp_dark = super::host::effective_panel_emperor(cx).1;
+                        let w = cx
+                            .try_global::<crate::settings::Settings>()
+                            .map(|st| st.dock_widgets)
+                            .unwrap_or_default();
+                        let need_sec = w.in_drawer(crate::settings::MacWidgetId::DigitalClock)
+                            || w.in_drawer(crate::settings::MacWidgetId::WorldClock);
+                        let need = super::mac_widgets::NeedBgFeeds::for_drawer(&w);
+                        Some((emp_dark, w.world_cities, need_sec, need))
                     })
-                    .unwrap_or(false);
-                if !keep {
+                    .ok()
+                    .flatten();
+                let Some((emp_dark, cities, need_sec, need)) = req else {
                     break;
+                };
+                if (!need_sec || tick % 3 == 0) && !rf_win::power_lifecycle::in_wake_window(2_500) {
+                    let (dark, bg) = cx
+                        .background_executor()
+                        .spawn(async move {
+                            let dark = emp_dark || rf_win::accent::system_is_dark();
+                            let bg = super::mac_widgets::read_bg_snapshot_for(cities, need);
+                            (dark, bg)
+                        })
+                        .await;
+                    let keep = this
+                        .update(cx, |me, cx| {
+                            if !me.shown {
+                                return false;
+                            }
+                            me.widget_feed = Some(super::mac_widgets::assemble_feed(dark, bg, cx));
+                            cx.notify();
+                            true
+                        })
+                        .unwrap_or(false);
+                    if !keep {
+                        break;
+                    }
+                } else {
+                    let keep = this
+                        .update(cx, |me, cx| {
+                            if !me.shown {
+                                return false;
+                            }
+                            cx.notify();
+                            true
+                        })
+                        .unwrap_or(false);
+                    if !keep {
+                        break;
+                    }
                 }
+                tick = tick.wrapping_add(1);
+                let step = if need_sec { Duration::from_secs(1) } else { AGE_EVERY };
+                cx.background_executor().timer(step).await;
             }
         });
         self._tasks = vec![events, ages];
@@ -726,7 +771,10 @@ impl Render for NotifView {
         };
         self.snapshot = snap;
 
-        let mut feed = self.widget_feed.clone().unwrap_or_else(|| super::mac_widgets::snapshot_feed(look.dark, cx));
+        let mut feed = self
+            .widget_feed
+            .clone()
+            .unwrap_or_else(|| super::mac_widgets::cached_fallback_feed(look.dark, cx));
         feed.local = rf_win::dock::clock::local_time();
         feed.dark = look.dark;
 

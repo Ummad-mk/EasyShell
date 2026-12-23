@@ -10,12 +10,13 @@
 
 use std::path::PathBuf;
 
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::System::Threading::{OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GA_PARENT, GW_OWNER, GWL_EXSTYLE, GetAncestor, GetDesktopWindow, GetWindow, GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW,
-    GetWindowThreadProcessId, IsIconic, IsWindowVisible, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    EnumWindows, GA_PARENT, GW_OWNER, GWL_EXSTYLE, GetAncestor, GetDesktopWindow, GetWindow, GetWindowLongPtrW,
+    GetWindowThreadProcessId, IsIconic, IsWindowVisible, SMTO_ABORTIFHUNG, SMTO_BLOCK, SendMessageTimeoutW, WM_GETTEXT,
+    WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
 use windows::core::{BOOL, PWSTR};
 
@@ -120,13 +121,25 @@ fn top_level(h: HWND) -> bool {
 }
 
 fn title(h: HWND) -> String {
-    let n = unsafe { GetWindowTextLengthW(h) };
-    if n <= 0 {
+    let mut buf = [0u16; 256];
+    let mut copied = 0usize;
+    let timeout = crate::power_lifecycle::wake_timeout_ms(50);
+    let ok = unsafe {
+        SendMessageTimeoutW(
+            h,
+            WM_GETTEXT,
+            WPARAM(buf.len()),
+            LPARAM(buf.as_mut_ptr() as isize),
+            SMTO_ABORTIFHUNG | SMTO_BLOCK,
+            timeout,
+            Some(&mut copied),
+        )
+    };
+    if ok.0 == 0 || copied == 0 {
         return String::new();
     }
-    let mut buf = vec![0u16; n as usize + 1];
-    let got = unsafe { GetWindowTextW(h, &mut buf) };
-    String::from_utf16_lossy(&buf[..got.max(0) as usize])
+    let len = copied.min(buf.len() - 1);
+    String::from_utf16_lossy(&buf[..len])
 }
 
 pub(crate) fn exe_of(pid: u32) -> Option<PathBuf> {
@@ -259,14 +272,13 @@ pub fn tasks() -> Vec<Task> {
     // its reporter found that EnumWindows from another program does not return the game's window at all, though it is on screen and
     // Windows' taskbar keeps it (the taskbar keeps the windows it was told about). Now a window met once (in front) is kept for as
     // long as it exists and is a task.
-    let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
     let front = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() }.0 as isize;
-    let mut asked: Vec<isize> = known.clone();
+    let mut asked: Vec<isize> = KNOWN.lock().unwrap_or_else(|e| e.into_inner()).clone();
     if front != 0 {
         asked.push(front);
     }
     let out = with_known(out, &asked, |h| task_of(HWND(h as *mut _)));
-    *known = out.iter().map(|t| t.hwnd).collect();
+    *KNOWN.lock().unwrap_or_else(|e| e.into_inner()) = out.iter().map(|t| t.hwnd).collect();
     out
 }
 
@@ -377,7 +389,7 @@ pub fn watch(on_change: impl Fn(Changes) + Send + 'static) -> anyhow::Result<Tas
     use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent};
     use windows::Win32::UI::WindowsAndMessaging::{
         DispatchMessageW, EVENT_OBJECT_CLOAKED, EVENT_OBJECT_CREATE, EVENT_OBJECT_HIDE, EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_PARENTCHANGE, EVENT_OBJECT_UNCLOAKED,
-        EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, GetMessageW, MSG, TranslateMessage, WINEVENT_OUTOFCONTEXT,
+        EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, GetMessageW, MSG, TranslateMessage, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
     };
     let (tx, rx): (Sender<u32>, Receiver<u32>) = std::sync::mpsc::channel();
     let (ready_tx, ready_rx) = std::sync::mpsc::channel::<u32>();
@@ -391,7 +403,10 @@ pub fn watch(on_change: impl Fn(Changes) + Send + 'static) -> anyhow::Result<Tas
             (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
             (EVENT_OBJECT_PARENTCHANGE, EVENT_OBJECT_PARENTCHANGE),
         ];
-        let hooks: Vec<_> = ranges.iter().map(|&(a, b)| unsafe { SetWinEventHook(a, b, None, Some(on_event), 0, 0, WINEVENT_OUTOFCONTEXT) }).collect();
+        let hooks: Vec<_> = ranges
+            .iter()
+            .map(|&(a, b)| unsafe { SetWinEventHook(a, b, None, Some(on_event), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS) })
+            .collect();
         let _ = ready_tx.send(unsafe { windows::Win32::System::Threading::GetCurrentThreadId() });
         let mut msg = MSG::default();
         unsafe {
@@ -419,7 +434,7 @@ pub fn watch(on_change: impl Fn(Changes) + Send + 'static) -> anyhow::Result<Tas
                     Err(_) => return,
                 }
             }
-            if c != Changes::default() {
+            if c != Changes::default() && !crate::power_lifecycle::is_suspended() {
                 on_change(c);
             }
         }

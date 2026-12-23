@@ -17,10 +17,6 @@ use super::host::{self, MonId};
 /// False from [`stop`] on: an update still waiting in the message loop must not make the windows again.
 static ON: AtomicBool = AtomicBool::new(false);
 
-/// How often the mouse buttons are looked at (only while the setting is on): a drag is under way for longer than this before it
-/// can end in a gap.
-const BUTTONS_EVERY: Duration = Duration::from_millis(50);
-
 /// The tasks that hear the right clicks and look at the buttons live as long as this.
 struct Watch {
     _clicks: Task<()>,
@@ -57,7 +53,19 @@ fn start(cx: &mut App) {
     });
     let buttons = cx.spawn(async move |cx| {
         loop {
-            cx.background_executor().timer(BUTTONS_EVERY).await;
+            let wait = if rf_win::power_lifecycle::is_suspended() {
+                Duration::from_secs(2)
+            } else {
+                rf_win::power_lifecycle::tier_duration(
+                    Duration::from_millis(80),
+                    Duration::from_millis(160),
+                    Duration::from_millis(250),
+                )
+            };
+            cx.background_executor().timer(wait).await;
+            if rf_win::power_lifecycle::is_suspended() {
+                continue;
+            }
             rf_win::dock::gaps::follow_buttons();
         }
     });

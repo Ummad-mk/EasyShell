@@ -476,6 +476,11 @@ float4 PSGlass(float4 pos : SV_Position) : SV_Target
                 c.g = tA.SampleLevel(sLin, (rp + v * (k.g * s)) / uWin.zw, lod).g;
                 c.b = tA.SampleLevel(sLin, (rp + v * (k.b * s)) / uWin.zw, lod).b;
             }
+            else if (abs(uB.x) < 1e-4)
+            {
+                // fast-path: zero chromatic dispersion needs only one filtered sample at (rp + v * s) instead of three identical taps
+                c = TapSmooth(rp + v * s, gx, gy, major, lod).rgb;
+            }
             else
             {
                 c.r = TapSmooth(rp + v * (k.r * s), gx, gy, major, lod).r;

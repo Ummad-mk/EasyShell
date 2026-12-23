@@ -72,10 +72,31 @@ thread_local! {
     /// Windows seen (shown at least once), and those waiting to be read: (window, first seen).
     static SEEN: std::cell::RefCell<HashSet<isize>> = std::cell::RefCell::new(HashSet::new());
     static WAITING: std::cell::RefCell<Vec<(isize, Instant)>> = const { std::cell::RefCell::new(Vec::new()) };
+    static WAITING_TIMER: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn ensure_waiting_timer() {
+    WAITING_TIMER.with(|t| {
+        if t.get() == 0 {
+            let id = unsafe { SetTimer(None, 0, 200, None) };
+            t.set(id);
+        }
+    });
+}
+
+fn stop_waiting_timer() {
+    WAITING_TIMER.with(|t| {
+        let id = t.replace(0);
+        if id != 0 {
+            unsafe {
+                let _ = KillTimer(None, id);
+            }
+        }
+    });
 }
 
 unsafe extern "system" fn on_show(_: HWINEVENTHOOK, _: u32, hwnd: HWND, id_object: i32, id_child: i32, _: u32, _: u32) {
-    if id_object != OBJID_WINDOW.0 || id_child != 0 || hwnd.is_invalid() || !ON.load(Ordering::Relaxed) {
+    if id_object != OBJID_WINDOW.0 || id_child != 0 || hwnd.is_invalid() || !ON.load(Ordering::Relaxed) || crate::power_lifecycle::is_suspended() {
         return;
     }
     // top-level Explorer frames only
@@ -83,18 +104,25 @@ unsafe extern "system" fn on_show(_: HWINEVENTHOOK, _: u32, hwnd: HWND, id_objec
         return;
     }
     let key = hwnd.0 as isize;
-    if !SEEN.with(|s| s.borrow_mut().insert(key)) {
+    let fresh = SEEN.with(|s| {
+        let mut set = s.borrow_mut();
+        if set.len() >= 4096 {
+            set.clear();
+        }
+        set.insert(key)
+    });
+    if !fresh {
         return;
     }
     if now_ms() < QUIET_UNTIL.load(Ordering::Relaxed) {
         return;
     }
-    // Hidden at once, while it is read (issue 781: it was seen for about 750 ms before it closed; hidden here, about 18 ms). The
-    // shell's list of windows still reads a hidden window. One that turns out not to be ours is shown again (`look_at_waiting`).
+    // Hidden asynchronously while it is read so a stalling Explorer window cannot block the WinEvent thread.
     unsafe {
-        let _ = ShowWindow(hwnd, SW_HIDE);
+        let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindowAsync(hwnd, SW_HIDE);
     }
     WAITING.with(|w| w.borrow_mut().push((key, Instant::now())));
+    ensure_waiting_timer();
 }
 
 /// Shows again a window that was hidden while it was read and is not taken over.
@@ -113,12 +141,14 @@ fn run() {
         log::warn!("explorer catch: the window hook could not be set");
         return;
     }
-    // a look at the waiting windows five times a second
-    let timer = unsafe { SetTimer(None, 0, 200, None) };
     let mut msg = MSG::default();
     while unsafe { GetMessageW(&mut msg, None, 0, 0) }.as_bool() {
         if msg.message == WM_TIMER {
-            look_at_waiting();
+            if !crate::power_lifecycle::is_suspended() {
+                look_at_waiting();
+            } else if !ON.load(Ordering::Relaxed) {
+                stop_waiting_timer();
+            }
             continue;
         }
         unsafe {
@@ -126,7 +156,7 @@ fn run() {
             DispatchMessageW(&msg);
         }
     }
-    let _ = unsafe { KillTimer(None, timer) };
+    stop_waiting_timer();
 }
 
 fn look_at_waiting() {
@@ -137,6 +167,7 @@ fn look_at_waiting() {
             for (k, _) in WAITING.with(|w| std::mem::take(&mut *w.borrow_mut())) {
                 give_back(k);
             }
+            stop_waiting_timer();
             return;
         }
         let hwnd = HWND(key as *mut _);
@@ -169,6 +200,9 @@ fn look_at_waiting() {
         if done {
             WAITING.with(|w| w.borrow_mut().retain(|(k, _)| *k != key));
         }
+    }
+    if !ON.load(Ordering::Relaxed) || WAITING.with(|w| w.borrow().is_empty()) {
+        stop_waiting_timer();
     }
 }
 

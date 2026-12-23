@@ -407,8 +407,15 @@ fn run(flow: Flow, rx: Receiver<Msg>, tx: Sender<Msg>, hub: Hub<AudioSnapshot>, 
         let mut feedback = false;
         match msg {
             Msg::Devices => {
-                // wait for the burst to end, keeping the last level that was reported meanwhile
-                while rx.recv_timeout(BURST).is_ok() {}
+                // Coalesce burst up to a hard cap so a flapping audio driver after wake cannot starve updates indefinitely.
+                let burst_end = std::time::Instant::now() + BURST * 5;
+                while let Some(rem) = burst_end.checked_duration_since(std::time::Instant::now()) {
+                    match rx.recv_timeout(BURST.min(rem)) {
+                        Ok(Msg::Feedback) => feedback = true,
+                        Ok(_) => {}
+                        Err(_) => break,
+                    }
+                }
                 // (the old registration comes off first, then the new default output is attached)
                 drop(ep.take());
                 ep = Endpoint::attach(flow, &en, &tx);

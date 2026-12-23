@@ -108,13 +108,13 @@ const STATUS_POLL: Duration = Duration::from_millis(16);
 const IME_ICON_PX: u32 = 32;
 
 /// How often the removable drives are looked at (off the UI thread: a few system calls).
-const DRIVES_EVERY: Duration = Duration::from_secs(3);
+const DRIVES_EVERY: Duration = Duration::from_secs(5);
 
 /// How often the input language of the window in front is looked at while its button is shown (off the UI thread: three system
 /// calls, and two short questions to the IME with a Japanese, Chinese or Korean layout; the island hears of it only when it changed).
-const LANG_EVERY: Duration = Duration::from_millis(350);
+const LANG_EVERY: Duration = Duration::from_millis(500);
 /// The same with one layout without an IME: only whether a second one was added.
-const LANG_IDLE: Duration = Duration::from_secs(5);
+const LANG_IDLE: Duration = Duration::from_secs(10);
 /// The longest the worker looks without telling the island anything (the island may be gone: then the looking ends).
 const LANG_ROUND: Duration = Duration::from_secs(30);
 
@@ -128,11 +128,18 @@ impl RightIsland {
         if mon.is_home() {
             cx.spawn(async move |this, cx| {
                 loop {
-                    let drives = cx.background_executor().spawn(async { super::eject_view::read_drives() }).await;
-                    if this.update(cx, |me, cx| me.set_drives(drives, cx)).is_err() {
-                        break;
+                    if !rf_win::power_lifecycle::is_suspended() && !rf_win::power_lifecycle::in_wake_window(2_500) {
+                        let drives = cx.background_executor().spawn(async { super::eject_view::read_drives() }).await;
+                        if this.update(cx, |me, cx| me.set_drives(drives, cx)).is_err() {
+                            break;
+                        }
                     }
-                    cx.background_executor().timer(DRIVES_EVERY).await;
+                    let wait = rf_win::power_lifecycle::tier_duration(
+                        DRIVES_EVERY,
+                        Duration::from_secs(10),
+                        Duration::from_secs(15),
+                    );
+                    cx.background_executor().timer(wait).await;
                 }
             })
             .detach();
@@ -147,6 +154,10 @@ impl RightIsland {
                         .spawn(async move {
                             let (began, mut empty) = (std::time::Instant::now(), 0);
                             loop {
+                                if rf_win::power_lifecycle::is_suspended() || rf_win::power_lifecycle::in_wake_window(2_500) {
+                                    timers.timer(Duration::from_secs(1)).await;
+                                    continue;
+                                }
                                 let mut now = read_language();
                                 // (no window in front for a moment, as between two windows, is not a change of language; for two
                                 // readings in a row it is the desktop, and the IME's mode becomes "×", as on Windows' taskbar)
@@ -156,7 +167,16 @@ impl RightIsland {
                                 if !same || began.elapsed() >= LANG_ROUND {
                                     return now;
                                 }
-                                timers.timer(if now.shown() { LANG_EVERY } else { LANG_IDLE }).await;
+                                let wait = if now.shown() {
+                                    rf_win::power_lifecycle::tier_duration(
+                                        LANG_EVERY,
+                                        Duration::from_millis(900),
+                                        Duration::from_millis(1_200),
+                                    )
+                                } else {
+                                    LANG_IDLE
+                                };
+                                timers.timer(wait).await;
                             }
                         })
                         .await;
@@ -304,8 +324,12 @@ impl RightIsland {
             return Vec::new();
         }
         let (removable, languages, mode) = (!super::eject_view::drives(cx).is_empty(), self.lang.languages(), !self.lang.ime.is_empty() || self.ime_off());
+        let menu_bar = super::host::bar_visuals(cx).is_some();
         let list = match cx.try_global::<crate::settings::Settings>() {
-            Some(s) => status_order::drawn(&s.dock_status_order, &s.dock_status_hidden, removable, languages, mode, super::sysstate::has_battery(cx)),
+            Some(s) => {
+                let show_bat = super::sysstate::has_battery(cx) && !(menu_bar && s.dock_top_pill.bar_show_stats_battery);
+                status_order::drawn(&s.dock_status_order, &s.dock_status_hidden, removable, languages, mode, show_bat)
+            }
             None => status_order::drawn(&[], &[], removable, languages, mode, super::sysstate::has_battery(cx)),
         };
         // the tray strip leaves Windows Security's own icon out while this button is drawn (tray_feed: no second shield)
@@ -878,10 +902,56 @@ fn battery_tone_color(snap: &rf_win::sysstatus::power::BatterySnapshot, pal: Pal
     }
 }
 
+/// Crisp proportional battery gauge: rounded shell with terminal nub, exact fill bar, and charging/AC badge.
+fn battery_glyph(snap: &rf_win::sysstatus::power::BatterySnapshot, color: Hsla, k: f32) -> gpui::AnyElement {
+    let pct = snap.percent.unwrap_or(50).min(100);
+    let frac = (f32::from(pct) / 100.0).clamp(0.08, 1.0);
+    let fill_col = Hsla { a: if snap.charging || snap.on_ac { 0.88 } else { 0.94 }, ..color };
+    let border_col = Hsla { a: 0.72, ..color };
+    let nub_col = Hsla { a: 0.62, ..color };
+    let badge = if snap.charging {
+        Some(L::Zap)
+    } else if snap.on_ac {
+        Some(L::PlugZap)
+    } else {
+        None
+    };
+
+    h_flex()
+        .items_center()
+        .gap(px(1.2 * k))
+        .flex_shrink_0()
+        .child(
+            div()
+                .relative()
+                .w(px(20.0 * k))
+                .h(px(11.0 * k))
+                .p(px(1.5 * k))
+                .rounded(px(3.0 * k))
+                .border_1()
+                .border_color(border_col)
+                .flex()
+                .items_center()
+                .child(div().w(relative(frac)).h_full().rounded(px(1.5 * k)).bg(fill_col))
+                .when_some(badge, |d, ic| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(Icon::new(ic).size(px(8.0 * k)).text_color(rgb(0xFFFFFF))),
+                    )
+                }),
+        )
+        .child(div().w(px(1.8 * k)).h(px(5.0 * k)).rounded_r(px(1.2 * k)).bg(nub_col))
+        .into_any_element()
+}
+
 /// The battery button: its symbol alone, or (`dock_battery_level`) a symbol with the percentage — side-by-side in EasyBar
 /// (`side_by_side = true`), or stacked in the compact island. Colour-coded across charging, AC bypass, <40% orange, and <20% red.
 fn battery_button_tinted(cx: &App, pal: Palette, emperor: bool, side_by_side: bool, k: f32, hbind: &super::hover_anim::HoverBind) -> gpui::AnyElement {
-    let icon = super::sysstate::battery_icon(cx);
     let level = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_battery_level);
     let snap = cx.try_global::<super::sysstate::SysState>().map(|s| s.battery).unwrap_or_default();
     let color = battery_tone_color(&snap, pal, emperor);
@@ -906,7 +976,7 @@ fn battery_button_tinted(cx: &App, pal: Palette, emperor: bool, side_by_side: bo
                 cx.stop_propagation();
                 super::sysstate::toggle_power_mode(cx);
             })
-            .child(Icon::new(icon).size(px(STATUS_GLYPH * k)).text_color(color))
+            .child(battery_glyph(&snap, color, k * 1.05))
             .into_any_element();
     }
     if side_by_side {
@@ -915,13 +985,13 @@ fn battery_button_tinted(cx: &App, pal: Palette, emperor: bool, side_by_side: bo
                 div()
                     .id("dock-battery")
                     .h(px(plan::BUTTON * k))
-                    .w(px(54. * k))
+                    .w(px(58. * k))
                     .px(px(4. * k))
                     .flex()
                     .flex_row()
                     .items_center()
                     .justify_center()
-                    .gap(px(3. * k))
+                    .gap(px(4. * k))
                     .rounded(px(8. * k))
                     .cursor_pointer()
                     .active(move |s| s.bg(pressed)),
@@ -933,7 +1003,7 @@ fn battery_button_tinted(cx: &App, pal: Palette, emperor: bool, side_by_side: bo
                 cx.stop_propagation();
                 super::sysstate::toggle_power_mode(cx);
             })
-            .child(Icon::new(icon).size(px(15. * k)).text_color(color));
+            .child(battery_glyph(&snap, color, k * 0.92));
         if let Some(p) = snap.percent {
             b = b.child(
                 div().text_size(px(11. * k)).line_height(px(12. * k)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(color).child(SharedString::from(format!("{p}%"))),
@@ -950,6 +1020,7 @@ fn battery_button_tinted(cx: &App, pal: Palette, emperor: bool, side_by_side: bo
                 .flex_col()
                 .items_center()
                 .justify_center()
+                .gap(px(2. * k))
                 .rounded(px(8. * k))
                 .cursor_pointer()
                 .active(move |s| s.bg(pressed)),
@@ -957,7 +1028,7 @@ fn battery_button_tinted(cx: &App, pal: Palette, emperor: bool, side_by_side: bo
             None,
             hover,
         )
-        .child(Icon::new(icon).size(px(14. * k)).text_color(color));
+        .child(battery_glyph(&snap, color, k * 0.85));
     if let Some(p) = snap.percent {
         b = b.child(
             div().text_size(px(9. * k)).line_height(px(10. * k)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(color).child(SharedString::from(format!("{p}%"))),
@@ -1810,16 +1881,6 @@ impl Render for RightIsland {
             let gpu_meter = tp_cfg.bar_show_stats_cpu.then(|| {
                 meter_btn("easybar-gpu-btn", super::sysmon_panel::Tab::Combined, v_chars("GPU", f32::from(gpu_pct) / 100.0, bar_icon_col).into_any_element())
             });
-            let fps_val = bar_stats.and_then(|s| s.fps).map_or_else(|| "--".into(), |f| format!("{f}"));
-            let fps_meter = tp_cfg.bar_show_stats_cpu.then(|| {
-                let body = v_flex()
-                    .items_center()
-                    .justify_center()
-                    .child(div().text_size(px(6.5)).line_height(px(7.0)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.78, ..bar_icon_col }).child("FPS"))
-                    .child(div().text_size(px(10.0)).line_height(px(10.5)).font_weight(FontWeight::BOLD).text_color(bar_icon_col).child(fps_val))
-                    .into_any_element();
-                meter_btn("easybar-fps-btn", super::sysmon_panel::Tab::Combined, body)
-            });
             let sens_lbl = bar_stats
                 .and_then(|st| st.temp_c)
                 .map_or_else(|| "--°".into(), |c| if temp_f { format!("{:.0}°", c * 9.0 / 5.0 + 32.0) } else { format!("{:.0}°", c) });
@@ -1862,9 +1923,8 @@ impl Render for RightIsland {
             });
             let bat_eta_meter = (tp_cfg.bar_show_stats_battery && bat_snap.is_some_and(|b| b.present)).then(|| {
                 let b = bat_snap.unwrap_or_default();
-                let bat_icon = super::cc_model::battery_icon(&b);
                 let bat_col = battery_tone_color(&b, pal, bar_emperor);
-                let top_line = if b.charging {
+                let status_line = if b.charging {
                     "CHG".to_string()
                 } else if b.on_ac {
                     "AC".to_string()
@@ -1874,17 +1934,13 @@ impl Render for RightIsland {
                     bar_stats.and_then(|s| s.power_w).map_or_else(|| "BAT".into(), |w| format!("{:.0}W", w.abs()))
                 };
                 let pct_line = b.percent.map_or_else(|| "--%".into(), |p| format!("{p}%"));
+                // Side-by-side in exact order: battery icon, %, text
                 let body = h_flex()
-                    .gap(px(3.5))
+                    .gap(px(4.5))
                     .items_center()
-                    .child(Icon::new(bat_icon).size(px(13.5)).text_color(bat_col))
-                    .child(
-                        v_flex()
-                            .items_end()
-                            .justify_center()
-                            .child(div().text_size(px(8.5)).line_height(px(9.0)).font_weight(FontWeight::SEMIBOLD).text_color(bat_col).child(top_line))
-                            .child(div().text_size(px(8.5)).line_height(px(9.0)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.92, ..bat_col }).child(pct_line)),
-                    )
+                    .child(battery_glyph(&b, bat_col, 0.92))
+                    .child(div().text_size(px(10.5)).line_height(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(bat_col).child(pct_line))
+                    .child(div().text_size(px(9.5)).line_height(px(10.0)).font_weight(FontWeight::MEDIUM).text_color(Hsla { a: 0.78, ..bat_col }).child(status_line))
                     .into_any_element();
                 meter_btn("easybar-bat-btn", super::sysmon_panel::Tab::EasyBattery, body)
             });
@@ -1897,7 +1953,6 @@ impl Render for RightIsland {
                 .children(mem_meter)
                 .children(cpu_meter)
                 .children(gpu_meter)
-                .children(fps_meter)
                 .children(temp_meter)
                 .children(bat_eta_meter)
         });

@@ -218,13 +218,15 @@ impl Drop for CoTaskMemGuard {
 }
 
 fn capture_loop(out: &Arc<Mutex<[f32; NUM_BANDS]>>, stop: &AtomicBool, has_signal: &AtomicBool) {
+    crate::power_lifecycle::apply_eco_qos();
     let mut ring = [0.0f32; FFT_SIZE];
     let mut smoothed = [0.0f32; NUM_BANDS];
     let mut raw = [0.0f32; NUM_BANDS];
 
     while !stop.load(Ordering::Relaxed) {
-        if crate::power_lifecycle::is_suspended() {
-            std::thread::sleep(Duration::from_millis(120));
+        if crate::power_lifecycle::is_suspended() || crate::power_lifecycle::in_wake_window(1_500) {
+            has_signal.store(false, Ordering::Relaxed);
+            crate::power_lifecycle::wait_while_suspended(Duration::from_millis(500));
             continue;
         }
         let session = unsafe { open_loopback() };
@@ -234,7 +236,7 @@ fn capture_loop(out: &Arc<Mutex<[f32; NUM_BANDS]>>, stop: &AtomicBool, has_signa
             continue;
         };
         let frame_stride = channels as usize * bytes_per_sample as usize;
-        while !stop.load(Ordering::Relaxed) && !crate::power_lifecycle::is_suspended() {
+        'session: while !stop.load(Ordering::Relaxed) && !crate::power_lifecycle::is_suspended() {
             let mut packet_frames = match unsafe { capture.GetNextPacketSize() } {
                 Ok(n) => n,
                 Err(_) => break,
@@ -246,7 +248,11 @@ fn capture_loop(out: &Arc<Mutex<[f32; NUM_BANDS]>>, stop: &AtomicBool, has_signa
                 if let Ok(mut g) = out.lock() {
                     *g = smoothed;
                 }
-                std::thread::sleep(Duration::from_millis(18));
+                std::thread::sleep(crate::power_lifecycle::tier_duration(
+                    Duration::from_millis(20),
+                    Duration::from_millis(36),
+                    Duration::from_millis(55),
+                ));
                 continue;
             }
             let mut had_samples = false;
@@ -256,7 +262,8 @@ fn capture_loop(out: &Arc<Mutex<[f32; NUM_BANDS]>>, stop: &AtomicBool, has_signa
                 let mut flags = 0u32;
                 let hr = unsafe { capture.GetBuffer(&mut data_ptr, &mut frames_read, &mut flags, None, None) };
                 if hr.is_err() {
-                    break;
+                    std::thread::sleep(Duration::from_millis(20));
+                    break 'session;
                 }
                 let silent = (flags & 0x2) != 0; // AUDCLNT_BUFFERFLAGS_SILENT
                 let count = frames_read as usize;
@@ -270,6 +277,9 @@ fn capture_loop(out: &Arc<Mutex<[f32; NUM_BANDS]>>, stop: &AtomicBool, has_signa
                 }
                 let _ = unsafe { capture.ReleaseBuffer(frames_read) };
                 packet_frames = unsafe { capture.GetNextPacketSize() }.unwrap_or(0);
+                if count == 0 {
+                    break;
+                }
             }
             if had_samples {
                 compute_bands(&ring, sample_rate, &mut raw);
@@ -279,6 +289,17 @@ fn capture_loop(out: &Arc<Mutex<[f32; NUM_BANDS]>>, stop: &AtomicBool, has_signa
                 if let Ok(mut g) = out.lock() {
                     *g = smoothed;
                 }
+                std::thread::sleep(crate::power_lifecycle::tier_duration(
+                    Duration::from_millis(16),
+                    Duration::from_millis(33),
+                    Duration::from_millis(50),
+                ));
+            } else {
+                std::thread::sleep(crate::power_lifecycle::tier_duration(
+                    Duration::from_millis(18),
+                    Duration::from_millis(33),
+                    Duration::from_millis(50),
+                ));
             }
         }
         unsafe {

@@ -139,11 +139,13 @@ fn list_drives_except(skip: u32) -> Vec<Drive> {
         })
         .collect();
     let deadline = std::time::Instant::now() + NETWORK_WAIT;
+    let local_deadline = std::time::Instant::now() + std::time::Duration::from_millis(1_500);
     let mut drives: Vec<Drive> = letters
         .into_iter()
         .zip(asks)
         .map(|((letter, kind), rx)| {
-            let got = if kind == DriveKind::Network { rx.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())).ok() } else { rx.recv().ok() };
+            let d = if kind == DriveKind::Network { deadline } else { local_deadline };
+            let got = rx.recv_timeout(d.saturating_duration_since(std::time::Instant::now())).ok();
             got.unwrap_or_else(|| {
                 if kind == DriveKind::Network {
                     log::info!("drives: {letter}: did not answer in time (a network drive whose server is away?), listed without its name");

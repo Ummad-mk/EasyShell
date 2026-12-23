@@ -303,6 +303,19 @@ impl<F: KeyFeed> KeyService<F> {
         }
     }
 
+    /// Updates the heartbeat timestamp during OS sleep/Modern Standby/wake grace without interpreting sleep duration
+    /// as a thread stall (`Why::Stall`), avoiding dual `WH_KEYBOARD_LL` teardown/reinstall storms on the UI thread.
+    pub fn reset_beat_for_sleep(&mut self, fullscreen: bool) {
+        let Some(shared) = self.running.as_ref().map(|r| r.shared.clone()) else { return };
+        let now = self.clock.now_ms();
+        self.last_beat = Some(now);
+        shared.beat(fullscreen);
+        self.last_canary_events = self.canary.events();
+        self.last_hook_events = shared.hook_events();
+        self.unanswered_strikes = 0;
+        self.watchdog.clear();
+    }
+
     /// The interface thread is alive: stamps the heartbeat, hands over whether a full-screen program is in front, and checks that the
     /// hook is still being called. Call it every [`HEARTBEAT_EVERY_MS`](super::shared::HEARTBEAT_EVERY_MS).
     pub fn heartbeat(&mut self, fullscreen: bool) -> Beat {
