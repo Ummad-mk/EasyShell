@@ -130,7 +130,11 @@ pub fn sync(cx: &mut App) {
                 cx.background_executor().timer(wait).await;
                 continue;
             }
-            if !rf_win::power_lifecycle::has_internet() {
+            let online = cx
+                .background_executor()
+                .spawn(async { rf_win::power_lifecycle::has_internet() })
+                .await;
+            if !online {
                 cx.background_executor().timer(std::time::Duration::from_secs(4)).await;
                 continue;
             }

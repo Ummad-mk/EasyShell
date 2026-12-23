@@ -307,10 +307,22 @@ impl LeftIsland {
             // when the reading on the screen was fetched (see `plan::keeps_last_reading`)
             let mut good_at: Option<Instant> = None;
             loop {
+                if let Some(wait) = rf_win::power_lifecycle::post_wake_remaining(3_500) {
+                    cx.background_executor().timer(wait).await;
+                    continue;
+                }
                 // Still the city the user wants? Checked before every request, also after the long wait: a city that was cleared or
                 // changed while this task slept must not cost one more request.
                 if !matches!(this.update(cx, |me, _| me.weather_gen == generation), Ok(true)) {
                     break;
+                }
+                let online = cx
+                    .background_executor()
+                    .spawn(async { rf_win::power_lifecycle::has_internet() })
+                    .await;
+                if !online {
+                    cx.background_executor().timer(std::time::Duration::from_secs(4)).await;
+                    continue;
                 }
                 // the requests block (and so does Windows' answer about the position): a worker thread; the feed comes back with what it holds
                 let (back, outcome) = cx
