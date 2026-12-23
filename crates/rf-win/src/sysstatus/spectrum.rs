@@ -223,7 +223,8 @@ fn capture_loop(out: &Arc<Mutex<[f32; NUM_BANDS]>>, stop: &AtomicBool, has_signa
     let mut raw = [0.0f32; NUM_BANDS];
 
     while !stop.load(Ordering::Relaxed) {
-        if crate::power_lifecycle::is_suspended() {
+        if crate::power_lifecycle::is_suspended() || crate::power_lifecycle::in_wake_window(1_500) {
+            has_signal.store(false, Ordering::Relaxed);
             std::thread::sleep(Duration::from_millis(120));
             continue;
         }
@@ -234,7 +235,7 @@ fn capture_loop(out: &Arc<Mutex<[f32; NUM_BANDS]>>, stop: &AtomicBool, has_signa
             continue;
         };
         let frame_stride = channels as usize * bytes_per_sample as usize;
-        while !stop.load(Ordering::Relaxed) && !crate::power_lifecycle::is_suspended() {
+        'session: while !stop.load(Ordering::Relaxed) && !crate::power_lifecycle::is_suspended() {
             let mut packet_frames = match unsafe { capture.GetNextPacketSize() } {
                 Ok(n) => n,
                 Err(_) => break,
@@ -256,7 +257,8 @@ fn capture_loop(out: &Arc<Mutex<[f32; NUM_BANDS]>>, stop: &AtomicBool, has_signa
                 let mut flags = 0u32;
                 let hr = unsafe { capture.GetBuffer(&mut data_ptr, &mut frames_read, &mut flags, None, None) };
                 if hr.is_err() {
-                    break;
+                    std::thread::sleep(Duration::from_millis(20));
+                    break 'session;
                 }
                 let silent = (flags & 0x2) != 0; // AUDCLNT_BUFFERFLAGS_SILENT
                 let count = frames_read as usize;
@@ -270,6 +272,9 @@ fn capture_loop(out: &Arc<Mutex<[f32; NUM_BANDS]>>, stop: &AtomicBool, has_signa
                 }
                 let _ = unsafe { capture.ReleaseBuffer(frames_read) };
                 packet_frames = unsafe { capture.GetNextPacketSize() }.unwrap_or(0);
+                if count == 0 {
+                    break;
+                }
             }
             if had_samples {
                 compute_bands(&ring, sample_rate, &mut raw);
@@ -279,6 +284,8 @@ fn capture_loop(out: &Arc<Mutex<[f32; NUM_BANDS]>>, stop: &AtomicBool, has_signa
                 if let Ok(mut g) = out.lock() {
                     *g = smoothed;
                 }
+            } else {
+                std::thread::sleep(Duration::from_millis(12));
             }
         }
         unsafe {

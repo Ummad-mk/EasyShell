@@ -196,6 +196,9 @@ fn show(mon: MonId, cx: &mut App) {
         let mut was_down = geo::any_button_down();
         loop {
             cx.background_executor().timer(WATCH_EVERY).await;
+            if rf_win::power_lifecycle::is_suspended() {
+                continue;
+            }
             let keep = cx.update(|cx| {
                 let Some((shown, card, pill)) = cx.try_global::<NpHost>().map(|h| (h.shown, h.card_rect, h.pill_rect)) else { return false };
                 if !shown {
@@ -283,6 +286,9 @@ impl NpView {
         self.spring_gen = g;
         self.tick = Some(cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(Duration::from_millis(250)).await;
+            if rf_win::power_lifecycle::is_suspended() {
+                continue;
+            }
             if !matches!(this.update(cx, |v, cx| {
                 if v.open {
                     cx.notify();
@@ -489,7 +495,7 @@ impl Render for NpView {
         let sources = media_snap.sources;
         let source_idx = media_snap.source;
         let playing = session.as_ref().is_some_and(|s| s.playing);
-        if self.open && playing {
+        if self.open && playing && !rf_win::power_lifecycle::is_suspended() {
             window.request_animation_frame();
         }
         let elapsed_s = self.t0.elapsed().as_secs_f32();

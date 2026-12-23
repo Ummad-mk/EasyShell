@@ -61,7 +61,8 @@ pub fn read_devices() -> Vec<DeviceBattery> {
     }
 
     let bt = super::bluetooth::read_once();
-    let raw_levels = super::btaudio::battery_levels();
+    let needs_fallback = bt.devices.iter().any(|d| d.battery.is_none() && d.address.is_some());
+    let raw_levels = if needs_fallback { super::btaudio::battery_levels() } else { Vec::new() };
     let mut seen_addrs: Vec<String> = Vec::new();
 
     for d in &bt.devices {

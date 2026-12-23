@@ -585,17 +585,32 @@ fn render_weather(feed: &MacWidgetFeed) -> AnyElement {
         .into_any_element()
 }
 
-/// Builds a snapshot of all widget feeds cleanly for Desktop Widgets & Notification Center drawer.
-pub fn snapshot_feed(dark: bool, cx: &App) -> MacWidgetFeed {
-    let s = cx.try_global::<crate::settings::Settings>();
-    let temp_f = s.is_some_and(|st| st.temp_unit_fahrenheit);
-    let city_idxs = s.map_or([0, 10, 11, 3], |st| st.dock_widgets.world_cities);
+/// Background-fetched widget snapshot (WinRT Bluetooth, registry time zones, disk-backed screen time).
+#[derive(Clone, Default)]
+pub struct BgWidgetSnapshot {
+    pub batteries: Vec<rf_win::sysstatus::bt_battery::DeviceBattery>,
+    pub world: Vec<rf_win::sysstatus::world_clock::WorldCityTime>,
+    pub screen_time: rf_win::sysstatus::screentime::ScreenTimeSnapshot,
+}
+
+/// Reads heavy widget feeds off the UI thread.
+pub fn read_bg_snapshot(city_idxs: [u8; 4]) -> BgWidgetSnapshot {
     let presets = rf_win::sysstatus::world_clock::preset_cities();
     let chosen: Vec<_> = city_idxs
         .iter()
         .map(|&i| presets.get(usize::from(i)).cloned().unwrap_or_else(|| presets[0].clone()))
         .collect();
-    let world = rf_win::sysstatus::world_clock::now_for(&chosen);
+    BgWidgetSnapshot {
+        batteries: rf_win::sysstatus::bt_battery::read_devices(),
+        world: rf_win::sysstatus::world_clock::now_for(&chosen),
+        screen_time: rf_win::sysstatus::screentime::snapshot(),
+    }
+}
+
+/// Pure UI-thread assembly from a [`BgWidgetSnapshot`] plus in-memory `WeatherState` and `Settings`.
+pub fn assemble_feed(dark: bool, bg: BgWidgetSnapshot, cx: &App) -> MacWidgetFeed {
+    let s = cx.try_global::<crate::settings::Settings>();
+    let temp_f = s.is_some_and(|st| st.temp_unit_fahrenheit);
     let ws = cx.try_global::<super::weather_state::WeatherState>();
     let obs = ws.and_then(|w| w.observation);
     let ext = ws.and_then(|w| w.extended.as_ref());
@@ -607,9 +622,9 @@ pub fn snapshot_feed(dark: bool, cx: &App) -> MacWidgetFeed {
 
     MacWidgetFeed {
         local: rf_win::dock::clock::local_time(),
-        batteries: rf_win::sysstatus::bt_battery::read_devices(),
-        world,
-        screen_time: rf_win::sysstatus::screentime::snapshot(),
+        batteries: bg.batteries,
+        world: bg.world,
+        screen_time: bg.screen_time,
         obs,
         city,
         high_c: ext.and_then(|e| e.high_c),
@@ -618,6 +633,20 @@ pub fn snapshot_feed(dark: bool, cx: &App) -> MacWidgetFeed {
         temp_f,
         dark,
     }
+}
+
+/// Non-blocking fallback feed for first-frame render before the background snapshot arrives.
+pub fn cached_fallback_feed(dark: bool, cx: &App) -> MacWidgetFeed {
+    assemble_feed(dark, BgWidgetSnapshot::default(), cx)
+}
+
+/// Builds a snapshot of all widget feeds synchronously (prefer [`read_bg_snapshot`] + [`assemble_feed`] on background tasks).
+#[allow(dead_code)]
+pub fn snapshot_feed(dark: bool, cx: &App) -> MacWidgetFeed {
+    let city_idxs = cx
+        .try_global::<crate::settings::Settings>()
+        .map_or([0, 10, 11, 3], |st| st.dock_widgets.world_cities);
+    assemble_feed(dark, read_bg_snapshot(city_idxs), cx)
 }
 
 #[cfg(test)]

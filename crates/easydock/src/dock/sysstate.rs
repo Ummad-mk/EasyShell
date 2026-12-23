@@ -182,6 +182,9 @@ pub fn start(right: Entity<RightIsland>, cx: &mut App) {
         cx.spawn(async move |cx| {
             loop {
                 cx.background_executor().timer(std::time::Duration::from_secs(30)).await;
+                if rf_win::power_lifecycle::is_suspended() {
+                    continue;
+                }
                 let now = cx.background_executor().spawn(async { rf_win::sysstatus::power::read() }).await;
                 let _ = cx.update(|cx| {
                     let before = cx.try_global::<SysState>().map(|s| s.battery);

@@ -243,12 +243,19 @@ pub fn ensure_started() {
             let Some(exe) = (!idle).then(active_foreground_exe).flatten() else { continue };
             let lt = crate::dock::clock::local_time();
             let today = format!("{:04}-{:02}-{:02}", lt.year, lt.month, lt.day);
-            let mut st = state_lock().lock().unwrap_or_else(|p| p.into_inner());
-            record_sample(&mut st.data, &today, lt.hour, &exe, TICK_SECS, false);
-            st.dirty_ticks += 1;
-            if st.dirty_ticks >= 4 {
-                st.dirty_ticks = 0;
-                save_store(&st.data);
+            let snapshot_to_save = {
+                let mut st = state_lock().lock().unwrap_or_else(|p| p.into_inner());
+                record_sample(&mut st.data, &today, lt.hour, &exe, TICK_SECS, false);
+                st.dirty_ticks += 1;
+                if st.dirty_ticks >= 4 {
+                    st.dirty_ticks = 0;
+                    Some(st.data.clone())
+                } else {
+                    None
+                }
+            };
+            if let Some(data) = snapshot_to_save {
+                save_store(&data);
             }
         }
     });

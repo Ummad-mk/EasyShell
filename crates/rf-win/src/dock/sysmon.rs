@@ -1422,10 +1422,13 @@ impl Sampler {
         let (ram_pct, ram_used_gb, ram_free_gb, ram_total_gb) = read_memory();
         let ram_app_gb = (ram_used_gb - perf.kernel_gb).max(0.0);
 
+        let poll_nvml = crate::power_lifecycle::should_poll_nvml(want_dgpu);
         let refresh_slow = self.slow_tick % 3 == 0;
         self.slow_tick = self.slow_tick.wrapping_add(1);
         if refresh_slow {
-            self.cached_gpu = read_gpu_vram();
+            if poll_nvml || self.cached_gpu.3.is_empty() {
+                self.cached_gpu = read_gpu_vram();
+            }
             self.cached_disk = read_disk_c();
             self.cached_battery = read_battery_detail();
             self.cached_battery.temp_from_hardware = self.cached_battery.temp_c.is_some();
@@ -1460,7 +1463,6 @@ impl Sampler {
         let acpi_primary = sensors.first().map(|s| s.temp_c);
         let acpi_secondary = sensors.get(1).map(|s| s.temp_c);
 
-        let poll_nvml = crate::power_lifecycle::should_poll_nvml(want_dgpu);
         let nvml_temp = if poll_nvml { self.nvml.as_ref().and_then(NvmlSensor::read_temp) } else { None };
         let gpu_util_pct = (if poll_nvml { self.nvml.as_ref().and_then(NvmlSensor::read_util) } else { None }).or(igpu_3d_pct);
         let gpu_ghz = if poll_nvml { self.nvml.as_ref().and_then(NvmlSensor::read_ghz) } else { None };
