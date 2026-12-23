@@ -2024,11 +2024,31 @@ impl Engine {
     fn draw_dirty(&mut self) {
         let now = Instant::now();
         let gap = rest::gap_for(rest::behind_fps_for(self.power));
-        let todo: Vec<isize> =
-            self.wins.values().filter(|w| w.active() && w.dirty && w.draw_due(now, gap)).map(|w| w.hwnd).collect();
+        let todo: Vec<isize> = self
+            .wins
+            .values()
+            .filter(|w| {
+                if shape_is_empty(w.shape) {
+                    w.visible && w.dirty && (w.had_picture || w.presented.is_some())
+                } else {
+                    w.active() && w.dirty && w.draw_due(now, gap)
+                }
+            })
+            .map(|w| w.hwnd)
+            .collect();
         for k in todo {
             let Some(gfx) = self.gfx.as_ref() else { return };
             let Some(w) = self.wins.get_mut(&k) else { continue };
+            if shape_is_empty(w.shape) {
+                if let Some(t) = w.target.as_ref() {
+                    let _ = unsafe { t.clear_and_present(gfx) };
+                }
+                w.had_picture = false;
+                w.presented = None;
+                w.stale = false;
+                w.dirty = false;
+                continue;
+            }
             let looked = w.stale;
             let Some(hmon) = w.geo.map(|g| g.hmon) else { continue };
             // A parked session has not been resumed yet (see `sync_monitors`): its mirror is from before the pause.

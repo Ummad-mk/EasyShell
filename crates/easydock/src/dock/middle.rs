@@ -1432,7 +1432,11 @@ impl Render for MiddleIsland {
             }
             let glass_px = [ml * env.scale, mt * env.scale, gw * env.scale, gh * env.scale];
             let r = (gw * 0.5).max(0.5);
-            let parts = hit::parts(glass_px, r * env.scale, &[], (pw * env.scale).round() as i32, (ph * env.scale).round() as i32);
+            let parts = if ep.handle_visible {
+                hit::parts(glass_px, r * env.scale, &[], (pw * env.scale).round() as i32, (ph * env.scale).round() as i32)
+            } else {
+                Vec::new()
+            };
             let visible_glass = if ep.handle_visible { glass_px } else { [0.0; 4] };
             host::set_middle_frame(mon, &self.glass, visible_glass, parts, cx);
             let dark = pal.mix < 0.5;
@@ -1706,8 +1710,14 @@ impl Render for MiddleIsland {
         let active_boxes = if edge_anim.is_some_and(|ea| ea < 0.98) { &[][..] } else { &boxes[..] };
         // Keep a stable Win32 window region (`full_physical_glass`) while animating so DWM never stalls
         // on per-frame `SetWindowRgn` calls; `glass.set_shape` + `overflow_hidden` clip the growing/shrinking panel.
-        let region_glass = if edge_anim.is_some_and(|ea| ea < 1.0) { full_physical_glass } else { physical_glass };
-        let parts = hit::parts(region_glass, glass_r, active_boxes, (physical_w * scale).round() as i32, (physical_h * scale).round() as i32);
+        // When `physical_glass` has contracted to empty (`<= 0.5` px), pass empty parts so the window region
+        // clips away every pixel cleanly instead of leaving the full region open.
+        let parts = if physical_glass[2] <= 0.5 || physical_glass[3] <= 0.5 {
+            Vec::new()
+        } else {
+            let region_glass = if edge_anim.is_some_and(|ea| ea < 1.0) { full_physical_glass } else { physical_glass };
+            hit::parts(region_glass, glass_r, active_boxes, (physical_w * scale).round() as i32, (physical_h * scale).round() as i32)
+        };
         host::set_middle_frame(mon, &self.glass, physical_glass, parts, cx);
         // side islands that are as tall as the dock (a setting) are as low as it is while it is thin
         host::set_side_squeeze(mon, &sq, cx);
@@ -1919,15 +1929,41 @@ impl Render for MiddleIsland {
         } else {
             wash_bg
         }
-        .map(|bg| {
-            let glass_x_phys = if left_edge { mb } else { pic.glass[1] };
-            div()
-                .absolute()
-                .when(!vertical, |d| d.left(u(pic.glass[0])).top(u(pic.glass[1])).w(u(pic.glass[2])).h(px(glass_h)))
-                .when(vertical, |d| d.top(u(pic.glass[0])).left(u(glass_x_phys)).h(u(pic.glass[2])).w(px(glass_h)))
-                .rounded(u(radius()))
-                .bg(bg)
-                .when(super::look::emperor(), |d| d.border_1().border_color(rgb(super::look::EMPEROR_GOLD)))
+        .and_then(|bg| {
+            // In Split / Edge Panel mode, track the animated `physical_glass` rect (converting device px
+            // back to GPUI logical px via `env.scale`) so Translucent/Acrylic `wash_bg` shrinks smoothly
+            // with the glass and disappears completely when collapsed instead of lingering across `pic.glass`.
+            if edge_anim.is_some() {
+                if physical_glass[2] <= 0.5 || physical_glass[3] <= 0.5 {
+                    return None;
+                }
+                let [fx, fy, fw, fh] = physical_glass.map(|v| v / env.scale);
+                let fr = (glass_r / env.scale).min((fw.min(fh) * 0.5).max(0.0));
+                let fade = if !ep_visible && fw < 16.0 { (fw / 16.0).clamp(0.0, 1.0) } else { 1.0 };
+                let bg = Hsla { a: bg.a * fade, ..bg };
+                Some(
+                    div()
+                        .absolute()
+                        .left(px(fx))
+                        .top(px(fy))
+                        .w(px(fw))
+                        .h(px(fh))
+                        .rounded(px(fr))
+                        .bg(bg)
+                        .when(super::look::emperor(), |d| d.border_1().border_color(rgb(super::look::EMPEROR_GOLD))),
+                )
+            } else {
+                let glass_x_phys = if left_edge { mb } else { pic.glass[1] };
+                Some(
+                    div()
+                        .absolute()
+                        .when(!vertical, |d| d.left(u(pic.glass[0])).top(u(pic.glass[1])).w(u(pic.glass[2])).h(px(glass_h)))
+                        .when(vertical, |d| d.top(u(pic.glass[0])).left(u(glass_x_phys)).h(u(pic.glass[2])).w(px(glass_h)))
+                        .rounded(u(radius()))
+                        .bg(bg)
+                        .when(super::look::emperor(), |d| d.border_1().border_color(rgb(super::look::EMPEROR_GOLD))),
+                )
+            }
         });
         let handle_grip = (handle_grip_alpha > 0.02).then(|| {
             let dark = pal.mix < 0.5;
