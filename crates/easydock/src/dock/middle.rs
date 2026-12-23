@@ -1456,6 +1456,7 @@ impl Render for MiddleIsland {
                     }
                 }))
                 .when(ep.handle_visible, |d| {
+                    let wash = (!fallback && !super::look::emperor()).then(|| super::look::glass_wash(dark)).flatten();
                     d.child(
                         div()
                             .absolute()
@@ -1465,6 +1466,7 @@ impl Render for MiddleIsland {
                             .h(px(gh))
                             .rounded(px(r))
                             .when(fallback, |d| d.bg(pal.fallback_fill().hsla()).border_1().border_color(rim))
+                            .when_some(wash, |d, w| d.bg(w.hsla()))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -1906,14 +1908,23 @@ impl Render for MiddleIsland {
 
         // The glass paints its own fill only while the engine's glass is not running. The window is bigger than the glass, so the fill is
         // the glass's rectangle in it (`pic.glass`), not the whole view; its colours are the tone's, as on main.
-        let fill = fallback.then(|| {
+        let wash_bg = (!fallback && !super::look::emperor())
+            .then(|| super::look::glass_wash(pal.mix < 0.5))
+            .flatten()
+            .map(|w| w.hsla());
+        let fill = if fallback {
+            Some(pal.fallback_fill().hsla())
+        } else {
+            wash_bg
+        }
+        .map(|bg| {
             let glass_x_phys = if left_edge { mb } else { pic.glass[1] };
             div()
                 .absolute()
                 .when(!vertical, |d| d.left(u(pic.glass[0])).top(u(pic.glass[1])).w(u(pic.glass[2])).h(px(glass_h)))
                 .when(vertical, |d| d.top(u(pic.glass[0])).left(u(glass_x_phys)).h(u(pic.glass[2])).w(px(glass_h)))
                 .rounded(u(radius()))
-                .bg(pal.fallback_fill().hsla())
+                .bg(bg)
                 .when(super::look::emperor(), |d| d.border_1().border_color(rgb(super::look::EMPEROR_GOLD)))
         });
         let handle_grip = (handle_grip_alpha > 0.02).then(|| {
