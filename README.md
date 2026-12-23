@@ -12,16 +12,16 @@
 
 Replace the static Windows taskbar with an edge-to-edge **EasyBar**, an adaptive **Dynamic-Island Top Pill**, a liquid-glass **Apps Edge Panel**, live **Now Playing & 24-Band FFT Deck**, **6 Detailed EasyWidgets**, **EasyStats Menus**, **EasyBattery** (direct Lenovo Bypass Charging), **Region Snip + Windows OCR**, **8 Built-In Themes**, and the 5-tab **EasyShell Hub**.
 
-[![Latest Release](https://img.shields.io/github/v/release/Ummad-mk/EasyShell?style=for-the-badge&color=0078D4&label=Release)](https://github.com/Ummad-mk/EasyShell/releases/tag/v1.0.3)
+[![Latest Release](https://img.shields.io/github/v/release/Ummad-mk/EasyShell?style=for-the-badge&color=0078D4&label=Release)](https://github.com/Ummad-mk/EasyShell/releases/tag/v1.0.4)
 [![Built with Rust](https://img.shields.io/badge/Rust-Edition%202024-F74C00?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Rendering](https://img.shields.io/badge/GPUI%20%2B%20D3D11-DirectComposition-111827?style=for-the-badge&logo=windows&logoColor=38BDF8)](crates/rf-glass)
 [![Platform](https://img.shields.io/badge/Windows%2010%20%2F%2011-x64-0078D4?style=for-the-badge&logo=windows)](https://github.com/Ummad-mk/EasyShell/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-2EA44F?style=for-the-badge)](Cargo.toml)
 
 <p>
-  <a href="https://github.com/Ummad-mk/EasyShell/releases/tag/v1.0.3"><strong>Download v1.0.3</strong></a>
+  <a href="https://github.com/Ummad-mk/EasyShell/releases/tag/v1.0.4"><strong>Download v1.0.4</strong></a>
   &nbsp;&bull;&nbsp;
-  <a href="#whats-new-in-v103">What's New</a>
+  <a href="#whats-new-in-v104">What's New</a>
   &nbsp;&bull;&nbsp;
   <a href="#live-demos">Live Demos</a>
   &nbsp;&bull;&nbsp;
@@ -54,10 +54,14 @@ Built from scratch on **GPUI**, **Direct3D 11**, **Windows.Graphics.Capture**, a
 
 ---
 
-## What's New in v1.0.3
+## What's New in v1.0.4
+
+- **Overhauled Now Playing Audio Deck:** Rebuilt into a clean macOS Control Centre-style deck (`420x280`) across all 8 themes — featuring a framed `76x76` artwork squircle with subtle accent halo & live corner EQ indicator, borderless 30-bar harmonic WASAPI FFT spectrum, precision halo seekbar, refined borderless transport controls with proper arrowed Shuffle/Repeat glyphs and luminous center Play/Pause button, and an encapsulated output-device + volume capsule bar.
+- **Translucent / Acrylic Dock Ghost Mark Fix:** Fixed the faint expanded vertical pill mark left behind after collapsing the Edge Panel in Translucent/Acrylic modes by scaling `glass_wash` to the animated `physical_glass` rect, clearing Win32 `SetWindowRgn` when contracted to empty or when the handle is hidden, and clearing DirectComposition swapchains cleanly on empty glass shapes in `rf-glass`.
+
+### Previously in v1.0.3
 
 - **Battery & Power Optimization Overhaul:** Global `PowerTier` (`Ac` / `Battery` / `EnergySaver`) scaling, Windows **EcoQoS** on background worker threads, zero-sleep WASAPI loop fixes, D3cold-safe lazy NVML initialization, `PSGlass` single-tap blur fast-path (~3x lower shader texture bandwidth), `RegNotifyChangeKeyValue` for privacy sensors, `ReadDirectoryChangesW` for settings reloads, and `Condvar`-parked sleep waits.
-- **Redesigned Now Playing Box:** Full 8-theme support, framed `82x82` artwork with grooved spinning vinyl disc, sleek recessed **24-bar capsule FFT equalizer**, battery-tiered animation (`33ms` / `66ms` / `120ms`), interactive seekbar + `-15s` / `+15s` + Shuffle/Repeat, and integrated audio device + volume slider.
 - **Upgraded 8-Theme HyperGlass OSD Pill:** Floating click-through pill with subtle inner specular rim, glowing icon badge, status/lock pills, smooth slider tracks, full 8-theme parity + `PopupGlass`, zero idle UI wakes while hidden, and no animation frames during static holds.
 - **Detailed 6-Card EasyWidgets:** Upgraded **Digital Clock** (60 perimeter ticks, cardinal marks, AM/PM pill, weekday/date), **Month Calendar** (full month-year + today badge), **Batteries** (4 Bluetooth/laptop ring gauges with device names & charging bolt badges), **World Clock** (Sun/Moon day-night dials + digital readouts), **Screen Time** (24h activity bars + yesterday delta + Top Apps progress bars), and **Weather** (Feels-like, humidity, wind, rain/UV + recessed 6-hour forecast card).
 - **Streamlined EasyBar Telemetry:** Removed the FPS counter from EasyBar and laid out the Battery meter with **icon, percentage, and status text side-by-side** (`[Icon] [%] [AC/CHG/3:08]`).
@@ -268,7 +272,7 @@ Switch themes live across **Dock**, **EasyBar**, **EasyShell Hub**, **Now Playin
 
 ## Battery, Sleep & Performance Engineering
 
-EasyShell `v1.0.3` is engineered for laptops running on battery without disabling features or degrading any theme's appearance:
+EasyShell `v1.0.4` is engineered for laptops running on battery without disabling features or degrading any theme's appearance:
 
 | Subsystem | Engineering Optimization |
 | --- | --- |
@@ -296,7 +300,7 @@ EasyShell `v1.0.3` is engineered for laptops running on battery without disablin
 
 ## Quick Start
 
-1. Download **`EasyDock-v1.0.3-win64.zip`** (or the individual executables) from [**GitHub Releases (`v1.0.3`)**](https://github.com/Ummad-mk/EasyShell/releases/tag/v1.0.3).
+1. Download **`EasyDock-v1.0.4-win64.zip`** (or the individual executables) from [**GitHub Releases (`v1.0.4`)**](https://github.com/Ummad-mk/EasyShell/releases/tag/v1.0.4).
 2. Extract **`EasyDock.exe`**, **`EasyDockHub.exe`**, and **`easydock-shellguard.exe`** into the same folder.
 3. Launch **`EasyDock.exe`** to start EasyShell, or open **`EasyDockHub.exe`** to customize EasyBar, themes, widgets, startup autostart, and power settings.
 
