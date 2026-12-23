@@ -122,25 +122,28 @@ impl OemVendor {
 }
 
 pub fn detect_oem_vendor() -> OemVendor {
-    let mfg = windows_registry::LOCAL_MACHINE
-        .open(r"SYSTEM\HardwareConfig\Current")
-        .ok()
-        .and_then(|k| k.get_string("SystemManufacturer").ok())
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    if mfg.contains("lenovo") {
-        OemVendor::Lenovo
-    } else if mfg.contains("asus") || mfg.contains("asustek") {
-        OemVendor::Asus
-    } else if mfg.contains("micro-star") || mfg.contains("msi") {
-        OemVendor::Msi
-    } else if mfg.contains("dell") {
-        OemVendor::Dell
-    } else if mfg.contains("hp") || mfg.contains("hewlett") {
-        OemVendor::Hp
-    } else {
-        OemVendor::Generic
-    }
+    static VENDOR: std::sync::OnceLock<OemVendor> = std::sync::OnceLock::new();
+    *VENDOR.get_or_init(|| {
+        let mfg = windows_registry::LOCAL_MACHINE
+            .open(r"SYSTEM\HardwareConfig\Current")
+            .ok()
+            .and_then(|k| k.get_string("SystemManufacturer").ok())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        if mfg.contains("lenovo") {
+            OemVendor::Lenovo
+        } else if mfg.contains("asus") || mfg.contains("asustek") {
+            OemVendor::Asus
+        } else if mfg.contains("micro-star") || mfg.contains("msi") {
+            OemVendor::Msi
+        } else if mfg.contains("dell") {
+            OemVendor::Dell
+        } else if mfg.contains("hp") || mfg.contains("hewlett") {
+            OemVendor::Hp
+        } else {
+            OemVendor::Generic
+        }
+    })
 }
 
 /// Multi-OEM Battery Charge Control & Lenovo Conservation (Bypass Charging) state via `\\.\EnergyDrv`.
@@ -379,6 +382,15 @@ fn open_energy_drv() -> Result<windows::Win32::Foundation::HANDLE, bool> {
 /// Queries Lenovo Conservation (Bypass Charging) & Rapid Charge state from `\\.\EnergyDrv`.
 pub fn query_conservation() -> ConservationState {
     let vendor = detect_oem_vendor();
+    if vendor != OemVendor::Lenovo {
+        return ConservationState {
+            supported: false,
+            conservation_on: false,
+            rapid_charge_on: false,
+            access_denied: false,
+            vendor,
+        };
+    }
     let h = match open_energy_drv() {
         Ok(h) => h,
         Err(access_denied) => {
@@ -1295,6 +1307,38 @@ impl NvmlSensor {
     }
 }
 
+/// Feature mask controlling which expensive OS/hardware queries `Sampler::sample_masked` executes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SampleMask {
+    pub want_dgpu: bool,
+    pub procs: bool,
+    pub net_disk_pdh: bool,
+    pub gpu_vram: bool,
+    pub disk_space: bool,
+    pub thermals: bool,
+    pub battery_detail: bool,
+    pub nvme_temp: bool,
+    pub ext_sensors: bool,
+    pub fps: bool,
+}
+
+impl SampleMask {
+    pub const fn all(want_dgpu: bool) -> Self {
+        Self {
+            want_dgpu,
+            procs: true,
+            net_disk_pdh: true,
+            gpu_vram: true,
+            disk_space: true,
+            thermals: true,
+            battery_detail: true,
+            nvme_temp: true,
+            ext_sensors: true,
+            fps: true,
+        }
+    }
+}
+
 /// Stateful EasyStats Menus telemetry sampler.
 pub struct Sampler {
     last: Option<(u64, u64, u64)>,
@@ -1306,6 +1350,7 @@ pub struct Sampler {
     perf_info: Option<PerfInfoReader>,
     pdh: Option<PdhThermal>,
     nvml: Option<NvmlSensor>,
+    nvml_tried: bool,
     /// Tiered slow-poll counter: refreshes heavy DXGI/Disk/SetupAPI/EnergyDrv every 3 ticks (~3 s).
     slow_tick: u32,
     cached_gpu: (u8, f32, f32, String),
@@ -1344,7 +1389,8 @@ impl Sampler {
             cpu_power: CpuPowerReader::open(cpu_threads as usize),
             perf_info: PerfInfoReader::open(),
             pdh: PdhThermal::open(),
-            nvml: NvmlSensor::open(),
+            nvml: None,
+            nvml_tried: false,
             slow_tick: 0,
             cached_gpu: (0, 0.0, 0.0, String::new()),
             cached_disk: (0, 0.0, 0.0, 0.0),
@@ -1363,15 +1409,21 @@ impl Sampler {
     }
 
     pub fn sample(&mut self) -> Snapshot {
-        self.sample_with(false)
+        self.sample_masked(SampleMask::all(false))
     }
 
     /// Samples telemetry with a D3cold-safe NVIDIA discrete GPU guard: when `want_dgpu` is false,
     /// NVML is suppressed on DC battery and always suppressed while suspended or within 2.5s of OS wake.
     pub fn sample_with(&mut self, want_dgpu: bool) -> Snapshot {
+        self.sample_masked(SampleMask::all(want_dgpu))
+    }
+
+    /// Samples only the telemetry subsystems enabled by `mask`, skipping unused PDH/DXGI/NVMe/IOCTL/proc walks.
+    pub fn sample_masked(&mut self, mask: SampleMask) -> Snapshot {
         if crate::power_lifecycle::is_suspended() || crate::power_lifecycle::in_wake_window(1_500) {
             return self.last_snapshot.clone();
         }
+        let want_dgpu = mask.want_dgpu;
         let (cpu_pct, cpu_user_pct, cpu_system_pct) = if let Some(cur) = read_cpu_times() {
             let split = if let Some(prev) = self.last {
                 cpu_split_from_deltas(
@@ -1400,14 +1452,36 @@ impl Sampler {
             }
         }
 
-        let core_pcts = self.nt.as_mut().map_or_else(Vec::new, NtReader::read_core_pcts);
-        let (top_cpu_procs, top_mem_procs) = self
-            .nt
-            .as_mut()
-            .map_or_else(|| (Vec::new(), Vec::new()), NtReader::read_top_processes);
+        let core_pcts = if mask.procs {
+            self.nt.as_mut().map_or_else(Vec::new, NtReader::read_core_pcts)
+        } else {
+            Vec::new()
+        };
+        let (top_cpu_procs, top_mem_procs) = if mask.procs {
+            self.nt.as_mut().map_or_else(|| (Vec::new(), Vec::new()), NtReader::read_top_processes)
+        } else {
+            (Vec::new(), Vec::new())
+        };
 
-        let (cpu_ghz, cpu_max_ghz) = self.cpu_power.as_ref().map_or((None, None), |p| p.read_ghz());
-        let perf = self.perf_info.as_ref().map_or(
+        let (cpu_ghz, cpu_max_ghz) = if mask.procs || mask.thermals {
+            self.cpu_power.as_ref().map_or((None, None), |p| p.read_ghz())
+        } else {
+            (None, None)
+        };
+        let perf = if mask.procs || mask.net_disk_pdh {
+            self.perf_info.as_ref().map_or(
+                PerfMetrics {
+                    process_count: 0,
+                    thread_count: 0,
+                    kernel_gb: 0.0,
+                    cached_gb: 0.0,
+                    swap_used_gb: 0.0,
+                    swap_total_gb: 0.0,
+                    pressure_pct: 0,
+                },
+                PerfInfoReader::read,
+            )
+        } else {
             PerfMetrics {
                 process_count: 0,
                 thread_count: 0,
@@ -1416,9 +1490,8 @@ impl Sampler {
                 swap_used_gb: 0.0,
                 swap_total_gb: 0.0,
                 pressure_pct: 0,
-            },
-            PerfInfoReader::read,
-        );
+            }
+        };
         let (ram_pct, ram_used_gb, ram_free_gb, ram_total_gb) = read_memory();
         let ram_app_gb = (ram_used_gb - perf.kernel_gb).max(0.0);
 
@@ -1426,22 +1499,34 @@ impl Sampler {
         let refresh_slow = self.slow_tick % 3 == 0;
         self.slow_tick = self.slow_tick.wrapping_add(1);
         if refresh_slow {
-            if poll_nvml || self.cached_gpu.3.is_empty() {
+            if mask.gpu_vram && (poll_nvml || self.cached_gpu.3.is_empty()) {
                 self.cached_gpu = read_gpu_vram();
             }
-            self.cached_disk = read_disk_c();
-            self.cached_battery = read_battery_detail();
-            self.cached_battery.temp_from_hardware = self.cached_battery.temp_c.is_some();
-            self.cached_conservation = query_conservation();
-            self.cached_disk_temp = read_nvme_temp_c();
-            self.cached_ext_sensors = read_optional_hw_sensors();
+            if mask.disk_space {
+                self.cached_disk = read_disk_c();
+            }
+            if mask.battery_detail {
+                self.cached_battery = read_battery_detail();
+                self.cached_battery.temp_from_hardware = self.cached_battery.temp_c.is_some();
+                self.cached_conservation = query_conservation();
+            }
+            if mask.nvme_temp {
+                self.cached_disk_temp = read_nvme_temp_c();
+            }
+            if mask.ext_sensors {
+                self.cached_ext_sensors = read_optional_hw_sensors();
+            }
         }
         let (gpu_pct, gpu_used_gb, gpu_total_gb, gpu_name) = self.cached_gpu.clone();
         let (disk_pct, disk_used_gb, disk_free_gb, disk_total_gb) = self.cached_disk;
 
-        let (net_down_bps, net_up_bps) = self.net_io.sample();
-        let (disk_read_bps, disk_write_bps, igpu_3d_pct) = self.pdh_ext.as_ref().map_or((0, 0, None), PdhExtReader::sample);
-        let fps = self.fps_reader.sample();
+        let (net_down_bps, net_up_bps) = if mask.net_disk_pdh { self.net_io.sample() } else { (0, 0) };
+        let (disk_read_bps, disk_write_bps, igpu_3d_pct) = if mask.net_disk_pdh || mask.gpu_vram {
+            self.pdh_ext.as_ref().map_or((0, 0, None), PdhExtReader::sample)
+        } else {
+            (0, 0, None)
+        };
+        let fps = if mask.fps { self.fps_reader.sample() } else { None };
 
         let push_ring_u8 = |v: &mut Vec<(u8, u8)>, val: (u8, u8)| {
             if v.len() >= 60 {
@@ -1459,10 +1544,18 @@ impl Sampler {
         push_ring_u64(&mut self.net_up_hist, net_up_bps);
         push_ring_u64(&mut self.net_down_hist, net_down_bps);
 
-        let mut sensors = self.pdh.as_ref().map_or_else(Vec::new, PdhThermal::read_zones);
+        let mut sensors = if mask.thermals {
+            self.pdh.as_ref().map_or_else(Vec::new, PdhThermal::read_zones)
+        } else {
+            Vec::new()
+        };
         let acpi_primary = sensors.first().map(|s| s.temp_c);
         let acpi_secondary = sensors.get(1).map(|s| s.temp_c);
 
+        if poll_nvml && !self.nvml_tried {
+            self.nvml_tried = true;
+            self.nvml = NvmlSensor::open();
+        }
         let nvml_temp = if poll_nvml { self.nvml.as_ref().and_then(NvmlSensor::read_temp) } else { None };
         let gpu_util_pct = (if poll_nvml { self.nvml.as_ref().and_then(NvmlSensor::read_util) } else { None }).or(igpu_3d_pct);
         let gpu_ghz = if poll_nvml { self.nvml.as_ref().and_then(NvmlSensor::read_ghz) } else { None };

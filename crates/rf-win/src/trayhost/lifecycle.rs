@@ -9,12 +9,12 @@
 
 use super::traits::{Broadcast, TrayWindow};
 
-/// The tick period.
-pub const TICK_MS: u32 = 250;
+/// The tick period (1s saves 4x idle wakeups vs 250ms while preserving 4s mirror / 5s sweep cadence).
+pub const TICK_MS: u32 = 1_000;
 /// Mirror Explorer's rectangles every this many ticks (4 s).
-pub const MIRROR_EVERY: u32 = 16;
+pub const MIRROR_EVERY: u32 = 4;
 /// Sweep for dead owners every this many ticks (5 s).
-pub const SWEEP_EVERY: u32 = 20;
+pub const SWEEP_EVERY: u32 = 5;
 
 /// Whether a window property of Explorer's `Shell_TrayWnd` is copied onto ours. Programs (and Windows' own parts) that find the
 /// taskbar through the first `Shell_TrayWnd` read FACTS about it from these: the window of the taskbar buttons (`TaskbandHWND`, which
@@ -310,8 +310,8 @@ mod tests {
                 sweeps.push(n);
             }
         }
-        assert_eq!(mirrors, vec![16, 32, 48, 64, 80]);
-        assert_eq!(sweeps, vec![20, 40, 60, 80]);
+        assert_eq!(mirrors, vec![4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 52, 56, 60, 64, 68, 72, 76, 80]);
+        assert_eq!(sweeps, vec![5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80]);
     }
 
     #[test]

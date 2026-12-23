@@ -229,7 +229,7 @@ impl HideWorld for RealWorld {
         // (a message to Explorer: asked at most twice a second, the edge is looked at more often than that)
         let now = std::time::Instant::now();
         if let Some((at, on)) = self.autohides
-            && now.duration_since(at) < Duration::from_millis(500)
+            && now.duration_since(at) < Duration::from_secs(5)
         {
             return on;
         }
@@ -427,7 +427,7 @@ const TIMER_FOLLOW: usize = 4;
 /// While the dock lets go of its band: a short look, so that the work area is set within a fraction of a second.
 const TIMER_EDGE: usize = 5;
 const EDGE_LOOK_MS: u32 = 100;
-const TICK_MS: u32 = 1_000;
+const TICK_MS: u32 = 2_000;
 const DISPLAY_DEBOUNCE_MS: u32 = 400;
 const WORK_DEBOUNCE_MS: u32 = 300;
 /// Explorer creates the secondary taskbars a moment after `TaskbarCreated`: look again after these.

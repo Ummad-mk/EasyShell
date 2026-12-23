@@ -16,8 +16,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::w;
 
-/// How often the UI thread is asked.
-const EVERY: Duration = Duration::from_secs(2);
+/// How often the UI thread is asked (on AC; scaled back on battery/Energy Saver).
+const EVERY: Duration = Duration::from_secs(5);
 /// Longer than this without an answer is a hold worth a line.
 const HELD_FOR: Duration = Duration::from_secs(1);
 
@@ -34,9 +34,15 @@ pub fn start(what: &'static str) {
     };
     let raw = h.0 as isize;
     let _ = std::thread::Builder::new().name("ui-watch".into()).spawn(move || {
+        crate::power_lifecycle::apply_eco_qos();
         let h = HWND(raw as *mut _);
         loop {
-            std::thread::sleep(EVERY);
+            let wait = crate::power_lifecycle::tier_duration(EVERY, Duration::from_secs(10), Duration::from_secs(15));
+            std::thread::sleep(wait);
+            if crate::power_lifecycle::is_suspended() {
+                crate::power_lifecycle::wait_while_suspended(Duration::from_secs(60));
+                continue;
+            }
             let asked = Instant::now();
             if answers_within(h, HELD_FOR) {
                 continue;

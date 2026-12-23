@@ -307,7 +307,7 @@ const TIMER_DEBOUNCE: usize = 2;
 const TIMER_RETRY: usize = 3;
 /// Delays before retrying a failed or timed-out toolbar registration (31 s total, covering a slow Explorer sign-in; issue 777).
 const RETRY_DELAYS_MS: [u32; 5] = [1_000, 2_000, 4_000, 8_000, 16_000];
-const POLL_MS: u32 = 500;
+const POLL_MS: u32 = 2_000;
 const DEBOUNCE_MS: u32 = 150;
 
 fn retry_delay_ms(tries: u8) -> u32 {
@@ -1105,9 +1105,14 @@ fn run(ctx: Box<Ctx>, tx: std::sync::mpsc::Sender<Result<isize, String>>) {
         if RegisterShellHookWindow(hwnd).as_bool() {
             (&mut *raw).shell_hooked = true;
         }
-        // Modern Standby (S0ix) & display-off notifications (`DEVICE_NOTIFY_WINDOW_HANDLE = 0`) + lock-screen events.
+        let _ = crate::power_lifecycle::refresh_power_tier();
+        // Modern Standby (S0ix) & display-off notifications (`DEVICE_NOTIFY_WINDOW_HANDLE = 0`) + lock-screen & AC/Saver events.
+        const GUID_ACDC_POWER_SOURCE: windows::core::GUID = windows::core::GUID::from_u128(0x5d3e9a59_e9d5_4b00_a6bd_ff34ff516548);
+        const GUID_POWER_SAVING_STATUS: windows::core::GUID = windows::core::GUID::from_u128(0xe00958c0_c213_4ace_ac77_fecced2eeea5);
         let pwr_disp = RegisterPowerSettingNotification(HANDLE(hwnd.0), &GUID_CONSOLE_DISPLAY_STATE, REGISTER_NOTIFICATION_FLAGS(0)).ok();
         let pwr_mon = RegisterPowerSettingNotification(HANDLE(hwnd.0), &GUID_MONITOR_POWER_ON, REGISTER_NOTIFICATION_FLAGS(0)).ok();
+        let pwr_acdc = RegisterPowerSettingNotification(HANDLE(hwnd.0), &GUID_ACDC_POWER_SOURCE, REGISTER_NOTIFICATION_FLAGS(0)).ok();
+        let pwr_saver = RegisterPowerSettingNotification(HANDLE(hwnd.0), &GUID_POWER_SAVING_STATUS, REGISTER_NOTIFICATION_FLAGS(0)).ok();
         let wts_ok = WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION).is_ok();
         SetTimer(Some(hwnd), TIMER_POLL, POLL_MS, None);
         SYSTEM_WINDOW.store(hwnd.0 as isize, Ordering::SeqCst);
@@ -1135,6 +1140,12 @@ fn run(ctx: Box<Ctx>, tx: std::sync::mpsc::Sender<Result<isize, String>>) {
         if let Some(h) = pwr_mon {
             let _ = UnregisterPowerSettingNotification(h);
         }
+        if let Some(h) = pwr_acdc {
+            let _ = UnregisterPowerSettingNotification(h);
+        }
+        if let Some(h) = pwr_saver {
+            let _ = UnregisterPowerSettingNotification(h);
+        }
         if wts_ok {
             let _ = WTSUnRegisterSessionNotification(hwnd);
         }
@@ -1155,6 +1166,9 @@ unsafe extern "system" fn wndproc(hwnd: windows::Win32::Foundation::HWND, msg: u
     };
     const GUID_CONSOLE_DISPLAY_STATE: windows::core::GUID = windows::core::GUID::from_u128(0x6fe69556_704a_47a0_8f24_c28d936fda47);
     const GUID_MONITOR_POWER_ON: windows::core::GUID = windows::core::GUID::from_u128(0x02731015_4510_4526_99e6_e5a17ebd1aea);
+    const GUID_ACDC_POWER_SOURCE: windows::core::GUID = windows::core::GUID::from_u128(0x5d3e9a59_e9d5_4b00_a6bd_ff34ff516548);
+    const GUID_POWER_SAVING_STATUS: windows::core::GUID = windows::core::GUID::from_u128(0xe00958c0_c213_4ace_ac77_fecced2eeea5);
+    const PBT_APMPOWERSTATUSCHANGE: usize = 0x000A;
     // WM_DWMCOLORIZATIONCOLORCHANGED
     const WM_DWM_COLOR: u32 = 0x0320;
     // PBT_APMSUSPEND / PBT_APMRESUMESUSPEND / PBT_APMRESUMEAUTOMATIC / PBT_POWERSETTINGCHANGE
@@ -1306,26 +1320,36 @@ unsafe extern "system" fn wndproc(hwnd: windows::Win32::Foundation::HWND, msg: u
             WM_POWERBROADCAST => {
                 if wp.0 == PBT_SUSPEND {
                     if crate::power_lifecycle::on_os_suspend() {
+                        let _ = KillTimer(Some(hwnd), TIMER_POLL);
                         crate::glass::notify_suspend();
                         ctx.emit(SystemEvent::Suspending);
                     }
                 } else if wp.0 == PBT_RESUME || wp.0 == PBT_RESUME_USER {
                     if crate::power_lifecycle::on_os_resume() {
+                        let _ = crate::power_lifecycle::refresh_power_tier();
+                        SetTimer(Some(hwnd), TIMER_POLL, POLL_MS, None);
                         crate::glass::notify_resume();
                         ctx.emit(SystemEvent::Resumed);
                         ctx.emit(SystemEvent::TimeChanged);
                         schedule_layout(ctx);
                     }
+                } else if wp.0 == PBT_APMPOWERSTATUSCHANGE {
+                    let _ = crate::power_lifecycle::refresh_power_tier();
                 } else if wp.0 == PBT_POWERSETTINGCHANGE && lp.0 != 0 {
                     let pbs = &*(lp.0 as *const POWERBROADCAST_SETTING);
-                    if (pbs.PowerSetting == GUID_CONSOLE_DISPLAY_STATE || pbs.PowerSetting == GUID_MONITOR_POWER_ON) && pbs.DataLength >= 4 {
+                    if pbs.PowerSetting == GUID_ACDC_POWER_SOURCE || pbs.PowerSetting == GUID_POWER_SAVING_STATUS {
+                        let _ = crate::power_lifecycle::refresh_power_tier();
+                    } else if (pbs.PowerSetting == GUID_CONSOLE_DISPLAY_STATE || pbs.PowerSetting == GUID_MONITOR_POWER_ON) && pbs.DataLength >= 4 {
                         let state = std::ptr::read_unaligned(pbs.Data.as_ptr() as *const u32);
                         match crate::power_lifecycle::on_display_state(state != 0) {
                             crate::power_lifecycle::PowerTransition::Suspended => {
+                                let _ = KillTimer(Some(hwnd), TIMER_POLL);
                                 crate::glass::notify_suspend();
                                 ctx.emit(SystemEvent::Suspending);
                             }
                             crate::power_lifecycle::PowerTransition::Resumed => {
+                                let _ = crate::power_lifecycle::refresh_power_tier();
+                                SetTimer(Some(hwnd), TIMER_POLL, POLL_MS, None);
                                 crate::glass::notify_resume();
                                 ctx.emit(SystemEvent::Resumed);
                                 ctx.emit(SystemEvent::TimeChanged);
@@ -1341,10 +1365,13 @@ unsafe extern "system" fn wndproc(hwnd: windows::Win32::Foundation::HWND, msg: u
                 if wp.0 == WTS_SESSION_LOCK || wp.0 == WTS_SESSION_UNLOCK {
                     match crate::power_lifecycle::on_session_lock(wp.0 == WTS_SESSION_LOCK) {
                         crate::power_lifecycle::PowerTransition::Suspended => {
+                            let _ = KillTimer(Some(hwnd), TIMER_POLL);
                             crate::glass::notify_suspend();
                             ctx.emit(SystemEvent::Suspending);
                         }
                         crate::power_lifecycle::PowerTransition::Resumed => {
+                            let _ = crate::power_lifecycle::refresh_power_tier();
+                            SetTimer(Some(hwnd), TIMER_POLL, POLL_MS, None);
                             crate::glass::notify_resume();
                             ctx.emit(SystemEvent::Resumed);
                             ctx.emit(SystemEvent::TimeChanged);
@@ -1384,8 +1411,8 @@ unsafe extern "system" fn wndproc(hwnd: windows::Win32::Foundation::HWND, msg: u
                         }
                         let _ = check_fullscreen(ctx);
                         ctx.ticks = ctx.ticks.wrapping_add(1);
-                        // every 2 s: a DPI change does not always come with a message to a window that is not shown
-                        if ctx.ticks.is_multiple_of(4) {
+                        let interval = if crate::power_lifecycle::system_on_ac() { 1 } else { 2 };
+                        if ctx.ticks.is_multiple_of(interval) {
                             // (one GetShellWindow call; see shellhost/watch.rs)
                             watch_shell(ctx, Cause::Tick);
                             let now = primary_monitor();

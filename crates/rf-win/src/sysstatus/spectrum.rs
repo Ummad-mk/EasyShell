@@ -218,6 +218,7 @@ impl Drop for CoTaskMemGuard {
 }
 
 fn capture_loop(out: &Arc<Mutex<[f32; NUM_BANDS]>>, stop: &AtomicBool, has_signal: &AtomicBool) {
+    crate::power_lifecycle::apply_eco_qos();
     let mut ring = [0.0f32; FFT_SIZE];
     let mut smoothed = [0.0f32; NUM_BANDS];
     let mut raw = [0.0f32; NUM_BANDS];
@@ -225,7 +226,7 @@ fn capture_loop(out: &Arc<Mutex<[f32; NUM_BANDS]>>, stop: &AtomicBool, has_signa
     while !stop.load(Ordering::Relaxed) {
         if crate::power_lifecycle::is_suspended() || crate::power_lifecycle::in_wake_window(1_500) {
             has_signal.store(false, Ordering::Relaxed);
-            std::thread::sleep(Duration::from_millis(120));
+            crate::power_lifecycle::wait_while_suspended(Duration::from_millis(500));
             continue;
         }
         let session = unsafe { open_loopback() };
@@ -247,7 +248,11 @@ fn capture_loop(out: &Arc<Mutex<[f32; NUM_BANDS]>>, stop: &AtomicBool, has_signa
                 if let Ok(mut g) = out.lock() {
                     *g = smoothed;
                 }
-                std::thread::sleep(Duration::from_millis(18));
+                std::thread::sleep(crate::power_lifecycle::tier_duration(
+                    Duration::from_millis(20),
+                    Duration::from_millis(36),
+                    Duration::from_millis(55),
+                ));
                 continue;
             }
             let mut had_samples = false;
@@ -284,8 +289,17 @@ fn capture_loop(out: &Arc<Mutex<[f32; NUM_BANDS]>>, stop: &AtomicBool, has_signa
                 if let Ok(mut g) = out.lock() {
                     *g = smoothed;
                 }
+                std::thread::sleep(crate::power_lifecycle::tier_duration(
+                    Duration::from_millis(16),
+                    Duration::from_millis(33),
+                    Duration::from_millis(50),
+                ));
             } else {
-                std::thread::sleep(Duration::from_millis(12));
+                std::thread::sleep(crate::power_lifecycle::tier_duration(
+                    Duration::from_millis(18),
+                    Duration::from_millis(33),
+                    Duration::from_millis(50),
+                ));
             }
         }
         unsafe {

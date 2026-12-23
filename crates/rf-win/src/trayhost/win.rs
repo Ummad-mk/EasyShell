@@ -810,6 +810,7 @@ pub(crate) fn request_close(hwnd: isize) {
 }
 
 fn host_thread(cfg: &TrayHostConfig, shared: Arc<Shared>, hs: &Handshake, ready: &crossbeam_channel::Sender<Result<(), String>>) {
+    crate::power_lifecycle::apply_eco_qos();
     unsafe {
         // physical pixels: the rectangles copied from Explorer's windows must match what programs compute from them
         let _ = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);

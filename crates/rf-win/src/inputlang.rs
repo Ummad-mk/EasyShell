@@ -347,6 +347,7 @@ pub fn session_profile() -> Option<Option<(String, String)>> {
     static STARTED: OnceLock<()> = OnceLock::new();
     STARTED.get_or_init(|| {
         let _ = std::thread::Builder::new().name("ime-session".into()).spawn(|| {
+            crate::power_lifecycle::apply_eco_qos();
             if let Err(e) = watch_session_profile(|now| *NOW.lock().unwrap_or_else(|p| p.into_inner()) = Some(now)) {
                 log::info!("inputlang: the session's IME cannot be read ({e}); the dock shows a keyboard for it");
             }
@@ -374,14 +375,19 @@ fn watch_session_profile(tell: impl Fn(Option<(String, String)>)) -> windows::co
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
-            if !crate::power_lifecycle::is_suspended() {
-                let mut p = TF_INPUTPROCESSORPROFILE::default();
-                if profiles.GetActiveProfile(&GUID_TFCAT_TIP_KEYBOARD, &mut p).is_ok() {
-                    tell((p.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR).then(|| (format!("{{{:?}}}", p.clsid), format!("{{{:?}}}", p.guidProfile))));
-                }
+            if crate::power_lifecycle::is_suspended() {
+                crate::power_lifecycle::wait_while_suspended(std::time::Duration::from_secs(60));
+                continue;
             }
-            let sleep_ms = if crate::power_lifecycle::is_suspended() { 1000 } else { 250 };
-            std::thread::sleep(std::time::Duration::from_millis(sleep_ms));
+            let mut p = TF_INPUTPROCESSORPROFILE::default();
+            if profiles.GetActiveProfile(&GUID_TFCAT_TIP_KEYBOARD, &mut p).is_ok() {
+                tell((p.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR).then(|| (format!("{{{:?}}}", p.clsid), format!("{{{:?}}}", p.guidProfile))));
+            }
+            std::thread::sleep(crate::power_lifecycle::tier_duration(
+                std::time::Duration::from_millis(500),
+                std::time::Duration::from_millis(1000),
+                std::time::Duration::from_millis(1500),
+            ));
         }
     }
 }

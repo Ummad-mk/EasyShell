@@ -48,19 +48,28 @@ pub fn lift_for(win: RECT, work_bottom: i32, screen_bottom: i32) -> i32 {
     if (1..=MAX_LIFT).contains(&gap) || (gap < 0 && win.top < work_bottom) { gap } else { 0 }
 }
 
+static CORE_CLASS_U16: [u16; 26] = [
+    b'W' as u16, b'i' as u16, b'n' as u16, b'd' as u16, b'o' as u16, b'w' as u16, b's' as u16, b'.' as u16, b'U' as u16, b'I' as u16, b'.' as u16, b'C' as u16, b'o' as u16, b'r' as u16, b'e' as u16,
+    b'.' as u16, b'C' as u16, b'o' as u16, b'r' as u16, b'e' as u16, b'W' as u16, b'i' as u16, b'n' as u16, b'd' as u16, b'o' as u16, b'w' as u16,
+];
+
 fn is_core_window(hwnd: HWND) -> bool {
     let mut buf = [0u16; 64];
     let n = unsafe { GetClassNameW(hwnd, &mut buf) } as usize;
-    String::from_utf16_lossy(&buf[..n]) == "Windows.UI.Core.CoreWindow"
+    buf[..n] == CORE_CLASS_U16
 }
 
 /// Whether the window belongs to ShellExperienceHost (the banners' host; the class alone is shared by every Store app).
 fn is_shell_experience(hwnd: HWND) -> bool {
     let mut pid = 0u32;
     unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    if pid == 0 {
+        return false;
+    }
     static KNOWN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    if pid != 0 && KNOWN.load(std::sync::atomic::Ordering::Relaxed) == pid {
-        return true;
+    let known = KNOWN.load(std::sync::atomic::Ordering::Relaxed);
+    if known != 0 {
+        return known == pid;
     }
     let yes = crate::tasklist::process_exe_path(pid).and_then(|p| p.file_name().map(|n| n.to_string_lossy().eq_ignore_ascii_case("ShellExperienceHost.exe"))).unwrap_or(false);
     if yes {

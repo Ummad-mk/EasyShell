@@ -234,9 +234,11 @@ pub fn ensure_started() {
     drop(st);
 
     let _ = std::thread::Builder::new().name("rf-screentime".into()).spawn(|| {
+        crate::power_lifecycle::apply_eco_qos();
         loop {
             std::thread::sleep(std::time::Duration::from_secs(TICK_SECS as u64));
             if crate::power_lifecycle::is_suspended() {
+                crate::power_lifecycle::wait_while_suspended(std::time::Duration::from_secs(60));
                 continue;
             }
             let idle = user_idle_ms() >= IDLE_CUTOFF_MS;
@@ -247,7 +249,7 @@ pub fn ensure_started() {
                 let mut st = state_lock().lock().unwrap_or_else(|p| p.into_inner());
                 record_sample(&mut st.data, &today, lt.hour, &exe, TICK_SECS, false);
                 st.dirty_ticks += 1;
-                if st.dirty_ticks >= 4 {
+                if st.dirty_ticks >= 20 {
                     st.dirty_ticks = 0;
                     Some(st.data.clone())
                 } else {

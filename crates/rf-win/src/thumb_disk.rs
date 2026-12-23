@@ -43,7 +43,7 @@ pub const MIN_COST: Duration = Duration::from_millis(2);
 /// JPEG quality of an opaque picture (the probe's measure: 13.5 KB at 256 px).
 const JPEG_QUALITY: u8 = 85;
 /// A hit renews the file's time only when it is older than this, so that reading does not mean writing.
-const TOUCH_AFTER: Duration = Duration::from_secs(3600);
+const TOUCH_AFTER: Duration = Duration::from_secs(86_400);
 /// A temporary file older than this is a crashed writer's.
 const TMP_STALE: Duration = Duration::from_secs(3600);
 const MAGIC: &[u8; 4] = b"RFTC";

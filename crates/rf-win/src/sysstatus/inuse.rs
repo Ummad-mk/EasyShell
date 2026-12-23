@@ -71,6 +71,27 @@ pub fn read() -> InUse {
     InUse { microphone: users_of("microphone"), camera: users_of("webcam") }
 }
 
+/// Watches `ConsentStore\{microphone,webcam}` for registry changes (`RegNotifyChangeKeyValue`) so EasyBar
+/// does not poll the registry every 2 seconds on an idle desktop.
+pub fn subscribe(on_change: impl Fn(InUse) + Send + Sync + 'static) -> crate::desktop::regnotify::RegWatch {
+    let cb = std::sync::Arc::new(on_change);
+    let cb_init = cb.clone();
+    std::thread::Builder::new().name("rf-inuse-init".into()).spawn(move || {
+        crate::power_lifecycle::apply_eco_qos();
+        cb_init(read());
+    }).ok();
+    crate::desktop::regnotify::watch_keys_with(
+        &[
+            r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone",
+            r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\webcam",
+        ],
+        true,
+        std::sync::Arc::new(move |_| {
+            cb(read());
+        }),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

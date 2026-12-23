@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 /// 20 a moving backdrop behind a 900 x 560 window cost about 2 % of a core against 17 % (numbers in `docs/design/dock.md`, "Glass that
 /// is not in front"); how it looks at 20 against 15 was not judged on a screen.
 pub(super) const BEHIND_FPS: f64 = 20.0;
+pub(super) const BEHIND_FPS_BATTERY: f64 = 10.0;
 
 /// A window stays [`Care::Front`] this long after it stopped being the foreground window or under the pointer: a click that moves the
 /// focus from one window to the next, or a pointer that crosses the edge and returns, does not make the frost step down and up again.
@@ -136,6 +137,17 @@ pub(super) fn interval_ticks(normal: i64, pace: Pace, fps: f64) -> i64 {
 pub(super) fn behind_fps() -> f64 {
     static FPS: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
     *FPS.get_or_init(|| std::env::var("RUSTYFILES_GLASS_BG_FPS").ok().and_then(|v| v.trim().parse::<f64>().ok()).filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(BEHIND_FPS))
+}
+
+/// Battery-aware `behind_fps`: keeps AC behavior intact (`BEHIND_FPS`) while halving background pixel re-capture
+/// behind unfocused glass windows on DC battery/Energy Saver without changing theme colors or blur quality.
+pub(super) fn behind_fps_for(power: super::wgc::Power) -> f64 {
+    let base = behind_fps();
+    if power == super::wgc::Power::Battery && base > BEHIND_FPS_BATTERY {
+        BEHIND_FPS_BATTERY
+    } else {
+        base
+    }
 }
 
 /// Whether a window that has a draw waiting may take its turn now. A window in front always may. A window that is seen but not in

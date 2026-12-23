@@ -5,17 +5,25 @@
 //! can quiesce cleanly before suspend (S3, Modern Standby S0ix, display off, or lock screen) and resume
 //! on a single deduplicated, staggered recovery schedule.
 
-use std::sync::LazyLock;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Condvar, LazyLock, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::time::{Duration, Instant};
 
 use windows::Networking::Connectivity::{NetworkConnectivityLevel, NetworkInformation};
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+use windows::Win32::System::Threading::{
+    GetCurrentThread, SetThreadInformation, THREAD_POWER_THROTTLING_CURRENT_VERSION,
+    THREAD_POWER_THROTTLING_EXECUTION_SPEED, THREAD_POWER_THROTTLING_STATE, ThreadPowerThrottling,
+};
 
 static ORIGIN: LazyLock<Instant> = LazyLock::new(Instant::now);
 static OS_SUSPENDED: AtomicBool = AtomicBool::new(false);
 static DISPLAY_OFF: AtomicBool = AtomicBool::new(false);
 static SESSION_LOCKED: AtomicBool = AtomicBool::new(false);
+/// Cached power source + Windows Energy Saver state (`0 = uninitialized`, `1 = AC`, `2 = Battery`, `3 = EnergySaver`).
+static POWER_TIER: AtomicU8 = AtomicU8::new(0);
+/// Condvar signaled whenever the system wakes from suspend/display-off/lock so idle waiters don't spin-poll.
+static WAKE_SIGNAL: LazyLock<(Mutex<u64>, Condvar)> = LazyLock::new(|| (Mutex::new(0), Condvar::new()));
 /// Milliseconds since `ORIGIN` when the most recent OS resume event arrived (`0` = never resumed yet).
 static LAST_RESUME_MS: AtomicU64 = AtomicU64::new(0);
 /// Milliseconds since `ORIGIN` when the last `SystemEvent::Resumed` transition was emitted (debounces dual broadcasts).
@@ -49,6 +57,21 @@ fn record_resume_emit(now: u64) -> bool {
     true
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PowerTier {
+    Ac = 1,
+    Battery = 2,
+    EnergySaver = 3,
+}
+
+fn notify_wake_waiters() {
+    let (lock, cvar) = &*WAKE_SIGNAL;
+    if let Ok(mut epoch) = lock.lock() {
+        *epoch = epoch.wrapping_add(1);
+        cvar.notify_all();
+    }
+}
+
 /// Records OS suspend (`PBT_APMSUSPEND`) and returns `true` when the process enters suspended state.
 pub fn on_os_suspend() -> bool {
     let was = compute_suspended();
@@ -65,6 +88,7 @@ pub fn on_os_resume() -> bool {
     if compute_suspended() {
         return false;
     }
+    notify_wake_waiters();
     record_resume_emit(now)
 }
 
@@ -78,6 +102,7 @@ pub fn on_display_state(on: bool) -> PowerTransition {
     } else if was && !now_susp {
         let now = now_ms();
         LAST_RESUME_MS.store(now, Ordering::Release);
+        notify_wake_waiters();
         if record_resume_emit(now) {
             PowerTransition::Resumed
         } else {
@@ -98,6 +123,7 @@ pub fn on_session_lock(locked: bool) -> PowerTransition {
     } else if was && !now_susp {
         let now = now_ms();
         LAST_RESUME_MS.store(now, Ordering::Release);
+        notify_wake_waiters();
         if record_resume_emit(now) {
             PowerTransition::Resumed
         } else {
@@ -151,13 +177,82 @@ pub fn wake_timeout_ms(default_ms: u32) -> u32 {
     }
 }
 
+/// Refreshes cached AC/Battery/Energy-Saver power tier via `GetSystemPowerStatus`.
+pub fn refresh_power_tier() -> PowerTier {
+    let mut st = SYSTEM_POWER_STATUS::default();
+    let tier = if unsafe { GetSystemPowerStatus(&mut st) }.is_err() {
+        PowerTier::Ac
+    } else if (st.SystemStatusFlag & 1) != 0 {
+        PowerTier::EnergySaver
+    } else if st.ACLineStatus == 0 {
+        PowerTier::Battery
+    } else {
+        PowerTier::Ac
+    };
+    POWER_TIER.store(tier as u8, Ordering::Release);
+    tier
+}
+
+/// Lock-free current power tier (`Ac`, `Battery`, or `EnergySaver`).
+pub fn power_tier() -> PowerTier {
+    match POWER_TIER.load(Ordering::Acquire) {
+        1 => PowerTier::Ac,
+        2 => PowerTier::Battery,
+        3 => PowerTier::EnergySaver,
+        _ => refresh_power_tier(),
+    }
+}
+
 /// True when AC mains power is connected (or power status is unavailable, e.g. desktop workstation).
 pub fn system_on_ac() -> bool {
-    let mut st = SYSTEM_POWER_STATUS::default();
-    if unsafe { GetSystemPowerStatus(&mut st) }.is_err() {
-        return true;
+    power_tier() == PowerTier::Ac
+}
+
+/// True when Windows Energy Saver is active.
+pub fn is_energy_saver() -> bool {
+    power_tier() == PowerTier::EnergySaver
+}
+
+/// Selects a polling/animation interval scaled by the current power tier without changing features or visuals.
+pub fn tier_duration(ac: Duration, battery: Duration, energy_saver: Duration) -> Duration {
+    match power_tier() {
+        PowerTier::Ac => ac,
+        PowerTier::Battery => battery,
+        PowerTier::EnergySaver => energy_saver,
     }
-    st.ACLineStatus != 0
+}
+
+/// Marks the current background worker thread with Windows EcoQoS (`THREAD_POWER_THROTTLING_EXECUTION_SPEED`)
+/// so background watchers schedule onto efficiency cores and avoid boosting CPU P-states.
+pub fn apply_eco_qos() {
+    let state = THREAD_POWER_THROTTLING_STATE {
+        Version: THREAD_POWER_THROTTLING_CURRENT_VERSION,
+        ControlMask: THREAD_POWER_THROTTLING_EXECUTION_SPEED,
+        StateMask: THREAD_POWER_THROTTLING_EXECUTION_SPEED,
+    };
+    unsafe {
+        let _ = SetThreadInformation(
+            GetCurrentThread(),
+            ThreadPowerThrottling,
+            (&raw const state).cast(),
+            std::mem::size_of::<THREAD_POWER_THROTTLING_STATE>() as u32,
+        );
+    }
+}
+
+/// Blocks up to `timeout` (or indefinitely while `is_suspended()` up to `max_suspend_wait`), waking early
+/// as soon as the OS exits suspend / display-off / session lock.
+pub fn wait_while_suspended(max_wait: Duration) {
+    let (lock, cvar) = &*WAKE_SIGNAL;
+    let Ok(guard) = lock.lock() else {
+        std::thread::sleep(max_wait);
+        return;
+    };
+    if !is_suspended() {
+        return;
+    }
+    let epoch = *guard;
+    let _ = cvar.wait_timeout_while(guard, max_wait, |cur| *cur == epoch && is_suspended());
 }
 
 /// D3cold guard for `nvml.dll` queries: never poll the discrete NVIDIA GPU while suspended, inside the first

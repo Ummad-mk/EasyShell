@@ -17,9 +17,9 @@ use std::time::Instant;
 use super::queue::{Posted, Queue};
 
 /// How often the interface thread stamps the heartbeat.
-pub const HEARTBEAT_EVERY_MS: u64 = 250;
+pub const HEARTBEAT_EVERY_MS: u64 = 1_000;
 /// A heartbeat older than this means the interface is not there: the layer fails open.
-pub const STALE_AFTER_MS: u64 = 1_000;
+pub const STALE_AFTER_MS: u64 = 4_000;
 
 /// Milliseconds since the layer's clock started. Real, or set by hand in tests.
 pub struct Clock {
