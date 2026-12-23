@@ -26,9 +26,10 @@ use crate::glass_watch::{self, PopupGlass};
 /// The pill on the bar (logical px): fixed width so switching tracks never shifts EasyBar controls.
 pub const PILL_W: f32 = 248.0;
 pub const PILL_H: f32 = 22.0;
-const CARD_W: f32 = 392.0;
-const CARD_H: f32 = 272.0;
-const CARD_PAD: f32 = 16.0;
+const CARD_W: f32 = 408.0;
+const CARD_H: f32 = 290.0;
+const CARD_PAD: f32 = 18.0;
+const VOL_BAR_W: f32 = 96.0;
 const WATCH_EVERY: Duration = Duration::from_millis(45);
 const CLOSE_MS: u64 = 140;
 
@@ -285,8 +286,14 @@ impl NpView {
         let (g, _, _) = self.spring.retarget(1.0, 220.0, 0.08, crate::settings::animations(), now);
         self.spring_gen = g;
         self.tick = Some(cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(Duration::from_millis(250)).await;
+            let wait = rf_win::power_lifecycle::tier_duration(
+                Duration::from_millis(33),
+                Duration::from_millis(66),
+                Duration::from_millis(120),
+            );
+            cx.background_executor().timer(wait).await;
             if rf_win::power_lifecycle::is_suspended() {
+                cx.background_executor().timer(Duration::from_millis(500)).await;
                 continue;
             }
             if !matches!(this.update(cx, |v, cx| {
@@ -457,31 +464,57 @@ impl Render for NpView {
             return div().size_full().into_any_element();
         }
 
-        // Exact same palette & glass computation as Control Centre & Start Menu (plus EasyBar theme override support)
+        // Full 8-theme palette & glass computation matching Control Centre & EasyBar
+        let theme_pref = super::host::effective_panel_theme(cx);
+        let opacity = super::host::effective_panel_opacity(cx);
         let (emperor, emp_dark) = super::host::effective_panel_emperor(cx);
         let (pal, _) = host::frame_palette_raw(&self.island, window);
-        let pal = if emperor {
-            super::look::Palette { mix: if emp_dark { 0.0 } else { 1.0 } }
-        } else {
-            pal
+        let pal = match theme_pref {
+            crate::settings::ThemePref::Light | crate::settings::ThemePref::Emperor => super::look::Palette { mix: 1.0 },
+            crate::settings::ThemePref::Dark | crate::settings::ThemePref::Black | crate::settings::ThemePref::EmperorDark => super::look::Palette { mix: 0.0 },
+            _ => if emperor {
+                super::look::Palette { mix: if emp_dark { 0.0 } else { 1.0 } }
+            } else {
+                pal
+            },
         };
-        let dark = if emperor { emp_dark } else { pal.mix < 0.5 };
-        let theme = if emperor {
-            if emp_dark { crate::theme::Palette::emperor_dark() } else { crate::theme::Palette::emperor() }
-        } else if dark {
-            crate::theme::Palette::dark()
-        } else {
-            crate::theme::Palette::light()
+        let dark = match theme_pref {
+            crate::settings::ThemePref::Light | crate::settings::ThemePref::Emperor => false,
+            crate::settings::ThemePref::Dark | crate::settings::ThemePref::Black | crate::settings::ThemePref::EmperorDark => true,
+            _ => if emperor { emp_dark } else { pal.mix < 0.5 },
+        };
+        let theme = match theme_pref {
+            crate::settings::ThemePref::Emperor => crate::theme::Palette::emperor(),
+            crate::settings::ThemePref::EmperorDark => crate::theme::Palette::emperor_dark(),
+            crate::settings::ThemePref::Black => crate::theme::Palette::black(),
+            crate::settings::ThemePref::Light => crate::theme::Palette::light(),
+            crate::settings::ThemePref::Dark => crate::theme::Palette::dark(),
+            crate::settings::ThemePref::Translucent => crate::theme::Palette::translucent(dark, opacity),
+            crate::settings::ThemePref::Acrylic => crate::theme::Palette::acrylic(dark, opacity),
+            crate::settings::ThemePref::System => {
+                if dark { crate::theme::Palette::dark() } else { crate::theme::Palette::light() }
+            }
         };
         let fallback = self.popup.as_ref().is_none_or(|g| g.fallback());
-        let fill = glass_watch::dock_panel_fill(dark, fallback);
+        let card_bg: Hsla = match theme_pref {
+            crate::settings::ThemePref::Black => gpui_kit::rgb(0x000000).into(),
+            crate::settings::ThemePref::Emperor => gpui_kit::rgb(0xFFFFFF).into(),
+            crate::settings::ThemePref::EmperorDark => gpui_kit::rgb(0x09090B).into(),
+            _ => glass_watch::dock_panel_fill(dark, fallback),
+        };
         let gold: Hsla = gpui_kit::rgb(super::look::EMPEROR_GOLD).into();
         let text = pal.text().hsla();
         let secondary = pal.text_secondary().hsla();
         let hover = pal.hover_fill().hsla();
         let field_surface = pal.field_fill().hsla();
-        let card_surface = field_surface;
-        let sep = if emperor { Hsla { a: 0.45, ..gold } } else { pal.separator().hsla() };
+        let card_surface: Hsla = if dark { rgba(0xFFFFFF0D).into() } else { rgba(0x00000009).into() };
+        let sep = if emperor {
+            Hsla { a: 0.45, ..gold }
+        } else if theme_pref == crate::settings::ThemePref::Black {
+            rgba(0xFFFFFF22).into()
+        } else {
+            pal.separator().hsla()
+        };
         let accent: Hsla = if emperor { gold } else { theme.accent };
         let accent_fg: Hsla = if emperor {
             if emp_dark { gpui_kit::rgb(0x09090B).into() } else { gpui_kit::rgb(0xFFFFFF).into() }
@@ -495,9 +528,6 @@ impl Render for NpView {
         let sources = media_snap.sources;
         let source_idx = media_snap.source;
         let playing = session.as_ref().is_some_and(|s| s.playing);
-        if self.open && playing && !rf_win::power_lifecycle::is_suspended() {
-            window.request_animation_frame();
-        }
         let elapsed_s = self.t0.elapsed().as_secs_f32();
 
         if let Some(a) = session.as_ref().and_then(|s| s.artwork.as_ref()) {
@@ -578,32 +608,32 @@ impl Render for NpView {
 
         let cover_stage = div()
             .relative()
-            .w(px(if has_track { 94.0 } else { 78.0 }))
-            .h(px(78.0))
+            .w(px(if has_track { 98.0 } else { 82.0 }))
+            .h(px(82.0))
             .flex_shrink_0()
             .when(has_track, |d| {
                 d.child(
                     div()
                         .absolute()
                         .right(px(0.0))
-                        .top(px(8.0))
-                        .size(px(62.0))
+                        .top(px(9.0))
+                        .size(px(64.0))
                         .rounded_full()
                         .bg(rgb(0x111319))
                         .border_1()
-                        .border_color(Hsla { a: 0.55, ..accent })
+                        .border_color(Hsla { a: 0.58, ..accent })
                         .flex()
                         .items_center()
                         .justify_center()
                         .child(vinyl)
-                        .child(div().size(px(12.0)).rounded_full().bg(accent).border_2().border_color(rgb(0x0B0E14))),
+                        .child(div().size(px(13.0)).rounded_full().bg(accent).border_2().border_color(rgb(0x0B0E14))),
                 )
             })
             .child(
                 div()
                     .relative()
-                    .size(px(78.0))
-                    .rounded(px(12.0))
+                    .size(px(82.0))
+                    .rounded(px(14.0))
                     .overflow_hidden()
                     .bg(field_surface)
                     .border_1()
@@ -611,48 +641,60 @@ impl Render for NpView {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .when_some(art.clone(), |d, img| d.child(gpui_kit::img(img).size(px(78.0))))
+                    .when_some(art.clone(), |d, img| d.child(gpui_kit::img(img).size(px(82.0))))
                     .when(art.is_none(), |d| {
                         d.child(Icon::new(L::Music).size(px(28.0)).text_color(if emperor { gold } else { secondary }))
                     }),
             );
 
-        // Live 24-band WASAPI loopback FFT spectrum visualizer (graceful gentle wave fallback when silent)
+        // Live 24-band WASAPI loopback FFT capsule spectrum visualizer inside a subtle recessed tray
         let (fft_bands, fft_live) = self.spectrum.as_ref().map_or(([0.0; spectrum::NUM_BANDS], false), |tap| tap.latest());
         let spectrum_phase = elapsed_s * if playing { 5.8 } else { 0.85 };
-        let amp_mul = if playing { 1.0 } else { 0.20 };
-        let spectrum = canvas(
-            |_, _, _| {},
-            move |bounds, _, window, _| {
-                let ox = f32::from(bounds.origin.x);
-                let oy = f32::from(bounds.origin.y);
-                let w = f32::from(bounds.size.width);
-                let h = f32::from(bounds.size.height);
-                let mid = oy + h * 0.5;
-                let bars = spectrum::NUM_BANDS;
-                let step = w / bars as f32;
-                for i in 0..bars {
-                    let u = i as f32 / (bars - 1) as f32;
-                    let env = (u * std::f32::consts::PI).sin().powf(0.55);
-                    let lvl = if fft_live {
-                        fft_bands[i]
-                    } else {
-                        let pulse = (spectrum_phase + i as f32 * 0.62).sin() * 0.5 + (spectrum_phase * 1.65 - i as f32 * 0.88).cos() * 0.5;
-                        (pulse.abs() * 0.78 + 0.16) * env * amp_mul
-                    };
-                    let bh = (lvl * (h - 3.0)).clamp(2.5, h - 2.0);
-                    let bx = ox + i as f32 * step + step * 0.45;
-                    let mut pb = PathBuilder::stroke(px(3.0));
-                    pb.move_to(point(px(bx), px(mid - bh * 0.5)));
-                    pb.line_to(point(px(bx), px(mid + bh * 0.5)));
-                    if let Ok(p) = pb.build() {
-                        window.paint_path(p, Hsla { a: 0.42 + 0.55 * (0.4 + 0.6 * lvl), ..accent });
-                    }
-                }
-            },
-        )
-        .w_full()
-        .h(px(24.0));
+        let amp_mul = if playing { 1.0 } else { 0.25 };
+        let spectrum = div()
+            .w_full()
+            .h(px(34.0))
+            .px(px(10.0))
+            .py(px(5.0))
+            .rounded(px(10.0))
+            .bg(card_surface)
+            .border_1()
+            .border_color(sep)
+            .child(
+                canvas(
+                    |_, _, _| {},
+                    move |bounds, _, window, _| {
+                        let ox = f32::from(bounds.origin.x);
+                        let oy = f32::from(bounds.origin.y);
+                        let w = f32::from(bounds.size.width);
+                        let h = f32::from(bounds.size.height);
+                        let mid = oy + h * 0.5;
+                        let bars = spectrum::NUM_BANDS;
+                        let step = w / bars as f32;
+                        let bw = (step * 0.42).clamp(2.5, 4.5);
+                        for i in 0..bars {
+                            let u = i as f32 / (bars - 1) as f32;
+                            let env = (u * std::f32::consts::PI).sin().powf(0.55);
+                            let lvl = if fft_live {
+                                fft_bands[i]
+                            } else {
+                                let pulse = (spectrum_phase + i as f32 * 0.62).sin() * 0.5
+                                    + (spectrum_phase * 1.65 - i as f32 * 0.88).cos() * 0.5;
+                                (pulse.abs() * 0.72 + 0.22) * env * amp_mul
+                            };
+                            let bh = (lvl * (h - 2.0)).clamp(5.0, h);
+                            let bx = ox + i as f32 * step + (step - bw) * 0.5;
+                            let by = mid - bh * 0.5;
+                            let col = Hsla { a: 0.36 + 0.60 * lvl.clamp(0.0, 1.0), ..accent };
+                            window.paint_quad(
+                                fill(Bounds::new(point(px(bx), px(by)), size(px(bw), px(bh))), col)
+                                    .corner_radii(Corners::all(px(bw * 0.5))),
+                            );
+                        }
+                    },
+                )
+                .size_full(),
+            );
 
         let artist_album = match (artist.trim().is_empty(), album.trim().is_empty()) {
             (false, false) => format!("{artist}  •  {album}"),
@@ -674,11 +716,20 @@ impl Render for NpView {
         let dur_ms_val = total.unwrap_or(0);
         let slide_y = (1.0 - t) * -6.0;
 
+        let border_col = if emperor {
+            gold
+        } else if theme_pref == crate::settings::ThemePref::Black {
+            rgba(0xFFFFFF2A).into()
+        } else {
+            sep
+        };
         div()
             .id("now-playing-dialog-card")
             .size_full()
-            .bg(fill)
-            .when(emperor, |d| d.border_1().border_color(gold).rounded(crate::theme::RADIUS))
+            .bg(card_bg)
+            .border_1()
+            .border_color(border_col)
+            .rounded(crate::theme::RADIUS)
             .child(
                 v_flex()
                     .size_full()
@@ -1003,7 +1054,7 @@ impl Render for NpView {
                                         div()
                                             .id("np-vol-bar")
                                             .relative()
-                                            .w(px(90.0))
+                                            .w(px(VOL_BAR_W))
                                             .h(px(14.0))
                                             .flex()
                                             .items_center()
@@ -1012,8 +1063,8 @@ impl Render for NpView {
                                                 cx.stop_propagation();
                                                 let width_px = f32::from(window.viewport_size().width);
                                                 let bar_right = width_px - CARD_PAD - 30.0;
-                                                let bar_left = bar_right - 90.0;
-                                                let frac = ((f32::from(ev.position.x) - bar_left) / 90.0).clamp(0.0, 1.0);
+                                                let bar_left = bar_right - VOL_BAR_W;
+                                                let frac = ((f32::from(ev.position.x) - bar_left) / VOL_BAR_W).clamp(0.0, 1.0);
                                                 if is_muted && frac > 0.01 {
                                                     audio::set_muted(false);
                                                 }

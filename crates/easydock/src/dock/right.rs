@@ -108,13 +108,13 @@ const STATUS_POLL: Duration = Duration::from_millis(16);
 const IME_ICON_PX: u32 = 32;
 
 /// How often the removable drives are looked at (off the UI thread: a few system calls).
-const DRIVES_EVERY: Duration = Duration::from_secs(3);
+const DRIVES_EVERY: Duration = Duration::from_secs(5);
 
 /// How often the input language of the window in front is looked at while its button is shown (off the UI thread: three system
 /// calls, and two short questions to the IME with a Japanese, Chinese or Korean layout; the island hears of it only when it changed).
-const LANG_EVERY: Duration = Duration::from_millis(350);
+const LANG_EVERY: Duration = Duration::from_millis(500);
 /// The same with one layout without an IME: only whether a second one was added.
-const LANG_IDLE: Duration = Duration::from_secs(5);
+const LANG_IDLE: Duration = Duration::from_secs(10);
 /// The longest the worker looks without telling the island anything (the island may be gone: then the looking ends).
 const LANG_ROUND: Duration = Duration::from_secs(30);
 
@@ -134,7 +134,12 @@ impl RightIsland {
                             break;
                         }
                     }
-                    cx.background_executor().timer(DRIVES_EVERY).await;
+                    let wait = rf_win::power_lifecycle::tier_duration(
+                        DRIVES_EVERY,
+                        Duration::from_secs(10),
+                        Duration::from_secs(15),
+                    );
+                    cx.background_executor().timer(wait).await;
                 }
             })
             .detach();
@@ -162,7 +167,16 @@ impl RightIsland {
                                 if !same || began.elapsed() >= LANG_ROUND {
                                     return now;
                                 }
-                                timers.timer(if now.shown() { LANG_EVERY } else { LANG_IDLE }).await;
+                                let wait = if now.shown() {
+                                    rf_win::power_lifecycle::tier_duration(
+                                        LANG_EVERY,
+                                        Duration::from_millis(900),
+                                        Duration::from_millis(1_200),
+                                    )
+                                } else {
+                                    LANG_IDLE
+                                };
+                                timers.timer(wait).await;
                             }
                         })
                         .await;
@@ -1867,16 +1881,6 @@ impl Render for RightIsland {
             let gpu_meter = tp_cfg.bar_show_stats_cpu.then(|| {
                 meter_btn("easybar-gpu-btn", super::sysmon_panel::Tab::Combined, v_chars("GPU", f32::from(gpu_pct) / 100.0, bar_icon_col).into_any_element())
             });
-            let fps_val = bar_stats.and_then(|s| s.fps).map_or_else(|| "--".into(), |f| format!("{f}"));
-            let fps_meter = tp_cfg.bar_show_stats_cpu.then(|| {
-                let body = v_flex()
-                    .items_center()
-                    .justify_center()
-                    .child(div().text_size(px(6.5)).line_height(px(7.0)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.78, ..bar_icon_col }).child("FPS"))
-                    .child(div().text_size(px(10.0)).line_height(px(10.5)).font_weight(FontWeight::BOLD).text_color(bar_icon_col).child(fps_val))
-                    .into_any_element();
-                meter_btn("easybar-fps-btn", super::sysmon_panel::Tab::Combined, body)
-            });
             let sens_lbl = bar_stats
                 .and_then(|st| st.temp_c)
                 .map_or_else(|| "--°".into(), |c| if temp_f { format!("{:.0}°", c * 9.0 / 5.0 + 32.0) } else { format!("{:.0}°", c) });
@@ -1920,7 +1924,7 @@ impl Render for RightIsland {
             let bat_eta_meter = (tp_cfg.bar_show_stats_battery && bat_snap.is_some_and(|b| b.present)).then(|| {
                 let b = bat_snap.unwrap_or_default();
                 let bat_col = battery_tone_color(&b, pal, bar_emperor);
-                let top_line = if b.charging {
+                let status_line = if b.charging {
                     "CHG".to_string()
                 } else if b.on_ac {
                     "AC".to_string()
@@ -1930,17 +1934,13 @@ impl Render for RightIsland {
                     bar_stats.and_then(|s| s.power_w).map_or_else(|| "BAT".into(), |w| format!("{:.0}W", w.abs()))
                 };
                 let pct_line = b.percent.map_or_else(|| "--%".into(), |p| format!("{p}%"));
+                // Side-by-side in exact order: battery icon, %, text
                 let body = h_flex()
                     .gap(px(4.5))
                     .items_center()
                     .child(battery_glyph(&b, bat_col, 0.92))
-                    .child(
-                        v_flex()
-                            .items_end()
-                            .justify_center()
-                            .child(div().text_size(px(8.5)).line_height(px(9.0)).font_weight(FontWeight::SEMIBOLD).text_color(bat_col).child(top_line))
-                            .child(div().text_size(px(8.5)).line_height(px(9.0)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.92, ..bat_col }).child(pct_line)),
-                    )
+                    .child(div().text_size(px(10.5)).line_height(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(bat_col).child(pct_line))
+                    .child(div().text_size(px(9.5)).line_height(px(10.0)).font_weight(FontWeight::MEDIUM).text_color(Hsla { a: 0.78, ..bat_col }).child(status_line))
                     .into_any_element();
                 meter_btn("easybar-bat-btn", super::sysmon_panel::Tab::EasyBattery, body)
             });
@@ -1953,7 +1953,6 @@ impl Render for RightIsland {
                 .children(mem_meter)
                 .children(cpu_meter)
                 .children(gpu_meter)
-                .children(fps_meter)
                 .children(temp_meter)
                 .children(bat_eta_meter)
         });
