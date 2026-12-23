@@ -222,10 +222,12 @@ impl MiddleIsland {
         let (pins, pins_loaded) = if mon.is_home() {
             cx.spawn(async move |this, cx| {
                 loop {
-                    let pins = cx.background_executor().spawn(async { super::own_pins::effective_pins() }).await;
-                    let alive = this.update(cx, |me, cx| me.take_pins(pins, cx));
-                    if alive.is_err() {
-                        break;
+                    if !rf_win::power_lifecycle::is_suspended() && !rf_win::power_lifecycle::in_wake_window(2_500) {
+                        let pins = cx.background_executor().spawn(async { super::own_pins::effective_pins() }).await;
+                        let alive = this.update(cx, |me, cx| me.take_pins(pins, cx));
+                        if alive.is_err() {
+                            break;
+                        }
                     }
                     cx.background_executor().timer(PINS_EVERY).await;
                 }

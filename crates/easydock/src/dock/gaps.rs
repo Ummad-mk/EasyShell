@@ -57,7 +57,15 @@ fn start(cx: &mut App) {
     });
     let buttons = cx.spawn(async move |cx| {
         loop {
-            cx.background_executor().timer(BUTTONS_EVERY).await;
+            let wait = if rf_win::power_lifecycle::is_suspended() {
+                Duration::from_secs(1)
+            } else {
+                BUTTONS_EVERY
+            };
+            cx.background_executor().timer(wait).await;
+            if rf_win::power_lifecycle::is_suspended() {
+                continue;
+            }
             rf_win::dock::gaps::follow_buttons();
         }
     });

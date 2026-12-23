@@ -453,7 +453,8 @@ fn start(cx: &mut App) {
     });
     let beat = cx.spawn(async move |cx| {
         loop {
-            cx.background_executor().timer(Duration::from_millis(HEARTBEAT_EVERY_MS)).await;
+            let sleep_ms = if rf_win::power_lifecycle::is_suspended() { 500 } else { HEARTBEAT_EVERY_MS };
+            cx.background_executor().timer(Duration::from_millis(sleep_ms)).await;
             if !cx.update(beat_once) {
                 break;
             }
@@ -468,6 +469,10 @@ fn beat_once(cx: &mut App) -> bool {
         return false;
     }
     let fullscreen = windows_switcher_takes_full_screen(crate::dock::is_fullscreen(cx), super::live::current());
+    if rf_win::power_lifecycle::is_suspended() || rf_win::power_lifecycle::in_wake_window(4_000) {
+        cx.global_mut::<KeysHost>().service.reset_beat_for_sleep(fullscreen);
+        return true;
+    }
     if matches!(cx.global_mut::<KeysHost>().service.heartbeat(fullscreen), Beat::GaveUp) {
         log::debug!("keys: the layer has given up");
     }

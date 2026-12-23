@@ -13,11 +13,11 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use windows::Win32::Foundation::{HWND, LPARAM, RECT};
+use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumChildWindows, EnumWindows, GA_ROOTOWNER, GWL_EXSTYLE, GetAncestor, GetClassNameW, GetLastActivePopup, GetPropW, GetWindowLongPtrW, GetWindowRect,
-    GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, RemovePropW, SetPropW,
+    GetWindowThreadProcessId, IsIconic, IsWindowVisible, RemovePropW, SMTO_ABORTIFHUNG, SMTO_BLOCK, SendMessageTimeoutW, SetPropW, WM_GETTEXT,
 };
 use windows::core::{BOOL, w};
 
@@ -76,13 +76,25 @@ fn cloak_bits(h: HWND) -> u32 {
 }
 
 fn title_of(h: HWND) -> String {
-    let n = unsafe { GetWindowTextLengthW(h) };
-    if n <= 0 {
+    let mut buf = [0u16; 256];
+    let mut copied = 0usize;
+    let timeout = crate::power_lifecycle::wake_timeout_ms(50);
+    let ok = unsafe {
+        SendMessageTimeoutW(
+            h,
+            WM_GETTEXT,
+            WPARAM(buf.len()),
+            LPARAM(buf.as_mut_ptr() as isize),
+            SMTO_ABORTIFHUNG | SMTO_BLOCK,
+            timeout,
+            Some(&mut copied),
+        )
+    };
+    if ok.0 == 0 || copied == 0 {
         return String::new();
     }
-    let mut buf = vec![0u16; n as usize + 1];
-    let got = unsafe { GetWindowTextW(h, &mut buf) };
-    String::from_utf16_lossy(&buf[..got.max(0) as usize])
+    let len = copied.min(buf.len() - 1);
+    String::from_utf16_lossy(&buf[..len])
 }
 
 fn class_of(h: HWND) -> String {

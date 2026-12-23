@@ -128,9 +128,11 @@ impl RightIsland {
         if mon.is_home() {
             cx.spawn(async move |this, cx| {
                 loop {
-                    let drives = cx.background_executor().spawn(async { super::eject_view::read_drives() }).await;
-                    if this.update(cx, |me, cx| me.set_drives(drives, cx)).is_err() {
-                        break;
+                    if !rf_win::power_lifecycle::is_suspended() && !rf_win::power_lifecycle::in_wake_window(2_500) {
+                        let drives = cx.background_executor().spawn(async { super::eject_view::read_drives() }).await;
+                        if this.update(cx, |me, cx| me.set_drives(drives, cx)).is_err() {
+                            break;
+                        }
                     }
                     cx.background_executor().timer(DRIVES_EVERY).await;
                 }
@@ -147,6 +149,10 @@ impl RightIsland {
                         .spawn(async move {
                             let (began, mut empty) = (std::time::Instant::now(), 0);
                             loop {
+                                if rf_win::power_lifecycle::is_suspended() || rf_win::power_lifecycle::in_wake_window(2_500) {
+                                    timers.timer(Duration::from_secs(1)).await;
+                                    continue;
+                                }
                                 let mut now = read_language();
                                 // (no window in front for a moment, as between two windows, is not a change of language; for two
                                 // readings in a row it is the desktop, and the IME's mode becomes "×", as on Windows' taskbar)

@@ -333,7 +333,12 @@ pub(super) fn start(cx: &mut App) {
         let mut visible = false;
         let mut hide_at: Option<Instant> = None;
         loop {
-            cx.background_executor().timer(Duration::from_millis(120)).await;
+            let wait = if rf_win::power_lifecycle::is_suspended() {
+                Duration::from_millis(1_000)
+            } else {
+                Duration::from_millis(120)
+            };
+            cx.background_executor().timer(wait).await;
             if rf_win::power_lifecycle::is_suspended() || rf_win::power_lifecycle::in_wake_window(1200) {
                 continue;
             }

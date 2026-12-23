@@ -2584,6 +2584,9 @@ fn sync_secondary_watch(cx: &mut App) {
     let task = cx.spawn(async move |cx| {
         loop {
             cx.background_executor().timer(SECONDARY_FULLSCREEN_EVERY).await;
+            if rf_win::power_lifecycle::is_suspended() {
+                continue;
+            }
             let alive = cx.update(look_for_fullscreen);
             if !alive {
                 break;
@@ -2644,6 +2647,10 @@ fn sync_autohide(cx: &mut App) {
         let mut wait = if split { SPLIT_HOVER_IDLE } else { AUTOHIDE_EVERY };
         loop {
             cx.background_executor().timer(wait).await;
+            if rf_win::power_lifecycle::is_suspended() {
+                wait = Duration::from_millis(1_000);
+                continue;
+            }
             let Some(next) = cx.update(autohide_step) else {
                 break;
             };

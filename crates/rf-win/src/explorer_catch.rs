@@ -75,7 +75,7 @@ thread_local! {
 }
 
 unsafe extern "system" fn on_show(_: HWINEVENTHOOK, _: u32, hwnd: HWND, id_object: i32, id_child: i32, _: u32, _: u32) {
-    if id_object != OBJID_WINDOW.0 || id_child != 0 || hwnd.is_invalid() || !ON.load(Ordering::Relaxed) {
+    if id_object != OBJID_WINDOW.0 || id_child != 0 || hwnd.is_invalid() || !ON.load(Ordering::Relaxed) || crate::power_lifecycle::is_suspended() {
         return;
     }
     // top-level Explorer frames only
@@ -83,16 +83,22 @@ unsafe extern "system" fn on_show(_: HWINEVENTHOOK, _: u32, hwnd: HWND, id_objec
         return;
     }
     let key = hwnd.0 as isize;
-    if !SEEN.with(|s| s.borrow_mut().insert(key)) {
+    let fresh = SEEN.with(|s| {
+        let mut set = s.borrow_mut();
+        if set.len() >= 4096 {
+            set.clear();
+        }
+        set.insert(key)
+    });
+    if !fresh {
         return;
     }
     if now_ms() < QUIET_UNTIL.load(Ordering::Relaxed) {
         return;
     }
-    // Hidden at once, while it is read (issue 781: it was seen for about 750 ms before it closed; hidden here, about 18 ms). The
-    // shell's list of windows still reads a hidden window. One that turns out not to be ours is shown again (`look_at_waiting`).
+    // Hidden asynchronously while it is read so a stalling Explorer window cannot block the WinEvent thread.
     unsafe {
-        let _ = ShowWindow(hwnd, SW_HIDE);
+        let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindowAsync(hwnd, SW_HIDE);
     }
     WAITING.with(|w| w.borrow_mut().push((key, Instant::now())));
 }
@@ -118,7 +124,9 @@ fn run() {
     let mut msg = MSG::default();
     while unsafe { GetMessageW(&mut msg, None, 0, 0) }.as_bool() {
         if msg.message == WM_TIMER {
-            look_at_waiting();
+            if !crate::power_lifecycle::is_suspended() {
+                look_at_waiting();
+            }
             continue;
         }
         unsafe {

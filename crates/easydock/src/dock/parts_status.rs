@@ -162,15 +162,17 @@ pub fn stop() {
 pub fn start(cx: &mut App) {
     cx.spawn(async move |cx| {
         loop {
-            let alive = cx.update(|cx| {
-                if !cx.has_global::<super::host::Host>() {
-                    return false;
+            if !rf_win::power_lifecycle::is_suspended() {
+                let alive = cx.update(|cx| {
+                    if !cx.has_global::<super::host::Host>() {
+                        return false;
+                    }
+                    look(crate::shell::taskbar_hide::fault(cx).map(why_of_fault));
+                    true
+                });
+                if !alive {
+                    break;
                 }
-                look(crate::shell::taskbar_hide::fault(cx).map(why_of_fault));
-                true
-            });
-            if !alive {
-                break;
             }
             cx.background_executor().timer(HOST_EVERY).await;
         }

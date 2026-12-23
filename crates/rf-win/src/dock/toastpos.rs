@@ -25,7 +25,7 @@ use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, M
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_SHOW, GetClassNameW, GetMessageW, GetWindowRect, MSG, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
-    SetWindowPos, TranslateMessage, WINEVENT_OUTOFCONTEXT,
+    SetWindowPos, TranslateMessage, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
 };
 
 /// A banner is narrower and lower than this (physical px); the notification centre is not.
@@ -92,7 +92,7 @@ fn place(hwnd: HWND) {
 
 unsafe extern "system" fn on_event(_h: HWINEVENTHOOK, _event: u32, hwnd: HWND, id_object: i32, id_child: i32, _thread: u32, _time: u32) {
     // whole windows only (the caret and the pointer move all the time)
-    if id_object == 0 && id_child == 0 && !hwnd.is_invalid() {
+    if id_object == 0 && id_child == 0 && !hwnd.is_invalid() && !crate::power_lifecycle::is_suspended() {
         place(hwnd);
     }
 }
@@ -104,8 +104,9 @@ pub fn start() {
         return;
     }
     let spawned = std::thread::Builder::new().name("rf-dock-toasts".into()).spawn(|| unsafe {
-        let a = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, None, Some(on_event), 0, 0, WINEVENT_OUTOFCONTEXT);
-        let b = SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, None, Some(on_event), 0, 0, WINEVENT_OUTOFCONTEXT);
+        let flags = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS;
+        let a = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, None, Some(on_event), 0, 0, flags);
+        let b = SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, None, Some(on_event), 0, 0, flags);
         if a.is_invalid() && b.is_invalid() {
             log::warn!("dock: cannot watch Windows' notification banners");
             return;

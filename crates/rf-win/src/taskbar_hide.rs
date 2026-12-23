@@ -568,6 +568,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             WM_TIMER => {
                 match wp.0 {
                     TIMER_TICK => {
+                        if crate::power_lifecycle::is_suspended() && !ctx.stopping {
+                            return LRESULT(0);
+                        }
                         ctx.guarded(|c, w| c.tick(w));
                         if ctx.stopping && !(ctx.ctl.restore_pending() && !ctx.dead) {
                             // the owed restore is done (or given up): the thread can end now

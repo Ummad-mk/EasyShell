@@ -70,13 +70,17 @@ pub fn ime_symbol(lang: u16, open: bool, conv: u32) -> &'static str {
 
 /// Sends a `WM_IME_CONTROL` request to the IME window of `focus`; `None` when there is none or it did not answer in time.
 fn ime_ask(focus: HWND, request: usize, value: isize) -> Option<usize> {
+    if crate::power_lifecycle::is_suspended() {
+        return None;
+    }
     unsafe {
         let ime = ImmGetDefaultIMEWnd(focus);
         if ime.0.is_null() {
             return None;
         }
         let mut out = 0usize;
-        let ok = SendMessageTimeoutW(ime, WM_IME_CONTROL, WPARAM(request), LPARAM(value), SMTO_ABORTIFHUNG | SMTO_BLOCK, IME_ASK_MS, Some(&mut out));
+        let timeout = crate::power_lifecycle::wake_timeout_ms(IME_ASK_MS);
+        let ok = SendMessageTimeoutW(ime, WM_IME_CONTROL, WPARAM(request), LPARAM(value), SMTO_ABORTIFHUNG | SMTO_BLOCK, timeout, Some(&mut out));
         (ok.0 != 0).then_some(out)
     }
 }
@@ -370,11 +374,14 @@ fn watch_session_profile(tell: impl Fn(Option<(String, String)>)) -> windows::co
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
-            let mut p = TF_INPUTPROCESSORPROFILE::default();
-            if profiles.GetActiveProfile(&GUID_TFCAT_TIP_KEYBOARD, &mut p).is_ok() {
-                tell((p.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR).then(|| (format!("{{{:?}}}", p.clsid), format!("{{{:?}}}", p.guidProfile))));
+            if !crate::power_lifecycle::is_suspended() {
+                let mut p = TF_INPUTPROCESSORPROFILE::default();
+                if profiles.GetActiveProfile(&GUID_TFCAT_TIP_KEYBOARD, &mut p).is_ok() {
+                    tell((p.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR).then(|| (format!("{{{:?}}}", p.clsid), format!("{{{:?}}}", p.guidProfile))));
+                }
             }
-            std::thread::sleep(std::time::Duration::from_millis(250));
+            let sleep_ms = if crate::power_lifecycle::is_suspended() { 1000 } else { 250 };
+            std::thread::sleep(std::time::Duration::from_millis(sleep_ms));
         }
     }
 }

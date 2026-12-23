@@ -162,8 +162,18 @@ impl BarHover {
         self.task = Some(cx.spawn(async move |this, cx| {
             let mut fast = true;
             loop {
-                let delay = if fast { Duration::from_millis(FRAME_MS) } else { Duration::from_millis(WATCH_IDLE_MS) };
+                let suspended = rf_win::power_lifecycle::is_suspended();
+                let delay = if suspended {
+                    Duration::from_millis(500)
+                } else if fast {
+                    Duration::from_millis(FRAME_MS)
+                } else {
+                    Duration::from_millis(WATCH_IDLE_MS)
+                };
                 cx.background_executor().timer(delay).await;
+                if rf_win::power_lifecycle::is_suspended() {
+                    continue;
+                }
                 let inside = hwnd == 0 || rf_win::dock::island::is_cursor_over_hwnd(hwnd);
                 let Ok((redraw, keep, animating)) = this.update(cx, |view, cx| {
                     let was_any = !get_hover(view).active_ids.is_empty();

@@ -42,6 +42,9 @@ pub(super) fn start(cx: &mut App) {
     let tick = cx.spawn(async move |cx| {
         loop {
             cx.background_executor().timer(RECHECK_EVERY).await;
+            if rf_win::power_lifecycle::is_suspended() || rf_win::power_lifecycle::in_wake_window(2_500) {
+                continue;
+            }
             if slow.unbounded_send(()).is_err() {
                 return;
             }
@@ -50,35 +53,37 @@ pub(super) fn start(cx: &mut App) {
     let feed = cx.spawn(async move |cx| {
         let mut watches: Vec<(PathBuf, rf_win::watch::DirWatch)> = Vec::new();
         loop {
-            let (dirs, full) = cx
-                .background_executor()
-                .spawn(async move {
-                    let full = rf_win::sta::call(SHELL_LIMIT, || rf_win::recycle::info().ok().map(|(n, _)| n > 0)).flatten();
-                    (rf_win::desktop::binwatch::existing_bin_dirs(), full)
-                })
-                .await;
-            for dir in dirs {
-                if watches.iter().any(|(d, _)| *d == dir) {
-                    continue;
-                }
-                let poke = tx.clone();
-                match rf_win::watch::watch_dir(&dir, Duration::from_millis(300), move || {
-                    let _ = poke.unbounded_send(());
-                }) {
-                    Ok(w) => watches.push((dir, w)),
-                    Err(e) => log::warn!("dock: recycle bin folder not watched: {e}"),
-                }
-            }
-            // (no answer from the shell: the picture is left as it is)
-            if let Some(full) = full {
-                cx.update(|cx| {
-                    if cx.try_global::<BinState>().is_some_and(|s| s.full != Some(full)) {
-                        log::info!("dock: the recycle bin is {} now", if full { "full" } else { "empty" });
-                        // a picture another dock made a moment ago is of the old state
-                        super::icons::forget_shared(&icon_key());
-                        cx.update_global::<BinState, _>(|s, _| s.full = Some(full));
+            if !rf_win::power_lifecycle::is_suspended() && !rf_win::power_lifecycle::in_wake_window(2_500) {
+                let (dirs, full) = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let full = rf_win::sta::call(SHELL_LIMIT, || rf_win::recycle::info().ok().map(|(n, _)| n > 0)).flatten();
+                        (rf_win::desktop::binwatch::existing_bin_dirs(), full)
+                    })
+                    .await;
+                for dir in dirs {
+                    if watches.iter().any(|(d, _)| *d == dir) {
+                        continue;
                     }
-                });
+                    let poke = tx.clone();
+                    match rf_win::watch::watch_dir(&dir, Duration::from_millis(300), move || {
+                        let _ = poke.unbounded_send(());
+                    }) {
+                        Ok(w) => watches.push((dir, w)),
+                        Err(e) => log::warn!("dock: recycle bin folder not watched: {e}"),
+                    }
+                }
+                // (no answer from the shell: the picture is left as it is)
+                if let Some(full) = full {
+                    cx.update(|cx| {
+                        if cx.try_global::<BinState>().is_some_and(|s| s.full != Some(full)) {
+                            log::info!("dock: the recycle bin is {} now", if full { "full" } else { "empty" });
+                            // a picture another dock made a moment ago is of the old state
+                            super::icons::forget_shared(&icon_key());
+                            cx.update_global::<BinState, _>(|s, _| s.full = Some(full));
+                        }
+                    });
+                }
             }
             if pokes.next().await.is_none() {
                 return;

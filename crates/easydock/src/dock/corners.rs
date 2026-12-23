@@ -39,6 +39,9 @@ pub(super) fn start(cx: &mut App) {
     let slow = cx.spawn(async move |cx| {
         loop {
             cx.background_executor().timer(WATCH_EVERY).await;
+            if rf_win::power_lifecycle::is_suspended() {
+                continue;
+            }
             cx.update(refresh);
         }
     });
