@@ -415,7 +415,14 @@ pub fn render(
                                 cx.notify();
                             }),
                         )
-                        .child(Icon::new(if b.charging { L::BatteryCharging } else { L::Battery }).size(px(18.0)).text_color(fg)),
+                        .child(Icon::new(super::cc_model::battery_icon(&rf_win::sysstatus::power::BatterySnapshot {
+                            present: b.present,
+                            percent: Some(b.pct),
+                            charging: b.charging,
+                            on_ac: b.on_ac,
+                            saver: false,
+                            minutes_left: None,
+                        })).size(px(18.0)).text_color(fg)),
                 )
                 // Center Power Flow block
                 .child(

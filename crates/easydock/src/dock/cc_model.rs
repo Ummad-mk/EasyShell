@@ -911,33 +911,40 @@ pub fn battery_icon(s: &BatterySnapshot) -> L {
     if s.charging {
         return L::BatteryCharging;
     }
+    if s.on_ac {
+        return L::PlugZap;
+    }
     match s.percent {
         None => L::Battery,
-        Some(0..=10) => L::BatteryWarning,
-        Some(11..=35) => L::BatteryLow,
-        Some(36..=70) => L::BatteryMedium,
+        Some(0..=19) => L::BatteryWarning,
+        Some(20..=39) => L::BatteryLow,
+        Some(40..=70) => L::BatteryMedium,
         Some(_) => L::BatteryFull,
     }
 }
 
-/// What colour the battery button takes with "show the battery level" on: none while it has enough, green while it charges, orange
-/// and then red as it runs low on the battery (plugged in it is never low: it is filling or full).
+/// What colour the battery button takes: theme text when >= 40% on battery, green while actively charging,
+/// sky-cyan when plugged in & not charging (AC bypass / conservation mode), orange under 40%, red under 20%.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BatteryTone {
     Plain,
     Charging,
+    PluggedBypass,
     Low,
     Critical,
 }
 
-/// The battery's tone, from its last reading. 25 % and 15 % are where the orange and the red start.
+/// The battery's tone, from its last reading. Red under 20%, orange under 40%, green when charging, sky-cyan on AC bypass.
 pub fn battery_tone(s: &BatterySnapshot) -> BatteryTone {
     if s.charging {
         return BatteryTone::Charging;
     }
+    if s.on_ac {
+        return BatteryTone::PluggedBypass;
+    }
     match s.percent {
-        Some(p) if !s.on_ac && p <= 15 => BatteryTone::Critical,
-        Some(p) if !s.on_ac && p <= 25 => BatteryTone::Low,
+        Some(p) if p < 20 => BatteryTone::Critical,
+        Some(p) if p < 40 => BatteryTone::Low,
         _ => BatteryTone::Plain,
     }
 }
@@ -1589,10 +1596,13 @@ mod tests {
         assert_eq!(bluetooth_icon(&bt(Power::On, &[])), L::Bluetooth);
         assert_eq!(bluetooth_icon(&bt(Power::On, &["x"])), L::BluetoothConnected);
         assert_eq!(battery_icon(&bat(Some(5), false, false, false)), L::BatteryWarning);
-        assert_eq!(battery_icon(&bat(Some(30), false, false, false)), L::BatteryLow);
+        assert_eq!(battery_icon(&bat(Some(19), false, false, false)), L::BatteryWarning);
+        assert_eq!(battery_icon(&bat(Some(20), false, false, false)), L::BatteryLow);
+        assert_eq!(battery_icon(&bat(Some(39), false, false, false)), L::BatteryLow);
         assert_eq!(battery_icon(&bat(Some(50), false, false, false)), L::BatteryMedium);
         assert_eq!(battery_icon(&bat(Some(95), false, false, false)), L::BatteryFull);
         assert_eq!(battery_icon(&bat(Some(5), true, true, false)), L::BatteryCharging, "charging wins over low");
+        assert_eq!(battery_icon(&bat(Some(80), false, true, false)), L::PlugZap, "plugged in bypass shows plug icon");
         assert_eq!(battery_icon(&bat(None, false, false, false)), L::Battery);
     }
 
@@ -1718,10 +1728,13 @@ mod battery_tone_tests {
     #[test]
     fn the_battery_turns_orange_then_red_only_on_the_battery() {
         assert_eq!(battery_tone(&b(80, false, false)), BatteryTone::Plain);
-        assert_eq!(battery_tone(&b(25, false, false)), BatteryTone::Low);
-        assert_eq!(battery_tone(&b(15, false, false)), BatteryTone::Critical);
+        assert_eq!(battery_tone(&b(40, false, false)), BatteryTone::Plain);
+        assert_eq!(battery_tone(&b(39, false, false)), BatteryTone::Low);
+        assert_eq!(battery_tone(&b(20, false, false)), BatteryTone::Low);
+        assert_eq!(battery_tone(&b(19, false, false)), BatteryTone::Critical);
         assert_eq!(battery_tone(&b(10, true, true)), BatteryTone::Charging, "charging wins over low");
-        assert_eq!(battery_tone(&b(10, false, true)), BatteryTone::Plain, "plugged in but not charging: not a warning");
+        assert_eq!(battery_tone(&b(80, false, true)), BatteryTone::PluggedBypass, "plugged in but not charging (bypass/conservation)");
+        assert_eq!(battery_tone(&b(10, false, true)), BatteryTone::PluggedBypass, "plugged in bypass overrides low battery tone");
         assert_eq!(battery_tone(&BatterySnapshot { present: true, ..Default::default() }), BatteryTone::Plain, "no reading");
     }
 }
