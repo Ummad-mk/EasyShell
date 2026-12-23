@@ -54,10 +54,11 @@ impl Machine {
         self.phase != Phase::Running
     }
 
-    /// Whether another look at the engine can still change anything soon (a running glass is looked at slowly, a failed one only
-    /// when a retry is due).
+    /// Whether another look at the engine can still change anything soon (a running glass or one that exhausted all retries
+    /// is looked at slowly; a failed one waiting for a retry checks sooner).
     pub fn settled(&self) -> bool {
         matches!(self.phase, Phase::Running)
+            || (matches!(self.phase, Phase::Failed { .. }) && self.retries >= RETRY_AFTER_MS.len())
     }
 
     /// The attach itself failed (the window has no handle, the engine thread did not start): the same as a failure reported later.

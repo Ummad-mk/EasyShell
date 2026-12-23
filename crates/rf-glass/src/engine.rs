@@ -1207,6 +1207,10 @@ impl Engine {
             Cmd::Suspend => {
                 self.suspended = true;
                 self.instant_flushes = 0;
+                // Release live WGC / Desktop Duplication capture sessions so DWM and GPU stay idle during sleep/display-off.
+                self.mons.clear();
+                self.access_job = None;
+                self.throttle = None;
                 log::info!("glass: suspended for OS sleep");
             }
             Cmd::Resume => {
@@ -1217,7 +1221,14 @@ impl Engine {
                 self.input_desktop = None;
                 self.throttle = None;
                 self.cover_due = true;
-                self.last_device_check = Instant::now();
+                // Stagger background capability probe so resume doesn't contend with Capability Broker on frame 1.
+                self.last_access_check = Instant::now();
+                // Check device-removed immediately instead of delaying by DEVICE_CHECK_EVERY; a reset GPU must rebuild D3D11
+                // before `open_monitor` fails and falls back to `CaptureMode::Affinity`.
+                if self.gfx.as_ref().is_some_and(|g| unsafe { g.r.g.dev.GetDeviceRemovedReason() }.is_err()) {
+                    log::info!("glass: D3D11 device reset during sleep; releasing for clean rebuild");
+                    self.release_gfx();
+                }
                 // Drop stale DXGI/WGC monitor captures from before sleep so `sync_monitors` opens fresh ones once.
                 self.mons.clear();
                 for w in self.wins.values_mut() {
@@ -1438,6 +1449,10 @@ impl Engine {
                 Ok(c) => self.command(c),
                 Err(_) => return false,
             }
+        } else if self.suspended {
+            if !self.wait_command(Duration::from_millis(5_000)) {
+                return false;
+            }
         } else if !self.wins.values().any(|w| w.active()) {
             // Nobody can see any glass. A window that is only covered is looked at often (it may come into view any moment); one that
             // is hidden is waited for as before.
@@ -1453,7 +1468,7 @@ impl Engine {
             return true;
         }
         if self.suspended {
-            return self.wait_command(Duration::from_millis(5_000));
+            return true;
         }
         if let Some(deadline) = self.reveal_until {
             let now = Instant::now();

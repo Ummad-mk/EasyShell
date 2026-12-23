@@ -11,6 +11,7 @@
 //! Animations are paced by hardware DWM VSync (`DwmFlush`) while a transition is in flight (0% idle CPU when settled), nothing runs
 //! while the setting is `Off`, and right-clicking anywhere on an active backdrop opens the Dock's own menu (`island_menu`).
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -32,8 +33,6 @@ const WATCH_EVERY: Duration = Duration::from_secs(2);
 
 /// False from [`stop`] on: an update still waiting in the message loop must not recreate the windows.
 static ON: AtomicBool = AtomicBool::new(false);
-/// True while at least one monitor has an active animation; drives the hardware VSync pacer thread (0% idle CPU when false).
-static VSYNC_ON: AtomicBool = AtomicBool::new(false);
 
 /// Snapshot of one monitor's dock state read from `host.rs`.
 #[derive(Clone, Copy, Debug)]
@@ -122,6 +121,7 @@ struct BackdropHost {
     /// True after switching to Off while a backdrop is visible: retracts smoothly to 0.0 and then tears down `BackdropHost`.
     stopping: bool,
     anim_alive: bool,
+    anim_stop: Option<Arc<AtomicBool>>,
     anim_task: Option<Task<()>>,
     _right_clicks: Task<()>,
     _slow: Task<()>,
@@ -312,6 +312,9 @@ fn start_running(cx: &mut App) {
     let slow = cx.spawn(async move |cx| {
         loop {
             cx.background_executor().timer(WATCH_EVERY).await;
+            if rf_win::power_lifecycle::is_suspended() {
+                continue;
+            }
             cx.update(refresh);
         }
     });
@@ -320,6 +323,7 @@ fn start_running(cx: &mut App) {
         mons: Vec::new(),
         stopping: false,
         anim_alive: false,
+        anim_stop: None,
         anim_task: None,
         _right_clicks: right_clicks,
         _slow: slow,
@@ -329,7 +333,9 @@ fn start_running(cx: &mut App) {
 
 fn stop_live(cx: &mut App) {
     ON.store(false, Ordering::Relaxed);
-    VSYNC_ON.store(false, Ordering::Release);
+    if let Some(stop) = me(cx).and_then(|h| h.anim_stop.take()) {
+        stop.store(false, Ordering::Release);
+    }
     band_backdrop::clear_right_click();
     host::sync_island_effects(&[], cx);
     host::sync_merged_islands(&[], cx);
@@ -694,7 +700,9 @@ fn advance_mon(entry: &mut MonAnim, live_inp: Option<MonInput>, want: f32, anima
 fn sync_animator(wanted: bool, cx: &mut App) {
     let Some(h) = me(cx) else { return };
     if !wanted || rf_win::power_lifecycle::is_suspended() {
-        VSYNC_ON.store(false, Ordering::Release);
+        if let Some(stop) = h.anim_stop.take() {
+            stop.store(false, Ordering::Release);
+        }
         h.anim_task = None;
         h.anim_alive = false;
         return;
@@ -702,21 +710,34 @@ fn sync_animator(wanted: bool, cx: &mut App) {
     if h.anim_alive {
         return;
     }
+    if let Some(prev) = h.anim_stop.take() {
+        prev.store(false, Ordering::Release);
+    }
+    let alive = Arc::new(AtomicBool::new(true));
     h.anim_alive = true;
-    VSYNC_ON.store(true, Ordering::Release);
-    let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
+    h.anim_stop = Some(Arc::clone(&alive));
+    let (mut tx, mut rx) = futures::channel::mpsc::channel::<()>(2);
+    let thread_alive = Arc::clone(&alive);
     let _ = std::thread::Builder::new().name("dock-vsync".into()).spawn(move || {
-        while VSYNC_ON.load(Ordering::Acquire) {
+        while thread_alive.load(Ordering::Acquire) {
             band_backdrop::wait_vsync();
-            if !VSYNC_ON.load(Ordering::Acquire) || tx.unbounded_send(()).is_err() {
+            if !thread_alive.load(Ordering::Acquire) {
+                break;
+            }
+            if let Err(e) = tx.try_send(())
+                && e.is_disconnected()
+            {
                 break;
             }
         }
     });
     let task = cx.spawn(async move |cx| {
         while rx.next().await.is_some() {
-            // Coalesce any extra VSync ticks queued while the UI thread was busy
             while rx.try_recv().is_ok() {}
+            if rf_win::power_lifecycle::is_suspended() {
+                alive.store(false, Ordering::Release);
+                break;
+            }
             let keep = cx.update(|cx| {
                 if !cx.has_global::<BackdropHost>() {
                     return false;
@@ -725,9 +746,11 @@ fn sync_animator(wanted: bool, cx: &mut App) {
                 cx.try_global::<BackdropHost>().is_some_and(|h| h.anim_alive)
             });
             if !keep {
+                alive.store(false, Ordering::Release);
                 break;
             }
         }
+        alive.store(false, Ordering::Release);
     });
     if let Some(h) = me(cx) {
         h.anim_task = Some(task);
@@ -737,7 +760,9 @@ fn sync_animator(wanted: bool, cx: &mut App) {
 pub(super) fn stop(cx: &mut App) {
     super::snow_strip::stop(cx);
     let was_on = ON.swap(false, Ordering::Relaxed) || cx.has_global::<BackdropHost>();
-    VSYNC_ON.store(false, Ordering::Release);
+    if let Some(stop) = me(cx).and_then(|h| h.anim_stop.take()) {
+        stop.store(false, Ordering::Release);
+    }
     if !was_on {
         return;
     }

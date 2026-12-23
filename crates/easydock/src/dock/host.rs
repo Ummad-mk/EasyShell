@@ -2209,10 +2209,15 @@ fn on_system_event(ev: SystemEvent, cx: &mut App) {
             super::band_backdrop::refresh(cx);
         }
         SystemEvent::Resumed => {
+            static RESUME_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let resume_seq = RESUME_GEN.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
             log::info!("dock: OS wake received — scheduling staggered recovery");
             // Stage 1 (300 ms): light monitor/work-area/clock resync after display driver wakes.
             cx.spawn(async move |cx| {
                 cx.background_executor().timer(Duration::from_millis(300)).await;
+                if RESUME_GEN.load(std::sync::atomic::Ordering::Acquire) != resume_seq || rf_win::power_lifecycle::is_suspended() {
+                    return;
+                }
                 let _ = cx.update(|cx| {
                     refresh_hide_flag(cx);
                     let _ = sync_docks(cx);
@@ -2222,8 +2227,11 @@ fn on_system_event(ev: SystemEvent, cx: &mut App) {
                     }
                     crate::shell::cover::layout_changed(cx);
                 });
-                // Stage 2 (700 ms): single-shot HyperGlass reset bypassing [5s, 30s, 120s] retry stall.
+                // Stage 2 (700 ms): reattach any failed/detached island glass bypassing [5s, 30s, 120s] retry stall.
                 cx.background_executor().timer(Duration::from_millis(400)).await;
+                if RESUME_GEN.load(std::sync::atomic::Ordering::Acquire) != resume_seq || rf_win::power_lifecycle::is_suspended() {
+                    return;
+                }
                 let _ = cx.update(|cx| {
                     let now_ms = cx.try_global::<Host>().map_or(0, |h| h.now_ms());
                     if let Some(host) = cx.try_global::<Host>() {
@@ -3912,8 +3920,8 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
     // the glass of each island: looked at often until it runs, then now and then (a glass lost later is noticed)
     cx.spawn(async move |cx| {
         loop {
-            if rf_win::power_lifecycle::is_suspended() || rf_win::power_lifecycle::in_wake_window(600) {
-                cx.background_executor().timer(Duration::from_millis(250)).await;
+            if rf_win::power_lifecycle::is_suspended() || rf_win::power_lifecycle::in_wake_window(1_500) {
+                cx.background_executor().timer(Duration::from_millis(500)).await;
                 continue;
             }
             let wait = cx.update(|cx| {
@@ -3990,6 +3998,9 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
     cx.spawn(async move |cx| {
         loop {
             cx.background_executor().timer(Duration::from_secs(5)).await;
+            if rf_win::power_lifecycle::is_suspended() {
+                continue;
+            }
             let alive = cx.update(|cx| {
                 let Some(host) = cx.try_global::<Host>() else { return false };
                 if file_changed(host.settings_stamp, file_stamp()) {

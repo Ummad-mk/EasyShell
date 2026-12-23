@@ -116,13 +116,25 @@ pub fn ease_in_out_cubic(t: f32) -> f32 {
 }
 
 /// Waits for one hardware DWM display VBlank (`DwmFlush`) so animations run locked to the monitor's exact refresh rate (60/120/144/240 Hz)
-/// instead of Windows' jittery 15.6 ms timer granularity. Falls back to an 8 ms sleep if DWM is unavailable.
+/// instead of Windows' jittery 15.6 ms timer granularity. Falls back to an 8 ms sleep if DWM is unavailable or returns immediately
+/// (e.g. display off / Modern Standby / mode switch) so `dock-vsync` can never spin a CPU core.
 pub fn wait_vsync() {
+    use std::sync::atomic::{AtomicU8, Ordering};
+    use std::time::Instant;
+    static INSTANT_FLUSHES: AtomicU8 = AtomicU8::new(0);
+
     if crate::power_lifecycle::is_suspended() {
+        INSTANT_FLUSHES.store(0, Ordering::Relaxed);
         std::thread::sleep(Duration::from_millis(250));
         return;
     }
-    if unsafe { DwmFlush() }.is_err() {
+    let started = Instant::now();
+    let ok = unsafe { DwmFlush() }.is_ok();
+    if ok && started.elapsed() >= Duration::from_micros(500) {
+        INSTANT_FLUSHES.store(0, Ordering::Relaxed);
+        return;
+    }
+    if !ok || INSTANT_FLUSHES.fetch_add(1, Ordering::Relaxed) >= 2 {
         std::thread::sleep(Duration::from_millis(8));
     }
 }
