@@ -18936,5 +18936,11 @@
   "key": "Takvim bağlantısı okunamadı",
   "tr": "Takvim bağlantısı okunamadı",
   "en": "The calendar link could not be read"
+ },
+ {
+  "id": "c78b0803",
+  "key": "Geri alındı",
+  "tr": "Geri alındı",
+  "en": "Undone"
  }
 ]
