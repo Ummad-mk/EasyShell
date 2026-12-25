@@ -334,7 +334,7 @@ impl Category {
             Category::BarAndDock => "Click EasyBar modules directly to toggle them on or off, choose themes/glass, and tune advanced layout.",
             Category::Widgets => "Pin translucent EasyWidgets onto your desktop or Notification Center drawer.",
             Category::Performance => "Efficiency <-> Balanced <-> Performance lives on EasyBar (1 click); tune 80% EasyBattery bypass, thermal units & EasyStats here.",
-            Category::SystemAndHelp => "Instant zero-delay Windows startup, Emergency Taskbar Restore, Apple HIG spring physics, and guide.",
+            Category::SystemAndHelp => "Start with Windows, get the Windows taskbar back, set the motion, and read the guide.",
         }
     }
 
@@ -1085,7 +1085,7 @@ fn build_live_search_cards(
         })));
     }
     if matches_q("startup windows sign in boot auto start logon delay") {
-        out.push(card(p, L::Play, "Start EasyShell at Windows Startup (PT0S)", Some("Instant logon start without Explorer Run queue delay."), switch("sa-srch-startup", p, run_at_startup, on_startup_toggle)));
+        out.push(card(p, L::Play, "Start EasyShell at Windows Startup", Some("Instant logon start without Explorer Run queue delay."), switch("sa-srch-startup", p, run_at_startup, on_startup_toggle)));
     }
     if matches_q("enable easyshell dock toggle restore windows taskbar hide") {
         out.push(card(p, L::Power, "Enable EasyShell", Some("Start or stop the EasyShell dock process."), sw("sa-srch-dock-en", p, s.dock_enabled, |st, v| st.dock_enabled = v)));
@@ -1473,7 +1473,7 @@ fn build_category(
                     bento_sw("sa-run-div", p, L::Minus, "Running Apps Divider", "Divider between pins & running.", s.dock_running_divider, |st, v| st.dock_running_divider = v),
                     bento_sw("sa-lock-icons", p, L::Lock, "Lock App Order", "Prevent accidental drag reordering.", s.dock_lock_icons, |st, v| st.dock_lock_icons = v),
                     bento_sw("sa-clk-sec", p, L::Clock, "Show Clock Seconds", "Display live seconds in EasyClock.", s.dock_clock_seconds, |st, v| st.dock_clock_seconds = v),
-                    bento_sw("sa-min-flight", p, L::Sparkles, "Minimize Flight", "Windows DWM animates to Explorer's hidden taskbar (turn off to suppress).", s.dock_minimize_flight, |st, v| st.dock_minimize_flight = v),
+                    bento_sw("sa-min-flight", p, L::Sparkles, "Minimize Flight", "Windows flies a minimized window down to its hidden taskbar. Turn off to stop that.", s.dock_minimize_flight, |st, v| st.dock_minimize_flight = v),
                     bento_sw("sa-thin-max", p, L::Minimize2, "Compact When Maximized", "Squeeze dock when a window is maximized.", s.dock_thin_when_maximized, |st, v| st.dock_thin_when_maximized = v),
                     bento_sw("sa-ah-slide", p, L::ArrowDown, "Auto-Hide Slide", "Smoothly slide dock when auto-hiding.", s.dock_autohide_slide, |st, v| st.dock_autohide_slide = v),
                     bento_sw("sa-ah-win", p, L::Layers, "Auto-Hide on Overlap", "Hide dock only when a window touches it.", s.dock_autohide_windows, |st, v| st.dock_autohide_windows = v),
@@ -1698,7 +1698,7 @@ fn build_category(
                 card(
                     p,
                     L::Play,
-                    "Start EasyShell at Windows Startup (Zero-Delay PT0S)",
+                    "Start EasyShell at Windows Startup",
                     Some("Registers an instant LogonTrigger task — bypasses Windows Explorer's startup delay cleanly."),
                     switch("sa-run-at-startup", p, run_at_startup, on_startup_toggle),
                 ),
@@ -1732,7 +1732,7 @@ fn build_category(
                 p,
                 AdvKey::MotionSprings,
                 adv_open,
-                "Apple HIG Spring Physics, Motion Mode & Factory Reset",
+                "Motion and Reset",
                 "Tune transition durations, hover speed, or restore EasyShell defaults.",
                 view.clone(),
             ));
