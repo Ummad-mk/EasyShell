@@ -29,11 +29,13 @@ struct WeatherView {
     island: Rc<RefCell<IslandGlass>>,
     popup: Option<PopupGlass>,
     dark: bool,
+    /// Draws again when a new reading arrives while it is open.
+    watch: Option<Subscription>,
 }
 
 impl WeatherView {
     fn new(hwnd: isize, island: Rc<RefCell<IslandGlass>>) -> Self {
-        Self { hwnd, island, popup: None, dark: true }
+        Self { hwnd, island, popup: None, dark: true, watch: None }
     }
 
     fn open(&mut self, dark: bool, cx: &mut Context<Self>) {
@@ -41,11 +43,13 @@ impl WeatherView {
         if self.hwnd != 0 {
             self.popup = Some(PopupGlass::start(self.hwnd, dark));
         }
+        self.watch = Some(cx.observe_global::<super::weather_state::WeatherState>(|_, cx| cx.notify()));
         cx.notify();
     }
 
     fn close(&mut self, cx: &mut Context<Self>) {
         self.popup = None;
+        self.watch = None;
         cx.notify();
     }
 }
@@ -63,6 +67,15 @@ fn weather_icon(code: u8, is_day: bool) -> L {
         super::plan::WeatherPicture::Snow => L::CloudSnow,
         super::plan::WeatherPicture::Thunder => L::CloudLightning,
         super::plan::WeatherPicture::Hail => L::CloudHail,
+    }
+}
+
+/// "Updated 5 min ago", for the pop-up's last line.
+fn updated_text(secs: u64) -> String {
+    match secs {
+        0..60 => "Updated just now".to_string(),
+        60..3600 => format!("Updated {} min ago", secs / 60),
+        _ => format!("Updated {} h ago", secs / 3600),
     }
 }
 
@@ -160,7 +173,8 @@ impl Render for WeatherView {
                         .gap(px(10.0))
                         .items_center()
                         .child(Icon::new(weather_icon(o.code, o.is_day)).size(px(36.0)).text_color(accent))
-                        .child(div().text_size(px(34.0)).font_weight(FontWeight::BOLD).text_color(text).child(fmt_temp(o.temp_c, temp_f))),
+                        .child(div().text_size(px(34.0)).font_weight(FontWeight::BOLD).text_color(text).child(format!("{}{}", fmt_temp(o.temp_c, temp_f), if temp_f { "F" } else { "C" })))
+                        .children(super::weather_text::code_label(o.code).map(|c| div().max_w(px(90.0)).text_size(px(12.0)).text_color(text).child(c))),
                 )
                 .child(
                     v_flex()
@@ -189,7 +203,9 @@ impl Render for WeatherView {
                 items.push(("Humidity".into(), format!("{h}%")));
             }
             if let Some(w) = e.wind_kph {
-                items.push(("Wind".into(), format!("{w:.0} km/h")));
+                // (miles with Fahrenheit, as the places that use it measure)
+                let wind = if temp_f { format!("{:.0} mph", w * 0.621_371) } else { format!("{w:.0} km/h") };
+                items.push(("Wind".into(), wind));
             }
             if let Some(p) = e.precip_prob {
                 items.push(("Rain".into(), format!("{p}%")));
@@ -261,7 +277,10 @@ impl Render for WeatherView {
             .border_color(sep)
             .justify_between()
             .items_center()
-            .child(div().text_size(px(11.0)).text_color(secondary).child("Open-Meteo"))
+            .child(div().text_size(px(11.0)).text_color(secondary).child(match wstate.and_then(|w| w.updated_at) {
+                Some(at) => format!("Open-Meteo  ·  {}", updated_text(at.elapsed().as_secs())),
+                None => "Open-Meteo".to_string(),
+            }))
             .child(
                 div()
                     .id("weather-pop-settings")
@@ -340,6 +359,7 @@ pub fn toggle(mon: MonId, cx: &mut App) {
     let handle = cx.global::<WeatherHost>().handle;
     let _ = handle.update(cx, |v, _, cx| v.open(dark, cx));
     cx.global_mut::<WeatherHost>().shown = true;
+    super::weather_state::refresh_extended(cx);
     cx.refresh_windows();
     let hwnd = handle.update(cx, |_, window, _| crate::look::window::hwnd_of(window)).unwrap_or(0);
     if hwnd != 0 {
@@ -361,5 +381,17 @@ pub fn dismiss(cx: &mut App) {
     let hwnd = handle.update(cx, |_, window, _| crate::look::window::hwnd_of(window)).unwrap_or(0);
     if hwnd != 0 {
         host::on_message_loop(cx, move || rf_win::dock::island::set_visible(hwnd, false));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::updated_text;
+
+    #[test]
+    fn the_age_of_the_reading_is_said_in_minutes_then_hours() {
+        assert_eq!(updated_text(5), "Updated just now");
+        assert_eq!(updated_text(61), "Updated 1 min ago");
+        assert_eq!(updated_text(7_300), "Updated 2 h ago");
     }
 }

@@ -14,6 +14,8 @@ pub struct WeatherState {
     pub extended: Option<ExtendedForecast>,
     pub coords: Option<(f64, f64)>,
     pub updated_at: Option<Instant>,
+    /// When the forecast (not only the current reading) was last read.
+    extended_at: Option<Instant>,
     pub city: String,
     pub location: bool,
     gen_id: u64,
@@ -39,6 +41,7 @@ pub fn publish(obs: Option<Observation>, cx: &mut App) {
             extended: None,
             coords: None,
             updated_at: obs.map(|_| Instant::now()),
+            extended_at: None,
             city: String::new(),
             location: false,
             gen_id: 0,
@@ -52,6 +55,28 @@ pub fn publish(obs: Option<Observation>, cx: &mut App) {
             }
         });
     }
+}
+
+/// How old a forecast may be when the weather pop-up opens before it is read again.
+const FORECAST_STALE: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
+/// The forecast is shown: read it now if there is none or it is old (without desktop widgets nothing else reads it).
+pub fn refresh_extended(cx: &mut App) {
+    let Some(w) = cx.try_global::<WeatherState>() else { return };
+    let fresh = w.extended.is_some() && w.extended_at.is_some_and(|t| t.elapsed() < FORECAST_STALE);
+    let (Some((lat, lon)), false, gen_id) = (w.coords, fresh, w.gen_id) else { return };
+    cx.spawn(async move |cx| {
+        let ext = cx.background_executor().spawn(async move { fetch_extended(lat, lon) }).await;
+        cx.update(|cx| {
+            if ext.is_some() && cx.try_global::<WeatherState>().is_some_and(|w| w.active && w.gen_id == gen_id) {
+                cx.update_global::<WeatherState, _>(|w, _| {
+                    w.extended = ext;
+                    w.extended_at = Some(Instant::now());
+                });
+            }
+        });
+    })
+    .detach();
 }
 
 pub fn sync(cx: &mut App) {
@@ -73,6 +98,7 @@ pub fn sync(cx: &mut App) {
             extended: None,
             coords: None,
             updated_at: None,
+            extended_at: None,
             city: String::new(),
             location: false,
             gen_id: 0,
@@ -97,7 +123,8 @@ pub fn sync(cx: &mut App) {
                             cx.update_global::<WeatherState, _>(|w, _| {
                                 if ext.is_some() {
                                     w.extended = ext;
-                                    w.updated_at = Some(Instant::now());
+                                    w.extended_at = Some(Instant::now());
+                                    w.updated_at = w.extended_at;
                                 }
                             });
                         }
@@ -198,6 +225,7 @@ pub fn sync(cx: &mut App) {
                         w.coords = coords;
                         if extended.is_some() {
                             w.extended = extended;
+                            w.extended_at = Some(Instant::now());
                         }
                         if observation.is_some() {
                             w.updated_at = Some(Instant::now());
