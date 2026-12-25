@@ -374,7 +374,7 @@ fn bar_core_items() -> Vec<(
         ("sa-bar-weather", "EasyWeather", L::Sun, "EasyWeather Chip", "Inline weather temperature & forecast chip.", "easybar weather temperature chip easyweather", |t| t.bar_show_weather, |s, v| s.dock_top_pill.bar_show_weather = v),
         ("sa-bar-privacy", "EasyPrivacy", L::Mic, "EasyPrivacy Dot", "Indicator when mic or camera is capturing.", "easybar privacy mic camera indicator easyprivacy", |t| t.bar_show_privacy, |s, v| s.dock_top_pill.bar_show_privacy = v),
         ("sa-bar-c-snip", "EasySnip", L::Scissors, "EasySnip", "1-click EasySnip screenshot, OCR & Eyedropper.", "easybar quick snip screenshot easysnip", |t| t.bar_show_quick_snip, |s, v| s.dock_top_pill.bar_show_quick_snip = v),
-        ("sa-bar-c-clip", "EasyClip", L::Copy, "EasyClip", "1-click Windows Clipboard History (Win+V) button.", "easybar clipboard history win+v easyclip", |t| t.bar_show_quick_clip, |s, v| s.dock_top_pill.bar_show_quick_clip = v),
+        ("sa-bar-c-clip", "EasyClip", L::Copy, "EasyClip", "What you copied: search, pin, copy again. Kept in memory only.", "easybar clipboard history win+v easyclip", |t| t.bar_show_quick_clip, |s, v| s.dock_top_pill.bar_show_quick_clip = v),
         ("sa-bar-c-pocket", "EasyPocket", L::FolderOpen, "EasyPocket", "1-click floating drag-and-drop staging shelf.", "easybar pocket drop shelf easypocket", |t| t.bar_show_quick_pocket, |s, v| s.dock_top_pill.bar_show_quick_pocket = v),
         ("sa-bar-c-spaces", "EasySpaces", L::Monitor, "EasySpaces", "Virtual Desktop switcher pill (when >1 desktop).", "easybar virtual desktop spaces easyspaces", |t| t.bar_show_quick_spaces, |s, v| s.dock_top_pill.bar_show_quick_spaces = v),
         ("sa-bar-c-note", "EasyNote", L::StickyNote, "EasyNote", "1-click floating quick-note scratchpad.", "easybar note scratchpad easynote", |t| t.bar_show_quick_note, |s, v| s.dock_top_pill.bar_show_quick_note = v),
@@ -1837,7 +1837,7 @@ fn build_category(
                 guide(L::Music, "EasyPlay Active Pill", "The EasyBar media pill appears automatically only while audio is actively playing (with 1.5s switch grace)."),
                 guide(L::FolderOpen, "EasyPocket Copy-Out Shelf", "Drop files into EasyPocket to stage across windows, then drag any file (or Drag All) into any folder to copy—originals stay safe."),
                 guide(L::Scissors, "EasySnip & OCR", "Click EasySnip on EasyBar for a subtle-outline capture overlay with Copy, Windows OCR text extraction, Save PNG, and hex eyedropper."),
-                guide(L::Copy, "EasyClip (Windows Clipboard)", "Click EasyClip on EasyBar to open native Windows Clipboard History (Win+V) with zero duplicate background polling."),
+                guide(L::Copy, "EasyClip (Windows Clipboard)", "Click EasyClip on EasyBar for what you copied: search, pin and copy again. Kept in memory only; Win+V is one click away."),
             ]));
             out
         }

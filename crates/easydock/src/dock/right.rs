@@ -2209,8 +2209,7 @@ impl Render for RightIsland {
                         )
                         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                             cx.stop_propagation();
-                            // EasyClip opens Windows' native Clipboard History (Win+V).
-                            rf_win::dock::triggers::clipboard_history();
+                            super::clipboard::toggle(mon, cx);
                         })
                         .child(Icon::new(L::Copy).size(px(13.5)).text_color(bar_icon_col)),
                 );

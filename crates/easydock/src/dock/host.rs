@@ -3406,6 +3406,7 @@ fn apply_reloaded(fresh: Option<Settings>, stamp: Option<SystemTime>, cx: &mut A
         }
         super::weather_state::sync(cx);
         super::widgets::on_settings(cx);
+        super::clipboard::sync(cx);
         return;
     }
     crate::settings::apply_component_theme(cx);
@@ -3543,6 +3544,7 @@ fn apply_reloaded(fresh: Option<Settings>, stamp: Option<SystemTime>, cx: &mut A
     super::bin_feed::on_settings(cx);
     super::band_backdrop::on_settings(cx);
     super::weather_state::sync(cx);
+    super::clipboard::sync(cx);
     super::widgets::on_settings(cx);
     super::osd::start(cx);
     if ch.size || ch.side || ch.autohide {
@@ -3891,6 +3893,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
     // the full-edge backdrop strip behind the Dock (nothing runs while the setting is off)
     super::band_backdrop::start(cx);
     super::weather_state::sync(cx);
+    super::clipboard::sync(cx);
     super::widgets::on_settings(cx);
     super::osd::start(cx);
     // The other programs' tray icons (nothing at all without a tray source: see tray_source.rs). After the setup job above has been queued:

@@ -126,6 +126,8 @@ pub fn is_sensitive_source(exe_name: &str) -> bool {
 
 static STORE: OnceLock<Mutex<ClipStore>> = OnceLock::new();
 static STARTED: AtomicBool = AtomicBool::new(false);
+/// Off: nothing that is copied is kept.
+static RECORDING: AtomicBool = AtomicBool::new(true);
 static IGNORE_SEQ: AtomicU32 = AtomicU32::new(0);
 static LAST_SEQ: AtomicU64 = AtomicU64::new(0);
 static EXCLUDE_FMT: AtomicU32 = AtomicU32::new(0);
@@ -256,7 +258,7 @@ pub fn start() {
     let _ = std::thread::Builder::new().name("clipboard-history".into()).spawn(|| {
         unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             unsafe {
-                if msg == WM_CLIPBOARDUPDATE && !crate::power_lifecycle::is_suspended()
+                if msg == WM_CLIPBOARDUPDATE && RECORDING.load(Ordering::Relaxed) && !crate::power_lifecycle::is_suspended()
                     && let Some((text, src)) = read_clipboard_text_if_safe()
                 {
                     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
@@ -301,6 +303,16 @@ pub fn start() {
             }
         }
     });
+}
+
+/// Keeps what is copied from now on, or (off) stops and forgets what was kept: there is no button to show it then.
+pub fn set_recording(on: bool) {
+    RECORDING.store(on, Ordering::Relaxed);
+    if on {
+        start();
+    } else if let Some(Ok(mut g)) = STORE.get().map(Mutex::lock) {
+        g.entries.clear();
+    }
 }
 
 pub fn entries() -> Vec<ClipEntry> {

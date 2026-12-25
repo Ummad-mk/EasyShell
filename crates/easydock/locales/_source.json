@@ -19626,5 +19626,65 @@
   "key": "Klasörü aç",
   "tr": "Klasörü aç",
   "en": "Open folder"
+ },
+ {
+  "id": "d5986c83",
+  "key": "az önce",
+  "tr": "az önce",
+  "en": "just now"
+ },
+ {
+  "id": "153f349d",
+  "key": "{n} sa",
+  "tr": "{n} sa",
+  "en": "{n} h"
+ },
+ {
+  "id": "2bea7c8a",
+  "key": "{n} g",
+  "tr": "{n} g",
+  "en": "{n} d"
+ },
+ {
+  "id": "886f2d2a",
+  "key": "Geçmişten kopyalandı",
+  "tr": "Geçmişten kopyalandı",
+  "en": "Copied from history"
+ },
+ {
+  "id": "5dcee2c0",
+  "key": "Geçmişte ara",
+  "tr": "Geçmişte ara",
+  "en": "Search history"
+ },
+ {
+  "id": "d15a6379",
+  "key": "Pano geçmişi boş",
+  "tr": "Pano geçmişi boş",
+  "en": "Clipboard history is empty"
+ },
+ {
+  "id": "7d42b9fd",
+  "key": "Eşleşen yok",
+  "tr": "Eşleşen yok",
+  "en": "No matches"
+ },
+ {
+  "id": "2cc07862",
+  "key": "Gizlilik korumalı geçmiş",
+  "tr": "Gizlilik korumalı geçmiş",
+  "en": "Privacy-safe history"
+ },
+ {
+  "id": "8362b0af",
+  "key": "Sabitler",
+  "tr": "Sabitler",
+  "en": "Pins"
+ },
+ {
+  "id": "dfc02ec4",
+  "key": "Kopyalanan metin",
+  "tr": "Kopyalanan metin",
+  "en": "Copied text"
  }
 ]
