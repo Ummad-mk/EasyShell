@@ -824,7 +824,7 @@ fn net_history_chart(up_hist: Vec<u64>, down_hist: Vec<u64>, track: Hsla) -> imp
         )
 }
 
-fn format_rate(bps: u64) -> String {
+pub(super) fn format_rate(bps: u64) -> String {
     if bps >= 1024 * 1024 * 1024 {
         format!("{:.1} GB/s", bps as f64 / (1024.0 * 1024.0 * 1024.0))
     } else if bps >= 1024 * 1024 {

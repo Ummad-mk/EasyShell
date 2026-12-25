@@ -19404,5 +19404,149 @@
   "key": "Widget kaldırıldı",
   "tr": "Widget kaldırıldı",
   "en": "Widget removed"
+ },
+ {
+  "id": "959fc3f6",
+  "key": "Hiçbir şey çalmıyor",
+  "tr": "Hiçbir şey çalmıyor",
+  "en": "Nothing is playing"
+ },
+ {
+  "id": "def848d8",
+  "key": "Takvim bağlantısı ayarlardan eklenir",
+  "tr": "Takvim bağlantısı ayarlardan eklenir",
+  "en": "Add a calendar link in settings"
+ },
+ {
+  "id": "94e8725a",
+  "key": "Takvim okunamadı",
+  "tr": "Takvim okunamadı",
+  "en": "The calendar could not be read"
+ },
+ {
+  "id": "4e2f1fb7",
+  "key": "7 gün içinde etkinlik yok",
+  "tr": "7 gün içinde etkinlik yok",
+  "en": "Nothing in the next 7 days"
+ },
+ {
+  "id": "65abc077",
+  "key": "Sıradaki",
+  "tr": "Sıradaki",
+  "en": "Up next"
+ },
+ {
+  "id": "25193603",
+  "key": "Şimdi",
+  "tr": "Şimdi",
+  "en": "Now"
+ },
+ {
+  "id": "890e665d",
+  "key": "{n} dk sonra",
+  "tr": "{n} dk sonra",
+  "en": "In {n} min"
+ },
+ {
+  "id": "3c5aec4d",
+  "key": "Yapılacaklar",
+  "tr": "Yapılacaklar",
+  "en": "To do"
+ },
+ {
+  "id": "2266ce72",
+  "key": "{n}/{t} tamam",
+  "tr": "{n}/{t} tamam",
+  "en": "{n} of {t} done"
+ },
+ {
+  "id": "9e6e27c1",
+  "key": "Görev eklemek için tıklayın",
+  "tr": "Görev eklemek için tıklayın",
+  "en": "Click to add a task"
+ },
+ {
+  "id": "c1fd8034",
+  "key": "Açık süre: {s}",
+  "tr": "Açık süre: {s}",
+  "en": "Up {s}"
+ },
+ {
+  "id": "2bc15157",
+  "key": "indirme",
+  "tr": "indirme",
+  "en": "down"
+ },
+ {
+  "id": "e095cb65",
+  "key": "{r} yükleme",
+  "tr": "{r} yükleme",
+  "en": "{r} up"
+ },
+ {
+  "id": "5f45a066",
+  "key": "Depolama",
+  "tr": "Depolama",
+  "en": "Storage"
+ },
+ {
+  "id": "64ed2eb1",
+  "key": "{s} boş",
+  "tr": "{s} boş",
+  "en": "{s} free"
+ },
+ {
+  "id": "68afb285",
+  "key": "Verimlilik",
+  "tr": "Verimlilik",
+  "en": "Efficiency"
+ },
+ {
+  "id": "91397bb3",
+  "key": "Dengeli",
+  "tr": "Dengeli",
+  "en": "Balanced"
+ },
+ {
+  "id": "71f09282",
+  "key": "Odak",
+  "tr": "Odak",
+  "en": "Focus"
+ },
+ {
+  "id": "2ef0655d",
+  "key": "Fotoğraf seçmek için tıklayın",
+  "tr": "Fotoğraf seçmek için tıklayın",
+  "en": "Click to choose a photo"
+ },
+ {
+  "id": "82451cb7",
+  "key": "Fotoğraf seç",
+  "tr": "Fotoğraf seç",
+  "en": "Choose photo"
+ },
+ {
+  "id": "07f3e2e2",
+  "key": "{n} dakika",
+  "tr": "{n} dakika",
+  "en": "{n} minutes"
+ },
+ {
+  "id": "614a9b90",
+  "key": "Wi-Fi değiştirilemedi",
+  "tr": "Wi-Fi değiştirilemedi",
+  "en": "Wi-Fi could not be switched"
+ },
+ {
+  "id": "31cec42c",
+  "key": "Bluetooth değiştirilemedi",
+  "tr": "Bluetooth değiştirilemedi",
+  "en": "Bluetooth could not be switched"
+ },
+ {
+  "id": "e61ca1d3",
+  "key": "Güç modu değiştirilemedi",
+  "tr": "Güç modu değiştirilemedi",
+  "en": "The power mode could not be changed"
  }
 ]

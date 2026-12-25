@@ -164,6 +164,32 @@ fn toggle_task_line(text: &str, idx: usize) -> String {
     lines.join("\n")
 }
 
+/// The note's task lines as `(line number, ticked, text)`, for the To do widget. Reads the file.
+pub(super) fn tasks() -> Vec<(usize, bool, String)> {
+    tasks_of(&load_data().text)
+}
+
+fn tasks_of(text: &str) -> Vec<(usize, bool, String)> {
+    text.split('\n')
+        .enumerate()
+        .filter_map(|(line, raw)| match parse_line(raw.trim_end_matches('\r')) {
+            (true, ticked, body) if !body.trim().is_empty() => Some((line, ticked, body.to_string())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The To do widget ticked a line. It is checked again: the note may have changed since the card read it.
+pub(super) fn toggle_task(line: usize, expected: &str, cx: &mut App) {
+    // (the open note would write its own copy over this one)
+    dismiss(cx);
+    let mut data = load_data();
+    if tasks_of(&data.text).iter().any(|(n, _, body)| *n == line && body == expected) {
+        data.text = toggle_task_line(&data.text, line);
+        save_data(&data);
+    }
+}
+
 struct NoteView {
     hwnd: isize,
     island: Rc<RefCell<IslandGlass>>,
@@ -692,7 +718,13 @@ pub fn dismiss(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     // (not `super::*`: that brings in gpui's own `test` attribute, which expands into itself and stops the build)
-    use super::{parse_line, starts_a_task_line, toggle_task_line};
+    use super::{parse_line, starts_a_task_line, tasks_of, toggle_task_line};
+
+    #[test]
+    fn the_to_do_widget_reads_the_task_lines() {
+        let tasks = tasks_of("Shopping\n[ ] milk\n[x] bread\n[ ] \nplain");
+        assert_eq!(tasks, [(1, false, "milk".to_string()), (2, true, "bread".to_string())]);
+    }
 
     #[test]
     fn enter_at_the_end_of_a_task_starts_the_next_one() {

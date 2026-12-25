@@ -167,6 +167,26 @@ fn timer_reset() {
     st.running = false;
 }
 
+/// The focus timer for its widget: `(seconds left, seconds of a whole run, running)`.
+pub(super) fn focus_state() -> (u64, u64, bool) {
+    let st = timer_snapshot();
+    (st.remaining_secs, st.preset_secs, st.running)
+}
+
+/// Start or pause, from the widget.
+pub(super) fn focus_toggle(cx: &mut App) {
+    timer_toggle();
+    arm_alarm(cx);
+}
+
+pub(super) fn focus_reset() {
+    timer_reset();
+}
+
+pub(super) fn focus_set_mins(mins: u64) {
+    timer_set_mins(mins);
+}
+
 /// The language of the names.
 pub fn lang() -> Lang {
     if crate::i18n::is_tr() {

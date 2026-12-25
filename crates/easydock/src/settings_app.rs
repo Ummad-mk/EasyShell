@@ -1034,14 +1034,23 @@ fn build_live_search_cards(
             out.push(card(p, icon, &format!("EasyBar: {label}"), Some(desc), sw(id, p, get(&tp), set)));
         }
     }
-    if matches_q("mac widgets desktop notification center clock calendar batteries world clock screen time weather") {
-        let items: [(MacWidgetId, &'static str, fn(&mut Settings, bool)); 6] = [
+    if matches_q("mac widgets desktop notification center clock calendar batteries world clock screen time weather now playing up next system to do quick controls focus timer network storage photo") {
+        let items: [(MacWidgetId, &'static str, fn(&mut Settings, bool)); 15] = [
             (MacWidgetId::DigitalClock, "sa-srch-mw-clk", |st, v| st.dock_widgets.set_desktop(MacWidgetId::DigitalClock, v)),
             (MacWidgetId::MonthCalendar, "sa-srch-mw-cal", |st, v| st.dock_widgets.set_desktop(MacWidgetId::MonthCalendar, v)),
             (MacWidgetId::Batteries, "sa-srch-mw-bat", |st, v| st.dock_widgets.set_desktop(MacWidgetId::Batteries, v)),
             (MacWidgetId::WorldClock, "sa-srch-mw-wld", |st, v| st.dock_widgets.set_desktop(MacWidgetId::WorldClock, v)),
             (MacWidgetId::ScreenTime, "sa-srch-mw-sct", |st, v| st.dock_widgets.set_desktop(MacWidgetId::ScreenTime, v)),
             (MacWidgetId::Weather, "sa-srch-mw-wx", |st, v| st.dock_widgets.set_desktop(MacWidgetId::Weather, v)),
+            (MacWidgetId::NowPlaying, "sa-srch-mw-np", |st, v| st.dock_widgets.set_desktop(MacWidgetId::NowPlaying, v)),
+            (MacWidgetId::UpNext, "sa-srch-mw-upn", |st, v| st.dock_widgets.set_desktop(MacWidgetId::UpNext, v)),
+            (MacWidgetId::System, "sa-srch-mw-sys", |st, v| st.dock_widgets.set_desktop(MacWidgetId::System, v)),
+            (MacWidgetId::ToDo, "sa-srch-mw-todo", |st, v| st.dock_widgets.set_desktop(MacWidgetId::ToDo, v)),
+            (MacWidgetId::QuickControls, "sa-srch-mw-qc", |st, v| st.dock_widgets.set_desktop(MacWidgetId::QuickControls, v)),
+            (MacWidgetId::FocusTimer, "sa-srch-mw-foc", |st, v| st.dock_widgets.set_desktop(MacWidgetId::FocusTimer, v)),
+            (MacWidgetId::Network, "sa-srch-mw-net", |st, v| st.dock_widgets.set_desktop(MacWidgetId::Network, v)),
+            (MacWidgetId::Storage, "sa-srch-mw-sto", |st, v| st.dock_widgets.set_desktop(MacWidgetId::Storage, v)),
+            (MacWidgetId::Photo, "sa-srch-mw-pho", |st, v| st.dock_widgets.set_desktop(MacWidgetId::Photo, v)),
         ];
         for (id, sw_id, setter) in items {
             out.push(card(p, L::LayoutGrid, &format!("Mac Widget: {} (Desktop)", id.title()), Some(id.subtitle()), sw(sw_id, p, s.dock_widgets.on_desktop(id), setter)));
@@ -1540,13 +1549,22 @@ fn build_category(
         }
         Category::Widgets => {
             let wd = s.dock_widgets;
-            let desktop_items: [(MacWidgetId, &'static str, &'static str, fn(&mut Settings, bool), fn(&mut Settings, bool)); 6] = [
+            let desktop_items: [(MacWidgetId, &'static str, &'static str, fn(&mut Settings, bool), fn(&mut Settings, bool)); 15] = [
                 (MacWidgetId::DigitalClock, "sa-mw-d-clk", "sa-mw-n-clk", |st, v| st.dock_widgets.set_desktop(MacWidgetId::DigitalClock, v), |st, v| st.dock_widgets.set_drawer(MacWidgetId::DigitalClock, v)),
                 (MacWidgetId::MonthCalendar, "sa-mw-d-cal", "sa-mw-n-cal", |st, v| st.dock_widgets.set_desktop(MacWidgetId::MonthCalendar, v), |st, v| st.dock_widgets.set_drawer(MacWidgetId::MonthCalendar, v)),
                 (MacWidgetId::Batteries, "sa-mw-d-bat", "sa-mw-n-bat", |st, v| st.dock_widgets.set_desktop(MacWidgetId::Batteries, v), |st, v| st.dock_widgets.set_drawer(MacWidgetId::Batteries, v)),
                 (MacWidgetId::WorldClock, "sa-mw-d-wld", "sa-mw-n-wld", |st, v| st.dock_widgets.set_desktop(MacWidgetId::WorldClock, v), |st, v| st.dock_widgets.set_drawer(MacWidgetId::WorldClock, v)),
                 (MacWidgetId::ScreenTime, "sa-mw-d-sct", "sa-mw-n-sct", |st, v| st.dock_widgets.set_desktop(MacWidgetId::ScreenTime, v), |st, v| st.dock_widgets.set_drawer(MacWidgetId::ScreenTime, v)),
                 (MacWidgetId::Weather, "sa-mw-d-wx", "sa-mw-n-wx", |st, v| st.dock_widgets.set_desktop(MacWidgetId::Weather, v), |st, v| st.dock_widgets.set_drawer(MacWidgetId::Weather, v)),
+                (MacWidgetId::NowPlaying, "sa-mw-d-np", "sa-mw-n-np", |st, v| st.dock_widgets.set_desktop(MacWidgetId::NowPlaying, v), |st, v| st.dock_widgets.set_drawer(MacWidgetId::NowPlaying, v)),
+                (MacWidgetId::UpNext, "sa-mw-d-upn", "sa-mw-n-upn", |st, v| st.dock_widgets.set_desktop(MacWidgetId::UpNext, v), |st, v| st.dock_widgets.set_drawer(MacWidgetId::UpNext, v)),
+                (MacWidgetId::System, "sa-mw-d-sys", "sa-mw-n-sys", |st, v| st.dock_widgets.set_desktop(MacWidgetId::System, v), |st, v| st.dock_widgets.set_drawer(MacWidgetId::System, v)),
+                (MacWidgetId::ToDo, "sa-mw-d-todo", "sa-mw-n-todo", |st, v| st.dock_widgets.set_desktop(MacWidgetId::ToDo, v), |st, v| st.dock_widgets.set_drawer(MacWidgetId::ToDo, v)),
+                (MacWidgetId::QuickControls, "sa-mw-d-qc", "sa-mw-n-qc", |st, v| st.dock_widgets.set_desktop(MacWidgetId::QuickControls, v), |st, v| st.dock_widgets.set_drawer(MacWidgetId::QuickControls, v)),
+                (MacWidgetId::FocusTimer, "sa-mw-d-foc", "sa-mw-n-foc", |st, v| st.dock_widgets.set_desktop(MacWidgetId::FocusTimer, v), |st, v| st.dock_widgets.set_drawer(MacWidgetId::FocusTimer, v)),
+                (MacWidgetId::Network, "sa-mw-d-net", "sa-mw-n-net", |st, v| st.dock_widgets.set_desktop(MacWidgetId::Network, v), |st, v| st.dock_widgets.set_drawer(MacWidgetId::Network, v)),
+                (MacWidgetId::Storage, "sa-mw-d-sto", "sa-mw-n-sto", |st, v| st.dock_widgets.set_desktop(MacWidgetId::Storage, v), |st, v| st.dock_widgets.set_drawer(MacWidgetId::Storage, v)),
+                (MacWidgetId::Photo, "sa-mw-d-pho", "sa-mw-n-pho", |st, v| st.dock_widgets.set_desktop(MacWidgetId::Photo, v), |st, v| st.dock_widgets.set_drawer(MacWidgetId::Photo, v)),
             ];
             let mut widget_cards: Vec<AnyElement> = Vec::new();
             for (id, d_sw, n_sw, set_d, set_n) in desktop_items {
