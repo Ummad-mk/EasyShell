@@ -15,6 +15,7 @@ use rf_win::dock::layout::Rect;
 use rf_win::dock::panel as geo;
 use rf_win::sysstatus::audio;
 use rf_win::sysstatus::media::{self, RepeatMode, Transport};
+use rf_win::sysstatus::player;
 use rf_win::sysstatus::spectrum::{self, SpectrumTap};
 
 use super::backdrop::IslandGlass;
@@ -273,6 +274,17 @@ fn seek_to(from: u64, by: i64, total: u64) -> u64 {
     from.saturating_add_signed(by).min(total)
 }
 
+/// A list opened over the card.
+#[derive(Clone, Copy, PartialEq)]
+enum Menu {
+    Output,
+}
+
+/// The program the card shows.
+fn shown_player(cx: &App) -> String {
+    cx.try_global::<super::sysstate::SysState>().and_then(|s| s.media.as_ref()).map(|m| m.source_id.clone()).unwrap_or_default()
+}
+
 struct NpView {
     focus: FocusHandle,
     hwnd: isize,
@@ -308,6 +320,19 @@ struct NpView {
     track: String,
     /// Just opened: what is there is drawn as it is, with nothing coming in.
     fresh: bool,
+    /// The shown player's own level in Windows' mixer: (its id, 0 to 1, muted). `None`: it has no entry there, and the slider
+    /// works the system's volume.
+    level: Option<(String, f32, bool)>,
+    /// Watches that level while the card is open.
+    mixer: Option<Task<()>>,
+    /// A level being written, and the one that waits behind it.
+    writing: bool,
+    next_level: Option<(String, f32)>,
+    /// The volume slider is being dragged.
+    sliding: bool,
+    /// Where the volume slider was last drawn (left edge and width, in the window).
+    slider: Rc<std::cell::Cell<(f32, f32)>>,
+    menu: Option<Menu>,
     /// The sound and the track as the card last heard of them (see [`NpView::heard`]).
     seen: Option<(Option<media::MediaSnapshot>, Option<rf_win::sysstatus::audio::AudioSnapshot>)>,
 }
@@ -343,6 +368,13 @@ impl NpView {
             skip: None,
             track: String::new(),
             fresh: true,
+            level: None,
+            mixer: None,
+            writing: false,
+            next_level: None,
+            sliding: false,
+            slider: Default::default(),
+            menu: None,
             seen: None,
         }
     }
@@ -365,9 +397,58 @@ impl NpView {
 
     /// The button came up after a drag on the track line: seek there.
     fn let_go(&mut self, total_ms: u64, cx: &mut Context<Self>) {
+        self.sliding = false;
         let Some(to) = self.scrub.take() else { return };
         super::sysstate::media_seek((to as f64 * total_ms as f64) as u64, cx);
         self.sought = Some((to, Instant::now()));
+        cx.notify();
+    }
+
+    /// The slider was moved to `to`: the player's own level when it has one, else the system's.
+    fn set_level(&mut self, to: f32, cx: &mut Context<Self>) {
+        let to = to.clamp(0.0, 1.0);
+        match &mut self.level {
+            Some((id, level, muted)) => {
+                (*level, *muted) = (to, *muted && to <= 0.0);
+                self.next_level = Some((id.clone(), to));
+                self.write_level(cx);
+            }
+            None => {
+                if to > 0.01 {
+                    audio::set_muted(false);
+                }
+                audio::set_volume(to);
+            }
+        }
+        cx.notify();
+    }
+
+    /// One write at a time: a drag asks far more often than the mixer answers, and only the latest level matters.
+    fn write_level(&mut self, cx: &mut Context<Self>) {
+        if self.writing {
+            return;
+        }
+        let Some((id, level)) = self.next_level.take() else { return };
+        self.writing = true;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().spawn(async move { player::set_volume(&id, level) }).await;
+            let _ = this.update(cx, |v, cx| {
+                v.writing = false;
+                v.write_level(cx);
+            });
+        })
+        .detach();
+    }
+
+    fn toggle_mute(&mut self, system_muted: bool, cx: &mut Context<Self>) {
+        match &mut self.level {
+            Some((id, _, muted)) => {
+                *muted = !*muted;
+                let (id, muted) = (id.clone(), *muted);
+                cx.background_executor().spawn(async move { player::set_muted(&id, muted) }).detach();
+            }
+            None => audio::set_muted(!system_muted),
+        }
         cx.notify();
     }
 
@@ -380,6 +461,24 @@ impl NpView {
     fn open(&mut self, dark: bool, cx: &mut Context<Self>) {
         self.open = true;
         self.fresh = true;
+        self.menu = None;
+        self.mixer = Some(cx.spawn(async move |this, cx| loop {
+            let Ok(Some(id)) = this.update(cx, |v, cx| v.open.then(|| shown_player(cx))) else { break };
+            let ask = id.clone();
+            let found = cx.background_executor().spawn(async move { player::volume(&ask) }).await;
+            let level = found.map(|(level, muted)| (id, level, muted));
+            if this.update(cx, |v, cx| {
+                if !v.sliding && !v.writing && v.level != level {
+                    v.level = level;
+                    cx.notify();
+                }
+            })
+            .is_err()
+            {
+                break;
+            }
+            cx.background_executor().timer(Duration::from_secs(1)).await;
+        }));
         if self.spectrum.is_none() {
             self.spectrum = Some(SpectrumTap::start());
         }
@@ -419,6 +518,7 @@ impl NpView {
     fn close(&mut self, cx: &mut Context<Self>) {
         self.open = false;
         (self.scrub, self.hover, self.sought) = (None, None, None);
+        (self.menu, self.mixer, self.sliding) = (None, None, false);
         self.tick = None;
         self.spectrum = None;
         let now = self.now_ms();
@@ -709,9 +809,12 @@ impl Render for NpView {
 
         let scrub_on = cx.try_global::<crate::settings::Settings>().is_none_or(|st| st.dock_media_scrub);
         let audio_snap = sound.or_else(audio::snapshot);
-        let vol_frac = audio_snap.as_ref().map_or(0.65, |a| if a.muted { 0.0 } else { audio::volume_to_slider(a.volume) });
-        let vol_pct = audio_snap.as_ref().map_or(65, |a| if a.muted { 0 } else { audio::percent(a.volume) });
-        let is_muted = audio_snap.as_ref().is_some_and(|a| a.muted);
+        // the player's own level while it has one (the number the mixer shows for it), else the system's
+        let own = self.level.as_ref().filter(|l| l.0 == source_id);
+        let system_muted = audio_snap.as_ref().is_some_and(|a| a.muted);
+        let is_muted = own.map_or(system_muted, |l| l.2);
+        let vol_frac = if is_muted { 0.0 } else { own.map_or_else(|| audio_snap.as_ref().map_or(0.0, |a| audio::volume_to_slider(a.volume)), |l| l.1) };
+        let vol_pct = if is_muted { 0 } else { own.map_or_else(|| audio_snap.as_ref().map_or(0, |a| audio::percent(a.volume)), |l| (l.1 * 100.0).round() as u8) };
         let out_dev = audio_snap
             .as_ref()
             .map(|a| a.device.trim())
@@ -1003,6 +1106,8 @@ impl Render for NpView {
                     .child(div().child(remaining)),
             );
 
+        let slider = self.slider.clone();
+        let device = out_dev.clone();
         let footer = h_flex()
             .mt_auto()
             .w_full()
@@ -1010,9 +1115,7 @@ impl Render for NpView {
             .border_t_1()
             .border_color(sep_soft)
             .items_center()
-            .gap(px(8.0))
-            .child(Icon::new(L::Headphones).size(px(14.0)).text_color(secondary))
-            .child(div().flex_1().min_w_0().truncate().text_size(px(12.0)).text_color(secondary).child(out_dev))
+            .gap(px(6.0))
             .child(
                 div()
                     .id("np-mute")
@@ -1023,10 +1126,10 @@ impl Render for NpView {
                     .justify_center()
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover))
-                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                    .on_mouse_down(MouseButton::Left, cx.listener(move |me, _, _, cx| {
                         cx.stop_propagation();
-                        audio::set_muted(!is_muted);
-                    })
+                        me.toggle_mute(system_muted, cx);
+                    }))
                     .child(Icon::new(if is_muted { L::VolumeX } else { L::Volume2 }).size(px(15.0)).text_color(if is_muted { accent } else { text })),
             )
             .child(
@@ -1038,15 +1141,17 @@ impl Render for NpView {
                     .flex()
                     .items_center()
                     .cursor_pointer()
-                    .on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, window, cx| {
+                    .on_mouse_down(MouseButton::Left, cx.listener(|me, ev: &MouseDownEvent, _, cx| {
                         cx.stop_propagation();
-                        let bar_right = f32::from(window.viewport_size().width) - CARD_PAD - VOL_PCT_W - 8.0;
-                        let level = ((f32::from(ev.position.x) - (bar_right - VOL_BAR_W)) / VOL_BAR_W).clamp(0.0, 1.0);
-                        if is_muted && level > 0.01 {
-                            audio::set_muted(false);
-                        }
-                        audio::set_volume(level);
-                    })
+                        me.sliding = true;
+                        let (left, width) = me.slider.get();
+                        me.set_level((f32::from(ev.position.x) - left) / width.max(1.0), cx);
+                    }))
+                    .child(
+                        canvas(move |bounds, _, _| slider.set((f32::from(bounds.origin.x), f32::from(bounds.size.width))), |_, _, _, _| {})
+                            .absolute()
+                            .size_full(),
+                    )
                     .child(
                         div()
                             .relative()
@@ -1058,7 +1163,82 @@ impl Render for NpView {
                             .child(div().absolute().top(px(-3.0)).left(relative(vol_frac)).ml(px(-5.0)).size(px(10.0)).rounded_full().bg(accent)),
                     ),
             )
-            .child(div().w(px(VOL_PCT_W)).flex().justify_end().text_size(px(11.0)).text_color(secondary).child(format!("{vol_pct}%")));
+            .child(div().w(px(VOL_PCT_W)).flex().justify_end().text_size(px(11.0)).text_color(secondary).child(format!("{vol_pct}%")))
+            .child(div().flex_1())
+            .child(
+                h_flex()
+                    .id("np-output")
+                    .min_w_0()
+                    .max_w(px(140.0))
+                    .px(px(8.0))
+                    .py(px(5.0))
+                    .gap(px(6.0))
+                    .rounded(px(6.0))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| {
+                        cx.stop_propagation();
+                        me.menu = (me.menu != Some(Menu::Output)).then_some(Menu::Output);
+                        cx.notify();
+                    }))
+                    .child(Icon::new(L::Headphones).size(px(14.0)).text_color(secondary))
+                    .child(div().min_w_0().truncate().text_size(px(12.0)).text_color(text).child(device)),
+            );
+
+        // an open list sits over the card, above the footer
+        let choices: Vec<(SharedString, bool, Box<dyn Fn(&mut NpView, &mut Context<NpView>)>)> = match self.menu {
+            Some(Menu::Output) => audio_snap
+                .as_ref()
+                .map(|a| a.devices.clone())
+                .unwrap_or_default()
+                .into_iter()
+                .map(|d| {
+                    let id = d.id;
+                    let pick: Box<dyn Fn(&mut NpView, &mut Context<NpView>)> = Box::new(move |_, _| audio::set_default_output(&id));
+                    (SharedString::from(d.name), d.default, pick)
+                })
+                .collect(),
+            None => Vec::new(),
+        };
+        let list = (!choices.is_empty()).then(|| {
+            v_flex()
+                .id("np-menu")
+                .absolute()
+                .right(px(CARD_PAD))
+                .bottom(px(CARD_PAD + 44.0))
+                .w(px(240.0))
+                .max_h(px(220.0))
+                .overflow_y_scroll()
+                .p(px(4.0))
+                .rounded(px(10.0))
+                .bg(theme.card_bg)
+                .border_1()
+                .border_color(sep)
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .children(choices.into_iter().enumerate().map(|(i, (name, chosen, pick))| {
+                    h_flex()
+                        .id(("np-choice", i))
+                        .flex_shrink_0()
+                        .h(px(32.0))
+                        .px(px(8.0))
+                        .gap(px(8.0))
+                        .justify_between()
+                        .rounded(px(6.0))
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover))
+                        .text_size(px(12.0))
+                        .text_color(if chosen { accent } else { text })
+                        .when(chosen, |d| d.font_weight(FontWeight::SEMIBOLD))
+                        .child(div().min_w_0().truncate().child(name))
+                        .when(chosen, |d| d.child(Icon::new(L::Check).size(px(14.0)).text_color(accent)))
+                        .on_mouse_down(MouseButton::Left, cx.listener(move |me, _, _, cx| {
+                            cx.stop_propagation();
+                            pick(me, cx);
+                            me.menu = None;
+                            cx.notify();
+                        }))
+                }))
+        });
 
         self.fresh = false;
         if [self.settle, self.slide, self.text_in, self.fade].iter().any(|m| m.running(clock)) {
@@ -1072,13 +1252,26 @@ impl Render for NpView {
         } else {
             sep
         };
+        let keys = cx.entity().downgrade();
         div()
             .id("now-playing-dialog-card")
             .track_focus(&self.focus)
+            .on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| {
+                if me.menu.take().is_some() {
+                    cx.notify();
+                }
+            }))
             .on_mouse_move(cx.listener(move |me, ev: &MouseMoveEvent, _, cx| {
-                if me.scrub.is_some() && ev.pressed_button == Some(MouseButton::Left) {
+                if ev.pressed_button != Some(MouseButton::Left) {
+                    return;
+                }
+                if me.scrub.is_some() {
                     me.scrub = Some(at_x(ev.position.x));
                     cx.notify();
+                }
+                if me.sliding {
+                    let (left, width) = me.slider.get();
+                    me.set_level((f32::from(ev.position.x) - left) / width.max(1.0), cx);
                 }
             }))
             .on_mouse_up(MouseButton::Left, cx.listener(move |me, _: &MouseUpEvent, _, cx| me.let_go(dur_ms_val, cx)))
@@ -1090,7 +1283,9 @@ impl Render for NpView {
                     CardKey::PlayPause => super::sysstate::media_transport(Transport::PlayPause, cx),
                     CardKey::Seek(by) if can_seek && dur_ms_val > 0 => super::sysstate::media_seek(seek_to(cur_pos, by, dur_ms_val), cx),
                     CardKey::Seek(_) => {}
-                    CardKey::Volume(by) => audio::set_volume((vol_frac + by).clamp(0.0, 1.0)),
+                    CardKey::Volume(by) => {
+                        let _ = keys.update(cx, |v, cx| v.set_level(vol_frac + by, cx));
+                    }
                     CardKey::Close => cx.defer(hide),
                 }
             })
@@ -1110,6 +1305,7 @@ impl Render for NpView {
                     .child(controls)
                     .child(footer),
             )
+            .children(list)
             .into_any_element()
     }
 }
