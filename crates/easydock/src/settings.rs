@@ -418,6 +418,17 @@ pub enum WidgetSize {
     Large,
 }
 
+impl WidgetSize {
+    /// Logical px: two small cards and the gap between them are as wide as a medium one.
+    pub const fn px(self) -> (f32, f32) {
+        match self {
+            WidgetSize::Small => (164.0, 164.0),
+            WidgetSize::Medium => (340.0, 164.0),
+            WidgetSize::Large => (340.0, 340.0),
+        }
+    }
+}
+
 /// What the file holds for one widget beyond the old keys. The six first widgets keep "shown" and "place" in the old keys
 /// (`mac_desktop_mask`, `mac_drawer_mask`, `mac_positions`), so an older version reads the same layout; a later widget keeps them here.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -525,24 +536,23 @@ impl MacWidgetId {
         }
     }
 
-    pub const fn size(self) -> (f32, f32) {
+    /// The sizes the kind offers; the first is its own.
+    pub const fn sizes(self) -> &'static [WidgetSize] {
         match self {
-            MacWidgetId::DigitalClock | MacWidgetId::MonthCalendar => (166.0, 162.0),
-            MacWidgetId::Batteries => (340.0, 136.0),
-            MacWidgetId::WorldClock => (340.0, 146.0),
-            MacWidgetId::ScreenTime => (340.0, 154.0),
-            MacWidgetId::Weather => (340.0, 148.0),
+            MacWidgetId::DigitalClock | MacWidgetId::MonthCalendar => &[WidgetSize::Small],
+            MacWidgetId::Batteries | MacWidgetId::WorldClock | MacWidgetId::ScreenTime => &[WidgetSize::Medium],
+            MacWidgetId::Weather => &[WidgetSize::Medium, WidgetSize::Large],
         }
     }
 
     pub const fn default_pos(self) -> [i32; 2] {
         match self {
             MacWidgetId::DigitalClock => [48, 64],
-            MacWidgetId::MonthCalendar => [228, 64],
-            MacWidgetId::Batteries => [48, 242],
-            MacWidgetId::WorldClock => [48, 392],
-            MacWidgetId::ScreenTime => [48, 552],
-            MacWidgetId::Weather => [404, 64],
+            MacWidgetId::MonthCalendar => [224, 64],
+            MacWidgetId::Batteries => [48, 240],
+            MacWidgetId::WorldClock => [48, 416],
+            MacWidgetId::ScreenTime => [48, 592],
+            MacWidgetId::Weather => [400, 64],
         }
     }
 }
@@ -607,6 +617,8 @@ pub struct EasyWidgetsSettings {
     /// Size and monitor of each widget (and everything of a widget the old keys have no room for).
     #[serde(skip_serializing_if = "WidgetRecords::is_empty")]
     pub widgets: WidgetRecords,
+    /// The places are those of the current card sizes (see `onto_grid`).
+    pub grid: bool,
 }
 
 impl EasyWidgetsSettings {
@@ -666,6 +678,52 @@ impl EasyWidgetsSettings {
         (r.monitor, r.x, r.y) = away.unwrap_or(if old { (0, 0, 0) } else { (0, home.0, home.1) });
     }
 
+    pub fn size_of(&self, id: MacWidgetId) -> WidgetSize {
+        self.record(id).size.filter(|s| id.sizes().contains(s)).unwrap_or(id.sizes()[0])
+    }
+
+    pub fn set_size(&mut self, id: MacWidgetId, size: WidgetSize) {
+        self.record_mut(id).size = Some(size);
+    }
+
+    /// Once: the cards became 164 px tall and 164 or 340 px wide (plan 7.3). A layout nobody arranged takes the new places; in an
+    /// arranged one, a card that sat under another moves down just far enough not to be covered.
+    fn onto_grid(&mut self) {
+        if std::mem::replace(&mut self.grid, true) {
+            return;
+        }
+        const WERE: [[i32; 2]; 6] = [[48, 64], [228, 64], [48, 242], [48, 392], [48, 552], [404, 64]];
+        const WAS_PX: [(i32, i32); 6] = [(166, 162), (166, 162), (340, 136), (340, 146), (340, 154), (340, 148)];
+        let old = self.mac_positions;
+        let shown: Vec<usize> = (0..6).filter(|&i| self.on_desktop(MacWidgetId::ALL[i])).collect();
+        let untouched = shown.iter().all(|&i| old[i] == WERE[i]);
+        for i in 0..6 {
+            if old[i] == WERE[i] && (untouched || !shown.contains(&i)) {
+                self.mac_positions[i] = MacWidgetId::ALL[i].default_pos();
+            }
+        }
+        if untouched {
+            return;
+        }
+        let sizes: [(i32, i32); 6] = std::array::from_fn(|i| {
+            let (w, h) = self.size_of(MacWidgetId::ALL[i]).px();
+            (w as i32, h as i32)
+        });
+        let mut order = shown;
+        order.sort_by_key(|&i| old[i][1]);
+        for n in 0..order.len() {
+            let i = order[n];
+            for &j in &order[..n] {
+                let x = self.mac_positions[i][0];
+                let [above_x, above_y] = self.mac_positions[j];
+                let beside = x < above_x + sizes[j].0 && above_x < x + sizes[i].0;
+                if beside && old[i][1] >= old[j][1] + WAS_PX[j].1 {
+                    self.mac_positions[i][1] = self.mac_positions[i][1].max(above_y + sizes[j].1 + 12);
+                }
+            }
+        }
+    }
+
     pub fn reset_positions(&mut self) {
         self.mac_positions = default_mac_positions();
         for r in &mut self.widgets.0 {
@@ -693,6 +751,7 @@ impl Default for EasyWidgetsSettings {
             mac_positions: default_mac_positions(),
             world_cities: default_world_cities(),
             widgets: WidgetRecords::default(),
+            grid: false,
         }
     }
 }
@@ -3230,6 +3289,7 @@ impl Settings {
             self.dock_one_switch = true;
         }
         self.parts_unnamed_in_old_file.clear();
+        self.dock_widgets.onto_grid();
     }
 
     /// Field by field: a value this version doesn't understand (a newer build's theme, a
@@ -4387,6 +4447,22 @@ mod widget_record_tests {
         assert_eq!(w.desktop_pos(MacWidgetId::Batteries), (700, 90));
         assert_eq!(w.desktop_pos(MacWidgetId::Weather), (-900, 40));
         assert_eq!(w.world_cities, [1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn taller_cards_do_not_cover_each_other() {
+        // nobody moved anything: the new places
+        let w = Settings::parse_migrated("[dock_widgets]\nmac_desktop_mask = 63\n").unwrap().dock_widgets;
+        assert_eq!(w.mac_positions, super::default_mac_positions());
+        // batteries moved, the world clock snapped 12 px under the old 136 px card
+        let text = "[dock_widgets]\nmac_desktop_mask = 12\nmac_positions = [[48, 64], [228, 64], [700, 100], [700, 248], [48, 552], [404, 64]]\n";
+        let mut s = Settings::parse_migrated(text).unwrap();
+        assert_eq!(s.dock_widgets.desktop_pos(MacWidgetId::WorldClock), (700, 276));
+        assert_eq!(s.dock_widgets.desktop_pos(MacWidgetId::Batteries), (700, 100));
+        // once: a later overlap is the user's own choice
+        s.dock_widgets.set_desktop_place(MacWidgetId::WorldClock, (700, 200), None);
+        let back = Settings::parse_migrated(&toml::to_string_pretty(&s).unwrap()).unwrap().dock_widgets;
+        assert_eq!(back.desktop_pos(MacWidgetId::WorldClock), (700, 200));
     }
 
     #[test]

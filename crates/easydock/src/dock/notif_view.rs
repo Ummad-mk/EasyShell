@@ -890,23 +890,23 @@ impl Render for NotifView {
                         h_flex()
                             .w_full()
                             .max_w(px(340.0))
-                            .gap(px(8.0))
+                            .gap(px(12.0))
                             .justify_center()
-                            .when(show_clk, |r| r.child(wrap_pin(MacWidgetId::DigitalClock, super::mac_widgets::render_widget(MacWidgetId::DigitalClock, &feed))))
-                            .when(show_cal, |r| r.child(wrap_pin(MacWidgetId::MonthCalendar, super::mac_widgets::render_widget(MacWidgetId::MonthCalendar, &feed)))),
+                            .when(show_clk, |r| r.child(wrap_pin(MacWidgetId::DigitalClock, super::mac_widgets::render_widget(MacWidgetId::DigitalClock, wd_cfg.size_of(MacWidgetId::DigitalClock), &feed))))
+                            .when(show_cal, |r| r.child(wrap_pin(MacWidgetId::MonthCalendar, super::mac_widgets::render_widget(MacWidgetId::MonthCalendar, wd_cfg.size_of(MacWidgetId::MonthCalendar), &feed)))),
                     )
                 })
                 .when(wd_cfg.in_drawer(MacWidgetId::Batteries), |d| {
-                    d.child(wrap_pin(MacWidgetId::Batteries, super::mac_widgets::render_widget(MacWidgetId::Batteries, &feed)))
+                    d.child(wrap_pin(MacWidgetId::Batteries, super::mac_widgets::render_widget(MacWidgetId::Batteries, wd_cfg.size_of(MacWidgetId::Batteries), &feed)))
                 })
                 .when(wd_cfg.in_drawer(MacWidgetId::WorldClock), |d| {
-                    d.child(wrap_pin(MacWidgetId::WorldClock, super::mac_widgets::render_widget(MacWidgetId::WorldClock, &feed)))
+                    d.child(wrap_pin(MacWidgetId::WorldClock, super::mac_widgets::render_widget(MacWidgetId::WorldClock, wd_cfg.size_of(MacWidgetId::WorldClock), &feed)))
                 })
                 .when(wd_cfg.in_drawer(MacWidgetId::ScreenTime), |d| {
-                    d.child(wrap_pin(MacWidgetId::ScreenTime, super::mac_widgets::render_widget(MacWidgetId::ScreenTime, &feed)))
+                    d.child(wrap_pin(MacWidgetId::ScreenTime, super::mac_widgets::render_widget(MacWidgetId::ScreenTime, wd_cfg.size_of(MacWidgetId::ScreenTime), &feed)))
                 })
                 .when(wd_cfg.in_drawer(MacWidgetId::Weather), |d| {
-                    d.child(wrap_pin(MacWidgetId::Weather, super::mac_widgets::render_widget(MacWidgetId::Weather, &feed)))
+                    d.child(wrap_pin(MacWidgetId::Weather, super::mac_widgets::render_widget(MacWidgetId::Weather, wd_cfg.size_of(MacWidgetId::Weather), &feed)))
                 })
                 .into_any_element()
         } else {

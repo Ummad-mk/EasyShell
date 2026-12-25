@@ -181,7 +181,7 @@ fn place_of(at: (i32, i32), size_px: (i32, i32), home: (f32, Rect), displays: &[
 fn sync(cx: &mut App) {
     let cfg = cx.try_global::<crate::settings::Settings>().map(|s| s.dock_widgets).unwrap_or_default();
 
-    let wanted: Vec<(MacWidgetId, (f32, f32))> = MacWidgetId::ALL.into_iter().filter(|&id| cfg.on_desktop(id)).map(|id| (id, id.size())).collect();
+    let wanted: Vec<(MacWidgetId, (f32, f32))> = MacWidgetId::ALL.into_iter().filter(|&id| cfg.on_desktop(id)).map(|id| (id, cfg.size_of(id).px())).collect();
 
     if wanted.is_empty() {
         stop(cx);
@@ -641,7 +641,7 @@ impl Render for WidgetView {
                 me.begin_drag(cx);
                 cx.notify();
             }))
-            .child(render_widget(id, &feed))
+            .child(render_widget(id, cx.try_global::<crate::settings::Settings>().map_or(id.sizes()[0], |s| s.dock_widgets.size_of(id)), &feed))
             .when(self.hovered || active_drag, |d| {
                 d.child(
                     div()
