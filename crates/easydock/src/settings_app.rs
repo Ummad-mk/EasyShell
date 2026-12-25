@@ -333,6 +333,10 @@ fn bar_core_items() -> Vec<(
         ("sa-bar-weather", "EasyWeather", L::Sun, "EasyWeather Chip", "Inline weather temperature & forecast chip.", "easybar weather temperature chip easyweather", |t| t.bar_show_weather, |s, v| s.dock_top_pill.bar_show_weather = v),
         ("sa-bar-privacy", "EasyPrivacy", L::Mic, "EasyPrivacy Dot", "Indicator when mic or camera is capturing.", "easybar privacy mic camera indicator easyprivacy", |t| t.bar_show_privacy, |s, v| s.dock_top_pill.bar_show_privacy = v),
         ("sa-bar-c-snip", "EasySnip", L::Scissors, "EasySnip", "1-click EasySnip screenshot, OCR & Eyedropper.", "easybar quick snip screenshot easysnip", |t| t.bar_show_quick_snip, |s, v| s.dock_top_pill.bar_show_quick_snip = v),
+        ("sa-bar-c-clip", "EasyClip", L::Copy, "EasyClip", "1-click Windows Clipboard History (Win+V) button.", "easybar clipboard history win+v easyclip", |t| t.bar_show_quick_clip, |s, v| s.dock_top_pill.bar_show_quick_clip = v),
+        ("sa-bar-c-pocket", "EasyPocket", L::FolderOpen, "EasyPocket", "1-click floating drag-and-drop staging shelf.", "easybar pocket drop shelf easypocket", |t| t.bar_show_quick_pocket, |s, v| s.dock_top_pill.bar_show_quick_pocket = v),
+        ("sa-bar-c-spaces", "EasySpaces", L::Monitor, "EasySpaces", "Virtual Desktop switcher pill (when >1 desktop).", "easybar virtual desktop spaces easyspaces", |t| t.bar_show_quick_spaces, |s, v| s.dock_top_pill.bar_show_quick_spaces = v),
+        ("sa-bar-c-note", "EasyNote", L::StickyNote, "EasyNote", "1-click floating quick-note scratchpad.", "easybar note scratchpad easynote", |t| t.bar_show_quick_note, |s, v| s.dock_top_pill.bar_show_quick_note = v),
         ("sa-bar-c-dark", "EasyTheme", L::Moon, "EasyTheme Switch", "1-click Windows Dark/Light switch on bar.", "easybar quick dark light toggle easytheme", |t| t.bar_show_quick_dark, |s, v| s.dock_top_pill.bar_show_quick_dark = v),
         ("sa-bar-c-awake", "EasyAwake", L::Coffee, "EasyAwake", "Show Keep-Screen-Awake Coffee button.", "easybar easyawake coffee icon", |t| t.bar_show_awake, |s, v| s.dock_top_pill.bar_show_awake = v),
         ("sa-bar-c-tray", "EasyTray", L::ChevronUp, "EasyTray", "Show Windows tray icons & overflow chevron.", "easybar system tray icons easytray", |t| t.bar_show_tray, |s, v| s.dock_top_pill.bar_show_tray = v),
@@ -1246,7 +1250,7 @@ fn build_category(
                 card(
                     p,
                     L::ShieldCheck,
-                    "EasySleep Shield (v1.0.6)",
+                    "EasySleep Shield (v1.0.9-beta)",
                     Some("Staggered post-wake GPU recovery, D3cold NVMe guard & 120ms taskbar timeout active to prevent wake lag."),
                     pill_tag(p, "Armed", true),
                 ),
@@ -1341,6 +1345,21 @@ fn build_category(
                     card(p, L::LayoutGrid, "Top Pill Idle Mode", None, dropdown("sa-top-pill-style", p, tp.idle_style, vec![(TopPillIdleStyle::Adaptive, "Adaptive".into()), (TopPillIdleStyle::ClockPill, "Clock Pill".into()), (TopPillIdleStyle::EdgeStrip, "Edge Strip".into())], |st, v| st.dock_top_pill.idle_style = v)),
                 ]));
                 out.push(live_slider_row(p, 10, L::SlidersHorizontal, "Edge Handle Width", "Trigger strip thickness (1–24 px).", format!("{} px", ep.handle_width.round() as u32), hw, 23, 3, Rc::new(|cx| (cx.global::<Settings>().dock_edge_panel.handle_width.round().clamp(1.0, 24.0) - 1.0) as u8), Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_edge_panel.handle_width = f32::from(pos) + 1.0)), cx));
+                let ex_pos = ((ep.extreme_edge_px.clamp(0.1, 2.0) - 0.1) / 0.1).round() as u8;
+                out.push(live_slider_row(
+                    p,
+                    25,
+                    L::SlidersHorizontal,
+                    "Hidden Edge Zone",
+                    "Sensitivity when edge handle is off (0.1–2.0 px; ≤1.0 px uses the outermost pixel column).",
+                    format!("{:.1} px", ep.extreme_edge_px.clamp(0.1, 2.0)),
+                    ex_pos,
+                    19,
+                    3,
+                    Rc::new(|cx| ((cx.global::<Settings>().dock_edge_panel.extreme_edge_px.clamp(0.1, 2.0) - 0.1) / 0.1).round() as u8),
+                    Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_edge_panel.extreme_edge_px = ((f32::from(pos) * 0.1 + 0.1) * 10.0).round() / 10.0)),
+                    cx,
+                ));
                 out.push(live_slider_row(p, 11, L::SlidersHorizontal, "Edge Handle Height", "Vertical span of trigger strip (60–900 px).", format!("{} px", ep.handle_height.round() as u32), hh, 42, 5, Rc::new(|cx| ((cx.global::<Settings>().dock_edge_panel.handle_height.round().clamp(60.0, 900.0) - 60.0) / 20.0).round() as u8), Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_edge_panel.handle_height = f32::from(pos) * 20.0 + 60.0)), cx));
                 out.push(live_slider_row(p, 12, L::SlidersHorizontal, "Edge Vertical Position", "Anchor position (10%–90%).", format!("{}%", ep.handle_offset_y.round() as u32), hy, 16, 2, Rc::new(|cx| ((cx.global::<Settings>().dock_edge_panel.handle_offset_y.round().clamp(10.0, 90.0) - 10.0) / 5.0).round() as u8), Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_edge_panel.handle_offset_y = f32::from(pos) * 5.0 + 10.0)), cx));
                 out.push(live_slider_row(p, 13, L::Clock, "Hover Open Delay", "Delay before edge expands Apps dock.", format!("{} ms", ep.hover_open_ms), h_open, 15, 3, Rc::new(|cx| (cx.global::<Settings>().dock_edge_panel.hover_open_ms.min(300) / 20) as u8), Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_edge_panel.hover_open_ms = u32::from(pos) * 20)), cx));
@@ -1348,17 +1367,60 @@ fn build_category(
                 out.push(live_slider_row(p, 16, L::SlidersHorizontal, "Idle Pill Width", "Top-center pill width before hovering.", format!("{} px", tp.idle_width.round() as u32), iw, 20, 4, Rc::new(|cx| ((cx.global::<Settings>().dock_top_pill.idle_width.round().clamp(100.0, 300.0) - 100.0) / 10.0).round() as u8), Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_top_pill.idle_width = f32::from(pos) * 10.0 + 100.0)), cx));
                 out.push(live_slider_row(p, 17, L::SlidersHorizontal, "Idle Pill Height", "Top-center pill height before hovering.", format!("{} px", tp.idle_height.round() as u32), ih, 12, 2, Rc::new(|cx| ((cx.global::<Settings>().dock_top_pill.idle_height.round().clamp(24.0, 48.0) - 24.0) / 2.0).round() as u8), Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_top_pill.idle_height = f32::from(pos) * 2.0 + 24.0)), cx));
                 out.extend(bento_pairs(vec![
-                    bento_sw("sa-edge-handle-visible", p, L::EyeOff, "Show Edge Handle", "Turn off for invisible hover strip.", ep.handle_visible, |st, v| st.dock_edge_panel.handle_visible = v),
+                    bento_sw("sa-edge-handle-visible", p, L::EyeOff, "Show Edge Handle", "Turn off to remove the edge panel and open dock at the outermost 1 px screen edge.", ep.handle_visible, |st, v| st.dock_edge_panel.handle_visible = v),
                     bento_sw("sa-adaptive-tone", p, L::Sun, "Adaptive Glass Contrast", "Adapt text brightness to wallpaper/windows.", s.dock_adaptive_tone, |st, v| st.dock_adaptive_tone = v),
                     bento_sw("sa-opaque", p, L::Layers, "Solid Surface Mode", "Disable live GPU blur for crisp fill.", s.dock_opaque, |st, v| st.dock_opaque = v),
                     bento_sw("sa-labels", p, L::Tag, "Show App Labels", "Display titles next to icons.", s.dock_labels, |st, v| st.dock_labels = v),
                     bento_sw("sa-previews", p, L::Eye, "Hover Window Previews", "Live window thumbnails on hover.", s.dock_hover_previews, |st, v| st.dock_hover_previews = v),
                     bento_sw("sa-app-menu", p, L::Menu, "App Right-Click Menu", "Jump-lists & quick snap menu.", s.dock_app_menu, |st, v| st.dock_app_menu = v),
-                    bento_sw("sa-hide-places", p, L::FolderOpen, "Hide Places Folders", "Hide user folders from dock.", s.dock_hide_places, |st, v| st.dock_hide_places = v),
                     bento_sw("sa-hide-bin", p, L::Trash, "Hide Recycle Bin", "Hide Recycle Bin icon.", s.dock_hide_recycle_bin, |st, v| st.dock_hide_recycle_bin = v),
                     bento_sw("sa-hide-dl", p, L::Download, "Hide Downloads Stack", "Hide Downloads folder stack.", s.dock_hide_downloads, |st, v| st.dock_hide_downloads = v),
                     bento_sw("sa-run-div", p, L::Minus, "Running Apps Divider", "Divider between pins & running.", s.dock_running_divider, |st, v| st.dock_running_divider = v),
                     bento_sw("sa-lock-icons", p, L::Lock, "Lock App Order", "Prevent accidental drag reordering.", s.dock_lock_icons, |st, v| st.dock_lock_icons = v),
+                    bento_sw("sa-clk-sec", p, L::Clock, "Show Clock Seconds", "Display live seconds in EasyClock.", s.dock_clock_seconds, |st, v| st.dock_clock_seconds = v),
+                    bento_sw("sa-min-flight", p, L::Sparkles, "Minimize Flight", "Windows DWM animates to Explorer's hidden taskbar (turn off to suppress).", s.dock_minimize_flight, |st, v| st.dock_minimize_flight = v),
+                    bento_sw("sa-thin-max", p, L::Minimize2, "Compact When Maximized", "Squeeze dock when a window is maximized.", s.dock_thin_when_maximized, |st, v| st.dock_thin_when_maximized = v),
+                    bento_sw("sa-ah-slide", p, L::ArrowDown, "Auto-Hide Slide", "Smoothly slide dock when auto-hiding.", s.dock_autohide_slide, |st, v| st.dock_autohide_slide = v),
+                    bento_sw("sa-ah-win", p, L::Layers, "Auto-Hide on Overlap", "Hide dock only when a window touches it.", s.dock_autohide_windows, |st, v| st.dock_autohide_windows = v),
+                    bento_sw("sa-win-key", p, L::Command, "Intercept Win Key", "Open EasyStart when pressing Win.", s.shell_win_key, |st, v| st.shell_win_key = v),
+                    bento_sw("sa-own-sw", p, L::LayoutGrid, "EasySwitcher (Alt+Tab)", "Use custom live-thumbnail window switcher.", s.shell_own_switcher, |st, v| st.shell_own_switcher = v),
+                    bento_sw("sa-tray-host", p, L::ChevronUp, "Host System Tray", "Host Windows tray icons inside EasyTray.", s.shell_tray_host, |st, v| st.shell_tray_host = v),
+                    bento_sw("sa-hot-corners", p, L::Maximize2, "macOS Hot Corners", "Trigger actions by moving cursor to screen corners.", s.dock_hot_corners.enabled, |st, v| st.dock_hot_corners.enabled = v),
+                ]));
+                let hc_opts = || {
+                    vec![
+                        (crate::settings::HotCornerAction::None, "Off".into()),
+                        (crate::settings::HotCornerAction::ShowDesktop, "Show Desktop".into()),
+                        (crate::settings::HotCornerAction::EasySwitcher, "Task View / Spaces".into()),
+                        (crate::settings::HotCornerAction::EasyStart, "EasyStart".into()),
+                        (crate::settings::HotCornerAction::EasySnip, "EasySnip".into()),
+                        (crate::settings::HotCornerAction::EasyPocket, "EasyPocket".into()),
+                        (crate::settings::HotCornerAction::EasyNote, "EasyNote".into()),
+                        (crate::settings::HotCornerAction::LockScreen, "Lock Screen".into()),
+                        (crate::settings::HotCornerAction::SleepDisplay, "Sleep Display".into()),
+                    ]
+                };
+                out.extend(bento_pairs(vec![
+                    card(p, L::Palette, "Icon Style (macOS 26)", Some("Uniform icon treatment across the dock."), dropdown("sa-icon-style", p, s.dock_icon_style, vec![
+                        (crate::settings::IconStyleMode::Default, "Default".into()),
+                        (crate::settings::IconStyleMode::Dark, "Dark".into()),
+                        (crate::settings::IconStyleMode::Clear, "Clear / Glass".into()),
+                        (crate::settings::IconStyleMode::Tinted, "Tinted".into()),
+                    ], |st, v| st.dock_icon_style = v)),
+                    card(p, L::LayoutGrid, "Start Menu Style", Some("Choose macOS Launchpad/Tahoe or classic Windows 11."), dropdown("sa-start-style", p, s.dock_start_style, vec![
+                        (crate::settings::StartStyle::MacOS, "macOS (Launchpad)".into()),
+                        (crate::settings::StartStyle::Windows, "Windows 11".into()),
+                    ], |st, v| st.dock_start_style = v)),
+                    card(p, L::Shield, "Hot Corner Guard Key", Some("Optional modifier key to prevent accidental triggers."), dropdown("sa-hc-mod", p, s.dock_hot_corners.modifier, vec![
+                        (crate::settings::HotCornerModifier::None, "None".into()),
+                        (crate::settings::HotCornerModifier::Shift, "Shift".into()),
+                        (crate::settings::HotCornerModifier::Ctrl, "Ctrl".into()),
+                        (crate::settings::HotCornerModifier::Alt, "Alt".into()),
+                    ], |st, v| st.dock_hot_corners.modifier = v)),
+                    card(p, L::ArrowUpLeft, "Top-Left Corner", None, dropdown("sa-hc-tl", p, s.dock_hot_corners.top_left, hc_opts(), |st, v| st.dock_hot_corners.top_left = v)),
+                    card(p, L::ArrowUpRight, "Top-Right Corner", None, dropdown("sa-hc-tr", p, s.dock_hot_corners.top_right, hc_opts(), |st, v| st.dock_hot_corners.top_right = v)),
+                    card(p, L::ArrowDownLeft, "Bottom-Left Corner", None, dropdown("sa-hc-bl", p, s.dock_hot_corners.bottom_left, hc_opts(), |st, v| st.dock_hot_corners.bottom_left = v)),
+                    card(p, L::ArrowDownRight, "Bottom-Right Corner", None, dropdown("sa-hc-br", p, s.dock_hot_corners.bottom_right, hc_opts(), |st, v| st.dock_hot_corners.bottom_right = v)),
                 ]));
             }
             out
@@ -1633,7 +1695,7 @@ fn build_category(
                     .child(div().text_xs().text_color(p.text_secondary).child(body))
                     .into_any_element()
             };
-            out.push(section(p, "EASY GUIDE (v1.0.6)"));
+            out.push(section(p, "EASY GUIDE (v1.0.9-beta)"));
             out.extend(bento_pairs(vec![
                 guide(L::Zap, "EasyPower 3-Way Mode", "Click EasyBar Power to cycle Balanced -> Best Performance -> Best Power Efficiency cleanly using Windows power overlays."),
                 guide(L::LayoutGrid, "EasyWidgets Drag & Snap", "Hover any pinned EasyWidget and drag anywhere to snap cleanly to screen edges or neighbor widgets (hold Alt for free placement)."),

@@ -239,6 +239,8 @@ pub struct StartView {
     detail: detail::Detail,
     _detail: Option<Task<()>>,
     pane_cursor: Option<usize>,
+    mac_tab: mac::MacTab,
+    mac_cat: mac::AppCategory,
 }
 
 use std::cell::RefCell;
@@ -259,6 +261,9 @@ mod detail;
 // Folders of the pinned grid: their tiles, the open folder, grouping and taking out.
 #[path = "start_folder.rs"]
 mod folder;
+// macOS Launchpad + Tahoe Spotlight Applications & Actions views.
+#[path = "start_mac.rs"]
+mod mac;
 
 static WRITER: startpins::OrderedWriter = startpins::OrderedWriter::new();
 
@@ -455,6 +460,8 @@ impl StartView {
             detail: detail::Detail::default(),
             _detail: None,
             pane_cursor: None,
+            mac_tab: mac::MacTab::Launchpad,
+            mac_cat: mac::AppCategory::All,
         };
         // (the list of apps, the pins and the user's name are read when the panel opens, `on_open`: the view is made by the first click
         // on the Start button, so there is nothing to warm up before it, and a timer started here would only read it all a second time)

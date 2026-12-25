@@ -414,6 +414,26 @@ impl StartView {
 
         // (an open folder stands over the page: the page fades out under it, so that the folder's glass shows the glass and not the tiles)
         let folder_open = self.folder.is_some();
+        let mac_style = cx
+            .try_global::<Settings>()
+            .is_none_or(|s| s.dock_start_style == crate::settings::StartStyle::MacOS);
+        if mac_style {
+            let tabs = self.render_mac_tabs(pal, theme, cx);
+            let body = match self.mac_tab {
+                mac::MacTab::Launchpad => grid.into_any_element(),
+                mac::MacTab::Apps => self.render_mac_apps(pal, theme, cx),
+                mac::MacTab::Actions => self.render_mac_actions(pal, theme, cx),
+            };
+            return v_flex()
+                .size_full()
+                .min_h_0()
+                .overflow_hidden()
+                .px(px(PAD))
+                .when(folder_open, |d| d.opacity(0.08))
+                .child(tabs)
+                .child(body)
+                .into_any_element();
+        }
         v_flex()
             .size_full()
             .px(px(PAD))

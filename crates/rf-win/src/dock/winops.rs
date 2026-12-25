@@ -213,6 +213,15 @@ pub fn toggle_minimize_hwnd(hwnd: isize) {
 pub enum SnapSide {
     Left,
     Right,
+    TopHalf,
+    BottomHalf,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+    LeftThird,
+    MiddleThird,
+    RightThird,
     Maximize,
     Center,
 }
@@ -220,15 +229,55 @@ pub enum SnapSide {
 /// Computes `[left, top, right, bottom]` inside a monitor `work` rectangle for `side`.
 pub fn snap_rect(work: super::layout::Rect, side: SnapSide) -> [i32; 4] {
     let mid_x = work.left + work.width() / 2;
+    let mid_y = work.top + work.height() / 2;
+    let t1 = work.left + work.width() / 3;
+    let t2 = work.left + (work.width() * 2) / 3;
     match side {
         SnapSide::Left => [work.left, work.top, mid_x, work.bottom],
         SnapSide::Right => [mid_x, work.top, work.right, work.bottom],
+        SnapSide::TopHalf => [work.left, work.top, work.right, mid_y],
+        SnapSide::BottomHalf => [work.left, mid_y, work.right, work.bottom],
+        SnapSide::TopLeft => [work.left, work.top, mid_x, mid_y],
+        SnapSide::TopRight => [mid_x, work.top, work.right, mid_y],
+        SnapSide::BottomLeft => [work.left, mid_y, mid_x, work.bottom],
+        SnapSide::BottomRight => [mid_x, mid_y, work.right, work.bottom],
+        SnapSide::LeftThird => [work.left, work.top, t1, work.bottom],
+        SnapSide::MiddleThird => [t1, work.top, t2, work.bottom],
+        SnapSide::RightThird => [t2, work.top, work.right, work.bottom],
         SnapSide::Maximize => [work.left, work.top, work.right, work.bottom],
         SnapSide::Center => {
             let dx = (work.width() as f32 * 0.14).round() as i32;
             let dy = (work.height() as f32 * 0.10).round() as i32;
             [work.left + dx, work.top + dy, work.right - dx, work.bottom - dy]
         }
+    }
+}
+
+/// Returns whether `hwnd` currently has `WS_EX_TOPMOST` set.
+pub fn is_always_on_top(hwnd: isize) -> bool {
+    if hwnd == 0 {
+        return false;
+    }
+    unsafe {
+        use windows::Win32::UI::WindowsAndMessaging::{GWL_EXSTYLE, GetWindowLongPtrW, WS_EX_TOPMOST};
+        let style = GetWindowLongPtrW(h(hwnd), GWL_EXSTYLE);
+        (style as u32 & WS_EX_TOPMOST.0) != 0
+    }
+}
+
+/// Toggles `HWND_TOPMOST` / `HWND_NOTOPMOST` on `hwnd` and returns the new state.
+pub fn toggle_always_on_top(hwnd: isize) -> bool {
+    if hwnd == 0 {
+        return false;
+    }
+    unsafe {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOMOVE, SWP_NOSIZE, SWP_NOACTIVATE, SetWindowPos,
+        };
+        let next = !is_always_on_top(hwnd);
+        let z = if next { HWND_TOPMOST } else { HWND_NOTOPMOST };
+        let _ = SetWindowPos(h(hwnd), Some(z), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        next
     }
 }
 

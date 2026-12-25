@@ -321,6 +321,9 @@ pub struct EdgePanelSettings {
     /// Whether the collapsed edge handle pill is visible (true by default; false = invisible hover trigger).
     #[serde(default = "default_edge_handle_visible")]
     pub handle_visible: bool,
+    /// Trigger thickness / sensitivity when edge handle is hidden (0.1..=2.0, default 1.0).
+    #[serde(default = "default_extreme_edge_px")]
+    pub extreme_edge_px: f32,
     /// Collapsed edge handle length in logical px.
     pub handle_height: f32,
     /// Vertical center position along the screen edge in percent (0.0..=100.0).
@@ -337,6 +340,7 @@ impl Default for EdgePanelSettings {
             side: EdgePanelSide::Right,
             handle_width: 4.0,
             handle_visible: true,
+            extreme_edge_px: 1.0,
             handle_height: 140.0,
             handle_offset_y: 50.0,
             hover_open_ms: 80,
@@ -347,6 +351,10 @@ impl Default for EdgePanelSettings {
 
 fn default_edge_handle_visible() -> bool {
     true
+}
+
+fn default_extreme_edge_px() -> f32 {
+    1.0
 }
 
 /// Idle presentation mode for the Top-Center Dynamic-Island pill when not hovered.
@@ -639,6 +647,18 @@ pub struct TopPillSettings {
     /// Show a quick Screen Snip button on EasyBar.
     #[serde(default)]
     pub bar_show_quick_snip: bool,
+    /// Show a quick Clipboard History button on EasyBar.
+    #[serde(default = "default_true")]
+    pub bar_show_quick_clip: bool,
+    /// Show a quick EasyPocket drag-and-drop shelf button on EasyBar.
+    #[serde(default = "default_true")]
+    pub bar_show_quick_pocket: bool,
+    /// Show a quick Virtual Desktop / EasySpaces switcher button on EasyBar.
+    #[serde(default = "default_true")]
+    pub bar_show_quick_spaces: bool,
+    /// Show a quick EasyNote scratchpad button on EasyBar.
+    #[serde(default)]
+    pub bar_show_quick_note: bool,
     /// Show a quick Light/Dark theme toggle button on EasyBar.
     #[serde(default)]
     pub bar_show_quick_dark: bool,
@@ -679,6 +699,80 @@ fn default_true() -> bool {
     true
 }
 
+/// Action triggered when the cursor lingers in a screen corner (macOS Hot Corners).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum HotCornerAction {
+    #[default]
+    None,
+    ShowDesktop,
+    EasySwitcher,
+    EasyStart,
+    EasySnip,
+    EasyPocket,
+    EasyNote,
+    LockScreen,
+    SleepDisplay,
+}
+
+/// Optional modifier key required to trigger a Hot Corner (prevents accidental triggers).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum HotCornerModifier {
+    #[default]
+    None,
+    Shift,
+    Ctrl,
+    Alt,
+}
+
+/// macOS-style Hot Corners configuration for EasyDock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HotCornerSettings {
+    pub enabled: bool,
+    pub top_left: HotCornerAction,
+    pub top_right: HotCornerAction,
+    pub bottom_left: HotCornerAction,
+    pub bottom_right: HotCornerAction,
+    pub modifier: HotCornerModifier,
+    pub dwell_ms: u32,
+}
+
+impl Default for HotCornerSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            top_left: HotCornerAction::None,
+            top_right: HotCornerAction::None,
+            bottom_left: HotCornerAction::None,
+            bottom_right: HotCornerAction::None,
+            modifier: HotCornerModifier::None,
+            dwell_ms: 250,
+        }
+    }
+}
+
+/// Start panel layout style: macOS Launchpad + Tahoe Spotlight vs classic Windows 11 Start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum StartStyle {
+    #[default]
+    MacOS,
+    Windows,
+}
+
+/// macOS 26 Tahoe-inspired app icon style mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum IconStyleMode {
+    #[default]
+    Default,
+    Dark,
+    Clear,
+    Tinted,
+}
+
 /// User-tunable Apple HIG spring motion parameters for the dock, Edge Panel, and Top Pill.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -696,10 +790,11 @@ pub struct MotionSettings {
 impl Default for MotionSettings {
     fn default() -> Self {
         Self {
-            expand_ms: 360,
-            collapse_ms: 260,
-            spring_bounce_pct: 0,
-            hover_ms: 180,
+            // Apple HIG fluid spring defaults: fast, interruptible, subtle momentum settle.
+            expand_ms: 320,
+            collapse_ms: 220,
+            spring_bounce_pct: 4,
+            hover_ms: 150,
         }
     }
 }
@@ -727,6 +822,10 @@ impl Default for TopPillSettings {
             bar_show_privacy: true,
             bar_show_awake_timer: true,
             bar_show_quick_snip: false,
+            bar_show_quick_clip: true,
+            bar_show_quick_pocket: true,
+            bar_show_quick_spaces: true,
+            bar_show_quick_note: false,
             bar_show_quick_dark: false,
             bar_show_power_cycler: true,
             bar_show_clock_details: true,
@@ -2113,6 +2212,15 @@ pub struct Settings {
     // shows no switch for: a part runs when `dock_enabled` is on AND its own value is not false (`dock/parts.rs` is the rule). Their
     // default is true. Files written before the one switch hold `false` here (the old default was written into every saved file):
     // a false is read as "held off", the Dock page says so in one line and "Hepsini aç" clears it.
+    /// macOS-style Hot Corners (trigger actions by moving cursor to screen corners).
+    #[serde(default)]
+    pub dock_hot_corners: HotCornerSettings,
+    /// Start menu visual style (`MacOS` Launchpad/Tahoe or classic `Windows`).
+    #[serde(default)]
+    pub dock_start_style: StartStyle,
+    /// macOS 26 Tahoe-style dock icon appearance mode.
+    #[serde(default)]
+    pub dock_icon_style: IconStyleMode,
     /// Our desktop (the wallpaper, the icons) is drawn over Explorer's, one window per monitor, while the shell host runs. Explorer's
     /// desktop stays underneath and is visible again when the host stops.
     pub shell_desktop_cover: bool,
@@ -2511,6 +2619,9 @@ impl Default for Settings {
             dock_edge_panel: EdgePanelSettings::default(),
             dock_top_pill: TopPillSettings::default(),
             dock_motion: MotionSettings::default(),
+            dock_hot_corners: HotCornerSettings::default(),
+            dock_start_style: StartStyle::default(),
+            dock_icon_style: IconStyleMode::default(),
             dock_theme: ThemePref::System,
             translucent_opacity: default_translucent_opacity(),
             dock_weather_city: String::new(),

@@ -113,10 +113,12 @@ struct PocketView {
     store: PocketStore,
     press: Option<PocketPress>,
     dragging: bool,
+    focus: FocusHandle,
+    _esc_task: Option<Task<()>>,
 }
 
 impl PocketView {
-    fn new(hwnd: isize, island: Rc<RefCell<IslandGlass>>) -> Self {
+    fn new(hwnd: isize, island: Rc<RefCell<IslandGlass>>, cx: &mut Context<Self>) -> Self {
         Self {
             hwnd,
             island,
@@ -126,6 +128,8 @@ impl PocketView {
             store: PocketStore::default(),
             press: None,
             dragging: false,
+            focus: cx.focus_handle(),
+            _esc_task: None,
         }
     }
 
@@ -135,6 +139,23 @@ impl PocketView {
             self.popup = Some(PopupGlass::start_dock_panel(self.hwnd, dark));
             self._watch = Some(glass_watch::watch(cx, |this: &mut Self| this.popup.as_mut()));
         }
+        // Poll VK_ESCAPE while open because popup_win uses focus: false (non-activating window).
+        self._esc_task = Some(cx.spawn(async move |_, cx| {
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_millis(40)).await;
+                #[cfg(windows)]
+                {
+                    let esc = unsafe {
+                        use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE};
+                        (GetAsyncKeyState(VK_ESCAPE.0 as i32) as u16 & 0x8000) != 0
+                    };
+                    if esc {
+                        let _ = cx.update(dismiss);
+                        break;
+                    }
+                }
+            }
+        }));
         cx.notify();
     }
 
@@ -142,6 +163,7 @@ impl PocketView {
         self.open = false;
         self.press = None;
         self.dragging = false;
+        self._esc_task = None;
         self._watch = None;
         self.popup = None;
         cx.notify();
@@ -256,6 +278,12 @@ impl Render for PocketView {
 
         v_flex()
             .id("drop-pocket-card")
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|_, ev: &KeyDownEvent, _, cx| {
+                if ev.keystroke.key == "escape" {
+                    dismiss(cx);
+                }
+            }))
             .w(px(CARD_W))
             .h(px(CARD_H))
             .p(px(14.0))
@@ -557,7 +585,7 @@ pub fn toggle(mon: MonId, cx: &mut App) {
             r,
             scale,
             dismiss,
-            move |window, _| PocketView::new(crate::look::window::hwnd_of(window), island),
+            move |window, cx| PocketView::new(crate::look::window::hwnd_of(window), island, cx),
             cx,
         ) else {
             return;
@@ -565,7 +593,10 @@ pub fn toggle(mon: MonId, cx: &mut App) {
         cx.set_global(PocketHost { handle, shown: false });
     }
     let handle = cx.global::<PocketHost>().handle;
-    let _ = handle.update(cx, |v, _, cx| v.open(dark, cx));
+    let _ = handle.update(cx, |v, window, cx| {
+        v.open(dark, cx);
+        window.focus(&v.focus, cx);
+    });
     cx.global_mut::<PocketHost>().shown = true;
     cx.refresh_windows();
     let hwnd = handle.update(cx, |_, window, _| crate::look::window::hwnd_of(window)).unwrap_or(0);

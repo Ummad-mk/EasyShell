@@ -1,0 +1,461 @@
+//! Exact macOS 26 Tahoe Spotlight + Launchpad Start Menu (`start_mac.rs`): a child module of
+//! `start.rs` delivering an authentic macOS Applications & Actions experience:
+//! - Sleek centered frosted pill switcher (`Apps` · `Launchpad` · `Actions`) with macOS blue accents
+//! - Authentic macOS Applications category strip + airy 6-column icon grid (large crisp icons,
+//!   soft rounded hover highlight, strict clipping above the footer break line)
+//! - Authentic macOS Spotlight Quick Actions rows with colored squircle badges, subtle hairline
+//!   separators, and trailing chevron affordances
+
+use super::*;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub(super) enum MacTab {
+    /// Authentic macOS Launchpad spatial pinned grid + custom folders.
+    #[default]
+    Launchpad,
+    /// Authentic macOS 26 Tahoe Spotlight Applications view with categories.
+    Apps,
+    /// Authentic macOS Spotlight Quick Actions list.
+    Actions,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub(super) enum AppCategory {
+    #[default]
+    All,
+    Browser,
+    Dev,
+    Productivity,
+    Media,
+    Social,
+    Utilities,
+    System,
+}
+
+impl AppCategory {
+    pub const ALL: [AppCategory; 8] = [
+        AppCategory::All,
+        AppCategory::Browser,
+        AppCategory::Dev,
+        AppCategory::Productivity,
+        AppCategory::Media,
+        AppCategory::Social,
+        AppCategory::Utilities,
+        AppCategory::System,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            AppCategory::All => "All",
+            AppCategory::Browser => "Internet",
+            AppCategory::Dev => "Developer",
+            AppCategory::Productivity => "Productivity",
+            AppCategory::Media => "Media",
+            AppCategory::Social => "Social",
+            AppCategory::Utilities => "Utilities",
+            AppCategory::System => "System",
+        }
+    }
+}
+
+/// Lightweight keyword classifier grouping installed Windows apps into authentic macOS App categories.
+pub(super) fn classify_app(name: &str) -> AppCategory {
+    let n = name.to_ascii_lowercase();
+    let has = |keys: &[&str]| keys.iter().any(|k| n.contains(k));
+    if has(&["chrome", "edge", "firefox", "brave", "opera", "vivaldi", "arc", "safari", "tor browser", "waterfox"]) {
+        AppCategory::Browser
+    } else if has(&[
+        "code", "visual studio", "studio", "terminal", "powershell", "cmd", "git", "docker", "postman",
+        "insomnia", "pycharm", "intellij", "webstorm", "rider", "clion", "goland", "android", "xcode",
+        "sublime", "notepad++", "neovim", "vim", "cursor", "windsurf", "antigravity", "wsl", "python",
+        "node", "rust", "cargo", "cmake", "wireshark", "putty", "winscp", "filezilla",
+    ]) {
+        AppCategory::Dev
+    } else if has(&[
+        "discord", "slack", "teams", "zoom", "telegram", "whatsapp", "signal", "skype", "messenger",
+        "outlook", "thunderbird", "mail", "meet", "webex", "x ", "twitter", "reddit",
+    ]) {
+        AppCategory::Social
+    } else if has(&[
+        "spotify", "vlc", "music", "media", "video", "youtube", "netflix", "plex", "obs", "audacity",
+        "photoshop", "illustrator", "premiere", "after effects", "blender", "gimp", "inkscape", "krita",
+        "figma", "canva", "da vinci", "davinci", "photos", "movies", "twitch", "apple music",
+    ]) {
+        AppCategory::Media
+    } else if has(&[
+        "word", "excel", "powerpoint", "onenote", "notion", "obsidian", "logseq", "evernote", "todo",
+        "tasks", "calendar", "libreoffice", "acrobat", "pdf", "foxit", "sumatra", "typora", "bear",
+        "docs", "sheets", "slides", "office", "365", "linear", "jira", "trello", "asana", "clickup",
+    ]) {
+        AppCategory::Productivity
+    } else if has(&[
+        "settings", "control panel", "task manager", "registry", "device manager", "disk management",
+        "services", "event viewer", "resource monitor", "system", "windows security", "defender",
+        "update", "bios", "vantage", "armoury", "nvidia", "amd", "intel", "realtek", "bluetooth",
+    ]) {
+        AppCategory::System
+    } else {
+        AppCategory::Utilities
+    }
+}
+
+#[derive(Clone, Copy)]
+enum QuickAction {
+    Snip,
+    Pocket,
+    Note,
+    ControlCentre,
+    DarkMode,
+    ShowDesktop,
+    TaskView,
+    Lock,
+    SleepDisplay,
+    Settings,
+    Clipboard,
+    Hub,
+}
+
+impl StartView {
+    /// Authentic macOS frosted segmented control (`Apps` · `Launchpad` · `Actions`).
+    pub(super) fn render_mac_tabs(&self, pal: Palette, _theme: ThemePalette, cx: &mut Context<Self>) -> AnyElement {
+        let dark = pal.mix < 0.5;
+        let mac_blue: Hsla = rgb(0x0A84FF).into();
+        let track_bg: Hsla = if dark { rgba(0xFFFFFF12).into() } else { rgba(0x0000000C).into() };
+        let track_border: Hsla = if dark { rgba(0xFFFFFF1A).into() } else { rgba(0x00000012).into() };
+        let active_bg: Hsla = if dark { rgba(0xFFFFFF28).into() } else { rgba(0xFFFFFFF2).into() };
+        let active_border: Hsla = if dark { rgba(0xFFFFFF32).into() } else { rgba(0x00000010).into() };
+        let text = pal.text().hsla();
+        let secondary = pal.text_secondary().hsla();
+
+        let tabs: [(MacTab, L, &'static str); 3] = [
+            (MacTab::Launchpad, L::LayoutGrid, "Launchpad"),
+            (MacTab::Apps, L::Grid2x2, "Applications"),
+            (MacTab::Actions, L::Sparkles, "Actions"),
+        ];
+
+        let mut bar = h_flex()
+            .id("mac-start-tabs")
+            .p(px(2.5))
+            .gap(px(2.0))
+            .rounded_full()
+            .bg(track_bg)
+            .border_1()
+            .border_color(track_border)
+            .items_center();
+
+        for (tab, icon, label) in tabs {
+            let on = self.mac_tab == tab;
+            bar = bar.child(
+                h_flex()
+                    .id(("mac-tab", tab as usize))
+                    .px(px(14.0))
+                    .h(px(26.0))
+                    .gap(px(6.0))
+                    .rounded_full()
+                    .items_center()
+                    .cursor_pointer()
+                    .border_1()
+                    .border_color(if on { active_border } else { transparent_black() })
+                    .when(on, |d| d.bg(active_bg).shadow_xs())
+                    .on_mouse_down(MouseButton::Left, cx.listener(move |me, _, _, cx| {
+                        cx.stop_propagation();
+                        me.mac_tab = tab;
+                        me.spot = None;
+                        cx.notify();
+                    }))
+                    .child(Icon::new(icon).size(px(12.0)).text_color(if on { mac_blue } else { secondary }))
+                    .child(
+                        div()
+                            .text_size(px(11.8))
+                            .font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
+                            .text_color(if on { text } else { secondary })
+                            .child(label),
+                    ),
+            );
+        }
+
+        h_flex()
+            .w_full()
+            .flex_shrink_0()
+            .pt(px(2.0))
+            .pb(px(10.0))
+            .items_center()
+            .justify_center()
+            .child(bar)
+            .into_any_element()
+    }
+
+    /// Authentic macOS 26 Tahoe Spotlight Applications view: clean hairline category strip +
+    /// airy 6-column icon grid with soft Launchpad hover highlights and strict bottom clipping.
+    pub(super) fn render_mac_apps(&mut self, pal: Palette, _theme: ThemePalette, cx: &mut Context<Self>) -> AnyElement {
+        let dark = pal.mix < 0.5;
+        let mac_blue: Hsla = rgb(0x0A84FF).into();
+        let text = pal.text().hsla();
+        let secondary = pal.text_secondary().hsla();
+        let hover_bg: Hsla = if dark { rgba(0xFFFFFF14).into() } else { rgba(0x0000000C).into() };
+        let divider: Hsla = if dark { rgba(0xFFFFFF14).into() } else { rgba(0x0000000E).into() };
+        let chip_hover: Hsla = if dark { rgba(0xFFFFFF10).into() } else { rgba(0x00000008).into() };
+
+        // Authentic macOS pill category filter row
+        let mut cat_row = h_flex()
+            .id("mac-cat-pills")
+            .w_full()
+            .flex_shrink_0()
+            .gap(px(3.0))
+            .pb(px(8.0))
+            .mb(px(6.0))
+            .border_b_1()
+            .border_color(divider)
+            .items_center()
+            .justify_center();
+
+        for cat in AppCategory::ALL {
+            let on = self.mac_cat == cat;
+            cat_row = cat_row.child(
+                div()
+                    .id(("mac-cat", cat as usize))
+                    .px(px(9.5))
+                    .h(px(22.0))
+                    .rounded_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .bg(if on { mac_blue } else { transparent_black() })
+                    .when(!on, |d| d.hover(move |s| s.bg(chip_hover)))
+                    .text_size(px(10.8))
+                    .font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
+                    .text_color(if on { gpui_kit::white() } else { secondary })
+                    .on_mouse_down(MouseButton::Left, cx.listener(move |me, _, _, cx| {
+                        cx.stop_propagation();
+                        me.mac_cat = cat;
+                        cx.notify();
+                    }))
+                    .child(cat.label()),
+            );
+        }
+
+        let filtered: Vec<AppEntry> = self
+            .apps
+            .iter()
+            .filter(|a| self.mac_cat == AppCategory::All || classify_app(&a.name) == self.mac_cat)
+            .cloned()
+            .collect();
+
+        let mut grid = v_flex()
+            .id("mac-apps-grid")
+            .flex_1()
+            .w_full()
+            .min_h_0()
+            .overflow_hidden()
+            .overflow_y_scroll()
+            .pt(px(2.0))
+            .pb(px(8.0))
+            .gap(px(2.0));
+
+        if filtered.is_empty() {
+            grid = grid.child(
+                div()
+                    .w_full()
+                    .py(px(56.0))
+                    .text_center()
+                    .text_size(px(12.5))
+                    .text_color(secondary)
+                    .child("No Applications"),
+            );
+        } else {
+            for (ri, chunk) in filtered.chunks(page::COLS).enumerate() {
+                let mut line = h_flex().w_full().h(px(page::TILE_H)).flex_shrink_0();
+                for (ci, app) in chunk.iter().enumerate() {
+                    let idx = ri * page::COLS + ci;
+                    let icon = self.app_picture(app, 48.0, pal, cx);
+                    let a_open = app.clone();
+                    let a_menu = app.clone();
+                    line = line.child(
+                        v_flex()
+                            .id(("mac-app-tile", idx))
+                            .w(px(CELL_W))
+                            .h(px(page::TILE_H))
+                            .flex_shrink_0()
+                            .items_center()
+                            .justify_center()
+                            .gap(px(6.0))
+                            .rounded(px(14.0))
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(hover_bg))
+                            .child(icon)
+                            .child(
+                                div()
+                                    .w_full()
+                                    .h(px(28.0))
+                                    .px(px(6.0))
+                                    .text_size(px(11.0))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .line_height(px(13.5))
+                                    .text_center()
+                                    .text_color(text)
+                                    .line_clamp(2)
+                                    .child(app.name.clone()),
+                            )
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if this.click_allowed() {
+                                    this.launch_app(a_open.clone(), cx);
+                                }
+                            }))
+                            .on_mouse_down(MouseButton::Right, cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                                this.open_menu(a_menu.clone(), ev.position, cx);
+                            })),
+                    );
+                }
+                grid = grid.child(line);
+            }
+        }
+
+        v_flex()
+            .size_full()
+            .min_h_0()
+            .overflow_hidden()
+            .child(cat_row)
+            .child(grid)
+            .into_any_element()
+    }
+
+    /// Authentic macOS Spotlight Quick Actions list: crisp full-width grouped rows with colored
+    /// rounded-square app-style icon badges, subtle hairline dividers, and trailing chevrons.
+    pub(super) fn render_mac_actions(&mut self, pal: Palette, _theme: ThemePalette, cx: &mut Context<Self>) -> AnyElement {
+        let dark = pal.mix < 0.5;
+        let text = pal.text().hsla();
+        let secondary = pal.text_secondary().hsla();
+        let row_hover: Hsla = if dark { rgba(0x0A84FF38).into() } else { rgba(0x0A84FF1C).into() };
+        let sep: Hsla = if dark { rgba(0xFFFFFF12).into() } else { rgba(0x0000000C).into() };
+        let group_bg: Hsla = if dark { rgba(0xFFFFFF08).into() } else { rgba(0x00000005).into() };
+        let group_border: Hsla = if dark { rgba(0xFFFFFF12).into() } else { rgba(0x0000000E).into() };
+
+        let actions: [(QuickAction, L, u32, &'static str, &'static str); 12] = [
+            (QuickAction::Snip, L::Scissors, 0x0A84FF, "Capture Screen Region", "EasySnip · Screenshot, OCR & color picker"),
+            (QuickAction::Pocket, L::FolderOpen, 0x30D158, "Open EasyPocket Shelf", "Stage files for copy-only drag & drop"),
+            (QuickAction::Note, L::StickyNote, 0xFFD60A, "New Quick Note", "EasyNote · Checkboxes & color tags"),
+            (QuickAction::Clipboard, L::Copy, 0x5E5CE6, "Clipboard History", "Browse recent copied text & images (Win+V)"),
+            (QuickAction::ControlCentre, L::SlidersHorizontal, 0x64D2FF, "Control Center", "Wi-Fi, Bluetooth, audio & brightness"),
+            (QuickAction::DarkMode, L::Moon, 0xBF5AF2, "Switch Appearance", "Toggle Windows Light & Dark mode"),
+            (QuickAction::ShowDesktop, L::Monitor, 0x32ADE6, "Show Desktop", "Reveal desktop files instantly"),
+            (QuickAction::TaskView, L::LayoutGrid, 0x0A84FF, "Mission Control / Spaces", "Switch and manage virtual desktops"),
+            (QuickAction::Lock, L::Lock, 0xFF453A, "Lock Screen", "Lock Windows workstation immediately"),
+            (QuickAction::SleepDisplay, L::MoonStar, 0xFF375F, "Sleep Display", "Turn off connected monitors now"),
+            (QuickAction::Settings, L::Settings, 0x8E8E93, "System Settings", "Open Windows Settings"),
+            (QuickAction::Hub, L::Sparkles, 0xD4AF37, "EasyShell Hub", "Customize bar, dock, widgets & themes"),
+        ];
+
+        let mut group = v_flex()
+            .w_full()
+            .rounded(px(14.0))
+            .bg(group_bg)
+            .border_1()
+            .border_color(group_border)
+            .overflow_hidden();
+
+        let total = actions.len();
+        for (idx, (act, icon, tint_hex, title, sub)) in actions.into_iter().enumerate() {
+            let tint: Hsla = rgb(tint_hex).into();
+            let fg_on_badge: Hsla = if tint_hex == 0xFFD60A { rgb(0x1C1C1E).into() } else { gpui_kit::white() };
+            group = group.child(
+                h_flex()
+                    .id(("mac-act", idx))
+                    .w_full()
+                    .h(px(46.0))
+                    .px(px(12.0))
+                    .gap(px(12.0))
+                    .items_center()
+                    .cursor_pointer()
+                    .when(idx + 1 < total, |d| d.border_b_1().border_color(sep))
+                    .hover(move |s| s.bg(row_hover))
+                    .on_mouse_down(MouseButton::Left, cx.listener(move |me, _, _, cx| {
+                        cx.stop_propagation();
+                        me.run_quick_action(act, cx);
+                    }))
+                    .child(
+                        div()
+                            .size(px(28.0))
+                            .rounded(px(7.5))
+                            .bg(tint)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .flex_shrink_0()
+                            .child(Icon::new(icon).size(px(15.0)).text_color(fg_on_badge)),
+                    )
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(0.5))
+                            .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(text).truncate().child(title))
+                            .child(div().text_size(px(10.2)).text_color(secondary).truncate().child(sub)),
+                    )
+                    .child(Icon::new(L::ChevronRight).size(px(13.0)).text_color(Hsla { a: 0.55, ..secondary })),
+            );
+        }
+
+        v_flex()
+            .id("mac-actions-list")
+            .w_full()
+            .flex_1()
+            .min_h_0()
+            .overflow_hidden()
+            .overflow_y_scroll()
+            .pb(px(8.0))
+            .child(group)
+            .into_any_element()
+    }
+
+    fn run_quick_action(&mut self, action: QuickAction, cx: &mut Context<Self>) {
+        let mon = super::super::host::MonId::HOME;
+        super::super::panel::close(CloseCause::Button, cx);
+        match action {
+            QuickAction::Snip => super::super::snip::launch(cx),
+            QuickAction::Pocket => super::super::drop_pocket::toggle(mon, cx),
+            QuickAction::Note => super::super::quick_note::toggle(mon, cx),
+            QuickAction::Clipboard => { let _ = rf_win::dock::triggers::clipboard_history(); }
+            QuickAction::ControlCentre => super::super::panel::toggle_control_centre_on(mon, cx),
+            QuickAction::DarkMode => {
+                let d = rf_win::sysstatus::toggles::is_dark();
+                rf_win::sysstatus::toggles::set_dark(!d);
+                cx.refresh_windows();
+            }
+            QuickAction::ShowDesktop => crate::shell::keylayer::toggle_show_desktop(),
+            QuickAction::TaskView => rf_win::dock::spaces::open_task_view(),
+            QuickAction::Lock => {
+                #[cfg(windows)]
+                unsafe {
+                    let _ = windows::Win32::System::Shutdown::LockWorkStation();
+                }
+            }
+            QuickAction::SleepDisplay => {
+                #[cfg(windows)]
+                unsafe {
+                    use windows::Win32::Foundation::{LPARAM, WPARAM};
+                    use windows::Win32::UI::WindowsAndMessaging::{HWND_BROADCAST, PostMessageW, SC_MONITORPOWER, WM_SYSCOMMAND};
+                    let _ = PostMessageW(Some(HWND_BROADCAST), WM_SYSCOMMAND, WPARAM(SC_MONITORPOWER as usize), LPARAM(2));
+                }
+            }
+            QuickAction::Settings => super::super::panel_parts::open_uri("ms-settings:"),
+            QuickAction::Hub => super::super::actions::open_dock_settings_app(cx),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classifies_common_windows_apps() {
+        assert_eq!(classify_app("Google Chrome"), AppCategory::Browser);
+        assert_eq!(classify_app("Visual Studio Code"), AppCategory::Dev);
+        assert_eq!(classify_app("Discord"), AppCategory::Social);
+        assert_eq!(classify_app("Spotify"), AppCategory::Media);
+        assert_eq!(classify_app("Microsoft Excel"), AppCategory::Productivity);
+        assert_eq!(classify_app("Task Manager"), AppCategory::System);
+        assert_eq!(classify_app("Calculator"), AppCategory::Utilities);
+    }
+}

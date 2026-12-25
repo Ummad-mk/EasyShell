@@ -720,7 +720,29 @@ impl RightIsland {
                     _ => super::status_card::name(s).to_string(),
                 },
             ),
-            OwnTip::Clock => (clock_ix, rf_win::dock::clock::long_date().unwrap_or_else(|| self.lines.date.clone())),
+            OwnTip::Clock => {
+                let base = rf_win::dock::clock::long_date().unwrap_or_else(|| self.lines.date.clone());
+                let details = cx
+                    .try_global::<crate::settings::Settings>()
+                    .is_none_or(|st| st.dock_top_pill.bar_show_clock_details);
+                let text = if details {
+                    use chrono::Datelike as _;
+                    let wk = chrono::Local::now().iso_week().week();
+                    let up = cx
+                        .try_global::<super::sysstate::SysState>()
+                        .and_then(|s| s.stats)
+                        .map(|st| st.uptime_secs)
+                        .unwrap_or(0);
+                    if up > 0 {
+                        format!("{base}  ·  W{wk}  ·  Up {}", format_uptime_short(up))
+                    } else {
+                        format!("{base}  ·  W{wk}")
+                    }
+                } else {
+                    base
+                };
+                (clock_ix, text)
+            }
             OwnTip::Bell => (clock_ix + 1, crate::t!("Bildirimler").to_string()),
             OwnTip::ShowDesktop => (clock_ix + 2, crate::t!("Masaüstünü göster").to_string()),
         };
@@ -750,6 +772,35 @@ impl RightIsland {
     pub fn focus_handle(&self) -> Option<FocusHandle> {
         self.focus.clone()
     }
+}
+
+fn format_uptime_short(secs: u64) -> String {
+    let days = secs / 86_400;
+    let hours = (secs % 86_400) / 3_600;
+    let mins = (secs % 3_600) / 60;
+    if days > 0 {
+        format!("{days}d {hours}h {mins}m")
+    } else if hours > 0 {
+        format!("{hours}h {mins}m")
+    } else {
+        format!("{mins}m")
+    }
+}
+
+fn show_clock_details_osd(cx: &mut App) {
+    use chrono::Datelike as _;
+    let wk = chrono::Local::now().iso_week().week();
+    let up = cx
+        .try_global::<super::sysstate::SysState>()
+        .and_then(|s| s.stats)
+        .map(|st| st.uptime_secs)
+        .unwrap_or(0);
+    let label = if up > 0 {
+        format!("Week {wk} · Up {}", format_uptime_short(up))
+    } else {
+        format!("Week {wk}")
+    };
+    super::osd::show(super::osd::OsdKind::Info(L::Clock, label));
 }
 
 /// What a click on one of the island's own buttons does: safe removal opens our own panel with the drives, Windows Security opens
@@ -1543,6 +1594,10 @@ impl Render for RightIsland {
                 )
                 .on_hover(cx.listener(|me, on: &bool, _, cx| me.own_hover(OwnTip::Clock, *on, cx)))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| super::tray_tip::press(cx))
+                .on_mouse_down(MouseButton::Middle, |_, _, cx| {
+                    cx.stop_propagation();
+                    show_clock_details_osd(cx);
+                })
                 .on_click(move |_, _, cx| open_calendar(mon, cx))
                 .into_any_element()
         } else {
@@ -1568,6 +1623,10 @@ impl Render for RightIsland {
                 .child(div().text_size(px(12. * k)).line_height(px(15. * k)).text_color(pal.text_secondary().hsla()).child(self.lines.date.clone()))
                 .on_hover(cx.listener(|me, on: &bool, _, cx| me.own_hover(OwnTip::Clock, *on, cx)))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| super::tray_tip::press(cx))
+                .on_mouse_down(MouseButton::Middle, |_, _, cx| {
+                    cx.stop_propagation();
+                    show_clock_details_osd(cx);
+                })
                 .on_click(move |_, _, cx| open_calendar(mon, cx))
                 .into_any_element()
         };
@@ -1895,24 +1954,40 @@ impl Render for RightIsland {
                             move |_, _, _| {},
                             move |bounds, _, window, _| {
                                 let cx_p = f32::from(bounds.origin.x) + f32::from(bounds.size.width) * 0.5;
-                                let cy_p = f32::from(bounds.origin.y) + f32::from(bounds.size.height) * 0.5;
-                                let r = (f32::from(bounds.size.width) * 0.5 - 1.8).max(3.0);
-                                let mut pb = PathBuilder::stroke(px(1.6));
-                                for i in 0..=16 {
-                                    let a = -2.35 + (i as f32 / 16.0) * 4.7;
+                                let cy_p = f32::from(bounds.origin.y) + f32::from(bounds.size.height) * 0.5 + 0.6;
+                                let r = (f32::from(bounds.size.width) * 0.5 - 1.6).max(3.0);
+                                let start = 2.356_194_5_f32; // 135 deg (bottom-left)
+                                let sweep = 4.712_389_f32;   // 270 deg clockwise through top to bottom-right
+                                let mut track_pb = PathBuilder::stroke(px(1.5));
+                                for i in 0..=18 {
+                                    let a = start + (i as f32 / 18.0) * sweep;
                                     let pt = point(px(cx_p + r * a.cos()), px(cy_p + r * a.sin()));
-                                    if i == 0 { pb.move_to(pt); } else { pb.line_to(pt); }
+                                    if i == 0 { track_pb.move_to(pt); } else { track_pb.line_to(pt); }
                                 }
-                                if let Ok(p) = pb.build() {
-                                    window.paint_path(p, Hsla { a: 0.35, ..bar_icon_col });
+                                if let Ok(p) = track_pb.build() {
+                                    window.paint_path(p, Hsla { a: 0.30, ..bar_icon_col });
                                 }
-                                let needle = -2.35 + temp_frac * 4.7;
-                                let mut np = PathBuilder::stroke(px(1.6));
+                                let steps = ((temp_frac * 18.0).round() as usize).max(1);
+                                let mut val_pb = PathBuilder::stroke(px(1.5));
+                                for i in 0..=steps {
+                                    let a = start + (i as f32 / 18.0) * sweep;
+                                    let pt = point(px(cx_p + r * a.cos()), px(cy_p + r * a.sin()));
+                                    if i == 0 { val_pb.move_to(pt); } else { val_pb.line_to(pt); }
+                                }
+                                if let Ok(p) = val_pb.build() {
+                                    window.paint_path(p, bar_icon_col);
+                                }
+                                let needle = start + temp_frac * sweep;
+                                let mut np = PathBuilder::stroke(px(1.4));
                                 np.move_to(point(px(cx_p), px(cy_p)));
-                                np.line_to(point(px(cx_p + (r - 0.8) * needle.cos()), px(cy_p + (r - 0.8) * needle.sin())));
+                                np.line_to(point(px(cx_p + (r - 1.3) * needle.cos()), px(cy_p + (r - 1.3) * needle.sin())));
                                 if let Ok(p) = np.build() {
                                     window.paint_path(p, bar_icon_col);
                                 }
+                                window.paint_quad(fill(
+                                    Bounds::centered_at(point(px(cx_p), px(cy_p)), size(px(2.6), px(2.6))),
+                                    bar_icon_col,
+                                ).corner_radii(px(1.3)));
                             },
                         )
                         .w(px(14.0))
@@ -2064,8 +2139,11 @@ impl Render for RightIsland {
                             super::snip::launch(cx);
                         })
                         .child(Icon::new(L::Scissors).size(px(14.0)).text_color(bar_icon_col)),
-                )
-                .child(
+                );
+            }
+            if tp_cfg.bar_show_quick_clip {
+                any = true;
+                row = row.child(
                     hbind
                         .wire(
                             div()
@@ -2087,9 +2165,12 @@ impl Render for RightIsland {
                             rf_win::dock::triggers::clipboard_history();
                         })
                         .child(Icon::new(L::Copy).size(px(13.5)).text_color(bar_icon_col)),
-                )
-                .child({
-                    let pocket_open = super::drop_pocket::is_open(cx);
+                );
+            }
+            if tp_cfg.bar_show_quick_pocket {
+                any = true;
+                let pocket_open = super::drop_pocket::is_open(cx);
+                row = row.child(
                     hbind
                         .wire(
                             div()
@@ -2113,11 +2194,14 @@ impl Render for RightIsland {
                             if bar_emperor { rgb(super::look::EMPEROR_GOLD).into() } else { bar_icon_col }
                         } else {
                             bar_icon_col
-                        }))
-                })
-                .children({
-                    let space = rf_win::dock::spaces::current();
-                    (space.total > 1).then(|| {
+                        })),
+                );
+            }
+            if tp_cfg.bar_show_quick_spaces {
+                let space = rf_win::dock::spaces::current();
+                if space.total > 1 {
+                    any = true;
+                    row = row.child(
                         hbind
                             .wire(
                                 div()
@@ -2146,9 +2230,34 @@ impl Render for RightIsland {
                                 cx.stop_propagation();
                                 rf_win::dock::spaces::open_task_view();
                             })
-                            .child(div().text_size(px(10.0)).font_weight(FontWeight::SEMIBOLD).text_color(bar_icon_col).child(space.name))
-                    })
-                });
+                            .child(div().text_size(px(10.0)).font_weight(FontWeight::SEMIBOLD).text_color(bar_icon_col).child(space.name)),
+                    );
+                }
+            }
+            if tp_cfg.bar_show_quick_note {
+                any = true;
+                row = row.child(
+                    hbind
+                        .wire(
+                            div()
+                                .id("easybar-note-btn")
+                                .w(px(26.0))
+                                .h(px(22.0))
+                                .rounded(px(5.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer(),
+                            super::hover_anim::key("easybar-note-btn"),
+                            None,
+                            hover,
+                        )
+                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                            cx.stop_propagation();
+                            super::quick_note::toggle(mon, cx);
+                        })
+                        .child(Icon::new(L::StickyNote).size(px(13.5)).text_color(bar_icon_col)),
+                );
             }
             if tp_cfg.bar_show_quick_dark {
                 any = true;
@@ -2214,7 +2323,7 @@ impl Render for RightIsland {
                     )
                     .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                         cx.stop_propagation();
-                        super::actions::open_dock_settings_app(cx);
+                        super::weather_view::toggle(mon, cx);
                     })
                     .child(Icon::new(icon).size(px(13.5)).text_color(bar_icon_col))
                     .child(div().text_size(px(11.0)).font_weight(FontWeight::MEDIUM).text_color(bar_icon_col).child(format!("{t:.0}°")))
@@ -2529,6 +2638,7 @@ impl Render for RightIsland {
                                     })
                                     .child(label)
                             };
+                            let pinned_top = rf_win::dock::winops::is_always_on_top(hwnd);
                             d.child(
                                 h_flex()
                                     .flex_shrink_0()
@@ -2536,7 +2646,41 @@ impl Render for RightIsland {
                                     .items_center()
                                     .child(snap_btn("menubar-snap-l", "◧", rf_win::dock::winops::SnapSide::Left))
                                     .child(snap_btn("menubar-snap-r", "◨", rf_win::dock::winops::SnapSide::Right))
-                                    .child(snap_btn("menubar-snap-m", "□", rf_win::dock::winops::SnapSide::Maximize)),
+                                    .child(snap_btn("menubar-snap-t", "⬒", rf_win::dock::winops::SnapSide::TopHalf))
+                                    .child(snap_btn("menubar-snap-b", "⬓", rf_win::dock::winops::SnapSide::BottomHalf))
+                                    .child(snap_btn("menubar-snap-c", "◈", rf_win::dock::winops::SnapSide::Center))
+                                    .child(snap_btn("menubar-snap-m", "□", rf_win::dock::winops::SnapSide::Maximize))
+                                    .child(
+                                        hbind
+                                            .wire(
+                                                div()
+                                                    .id("menubar-snap-pin")
+                                                    .px(px(4.0))
+                                                    .h(px(18.0))
+                                                    .rounded(px(4.0))
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .cursor_pointer(),
+                                                super::hover_anim::key("menubar-snap-pin"),
+                                                pinned_top.then_some(hover),
+                                                hover,
+                                            )
+                                            .text_size(px(9.5))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(if pinned_top {
+                                                if bar_emperor { rgb(super::look::EMPEROR_GOLD).into() } else { rgb(0x38BDF8).into() }
+                                            } else {
+                                                Hsla { a: 0.72, ..brand_fg }
+                                            })
+                                            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                                cx.stop_propagation();
+                                                let now_top = rf_win::dock::winops::toggle_always_on_top(hwnd);
+                                                super::osd::show(super::osd::OsdKind::Toggle(L::Pin, "Always on Top", now_top));
+                                                cx.refresh_windows();
+                                            })
+                                            .child(Icon::new(L::Pin).size(px(10.5))),
+                                    ),
                             )
                         },
                     )

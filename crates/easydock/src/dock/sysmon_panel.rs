@@ -750,7 +750,7 @@ fn format_rate(bps: u64) -> String {
     }
 }
 
-fn render_combined_tab(s: &Snapshot, hist: &VecDeque<(u8, u8)>, fahrenheit: bool, show_net: bool, show_fans: bool, fg: Hsla, track: Hsla, sep: Hsla) -> AnyElement {
+fn render_combined_tab(s: &Snapshot, hist: &VecDeque<(u8, u8)>, fahrenheit: bool, show_net: bool, _show_fans: bool, fg: Hsla, track: Hsla, sep: Hsla) -> AnyElement {
     let cpu_right = match (s.cpu_ghz, s.cpu_temp_c) {
         (Some(g), Some(t)) => format!("{g:.2} GHz, {}", format_temp(t, fahrenheit, false)),
         (Some(g), None) => format!("{g:.2} GHz"),
@@ -763,11 +763,11 @@ fn render_combined_tab(s: &Snapshot, hist: &VecDeque<(u8, u8)>, fahrenheit: bool
     let cache_f = (s.ram_cached_gb / total_mem).clamp(0.0, 1.0);
     let pressure_col = if s.ram_pressure_pct >= 80 { RED_RGB } else if s.ram_pressure_pct >= 60 { AMBER_RGB } else { CYAN_RGB };
 
-    let fan_text = s
+    let _fan_text = s
         .fan_rpms
         .first()
         .map_or_else(|| "OFF".to_string(), |f| if f.value <= 0.5 { "OFF".into() } else { format!("{:.0}", f.value) });
-    let fan_frac = s.fan_rpms.first().map_or(0.0, |f| if f.unit == "%" { (f.value / 100.0).clamp(0.0, 1.0) } else { (f.value / 5000.0).clamp(0.0, 1.0) });
+    let _fan_frac = s.fan_rpms.first().map_or(0.0, |f| if f.unit == "%" { (f.value / 100.0).clamp(0.0, 1.0) } else { (f.value / 5000.0).clamp(0.0, 1.0) });
     let cpu_tmp = s.cpu_temp_c.map_or_else(|| "--".into(), |t| format_temp(t, fahrenheit, false));
     let cpu_tmp_f = s.cpu_temp_c.map_or(0.0, |t| (t / 100.0).clamp(0.0, 1.0));
     let gpu_tmp = s.gpu_temp_c.map_or_else(|| "--".into(), |t| format_temp(t, fahrenheit, false));
@@ -889,10 +889,7 @@ fn render_combined_tab(s: &Snapshot, hist: &VecDeque<(u8, u8)>, fahrenheit: bool
                 .justify_around()
                 .items_center()
                 .child(ring_gauge(58.0, 3.8, vec![(cpu_tmp_f, CYAN_RGB)], track, cpu_tmp, Some(s.cpu_ghz.map_or_else(|| "CPU".into(), |g| format!("{g:.2}G"))), fg, 12.0, 8.0))
-                .child(ring_gauge(58.0, 3.8, vec![(gpu_tmp_f, CYAN_RGB)], track, gpu_tmp, Some(s.gpu_ghz.map_or_else(|| "GPU".into(), |g| format!("{g:.2}G"))), fg, 12.0, 8.0))
-                .when(show_fans, |d| {
-                    d.child(ring_gauge(58.0, 3.8, vec![(fan_frac, CYAN_RGB)], track, fan_text, Some("FANS".into()), fg, 12.0, 8.0))
-                }),
+                .child(ring_gauge(58.0, 3.8, vec![(gpu_tmp_f, CYAN_RGB)], track, gpu_tmp, Some(s.gpu_ghz.map_or_else(|| "GPU".into(), |g| format!("{g:.2}G"))), fg, 12.0, 8.0)),
         )
         .child(section_divider(sep))
         .child(
@@ -1253,7 +1250,7 @@ fn render_memory_tab(s: &Snapshot, fg: Hsla, track: Hsla, sep: Hsla) -> AnyEleme
         .into_any_element()
 }
 
-fn render_sensors_tab(s: &Snapshot, fahrenheit: bool, show_fans: bool, fg: Hsla, track: Hsla, sep: Hsla) -> AnyElement {
+fn render_sensors_tab(s: &Snapshot, fahrenheit: bool, _show_fans: bool, fg: Hsla, track: Hsla, sep: Hsla) -> AnyElement {
     let cpu_t = s.cpu_temp_c.map_or_else(|| "--".into(), |t| format_temp(t, fahrenheit, false));
     let cpu_f = s.cpu_temp_c.map_or(0.0, |t| (t / 100.0).clamp(0.0, 1.0));
     let cpu_sub = s.cpu_ghz.map_or_else(|| "CPU".into(), |g| format!("{g:.2}GHz"));
@@ -1261,8 +1258,8 @@ fn render_sensors_tab(s: &Snapshot, fahrenheit: bool, show_fans: bool, fg: Hsla,
     let gpu_t = s.gpu_temp_c.map_or_else(|| "--".into(), |t| format_temp(t, fahrenheit, false));
     let gpu_f = s.gpu_temp_c.map_or(0.0, |t| (t / 100.0).clamp(0.0, 1.0));
     let gpu_sub = s.gpu_ghz.map_or_else(|| format!("{}% MEM", s.gpu_pct), |g| format!("{g:.2}GHz"));
-    let fan_top = s.fan_rpms.first().map_or_else(|| "OFF".to_string(), |f| if f.value <= 0.5 { "OFF".into() } else if f.unit == "%" { format!("{:.0}%", f.value) } else { format!("{:.0}", f.value) });
-    let fan_f = s.fan_rpms.first().map_or(0.0, |f| if f.unit == "%" { (f.value / 100.0).clamp(0.0, 1.0) } else { (f.value / 5000.0).clamp(0.0, 1.0) });
+    let _fan_top = s.fan_rpms.first().map_or_else(|| "OFF".to_string(), |f| if f.value <= 0.5 { "OFF".into() } else if f.unit == "%" { format!("{:.0}%", f.value) } else { format!("{:.0}", f.value) });
+    let _fan_f = s.fan_rpms.first().map_or(0.0, |f| if f.unit == "%" { (f.value / 100.0).clamp(0.0, 1.0) } else { (f.value / 5000.0).clamp(0.0, 1.0) });
 
     let b = &s.battery;
 
@@ -1283,10 +1280,7 @@ fn render_sensors_tab(s: &Snapshot, fahrenheit: bool, show_fans: bool, fg: Hsla,
                         .items_center()
                         .py(px(2.0))
                         .child(ring_gauge(74.0, 4.8, vec![(cpu_f, CYAN_RGB)], track, cpu_t, Some(cpu_sub), fg, 14.5, 8.5))
-                        .child(ring_gauge(74.0, 4.8, vec![(gpu_f, CYAN_RGB)], track, gpu_t, Some(gpu_sub), fg, 14.5, 8.5))
-                        .when(show_fans, |d| {
-                            d.child(ring_gauge(74.0, 4.8, vec![(fan_f, CYAN_RGB)], track, fan_top, Some("FANS".into()), fg, 14.0, 8.5))
-                        }),
+                        .child(ring_gauge(74.0, 4.8, vec![(gpu_f, CYAN_RGB)], track, gpu_t, Some(gpu_sub), fg, 14.5, 8.5)),
                 )
                 .child(section_divider(sep))
                 .child(
@@ -1340,16 +1334,6 @@ fn render_sensors_tab(s: &Snapshot, fahrenheit: bool, show_fans: bool, fg: Hsla,
                         .when(s.voltage_rails.is_empty(), |d| d.child(kv_row("Battery", "--", fg)))
                         .children(s.voltage_rails.iter().map(|r| kv_row(r.name.clone(), format!("{:.2} {}", r.value, r.unit), fg))),
                 )
-                .when(show_fans, |d| {
-                    d.child(section_divider(sep)).child(
-                        v_flex()
-                            .w_full()
-                            .gap(px(3.0))
-                            .child(div().text_size(px(9.5)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.62, ..fg }).child("FANS"))
-                            .when(s.fan_rpms.is_empty(), |d| d.child(kv_row("System Fans", "Off (non-admin / EC passive)", fg)))
-                            .children(s.fan_rpms.iter().map(|f| kv_row(f.name.clone(), format!("{:.0} {}", f.value, f.unit), fg))),
-                    )
-                })
                 .child(section_divider(sep))
                 .child(
                     v_flex()

@@ -1,0 +1,194 @@
+//! macOS-style Hot Corners watcher (`hot_corners.rs`): detects when the cursor enters one of
+//! the four corners of the primary monitor (optionally holding Shift / Ctrl / Alt to prevent
+//! accidental triggers) and runs the configured action after a short dwell delay.
+
+use std::time::{Duration, Instant};
+
+use gpui_kit::*;
+
+use crate::settings::{HotCornerAction, HotCornerModifier};
+
+const CORNER_PX: i32 = 8;
+const POLL_MS: u64 = 120;
+const COOLDOWN: Duration = Duration::from_millis(1200);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WhichCorner {
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+struct HotCornersWatch {
+    _task: Task<()>,
+}
+
+impl Global for HotCornersWatch {}
+
+fn detect_corner(x: i32, y: i32, left: i32, top: i32, right: i32, bottom: i32) -> Option<WhichCorner> {
+    let at_left = x <= left + CORNER_PX && x >= left - CORNER_PX;
+    let at_right = x >= right - CORNER_PX && x <= right + CORNER_PX;
+    let at_top = y <= top + CORNER_PX && y >= top - CORNER_PX;
+    let at_bottom = y >= bottom - CORNER_PX && y <= bottom + CORNER_PX;
+    if at_left && at_top {
+        Some(WhichCorner::TopLeft)
+    } else if at_right && at_top {
+        Some(WhichCorner::TopRight)
+    } else if at_left && at_bottom {
+        Some(WhichCorner::BottomLeft)
+    } else if at_right && at_bottom {
+        Some(WhichCorner::BottomRight)
+    } else {
+        None
+    }
+}
+
+#[cfg(windows)]
+fn cursor_pos() -> Option<(i32, i32)> {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    let mut pt = POINT::default();
+    unsafe { GetCursorPos(&mut pt).ok()? };
+    Some((pt.x, pt.y))
+}
+
+#[cfg(windows)]
+fn modifier_ok(m: HotCornerModifier) -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_MENU, VK_SHIFT};
+    let down = |vk: i32| unsafe { (GetAsyncKeyState(vk) as u16 & 0x8000) != 0 };
+    match m {
+        HotCornerModifier::None => true,
+        HotCornerModifier::Shift => down(VK_SHIFT.0 as i32),
+        HotCornerModifier::Ctrl => down(VK_CONTROL.0 as i32),
+        HotCornerModifier::Alt => down(VK_MENU.0 as i32),
+    }
+}
+
+#[cfg(windows)]
+fn lock_screen() {
+    unsafe {
+        let _ = windows::Win32::System::Shutdown::LockWorkStation();
+    }
+}
+
+#[cfg(windows)]
+fn sleep_display() {
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{HWND_BROADCAST, PostMessageW, SC_MONITORPOWER, WM_SYSCOMMAND};
+    unsafe {
+        let _ = PostMessageW(Some(HWND_BROADCAST), WM_SYSCOMMAND, WPARAM(SC_MONITORPOWER as usize), LPARAM(2));
+    }
+}
+
+fn run_action(action: HotCornerAction, cx: &mut App) {
+    let mon = super::host::MonId::HOME;
+    match action {
+        HotCornerAction::None => {}
+        HotCornerAction::ShowDesktop => crate::shell::keylayer::toggle_show_desktop(),
+        HotCornerAction::EasySwitcher => {
+            rf_win::dock::spaces::open_task_view();
+        }
+        HotCornerAction::EasyStart => {
+            super::host::bring_up(mon, cx);
+            super::left::press_start(mon, cx);
+        }
+        HotCornerAction::EasySnip => super::snip::launch(cx),
+        HotCornerAction::EasyPocket => super::drop_pocket::toggle(mon, cx),
+        HotCornerAction::EasyNote => super::quick_note::toggle(mon, cx),
+        HotCornerAction::LockScreen => {
+            #[cfg(windows)]
+            lock_screen();
+        }
+        HotCornerAction::SleepDisplay => {
+            #[cfg(windows)]
+            sleep_display();
+        }
+    }
+}
+
+pub(super) fn start(cx: &mut App) {
+    if cx.has_global::<HotCornersWatch>() {
+        return;
+    }
+    let task = cx.spawn(async move |cx| {
+        let mut active: Option<(WhichCorner, Instant)> = None;
+        let mut last_fire: Option<Instant> = None;
+        loop {
+            cx.background_executor().timer(Duration::from_millis(POLL_MS)).await;
+            if rf_win::power_lifecycle::is_suspended() {
+                active = None;
+                continue;
+            }
+            let cfg = cx.update(|cx| {
+                cx.try_global::<crate::settings::Settings>().map(|s| s.dock_hot_corners)
+            });
+            let Some(cfg) = cfg.filter(|c| c.enabled) else {
+                active = None;
+                continue;
+            };
+            #[cfg(windows)]
+            {
+                let Some((x, y)) = cursor_pos() else { continue };
+                let Some((_, work)) = cx.update(|cx| super::host::monitor_work(cx)) else { continue };
+                let corner = detect_corner(x, y, work.left, work.top, work.right, work.bottom);
+                let Some(c) = corner else {
+                    active = None;
+                    continue;
+                };
+                if !modifier_ok(cfg.modifier) {
+                    active = None;
+                    continue;
+                }
+                let action = match c {
+                    WhichCorner::TopLeft => cfg.top_left,
+                    WhichCorner::TopRight => cfg.top_right,
+                    WhichCorner::BottomLeft => cfg.bottom_left,
+                    WhichCorner::BottomRight => cfg.bottom_right,
+                };
+                if action == HotCornerAction::None {
+                    active = None;
+                    continue;
+                }
+                let now = Instant::now();
+                if last_fire.is_some_and(|t| now.duration_since(t) < COOLDOWN) {
+                    continue;
+                }
+                match active {
+                    Some((prev, started)) if prev == c => {
+                        if now.duration_since(started) >= Duration::from_millis(cfg.dwell_ms.into()) {
+                            last_fire = Some(now);
+                            active = None;
+                            cx.update(|cx| run_action(action, cx));
+                        }
+                    }
+                    _ => {
+                        active = Some((c, now));
+                    }
+                }
+            }
+        }
+    });
+    cx.set_global(HotCornersWatch { _task: task });
+}
+
+pub(super) fn stop(cx: &mut App) {
+    if cx.has_global::<HotCornersWatch>() {
+        drop(cx.remove_global::<HotCornersWatch>());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_all_four_corners_only_inside_threshold() {
+        assert_eq!(detect_corner(2, 2, 0, 0, 1920, 1080), Some(WhichCorner::TopLeft));
+        assert_eq!(detect_corner(1918, 3, 0, 0, 1920, 1080), Some(WhichCorner::TopRight));
+        assert_eq!(detect_corner(1, 1079, 0, 0, 1920, 1080), Some(WhichCorner::BottomLeft));
+        assert_eq!(detect_corner(1919, 1078, 0, 0, 1920, 1080), Some(WhichCorner::BottomRight));
+        assert_eq!(detect_corner(500, 500, 0, 0, 1920, 1080), None);
+        assert_eq!(detect_corner(500, 0, 0, 0, 1920, 1080), None);
+    }
+}
