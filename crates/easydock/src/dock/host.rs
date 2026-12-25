@@ -2608,6 +2608,7 @@ fn sync_secondary_watch(cx: &mut App) {
             );
             cx.background_executor().timer(wait).await;
             if rf_win::power_lifecycle::is_suspended() {
+                rf_win::power_lifecycle::resumed().await;
                 continue;
             }
             let alive = cx.update(look_for_fullscreen);
@@ -2671,6 +2672,7 @@ fn sync_autohide(cx: &mut App) {
         loop {
             cx.background_executor().timer(wait).await;
             if rf_win::power_lifecycle::is_suspended() {
+                rf_win::power_lifecycle::resumed().await;
                 wait = Duration::from_millis(1_000);
                 continue;
             }
@@ -3973,6 +3975,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
     cx.spawn(async move |cx| {
         loop {
             if rf_win::power_lifecycle::is_suspended() || rf_win::power_lifecycle::in_wake_window(1_500) {
+                rf_win::power_lifecycle::resumed().await;
                 cx.background_executor().timer(Duration::from_millis(500)).await;
                 continue;
             }
@@ -4007,6 +4010,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         loop {
             cx.background_executor().timer(wait).await;
             if rf_win::power_lifecycle::is_suspended() || rf_win::power_lifecycle::in_wake_window(700) {
+                rf_win::power_lifecycle::resumed().await;
                 wait = Duration::from_millis(500);
                 continue;
             }
@@ -4078,9 +4082,8 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
             while rx.next().await.is_some() {
                 cx.background_executor().timer(Duration::from_millis(150)).await;
                 while rx.try_recv().is_ok() {}
-                if rf_win::power_lifecycle::is_suspended() {
-                    continue;
-                }
+                // (a change made while the PC was locked is taken in after the unlock)
+                rf_win::power_lifecycle::resumed().await;
                 let alive = cx.update(|cx| {
                     let Some(host) = cx.try_global::<Host>() else { return false };
                     if file_changed(host.settings_stamp, file_stamp()) {
@@ -4096,6 +4099,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
             loop {
                 cx.background_executor().timer(Duration::from_secs(15)).await;
                 if rf_win::power_lifecycle::is_suspended() {
+                    rf_win::power_lifecycle::resumed().await;
                     continue;
                 }
                 let alive = cx.update(|cx| {

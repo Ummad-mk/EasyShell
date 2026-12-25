@@ -141,6 +141,7 @@ fn sync(cx: &mut App) {
         loop {
             cx.background_executor().timer(Duration::from_millis(POLL_MS)).await;
             if rf_win::power_lifecycle::is_suspended() {
+                rf_win::power_lifecycle::resumed().await;
                 active = None;
                 continue;
             }

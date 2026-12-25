@@ -274,6 +274,7 @@ impl NotifView {
             let mut tick = 0u32;
             loop {
                 if rf_win::power_lifecycle::is_suspended() {
+                    rf_win::power_lifecycle::resumed().await;
                     cx.background_executor().timer(Duration::from_secs(1)).await;
                     continue;
                 }
