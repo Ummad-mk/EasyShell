@@ -181,6 +181,7 @@ pub fn run_dock() {
         dock::run(Some(dock_messages), cx);
         cx.set_quit_mode(gpui_kit::QuitMode::Explicit);
     });
+    settings::flush_saves();
     shell::exits::after_run();
 }
 
