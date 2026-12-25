@@ -287,7 +287,7 @@ impl Render for SnipView {
                             }))
                             .child(act_btn("snip-act-ocr", L::FileText, if ocr_busy { "OCR..." } else { "OCR Text" }, false).on_mouse_down(
                                 MouseButton::Left,
-                                cx.listener(move |me, _, _, cx| {
+                                cx.listener(move |me, _, window, cx| {
                                     cx.stop_propagation();
                                     if me.ocr_busy {
                                         return;
@@ -295,9 +295,14 @@ impl Render for SnipView {
                                     me.ocr_busy = true;
                                     cx.notify();
                                     let cap = Arc::clone(&cap_ocr);
+                                    let this_snip = window.window_handle().window_id();
                                     cx.spawn(async move |_, cx| {
                                         let res = cx.background_executor().spawn(async move { cap.ocr_crop(sx, sy, sw, sh) }).await;
                                         let _ = cx.update(|cx| {
+                                            // cancelled while the text was read: copy nothing, and leave a newer snip open
+                                            if cx.try_global::<SnipState>().is_none_or(|s| s.window.window_id() != this_snip) {
+                                                return;
+                                            }
                                             match res {
                                                 Ok(txt) if !txt.is_empty() => {
                                                     rf_win::sysstatus::clipboard::copy_text_to_clipboard(&txt);
