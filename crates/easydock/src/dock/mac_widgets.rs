@@ -39,6 +39,29 @@ pub struct MacWidgetFeed {
     pub opacity: f32,
 }
 
+impl MacWidgetFeed {
+    /// Whether the widget `id` draws something else from this feed than from `old`. (The digital clock reads the time when it is
+    /// drawn: it is drawn every time and not asked about here.)
+    pub fn differs_for(&self, old: &MacWidgetFeed, id: MacWidgetId) -> bool {
+        if (self.dark, self.theme, self.opacity) != (old.dark, old.theme, old.opacity) {
+            return true;
+        }
+        let day = |f: &MacWidgetFeed| (f.local.year, f.local.month, f.local.day);
+        match id {
+            MacWidgetId::DigitalClock => false,
+            MacWidgetId::MonthCalendar => day(self) != day(old),
+            MacWidgetId::Batteries => self.batteries != old.batteries,
+            MacWidgetId::WorldClock => self.world != old.world,
+            MacWidgetId::ScreenTime => self.screen_time != old.screen_time,
+            MacWidgetId::Weather => {
+                (self.obs != old.obs || self.city != old.city || self.hourly != old.hourly || self.temp_f != old.temp_f || self.local.hour != old.local.hour)
+                    || (self.feels_like_c, self.humidity_pct, self.wind_kph) != (old.feels_like_c, old.humidity_pct, old.wind_kph)
+                    || (self.precip_prob, self.uv_index, self.high_c, self.low_c) != (old.precip_prob, old.uv_index, old.high_c, old.low_c)
+            }
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct WidgetSurface {
     bg: Hsla,
@@ -1159,5 +1182,46 @@ mod tests {
             assert!(w >= 160.0 && h >= 130.0);
         }
         assert_eq!(bits, 0b0011_1111);
+    }
+}
+
+#[cfg(test)]
+mod redraw_tests {
+    use super::{MacWidgetFeed, MacWidgetId};
+    use crate::settings::ThemePref;
+    use rf_win::dock::clock::ClockTime;
+
+    #[test]
+    fn a_widget_is_drawn_again_only_for_its_own_data() {
+        let local = ClockTime { year: 2026, month: 1, day: 2, hour: 3, minute: 4, second: 5, millisecond: 0 };
+        let old = MacWidgetFeed {
+            local,
+            batteries: Vec::new(),
+            world: Vec::new(),
+            screen_time: Default::default(),
+            obs: None,
+            city: "Lahore".into(),
+            feels_like_c: None,
+            humidity_pct: None,
+            wind_kph: None,
+            precip_prob: None,
+            uv_index: None,
+            high_c: None,
+            low_c: None,
+            hourly: Vec::new(),
+            temp_f: false,
+            dark: true,
+            theme: ThemePref::Dark,
+            opacity: 0.5,
+        };
+        let mut new = old.clone();
+        new.local.second = 6;
+        assert!(MacWidgetId::ALL.iter().all(|&id| !new.differs_for(&old, id)), "a new second changes nothing but the clock");
+        new.screen_time.total_minutes = 1;
+        assert!(new.differs_for(&old, MacWidgetId::ScreenTime) && !new.differs_for(&old, MacWidgetId::Weather));
+        new.local.day = 3;
+        assert!(new.differs_for(&old, MacWidgetId::MonthCalendar) && !new.differs_for(&old, MacWidgetId::Batteries));
+        new.dark = false;
+        assert!(new.differs_for(&old, MacWidgetId::Batteries), "a new look draws every one");
     }
 }
