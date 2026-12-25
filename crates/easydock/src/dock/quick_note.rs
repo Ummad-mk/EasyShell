@@ -67,10 +67,8 @@ impl NoteView {
     fn open(&mut self, dark: bool, cx: &mut Context<Self>) {
         self.dark = dark;
         self.text = load_note();
-        if self.popup.is_none() && self.hwnd != 0 {
-            self.popup = Some(PopupGlass::start(self.hwnd, self.island.clone(), dark, cx));
-        } else if let Some(p) = self.popup.as_mut() {
-            p.set_dark(dark);
+        if self.hwnd != 0 {
+            self.popup = Some(PopupGlass::start(self.hwnd, dark));
         }
         cx.notify();
     }
@@ -132,11 +130,24 @@ impl NoteView {
 }
 
 impl Render for NoteView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let dark = host::is_dark(cx);
-        let theme_pref = cx.try_global::<crate::settings::Settings>().map(|s| s.theme).unwrap_or_default();
-        let emperor = matches!(theme_pref, crate::settings::ThemePref::Emperor | crate::settings::ThemePref::EmperorDark);
-        let pal = super::look::Palette::for_theme(theme_pref, dark, false);
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme_pref = host::effective_panel_theme(cx);
+        let (emperor, emp_dark) = host::effective_panel_emperor(cx);
+        let (raw_pal, _) = host::frame_palette_raw(&self.island, window);
+        let pal = match theme_pref {
+            crate::settings::ThemePref::Light | crate::settings::ThemePref::Emperor => super::look::Palette { mix: 1.0 },
+            crate::settings::ThemePref::Dark | crate::settings::ThemePref::Black | crate::settings::ThemePref::EmperorDark => super::look::Palette { mix: 0.0 },
+            _ => if emperor {
+                super::look::Palette { mix: if emp_dark { 0.0 } else { 1.0 } }
+            } else {
+                raw_pal
+            },
+        };
+        let dark = match theme_pref {
+            crate::settings::ThemePref::Light | crate::settings::ThemePref::Emperor => false,
+            crate::settings::ThemePref::Dark | crate::settings::ThemePref::Black | crate::settings::ThemePref::EmperorDark => true,
+            _ => if emperor { emp_dark } else { pal.mix < 0.5 },
+        };
         let fallback = self.popup.as_ref().is_none_or(|g| g.fallback());
         let fill: Hsla = match theme_pref {
             crate::settings::ThemePref::Black => rgb(0x000000).into(),
@@ -306,7 +317,7 @@ pub fn toggle(mon: MonId, cx: &mut App) {
     let handle = cx.global::<NoteHost>().handle;
     let _ = handle.update(cx, |v, window, cx| {
         v.open(dark, cx);
-        window.focus(&v.focus);
+        window.focus(&v.focus, cx);
     });
     cx.global_mut::<NoteHost>().shown = true;
     cx.refresh_windows();

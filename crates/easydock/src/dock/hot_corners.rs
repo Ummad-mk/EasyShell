@@ -82,7 +82,7 @@ fn sleep_display() {
 }
 
 fn run_action(action: HotCornerAction, cx: &mut App) {
-    let mon = super::host::home_mon(cx);
+    let mon = super::host::MonId::HOME;
     match action {
         HotCornerAction::None => {}
         HotCornerAction::ShowDesktop => crate::shell::keylayer::toggle_show_desktop(),

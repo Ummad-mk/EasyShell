@@ -380,6 +380,7 @@ impl Render for OsdView {
             OsdKind::Volume(_, true) => (None, "Muted".into(), None),
             OsdKind::Volume(_, false) => (None, "Volume".into(), None),
             OsdKind::Brightness(_) => (None, "Brightness".into(), None),
+            OsdKind::Info(_, text) => (Some("INFO"), text.clone(), None),
         };
         let pct_text = match kind {
             OsdKind::Volume(_, true) => Some("0%".to_string()),

@@ -6,7 +6,6 @@ use std::rc::Rc;
 
 use gpui_kit::assets::IconName as L;
 use gpui_kit::component::{Icon, h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use rf_win::dock::layout::Rect;
 
@@ -39,10 +38,8 @@ impl WeatherView {
 
     fn open(&mut self, dark: bool, cx: &mut Context<Self>) {
         self.dark = dark;
-        if self.popup.is_none() && self.hwnd != 0 {
-            self.popup = Some(PopupGlass::start(self.hwnd, self.island.clone(), dark, cx));
-        } else if let Some(p) = self.popup.as_mut() {
-            p.set_dark(dark);
+        if self.hwnd != 0 {
+            self.popup = Some(PopupGlass::start(self.hwnd, dark));
         }
         cx.notify();
     }
@@ -75,11 +72,24 @@ fn fmt_temp(c: f32, temp_f: bool) -> String {
 }
 
 impl Render for WeatherView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let dark = host::is_dark(cx);
-        let theme_pref = cx.try_global::<crate::settings::Settings>().map(|s| s.theme).unwrap_or_default();
-        let emperor = matches!(theme_pref, crate::settings::ThemePref::Emperor | crate::settings::ThemePref::EmperorDark);
-        let pal = super::look::Palette::for_theme(theme_pref, dark, false);
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme_pref = host::effective_panel_theme(cx);
+        let (emperor, emp_dark) = host::effective_panel_emperor(cx);
+        let (raw_pal, _) = host::frame_palette_raw(&self.island, window);
+        let pal = match theme_pref {
+            crate::settings::ThemePref::Light | crate::settings::ThemePref::Emperor => super::look::Palette { mix: 1.0 },
+            crate::settings::ThemePref::Dark | crate::settings::ThemePref::Black | crate::settings::ThemePref::EmperorDark => super::look::Palette { mix: 0.0 },
+            _ => if emperor {
+                super::look::Palette { mix: if emp_dark { 0.0 } else { 1.0 } }
+            } else {
+                raw_pal
+            },
+        };
+        let dark = match theme_pref {
+            crate::settings::ThemePref::Light | crate::settings::ThemePref::Emperor => false,
+            crate::settings::ThemePref::Dark | crate::settings::ThemePref::Black | crate::settings::ThemePref::EmperorDark => true,
+            _ => if emperor { emp_dark } else { pal.mix < 0.5 },
+        };
         let fallback = self.popup.as_ref().is_none_or(|g| g.fallback());
         let fill: Hsla = match theme_pref {
             crate::settings::ThemePref::Black => rgb(0x000000).into(),
@@ -96,7 +106,7 @@ impl Render for WeatherView {
         let btn_hover: Hsla = if dark { rgba(0xFFFFFF2C).into() } else { rgba(0x00000018).into() };
         let accent: Hsla = if emperor { gold } else { rgb(0x38BDF8).into() };
 
-        let temp_f = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_weather_unit_f);
+        let temp_f = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.temp_unit_fahrenheit);
         let wstate = cx.try_global::<super::weather_state::WeatherState>();
         let obs = wstate.and_then(|w| w.observation);
         let ext = wstate.and_then(|w| w.extended.clone());

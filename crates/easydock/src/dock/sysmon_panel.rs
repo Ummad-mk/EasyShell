@@ -750,7 +750,7 @@ fn format_rate(bps: u64) -> String {
     }
 }
 
-fn render_combined_tab(s: &Snapshot, hist: &VecDeque<(u8, u8)>, fahrenheit: bool, show_net: bool, show_fans: bool, fg: Hsla, track: Hsla, sep: Hsla) -> AnyElement {
+fn render_combined_tab(s: &Snapshot, hist: &VecDeque<(u8, u8)>, fahrenheit: bool, show_net: bool, _show_fans: bool, fg: Hsla, track: Hsla, sep: Hsla) -> AnyElement {
     let cpu_right = match (s.cpu_ghz, s.cpu_temp_c) {
         (Some(g), Some(t)) => format!("{g:.2} GHz, {}", format_temp(t, fahrenheit, false)),
         (Some(g), None) => format!("{g:.2} GHz"),
@@ -763,11 +763,11 @@ fn render_combined_tab(s: &Snapshot, hist: &VecDeque<(u8, u8)>, fahrenheit: bool
     let cache_f = (s.ram_cached_gb / total_mem).clamp(0.0, 1.0);
     let pressure_col = if s.ram_pressure_pct >= 80 { RED_RGB } else if s.ram_pressure_pct >= 60 { AMBER_RGB } else { CYAN_RGB };
 
-    let fan_text = s
+    let _fan_text = s
         .fan_rpms
         .first()
         .map_or_else(|| "OFF".to_string(), |f| if f.value <= 0.5 { "OFF".into() } else { format!("{:.0}", f.value) });
-    let fan_frac = s.fan_rpms.first().map_or(0.0, |f| if f.unit == "%" { (f.value / 100.0).clamp(0.0, 1.0) } else { (f.value / 5000.0).clamp(0.0, 1.0) });
+    let _fan_frac = s.fan_rpms.first().map_or(0.0, |f| if f.unit == "%" { (f.value / 100.0).clamp(0.0, 1.0) } else { (f.value / 5000.0).clamp(0.0, 1.0) });
     let cpu_tmp = s.cpu_temp_c.map_or_else(|| "--".into(), |t| format_temp(t, fahrenheit, false));
     let cpu_tmp_f = s.cpu_temp_c.map_or(0.0, |t| (t / 100.0).clamp(0.0, 1.0));
     let gpu_tmp = s.gpu_temp_c.map_or_else(|| "--".into(), |t| format_temp(t, fahrenheit, false));
@@ -1250,7 +1250,7 @@ fn render_memory_tab(s: &Snapshot, fg: Hsla, track: Hsla, sep: Hsla) -> AnyEleme
         .into_any_element()
 }
 
-fn render_sensors_tab(s: &Snapshot, fahrenheit: bool, show_fans: bool, fg: Hsla, track: Hsla, sep: Hsla) -> AnyElement {
+fn render_sensors_tab(s: &Snapshot, fahrenheit: bool, _show_fans: bool, fg: Hsla, track: Hsla, sep: Hsla) -> AnyElement {
     let cpu_t = s.cpu_temp_c.map_or_else(|| "--".into(), |t| format_temp(t, fahrenheit, false));
     let cpu_f = s.cpu_temp_c.map_or(0.0, |t| (t / 100.0).clamp(0.0, 1.0));
     let cpu_sub = s.cpu_ghz.map_or_else(|| "CPU".into(), |g| format!("{g:.2}GHz"));
@@ -1258,8 +1258,8 @@ fn render_sensors_tab(s: &Snapshot, fahrenheit: bool, show_fans: bool, fg: Hsla,
     let gpu_t = s.gpu_temp_c.map_or_else(|| "--".into(), |t| format_temp(t, fahrenheit, false));
     let gpu_f = s.gpu_temp_c.map_or(0.0, |t| (t / 100.0).clamp(0.0, 1.0));
     let gpu_sub = s.gpu_ghz.map_or_else(|| format!("{}% MEM", s.gpu_pct), |g| format!("{g:.2}GHz"));
-    let fan_top = s.fan_rpms.first().map_or_else(|| "OFF".to_string(), |f| if f.value <= 0.5 { "OFF".into() } else if f.unit == "%" { format!("{:.0}%", f.value) } else { format!("{:.0}", f.value) });
-    let fan_f = s.fan_rpms.first().map_or(0.0, |f| if f.unit == "%" { (f.value / 100.0).clamp(0.0, 1.0) } else { (f.value / 5000.0).clamp(0.0, 1.0) });
+    let _fan_top = s.fan_rpms.first().map_or_else(|| "OFF".to_string(), |f| if f.value <= 0.5 { "OFF".into() } else if f.unit == "%" { format!("{:.0}%", f.value) } else { format!("{:.0}", f.value) });
+    let _fan_f = s.fan_rpms.first().map_or(0.0, |f| if f.unit == "%" { (f.value / 100.0).clamp(0.0, 1.0) } else { (f.value / 5000.0).clamp(0.0, 1.0) });
 
     let b = &s.battery;
 
