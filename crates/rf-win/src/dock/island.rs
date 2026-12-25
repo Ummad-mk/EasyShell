@@ -148,7 +148,12 @@ unsafe extern "system" fn island_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
         // SAFETY: `prev` is the procedure `SetWindowLongPtrW(GWLP_WNDPROC)` returned for this very window
         let told = unsafe { CallWindowProcW(std::mem::transmute::<isize, WNDPROC>(prev), hwnd, msg, wp, lp) };
         if let Some(client) = remembered(hwnd.0 as isize) {
-            place(hwnd.0 as isize, client);
+            // (`place` is for islands, which stay on top: a desktop widget put there would cover the programs' windows)
+            if is_desktop_widget(hwnd.0 as isize) {
+                place_desktop(hwnd.0 as isize, client);
+            } else {
+                place(hwnd.0 as isize, client);
+            }
         }
         return told;
     }
@@ -610,6 +615,24 @@ mod tests {
         assert_eq!(remembered(key), Some(want));
         unsafe { DestroyWindow(h) }.expect("destroyed");
         assert_eq!(remembered(key), None, "forgotten with the window");
+    }
+
+    /// A widget lives under the programs' windows: a new screen scale must not put it on top of them.
+    #[test]
+    fn a_change_of_display_leaves_a_desktop_widget_off_the_top() {
+        use windows::Win32::Foundation::{LPARAM, RECT, WPARAM};
+        use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, GWL_EXSTYLE, GetWindowLongPtrW, SendMessageW, WINDOW_EX_STYLE, WS_CAPTION, WS_EX_TOPMOST};
+        use windows::core::w;
+        let h = unsafe { CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), w!(""), WS_CAPTION, 300, 200, 220, 174, None, None, None, None) }.expect("a hidden window");
+        let key = h.0 as isize;
+        make_desktop_widget(key).expect("the window exists");
+        let want = Rect::from_xywh(120, 480, 164, 164);
+        assert!(place_desktop(key, want));
+        let mut suggested = RECT { left: 120, top: 480, right: 120 + 205, bottom: 480 + 205 };
+        unsafe { SendMessageW(h, WM_DPICHANGED, Some(WPARAM(120 | 120 << 16)), Some(LPARAM(&mut suggested as *mut RECT as isize))) };
+        assert_eq!(unsafe { GetWindowLongPtrW(h, GWL_EXSTYLE) } as u32 & WS_EX_TOPMOST.0, 0, "not on top of everything");
+        assert_eq!(rect(key), Some(want));
+        unsafe { DestroyWindow(h) }.expect("destroyed");
     }
 
     #[test]
