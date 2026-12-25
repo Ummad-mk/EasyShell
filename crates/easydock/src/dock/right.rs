@@ -2234,6 +2234,31 @@ impl Render for RightIsland {
                     );
                 }
             }
+            if tp_cfg.bar_show_quick_note {
+                any = true;
+                row = row.child(
+                    hbind
+                        .wire(
+                            div()
+                                .id("easybar-note-btn")
+                                .w(px(26.0))
+                                .h(px(22.0))
+                                .rounded(px(5.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer(),
+                            super::hover_anim::key("easybar-note-btn"),
+                            None,
+                            hover,
+                        )
+                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                            cx.stop_propagation();
+                            super::quick_note::toggle(mon, cx);
+                        })
+                        .child(Icon::new(L::StickyNote).size(px(13.5)).text_color(bar_icon_col)),
+                );
+            }
             if tp_cfg.bar_show_quick_dark {
                 any = true;
                 let sys_dark = rf_win::sysstatus::toggles::is_dark();

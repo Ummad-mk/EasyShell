@@ -648,6 +648,9 @@ pub struct TopPillSettings {
     /// Show a quick Virtual Desktop / EasySpaces switcher button on EasyBar.
     #[serde(default)]
     pub bar_show_quick_spaces: bool,
+    /// Show a quick EasyNote scratchpad button on EasyBar.
+    #[serde(default)]
+    pub bar_show_quick_note: bool,
     /// Show a quick Light/Dark theme toggle button on EasyBar.
     #[serde(default)]
     pub bar_show_quick_dark: bool,
@@ -742,6 +745,17 @@ impl Default for HotCornerSettings {
     }
 }
 
+/// macOS 26 Tahoe-inspired app icon style mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum IconStyleMode {
+    #[default]
+    Default,
+    Dark,
+    Clear,
+    Tinted,
+}
+
 /// User-tunable Apple HIG spring motion parameters for the dock, Edge Panel, and Top Pill.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -793,6 +807,7 @@ impl Default for TopPillSettings {
             bar_show_quick_clip: false,
             bar_show_quick_pocket: false,
             bar_show_quick_spaces: false,
+            bar_show_quick_note: false,
             bar_show_quick_dark: false,
             bar_show_power_cycler: true,
             bar_show_clock_details: true,
@@ -2182,6 +2197,9 @@ pub struct Settings {
     /// macOS-style Hot Corners (trigger actions by moving cursor to screen corners).
     #[serde(default)]
     pub dock_hot_corners: HotCornerSettings,
+    /// macOS 26 Tahoe-style dock icon appearance mode.
+    #[serde(default)]
+    pub dock_icon_style: IconStyleMode,
     /// Our desktop (the wallpaper, the icons) is drawn over Explorer's, one window per monitor, while the shell host runs. Explorer's
     /// desktop stays underneath and is visible again when the host stops.
     pub shell_desktop_cover: bool,
@@ -2581,6 +2599,7 @@ impl Default for Settings {
             dock_top_pill: TopPillSettings::default(),
             dock_motion: MotionSettings::default(),
             dock_hot_corners: HotCornerSettings::default(),
+            dock_icon_style: IconStyleMode::default(),
             dock_theme: ThemePref::System,
             translucent_opacity: default_translucent_opacity(),
             dock_weather_city: String::new(),

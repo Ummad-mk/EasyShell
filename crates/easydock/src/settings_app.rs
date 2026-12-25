@@ -336,6 +336,7 @@ fn bar_core_items() -> Vec<(
         ("sa-bar-c-clip", "EasyClip", L::Copy, "EasyClip", "1-click Windows Clipboard History (Win+V) button.", "easybar clipboard history win+v easyclip", |t| t.bar_show_quick_clip, |s, v| s.dock_top_pill.bar_show_quick_clip = v),
         ("sa-bar-c-pocket", "EasyPocket", L::FolderOpen, "EasyPocket", "1-click floating drag-and-drop staging shelf.", "easybar pocket drop shelf easypocket", |t| t.bar_show_quick_pocket, |s, v| s.dock_top_pill.bar_show_quick_pocket = v),
         ("sa-bar-c-spaces", "EasySpaces", L::Monitor, "EasySpaces", "Virtual Desktop switcher pill (when >1 desktop).", "easybar virtual desktop spaces easyspaces", |t| t.bar_show_quick_spaces, |s, v| s.dock_top_pill.bar_show_quick_spaces = v),
+        ("sa-bar-c-note", "EasyNote", L::StickyNote, "EasyNote", "1-click floating quick-note scratchpad.", "easybar note scratchpad easynote", |t| t.bar_show_quick_note, |s, v| s.dock_top_pill.bar_show_quick_note = v),
         ("sa-bar-c-dark", "EasyTheme", L::Moon, "EasyTheme Switch", "1-click Windows Dark/Light switch on bar.", "easybar quick dark light toggle easytheme", |t| t.bar_show_quick_dark, |s, v| s.dock_top_pill.bar_show_quick_dark = v),
         ("sa-bar-c-awake", "EasyAwake", L::Coffee, "EasyAwake", "Show Keep-Screen-Awake Coffee button.", "easybar easyawake coffee icon", |t| t.bar_show_awake, |s, v| s.dock_top_pill.bar_show_awake = v),
         ("sa-bar-c-tray", "EasyTray", L::ChevronUp, "EasyTray", "Show Windows tray icons & overflow chevron.", "easybar system tray icons easytray", |t| t.bar_show_tray, |s, v| s.dock_top_pill.bar_show_tray = v),
@@ -1369,6 +1370,38 @@ fn build_category(
                     bento_sw("sa-win-key", p, L::Command, "Intercept Win Key", "Open EasyStart when pressing Win.", s.shell_win_key, |st, v| st.shell_win_key = v),
                     bento_sw("sa-own-sw", p, L::LayoutGrid, "EasySwitcher (Alt+Tab)", "Use custom live-thumbnail window switcher.", s.shell_own_switcher, |st, v| st.shell_own_switcher = v),
                     bento_sw("sa-tray-host", p, L::ChevronUp, "Host System Tray", "Host Windows tray icons inside EasyTray.", s.shell_tray_host, |st, v| st.shell_tray_host = v),
+                    bento_sw("sa-hot-corners", p, L::Maximize2, "macOS Hot Corners", "Trigger actions by moving cursor to screen corners.", s.dock_hot_corners.enabled, |st, v| st.dock_hot_corners.enabled = v),
+                ]));
+                let hc_opts = || {
+                    vec![
+                        (crate::settings::HotCornerAction::None, "Off".into()),
+                        (crate::settings::HotCornerAction::ShowDesktop, "Show Desktop".into()),
+                        (crate::settings::HotCornerAction::EasySwitcher, "Task View / Spaces".into()),
+                        (crate::settings::HotCornerAction::EasyStart, "EasyStart".into()),
+                        (crate::settings::HotCornerAction::EasySnip, "EasySnip".into()),
+                        (crate::settings::HotCornerAction::EasyPocket, "EasyPocket".into()),
+                        (crate::settings::HotCornerAction::EasyNote, "EasyNote".into()),
+                        (crate::settings::HotCornerAction::LockScreen, "Lock Screen".into()),
+                        (crate::settings::HotCornerAction::SleepDisplay, "Sleep Display".into()),
+                    ]
+                };
+                out.extend(bento_pairs(vec![
+                    card(p, L::Palette, "Icon Style (macOS 26)", Some("Uniform icon treatment across the dock."), dropdown("sa-icon-style", p, s.dock_icon_style, vec![
+                        (crate::settings::IconStyleMode::Default, "Default".into()),
+                        (crate::settings::IconStyleMode::Dark, "Dark".into()),
+                        (crate::settings::IconStyleMode::Clear, "Clear / Glass".into()),
+                        (crate::settings::IconStyleMode::Tinted, "Tinted".into()),
+                    ], |st, v| st.dock_icon_style = v)),
+                    card(p, L::Shield, "Hot Corner Guard Key", Some("Optional modifier key to prevent accidental triggers."), dropdown("sa-hc-mod", p, s.dock_hot_corners.modifier, vec![
+                        (crate::settings::HotCornerModifier::None, "None".into()),
+                        (crate::settings::HotCornerModifier::Shift, "Shift".into()),
+                        (crate::settings::HotCornerModifier::Ctrl, "Ctrl".into()),
+                        (crate::settings::HotCornerModifier::Alt, "Alt".into()),
+                    ], |st, v| st.dock_hot_corners.modifier = v)),
+                    card(p, L::ArrowUpLeft, "Top-Left Corner", None, dropdown("sa-hc-tl", p, s.dock_hot_corners.top_left, hc_opts(), |st, v| st.dock_hot_corners.top_left = v)),
+                    card(p, L::ArrowUpRight, "Top-Right Corner", None, dropdown("sa-hc-tr", p, s.dock_hot_corners.top_right, hc_opts(), |st, v| st.dock_hot_corners.top_right = v)),
+                    card(p, L::ArrowDownLeft, "Bottom-Left Corner", None, dropdown("sa-hc-bl", p, s.dock_hot_corners.bottom_left, hc_opts(), |st, v| st.dock_hot_corners.bottom_left = v)),
+                    card(p, L::ArrowDownRight, "Bottom-Right Corner", None, dropdown("sa-hc-br", p, s.dock_hot_corners.bottom_right, hc_opts(), |st, v| st.dock_hot_corners.bottom_right = v)),
                 ]));
             }
             out
