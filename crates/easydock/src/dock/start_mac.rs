@@ -119,7 +119,7 @@ impl StartView {
 
         let tabs = [
             (MacTab::Launchpad, L::LayoutGrid, "Launchpad"),
-            (MacTab::Apps, L::Grid2X2, "Apps"),
+            (MacTab::Apps, L::Grid2x2, "Apps"),
             (MacTab::Actions, L::Sparkles, "Actions"),
         ];
 
@@ -309,7 +309,7 @@ impl StartView {
             (QuickAction::Hub, L::Sparkles, "EasyDock Hub", "Customize bar, dock & style"),
         ];
 
-        let mut list = v_flex().w_full().flex_1().overflow_y_scroll().gap(px(8.0)).pt(px(4.0));
+        let mut list = v_flex().id("mac-actions-list").w_full().flex_1().overflow_y_scroll().gap(px(8.0)).pt(px(4.0));
         for (ri, pair) in actions.chunks(2).enumerate() {
             let mut line = h_flex().w_full().gap(px(8.0));
             for (ci, (act, icon, title, sub)) in pair.iter().copied().enumerate() {
@@ -364,7 +364,7 @@ impl StartView {
             QuickAction::Snip => super::super::snip::launch(cx),
             QuickAction::Pocket => super::super::drop_pocket::toggle(mon, cx),
             QuickAction::Note => super::super::quick_note::toggle(mon, cx),
-            QuickAction::Clipboard => rf_win::dock::triggers::clipboard_history(),
+            QuickAction::Clipboard => { let _ = rf_win::dock::triggers::clipboard_history(); }
             QuickAction::ControlCentre => super::super::panel::toggle_control_centre_on(mon, cx),
             QuickAction::DarkMode => {
                 let d = rf_win::sysstatus::toggles::is_dark();
