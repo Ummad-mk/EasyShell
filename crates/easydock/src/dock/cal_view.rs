@@ -545,7 +545,8 @@ impl CalView {
         let day = super::cal_feed::events(self.model.chosen, self.model.chosen);
         let mut col = v_flex().h(px(AGENDA_H)).flex_shrink_0().overflow_hidden();
         if day.is_empty() {
-            col = col.child(div().h(px(AGENDA_LINE_H)).flex().items_center().text_color(secondary).child(t!("Etkinlik yok")));
+            let none = if super::cal_feed::broken() { t!("Takvim bağlantısı okunamadı") } else { t!("Etkinlik yok") };
+            col = col.child(div().h(px(AGENDA_LINE_H)).flex().items_center().text_color(secondary).child(none));
         }
         for o in day.iter().take(AGENDA_LINES) {
             let when = o.time.map_or_else(|| t!("Tüm gün").to_string(), |t| t.format("%H:%M").to_string());

@@ -6,7 +6,7 @@
 //! The address is a secret (Google's is called so: whoever has it reads the calendar). It is never logged, and an error is logged
 //! without it.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use parking_lot::RwLock;
@@ -21,6 +21,8 @@ const MAX_BYTES: usize = 8 * 1024 * 1024;
 
 /// The address the events are of, and the events.
 static STATE: RwLock<(String, Vec<Event>)> = RwLock::new((String::new(), Vec::new()));
+/// Whether the last look at the address gave no calendar.
+static BROKEN: AtomicBool = AtomicBool::new(false);
 /// Bumped at every change of the address: a fetching thread of an older address stops.
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 static WAKE_SYNC: std::sync::LazyLock<(std::sync::Mutex<()>, std::sync::Condvar)> =
@@ -29,6 +31,17 @@ static WAKE_SYNC: std::sync::LazyLock<(std::sync::Mutex<()>, std::sync::Condvar)
 /// Whether an address is set (the panel has room for the events then).
 pub fn has_feed() -> bool {
     !STATE.read().0.is_empty()
+}
+
+/// Whether the address could not be read: the panel says so instead of "no events".
+pub fn broken() -> bool {
+    BROKEN.load(Ordering::Relaxed)
+}
+
+/// What the address gave, if it is a calendar (a wrong link often answers with a web page).
+fn as_calendar(text: String) -> anyhow::Result<String> {
+    anyhow::ensure!(text.contains("BEGIN:VCALENDAR"), "the address gives no calendar");
+    Ok(text)
 }
 
 /// The events of `from..=to` (the panel's grid, or one day), at the PC's own offset from UTC.
@@ -55,6 +68,7 @@ pub fn sync(url: &str) {
     }
     let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     WAKE_SYNC.1.notify_all();
+    BROKEN.store(false, Ordering::Relaxed);
     let cached = if url.is_empty() { Vec::new() } else { read_cache(&url) };
     *STATE.write() = (url.clone(), cached);
     if url.is_empty() {
@@ -74,7 +88,11 @@ pub fn sync(url: &str) {
                 }
                 continue;
             }
-            match fetch(&url) {
+            let got = fetch(&url).and_then(as_calendar);
+            if GENERATION.load(Ordering::SeqCst) == generation {
+                BROKEN.store(got.is_err(), Ordering::Relaxed);
+            }
+            match got {
                 Ok(text) => {
                     let events = ical::parse(&text);
                     log::info!("calendar: {} events read", events.len());
@@ -136,6 +154,12 @@ fn write_cache(url: &str, text: &str) {
 #[cfg(test)]
 mod tests {
     use super::https_of;
+
+    #[test]
+    fn a_web_page_in_place_of_a_calendar_is_an_error() {
+        assert!(super::as_calendar("<html>Not found</html>".into()).is_err());
+        assert!(super::as_calendar("BEGIN:VCALENDAR\r\nEND:VCALENDAR".into()).is_ok());
+    }
 
     #[test]
     fn a_webcal_address_is_fetched_over_https_and_nothing_else_is_taken() {
