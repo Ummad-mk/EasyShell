@@ -3338,6 +3338,35 @@ pub fn flush_saves() {
     }
 }
 
+/// The settings a process should now hold: what another process wrote into the file, with what this one changed and has not saved on
+/// top. `None` when nothing differs from `mine`.
+fn merge_others(baseline: &toml::Table, mine: &toml::Table, file: &toml::Table) -> Option<toml::Table> {
+    let merged = crate::settings_merge::apply(file.clone(), &crate::settings_merge::changes(baseline, mine));
+    (merged != *mine).then_some(merged)
+}
+
+/// For a process that shows the settings (the Hub): takes over what another process has written to the file (`file`, from
+/// [`Settings::load_followed`]). False while this process's own saves are under way: ask again.
+pub fn follow_others(file: toml::Table, cx: &mut App) -> bool {
+    if UNSAVED.load(Ordering::SeqCst) > 0 {
+        return false;
+    }
+    let Ok(mine) = toml::Table::try_from(cx.global::<Settings>()) else { return true };
+    let baseline = BASELINE.lock().clone().unwrap_or_else(|| mine.clone());
+    let Some(merged) = merge_others(&baseline, &mine, &file) else {
+        Settings::follow_file(file);
+        return true;
+    };
+    let Some(mut fresh) = toml::to_string(&merged).ok().and_then(|t| Settings::parse_lenient(&t).ok()) else { return true };
+    fresh.migrate();
+    Settings::follow_file(file);
+    fresh.apply_side_effects();
+    cx.set_global(fresh);
+    apply_component_theme(cx);
+    cx.refresh_windows();
+    true
+}
+
 /// Windows switched between light and dark. With the system's theme the toolkit's widgets (the tooltips' card, menus, inputs) must
 /// follow as our palette does: their colours were set once, by [`apply_component_theme`] at start, and a hover tooltip kept the
 /// old background under the new text (issue 954).
@@ -4202,5 +4231,20 @@ dock_own_notifications = 3
         assert_eq!(bar_parsed.dock_top_pill.bar_opaque, Some(false));
         assert!((bar_parsed.dock_top_pill.bar_opacity.unwrap() - 0.65).abs() < 1e-5);
         assert_eq!(bar_parsed.dock_top_pill.bar_adaptive_tone, Some(true));
+    }
+}
+
+#[cfg(test)]
+mod follow_tests {
+    use super::merge_others;
+
+    #[test]
+    fn another_writers_change_is_taken_and_an_unsaved_one_is_kept() {
+        let t = |s: &str| toml::from_str::<toml::Table>(s).unwrap();
+        let base = t("a = 1\nb = 1\nc = 1");
+        assert!(merge_others(&base, &base, &base).is_none(), "nothing new");
+        // the dock changed b; this process changed c and has not saved it yet
+        let merged = merge_others(&base, &t("a = 1\nb = 1\nc = 2"), &t("a = 1\nb = 3\nc = 1")).unwrap();
+        assert_eq!(merged, t("a = 1\nb = 3\nc = 2"));
     }
 }
