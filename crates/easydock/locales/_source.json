@@ -19386,5 +19386,23 @@
   "key": "Yarın",
   "tr": "Yarın",
   "en": "Tomorrow"
+ },
+ {
+  "id": "fd78c076",
+  "key": "Widget ayarları",
+  "tr": "Widget ayarları",
+  "en": "Widget settings"
+ },
+ {
+  "id": "caae7e06",
+  "key": "Widget'ı kaldır",
+  "tr": "Widget'ı kaldır",
+  "en": "Remove widget"
+ },
+ {
+  "id": "60cf5e1e",
+  "key": "Widget kaldırıldı",
+  "tr": "Widget kaldırıldı",
+  "en": "Widget removed"
  }
 ]

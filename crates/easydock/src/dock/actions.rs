@@ -45,7 +45,16 @@ pub fn open_in_explorer(path: &std::path::Path, select: bool) {
 /// Launches or focuses the standalone `EasyDockHub.exe` desktop app, falling back to the
 /// in-process Hub window if the sibling executable is not present.
 pub fn open_dock_settings_app(cx: &mut gpui_kit::App) {
-    if rf_win::single_instance::send_to(crate::settings_app::SETTINGS_APP, "focus") {
+    open_hub(None, cx);
+}
+
+/// The Hub at its widgets page.
+pub(super) fn open_widget_settings(cx: &mut gpui_kit::App) {
+    open_hub(Some(crate::settings_app::WIDGETS_PAGE), cx);
+}
+
+fn open_hub(page: Option<&'static str>, cx: &mut gpui_kit::App) {
+    if rf_win::single_instance::send_to(crate::settings_app::SETTINGS_APP, page.unwrap_or("focus")) {
         return;
     }
     if let Ok(exe) = std::env::current_exe() {
@@ -53,7 +62,7 @@ pub fn open_dock_settings_app(cx: &mut gpui_kit::App) {
             let hub_exe = exe.with_file_name(candidate);
             if hub_exe.is_file() {
                 std::thread::spawn(move || {
-                    if let Err(e) = std::process::Command::new(hub_exe).spawn() {
+                    if let Err(e) = std::process::Command::new(hub_exe).args(page.map(|p| format!("--{p}"))).spawn() {
                         log::warn!("dock: cannot start Hub executable: {e}");
                         super::osd::failed(t!("Hub açılamadı"), e);
                     }
@@ -63,6 +72,9 @@ pub fn open_dock_settings_app(cx: &mut gpui_kit::App) {
         }
     }
     crate::settings_app::open_window(cx);
+    if page.is_some() {
+        crate::settings_app::show_widgets_page(cx);
+    }
 }
 
 /// What became of opening `what` through the shell: a failure, or no answer in time (`None`), is shown with its reason.

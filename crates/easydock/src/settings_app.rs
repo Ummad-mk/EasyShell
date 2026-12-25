@@ -1167,6 +1167,18 @@ fn copy_diagnostics(cx: &mut App) {
     .detach();
 }
 
+/// The message (and `--` argument) that asks the Hub for its widgets page.
+pub const WIDGETS_PAGE: &str = "widgets";
+
+pub fn show_widgets_page(cx: &mut App) {
+    if let Some(handle) = cx.windows().into_iter().find_map(|h| h.downcast::<SettingsAppView>()) {
+        let _ = handle.update(cx, |me, _, cx| {
+            me.category = Category::Widgets;
+            cx.notify();
+        });
+    }
+}
+
 pub fn open_window(cx: &mut App) {
     if let Some(handle) = cx.windows().into_iter().find_map(|h| h.downcast::<SettingsAppView>()) {
         let _ = handle.update(cx, |_, window, _| {
@@ -1224,12 +1236,24 @@ pub fn run_settings_app() {
         theme::follow_system_accent(cx);
 
         open_window(cx);
+        if std::env::args().any(|a| a.strip_prefix("--") == Some(WIDGETS_PAGE)) {
+            show_widgets_page(cx);
+        }
         follow_the_file(cx);
 
         cx.spawn(async move |cx| {
             while let Some(msg) = rx.next().await {
-                if msg.trim() == "focus" {
-                    let _ = cx.update(open_window);
+                match msg.trim() {
+                    "focus" => {
+                        let _ = cx.update(open_window);
+                    }
+                    WIDGETS_PAGE => {
+                        let _ = cx.update(|cx| {
+                            open_window(cx);
+                            show_widgets_page(cx);
+                        });
+                    }
+                    _ => {}
                 }
             }
         })
@@ -1791,7 +1815,7 @@ fn build_category(
             out.push(section(p, "EASY GUIDE (v1.0.10-beta)"));
             out.extend(bento_pairs(vec![
                 guide(L::Zap, "EasyPower 3-Way Mode", "Click EasyBar Power to cycle Balanced -> Best Performance -> Best Power Efficiency cleanly using Windows power overlays."),
-                guide(L::LayoutGrid, "EasyWidgets Drag & Snap", "Hover any pinned EasyWidget and drag anywhere to snap cleanly to screen edges or neighbor widgets (hold Alt for free placement)."),
+                guide(L::LayoutGrid, "EasyWidgets Drag & Snap", "Drag a pinned EasyWidget to move it; it snaps to screen edges and neighbours (hold Alt for free placement). Click it for more, right-click for size, settings and remove."),
                 guide(L::Music, "EasyPlay Active Pill", "The EasyBar media pill appears automatically only while audio is actively playing (with 1.5s switch grace)."),
                 guide(L::FolderOpen, "EasyPocket Copy-Out Shelf", "Drop files into EasyPocket to stage across windows, then drag any file (or Drag All) into any folder to copy—originals stay safe."),
                 guide(L::Scissors, "EasySnip & OCR", "Click EasySnip on EasyBar for a subtle-outline capture overlay with Copy, Windows OCR text extraction, Save PNG, and hex eyedropper."),

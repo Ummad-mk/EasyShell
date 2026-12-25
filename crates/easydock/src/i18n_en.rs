@@ -3217,4 +3217,7 @@ pub const EN: &[(&str, &str)] = &[
     ("{h} sa geri", "{h}h behind"),
     ("{h} sa ileri", "{h}h ahead"),
     ("Yarın", "Tomorrow"),
+    ("Widget ayarları", "Widget settings"),
+    ("Widget'ı kaldır", "Remove widget"),
+    ("Widget kaldırıldı", "Widget removed"),
 ];
