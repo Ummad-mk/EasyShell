@@ -1180,6 +1180,7 @@ pub fn run_settings_app() {
         theme::follow_system_accent(cx);
 
         open_window(cx);
+        follow_the_file(cx);
 
         cx.spawn(async move |cx| {
             while let Some(msg) = rx.next().await {
@@ -1193,6 +1194,29 @@ pub fn run_settings_app() {
         cx.set_quit_mode(gpui_kit::QuitMode::LastWindowClosed);
     });
     settings::flush_saves();
+}
+
+/// The dock writes the settings too (a widget removed on the desktop, a tray icon moved): the Hub reads the file again when its
+/// date changes, so that it shows what is true and never writes an old value back.
+fn follow_the_file(cx: &mut App) {
+    fn stamp() -> Option<std::time::SystemTime> {
+        std::fs::metadata(settings::path()?).ok()?.modified().ok()
+    }
+    cx.spawn(async move |cx| {
+        let mut seen = stamp();
+        loop {
+            cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
+            let now = cx.background_executor().spawn(async { stamp() }).await;
+            if now == seen {
+                continue;
+            }
+            let Some((_, file)) = cx.background_executor().spawn(async { Settings::load_followed() }).await else { continue };
+            if cx.update(|cx| settings::follow_others(file, cx)) {
+                seen = now;
+            }
+        }
+    })
+    .detach();
 }
 
 fn build_category(
