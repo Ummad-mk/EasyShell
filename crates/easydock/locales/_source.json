@@ -18930,5 +18930,11 @@
   "key": "Odak süresi doldu",
   "tr": "Odak süresi doldu",
   "en": "Focus time is up"
+ },
+ {
+  "id": "795bb9a2",
+  "key": "Takvim bağlantısı okunamadı",
+  "tr": "Takvim bağlantısı okunamadı",
+  "en": "The calendar link could not be read"
  }
 ]
