@@ -142,7 +142,30 @@ Minimal at rest with a concentric bevel and live clock — expanding smoothly on
   </tr>
 </table>
 
-### 3. EasyEdge Panel & Integrated Glass Flyouts
+### 3. EasyStart Menu — macOS 26 Tahoe Spotlight & Launchpad (Latest)
+Compact, centered **`0.65×` (`468 px`)** Liquid Glass launcher featuring a frosted segmented pill bar, smart app categories, and full-width Spotlight Quick Actions. Switchable between **macOS (Launchpad)** and classic **Windows 11** in EasyShell Hub.
+
+<table>
+  <tr>
+    <td width="33%" align="center" valign="top">
+      <strong>Launchpad (Pinned Grid)</strong><br /><br />
+      <img src="assests/screenshots/Pasted%20image%202026-12-25%20200833.png" alt="EasyStart macOS Launchpad pinned app grid" /><br /><br />
+      <sub>Spatial pinned app grid with custom folders, centered liquid-glass search pill, and account/power footer.</sub>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <strong>Applications (Categories)</strong><br /><br />
+      <img src="assests/screenshots/Pasted%20image%202026-12-25%20200841.png" alt="EasyStart macOS Applications view with category pills" /><br /><br />
+      <sub>Auto-sorted categories (<code>All</code>, <code>Internet</code>, <code>Developer</code>, <code>Productivity</code>, <code>Media</code>, <code>Social</code>, <code>Utilities</code>, <code>System</code>) strictly clipped above the footer break line.</sub>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <strong>Spotlight Quick Actions</strong><br /><br />
+      <img src="assests/screenshots/Pasted%20image%202026-12-25%20200848.png" alt="EasyStart macOS Spotlight Quick Actions rows" /><br /><br />
+      <sub>12 one-click system &amp; EasyShell actions with colored squircle badges, hairline dividers, and trailing chevrons.</sub>
+    </td>
+  </tr>
+</table>
+
+### 4. EasyEdge Panel & Integrated Glass Flyouts
 Every flyout anchors directly below its trigger icon with matching material, blur radius, and border accents.
 
 <table>
