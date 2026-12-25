@@ -117,6 +117,8 @@ const FROZEN_NET: Duration = Duration::from_millis(1000);
 /// The pauses before a capture session that could not be opened again (after it had worked in this run) is tried once more. A failure
 /// after the last of them is a real one: the process goes over to Desktop Duplication.
 const REOPEN_PAUSES: [Duration; 3] = [Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(5)];
+/// Breaks further apart than this are separate events (`Reopen::broke`).
+const BREAKS_FORGOTTEN_AFTER: Duration = Duration::from_secs(60);
 const POWER_CHECK_EVERY: Duration = Duration::from_secs(15);
 const STATS_EVERY: Duration = Duration::from_secs(5);
 const DEVICE_CHECK_EVERY: Duration = Duration::from_secs(2);
@@ -951,6 +953,8 @@ enum Retry {
 struct Reopen {
     /// Per monitor: failures in a row, and when the next attempt may be made.
     failed: BTreeMap<isize, (usize, Instant)>,
+    /// Per monitor: sessions that opened and then broke, and when the last one did.
+    broken: BTreeMap<isize, (usize, Instant)>,
 }
 
 impl Reopen {
@@ -975,6 +979,26 @@ impl Reopen {
 
     fn opened(&mut self, hmon: isize) {
         self.failed.remove(&hmon);
+    }
+
+    /// A session that was open broke. Each break within `BREAKS_FORGOTTEN_AFTER` of the last one waits longer; a fourth one is a
+    /// real failure. (Counted apart from `failed`: a session that opens fine and breaks at once must still come to an end.)
+    fn broke(&mut self, hmon: isize, now: Instant) -> Retry {
+        let n = match self.broken.get(&hmon) {
+            Some((n, at)) if now.saturating_duration_since(*at) < BREAKS_FORGOTTEN_AFTER => *n,
+            _ => 0,
+        };
+        match REOPEN_PAUSES.get(n) {
+            Some(pause) => {
+                self.broken.insert(hmon, (n + 1, now));
+                self.failed.insert(hmon, (0, now + *pause));
+                Retry::Later
+            }
+            None => {
+                self.broken.remove(&hmon);
+                Retry::GiveUp
+            }
+        }
     }
 
     /// A failure just after a wake: try again after a pause that grows with the time awake, and count nothing against the monitor.
@@ -2017,6 +2041,22 @@ impl Engine {
                 }
                 MonError::Monitor(why) => self.fail_on_monitor(hmon, &why),
                 MonError::Backend(why) => {
+                    // A capture that breaks is opened again, like one that could not be opened: a display that resets (at wake, at
+                    // a mode change) breaks it once and is fine a second later. The windows keep their last picture meanwhile.
+                    let now = Instant::now();
+                    if self.mode == CaptureMode::Session {
+                        self.mons.remove(&hmon);
+                        let retry = if wake::in_grace(self.woke_at, now) {
+                            self.reopen.after_wake(hmon, self.woke_at, now);
+                            Retry::Later
+                        } else {
+                            self.reopen.broke(hmon, now)
+                        };
+                        if retry == Retry::Later {
+                            log::info!("glass: the capture session of monitor {hmon:#x} broke ({why}); opening it again shortly");
+                            continue;
+                        }
+                    }
                     // the windows are not failed: Desktop Duplication takes over for all of them (opened on the next turn)
                     self.use_affinity(&why, true, true);
                     return waited;
