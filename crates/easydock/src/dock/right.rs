@@ -1954,24 +1954,40 @@ impl Render for RightIsland {
                             move |_, _, _| {},
                             move |bounds, _, window, _| {
                                 let cx_p = f32::from(bounds.origin.x) + f32::from(bounds.size.width) * 0.5;
-                                let cy_p = f32::from(bounds.origin.y) + f32::from(bounds.size.height) * 0.5;
-                                let r = (f32::from(bounds.size.width) * 0.5 - 1.8).max(3.0);
-                                let mut pb = PathBuilder::stroke(px(1.6));
-                                for i in 0..=16 {
-                                    let a = -2.35 + (i as f32 / 16.0) * 4.7;
+                                let cy_p = f32::from(bounds.origin.y) + f32::from(bounds.size.height) * 0.5 + 0.6;
+                                let r = (f32::from(bounds.size.width) * 0.5 - 1.6).max(3.0);
+                                let start = 2.356_194_5_f32; // 135 deg (bottom-left)
+                                let sweep = 4.712_389_f32;   // 270 deg clockwise through top to bottom-right
+                                let mut track_pb = PathBuilder::stroke(px(1.5));
+                                for i in 0..=18 {
+                                    let a = start + (i as f32 / 18.0) * sweep;
                                     let pt = point(px(cx_p + r * a.cos()), px(cy_p + r * a.sin()));
-                                    if i == 0 { pb.move_to(pt); } else { pb.line_to(pt); }
+                                    if i == 0 { track_pb.move_to(pt); } else { track_pb.line_to(pt); }
                                 }
-                                if let Ok(p) = pb.build() {
-                                    window.paint_path(p, Hsla { a: 0.35, ..bar_icon_col });
+                                if let Ok(p) = track_pb.build() {
+                                    window.paint_path(p, Hsla { a: 0.30, ..bar_icon_col });
                                 }
-                                let needle = -2.35 + temp_frac * 4.7;
-                                let mut np = PathBuilder::stroke(px(1.6));
+                                let steps = ((temp_frac * 18.0).round() as usize).max(1);
+                                let mut val_pb = PathBuilder::stroke(px(1.5));
+                                for i in 0..=steps {
+                                    let a = start + (i as f32 / 18.0) * sweep;
+                                    let pt = point(px(cx_p + r * a.cos()), px(cy_p + r * a.sin()));
+                                    if i == 0 { val_pb.move_to(pt); } else { val_pb.line_to(pt); }
+                                }
+                                if let Ok(p) = val_pb.build() {
+                                    window.paint_path(p, bar_icon_col);
+                                }
+                                let needle = start + temp_frac * sweep;
+                                let mut np = PathBuilder::stroke(px(1.4));
                                 np.move_to(point(px(cx_p), px(cy_p)));
-                                np.line_to(point(px(cx_p + (r - 0.8) * needle.cos()), px(cy_p + (r - 0.8) * needle.sin())));
+                                np.line_to(point(px(cx_p + (r - 1.3) * needle.cos()), px(cy_p + (r - 1.3) * needle.sin())));
                                 if let Ok(p) = np.build() {
                                     window.paint_path(p, bar_icon_col);
                                 }
+                                window.paint_quad(fill(
+                                    Bounds::centered_at(point(px(cx_p), px(cy_p)), size(px(2.6), px(2.6))),
+                                    bar_icon_col,
+                                ).corner_radii(px(1.3)));
                             },
                         )
                         .w(px(14.0))
