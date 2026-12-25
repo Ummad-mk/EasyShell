@@ -358,6 +358,7 @@ fn control_btn(
     bg: Hsla,
     hover: Hsla,
     border: Option<Hsla>,
+    enabled: bool,
     on: impl Fn(&mut App) + 'static,
 ) -> impl IntoElement {
     div()
@@ -369,11 +370,13 @@ fn control_btn(
         .rounded_full()
         .bg(bg)
         .when_some(border, |d, b| d.border_1().border_color(b))
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover))
-        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-            cx.stop_propagation();
-            on(cx);
+        // (greyed and dead when the player cannot do it)
+        .when(!enabled, |d| d.opacity(0.35))
+        .when(enabled, |d| {
+            d.cursor_pointer().hover(move |s| s.bg(hover)).on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                cx.stop_propagation();
+                on(cx);
+            })
         })
         .child(Icon::new(icon).size(px(glyph)).text_color(fg))
 }
@@ -477,6 +480,7 @@ fn skip_step_btn(
     label: &'static str,
     fg: Hsla,
     hover: Hsla,
+    enabled: bool,
     on: impl Fn(&mut App) + 'static,
 ) -> impl IntoElement {
     div()
@@ -488,14 +492,15 @@ fn skip_step_btn(
         .flex()
         .items_center()
         .justify_center()
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover))
+        .when(!enabled, |d| d.opacity(0.35))
         .text_size(px(10.5))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(fg)
-        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-            cx.stop_propagation();
-            on(cx);
+        .when(enabled, |d| {
+            d.cursor_pointer().hover(move |s| s.bg(hover)).on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                cx.stop_propagation();
+                on(cx);
+            })
         })
         .child(label)
 }
@@ -615,6 +620,8 @@ impl Render for NpView {
         let has_track = session.as_ref().is_some_and(|s| !s.title.trim().is_empty());
         let can_prev = session.as_ref().is_some_and(|s| s.can_previous);
         let can_next = session.as_ref().is_some_and(|s| s.can_next);
+        let can_shuffle = session.as_ref().is_some_and(|s| s.can_shuffle);
+        let can_repeat = session.as_ref().is_some_and(|s| s.can_repeat);
         let can_seek = session.as_ref().is_some_and(|s| s.can_seek) || total.is_some_and(|d| d > 0);
         let shuffle_on = session.as_ref().and_then(|s| s.shuffle).unwrap_or(self.shuffle_ui);
         let repeat_mode = session.as_ref().and_then(|s| s.repeat).unwrap_or(self.repeat_ui);
@@ -682,8 +689,6 @@ impl Render for NpView {
 
         // Borderless, organic 30-bar harmonic spectrum equalizer integrated cleanly into the hero track card
         let (fft_bands, fft_live) = self.spectrum.as_ref().map_or(([0.0; spectrum::NUM_BANDS], false), |tap| tap.latest());
-        let spectrum_phase = elapsed_s * if playing { 5.4 } else { 0.8 };
-        let amp_mul = if playing { 1.0 } else { 0.18 };
         let spectrum = div()
             .w_full()
             .h(px(22.0))
@@ -702,13 +707,8 @@ impl Render for NpView {
                             let u = i as f32 / (bars - 1) as f32;
                             let bell = (u * std::f32::consts::PI).sin().powf(0.45);
                             let band_idx = ((u * (spectrum::NUM_BANDS - 1) as f32).round() as usize).min(spectrum::NUM_BANDS - 1);
-                            let lvl = if fft_live {
-                                (fft_bands[band_idx] * 0.85 + 0.12) * bell
-                            } else {
-                                let wave = (spectrum_phase + i as f32 * 0.55).sin() * 0.55
-                                    + (spectrum_phase * 1.45 - i as f32 * 0.78).cos() * 0.45;
-                                (wave.abs() * 0.78 + 0.16) * bell * amp_mul
-                            };
+                            // only the real sound moves them: without it they lie flat
+                            let lvl = if fft_live { (fft_bands[band_idx] * 0.85 + 0.12) * bell } else { 0.0 };
                             let bh = (lvl.clamp(0.0, 1.0) * (h - 3.0)).clamp(3.0, h - 1.0);
                             let bx = ox + i as f32 * step + (step - bw) * 0.5;
                             let by = oy + (h - bh);
@@ -836,17 +836,17 @@ impl Render for NpView {
                                                                 .child(format!("{r:.2}x")),
                                                         )
                                                     })
-                                                    .when(has_track, |d| {
+                                                    .when(has_track && !playing, |d| {
                                                         d.child(
                                                             div()
                                                                 .px(px(5.5))
                                                                 .py(px(1.5))
                                                                 .rounded(px(5.0))
-                                                                .bg(if playing { Hsla { a: 0.14, ..accent } } else { card_surface })
+                                                                .bg(card_surface)
                                                                 .text_size(px(8.5))
                                                                 .font_weight(FontWeight::BOLD)
-                                                                .text_color(if playing { accent } else { secondary })
-                                                                .child(if playing { "LIVE" } else { "PAUSED" }),
+                                                                .text_color(secondary)
+                                                                .child("PAUSED"),
                                                         )
                                                     }),
                                             ),
@@ -954,6 +954,7 @@ impl Render for NpView {
                             .child(
                                 div()
                                     .id("np-shuffle")
+                                    .when(!can_shuffle, |d| d.opacity(0.35))
                                     .size(px(28.0))
                                     .rounded_full()
                                     .bg(if shuffle_on { Hsla { a: 0.18, ..accent } } else { Hsla::transparent_black() })
@@ -964,6 +965,9 @@ impl Render for NpView {
                                     .hover(|s| s.bg(hover))
                                     .on_mouse_down(MouseButton::Left, cx.listener(move |me, _, _, cx| {
                                         cx.stop_propagation();
+                                        if !can_shuffle {
+                                            return;
+                                        }
                                         let next = !shuffle_on;
                                         me.shuffle_ui = next;
                                         super::sysstate::media_shuffle(next, cx);
@@ -977,6 +981,7 @@ impl Render for NpView {
                                     "-15s",
                                     if can_seek && has_track { text } else { secondary },
                                     hover,
+                                    can_seek && has_track,
                                     move |cx| super::sysstate::media_seek(cur_pos.saturating_sub(15_000), cx),
                                 ))
                             })
@@ -989,6 +994,7 @@ impl Render for NpView {
                                 Hsla::transparent_black(),
                                 hover,
                                 None,
+                                can_prev,
                                 |cx| super::sysstate::media_transport(Transport::Previous, cx),
                             ))
                             .child(control_btn(
@@ -1004,6 +1010,7 @@ impl Render for NpView {
                                 } else {
                                     Some(sep)
                                 },
+                                has_track,
                                 |cx| super::sysstate::media_transport(Transport::PlayPause, cx),
                             ))
                             .child(control_btn(
@@ -1015,6 +1022,7 @@ impl Render for NpView {
                                 Hsla::transparent_black(),
                                 hover,
                                 None,
+                                can_next,
                                 |cx| super::sysstate::media_transport(Transport::Next, cx),
                             ))
                             .when(scrub_on, |d| {
@@ -1023,6 +1031,7 @@ impl Render for NpView {
                                     "+15s",
                                     if can_seek && has_track { text } else { secondary },
                                     hover,
+                                    can_seek && has_track,
                                     move |cx| {
                                         let limit = if dur_ms_val > 0 { dur_ms_val } else { cur_pos + 15_000 };
                                         super::sysstate::media_seek((cur_pos + 15_000).min(limit), cx);
@@ -1032,6 +1041,7 @@ impl Render for NpView {
                             .child(
                                 div()
                                     .id("np-repeat")
+                                    .when(!can_repeat, |d| d.opacity(0.35))
                                     .size(px(28.0))
                                     .rounded_full()
                                     .bg(if repeat_mode != RepeatMode::Off { Hsla { a: 0.18, ..accent } } else { Hsla::transparent_black() })
@@ -1042,6 +1052,9 @@ impl Render for NpView {
                                     .hover(|s| s.bg(hover))
                                     .on_mouse_down(MouseButton::Left, cx.listener(move |me, _, _, cx| {
                                         cx.stop_propagation();
+                                        if !can_repeat {
+                                            return;
+                                        }
                                         let next = repeat_mode.next();
                                         me.repeat_ui = next;
                                         super::sysstate::media_repeat(next, cx);
