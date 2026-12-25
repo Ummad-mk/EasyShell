@@ -281,6 +281,7 @@ fn sync(cx: &mut App) {
             );
             cx.background_executor().timer(wait).await;
             if rf_win::power_lifecycle::is_suspended() {
+                rf_win::power_lifecycle::resumed().await;
                 continue;
             }
             let (dragging, hwnds): (bool, Vec<isize>) = cx.update(|cx| {
@@ -327,6 +328,7 @@ fn sync(cx: &mut App) {
                     break;
                 };
                 if rf_win::power_lifecycle::is_suspended() {
+                    rf_win::power_lifecycle::resumed().await;
                     cx.background_executor().timer(Duration::from_secs(2)).await;
                     continue;
                 }

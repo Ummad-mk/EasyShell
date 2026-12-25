@@ -128,7 +128,8 @@ impl RightIsland {
         if mon.is_home() {
             cx.spawn(async move |this, cx| {
                 loop {
-                    if !rf_win::power_lifecycle::is_suspended() && !rf_win::power_lifecycle::in_wake_window(2_500) {
+                    rf_win::power_lifecycle::resumed().await;
+                    if !rf_win::power_lifecycle::in_wake_window(2_500) {
                         let drives = cx.background_executor().spawn(async { super::eject_view::read_drives() }).await;
                         if this.update(cx, |me, cx| me.set_drives(drives, cx)).is_err() {
                             break;
@@ -155,6 +156,7 @@ impl RightIsland {
                             let (began, mut empty) = (std::time::Instant::now(), 0);
                             loop {
                                 if rf_win::power_lifecycle::is_suspended() || rf_win::power_lifecycle::in_wake_window(2_500) {
+                                    rf_win::power_lifecycle::resumed().await;
                                     timers.timer(Duration::from_secs(1)).await;
                                     continue;
                                 }

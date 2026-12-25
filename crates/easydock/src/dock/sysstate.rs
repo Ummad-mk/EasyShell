@@ -120,6 +120,7 @@ pub fn start(right: Entity<RightIsland>, cx: &mut App) {
         let mut sampler: Option<rf_win::dock::sysmon::Sampler> = None;
         loop {
             if rf_win::power_lifecycle::is_suspended() || rf_win::power_lifecycle::in_wake_window(1_500) {
+                rf_win::power_lifecycle::resumed().await;
                 cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
                 continue;
             }
@@ -219,6 +220,7 @@ pub fn start(right: Entity<RightIsland>, cx: &mut App) {
             loop {
                 cx.background_executor().timer(std::time::Duration::from_secs(30)).await;
                 if rf_win::power_lifecycle::is_suspended() {
+                    rf_win::power_lifecycle::resumed().await;
                     continue;
                 }
                 let now = cx.background_executor().spawn(async { rf_win::sysstatus::power::read() }).await;

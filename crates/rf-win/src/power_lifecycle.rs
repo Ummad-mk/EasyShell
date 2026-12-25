@@ -76,6 +76,29 @@ fn notify_wake_waiters() {
         *epoch = epoch.wrapping_add(1);
         cvar.notify_all();
     }
+    let sleepers = SLEEPERS.lock().map(|mut s| std::mem::take(&mut *s)).unwrap_or_default();
+    for sleeper in sleepers {
+        sleeper.wake();
+    }
+}
+
+/// The loops waiting in [`resumed`].
+static SLEEPERS: Mutex<Vec<std::task::Waker>> = Mutex::new(Vec::new());
+
+/// For a loop on an executor: done when the PC is awake, its screen on and unlocked, and at once when it already is. No timer
+/// runs while it waits, so a locked PC is left alone.
+pub async fn resumed() {
+    std::future::poll_fn(|cx| {
+        // (asked under the list's lock: a wake that comes right after finds the waker in the list)
+        if let Ok(mut sleepers) = SLEEPERS.lock()
+            && is_suspended()
+        {
+            sleepers.push(cx.waker().clone());
+            return std::task::Poll::Pending;
+        }
+        std::task::Poll::Ready(())
+    })
+    .await
 }
 
 /// Records OS suspend (`PBT_APMSUSPEND`) and returns `true` when the process enters suspended state.
@@ -317,6 +340,27 @@ mod tests {
     use super::*;
 
     static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn a_loop_waiting_for_the_unlock_is_woken_by_it() {
+        use std::future::Future as _;
+        struct Woken(std::sync::atomic::AtomicBool);
+        impl std::task::Wake for Woken {
+            fn wake(self: std::sync::Arc<Self>) {
+                self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+        let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let woken = std::sync::Arc::new(Woken(Default::default()));
+        let waker = std::task::Waker::from(woken.clone());
+        let mut cx = std::task::Context::from_waker(&waker);
+        super::on_session_lock(true);
+        let mut wait = std::pin::pin!(super::resumed());
+        assert!(wait.as_mut().poll(&mut cx).is_pending());
+        super::on_session_lock(false);
+        assert!(woken.0.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(wait.as_mut().poll(&mut cx).is_ready());
+    }
 
     fn reset_test_globals() {
         LAST_RESUME_MS.store(0, Ordering::Release);

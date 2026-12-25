@@ -201,6 +201,7 @@ fn show(mon: MonId, cx: &mut App) {
         loop {
             cx.background_executor().timer(WATCH_EVERY).await;
             if rf_win::power_lifecycle::is_suspended() {
+                rf_win::power_lifecycle::resumed().await;
                 continue;
             }
             let keep = cx.update(|cx| {
@@ -311,6 +312,7 @@ impl NpView {
             );
             cx.background_executor().timer(wait).await;
             if rf_win::power_lifecycle::is_suspended() {
+                rf_win::power_lifecycle::resumed().await;
                 cx.background_executor().timer(Duration::from_millis(500)).await;
                 continue;
             }
