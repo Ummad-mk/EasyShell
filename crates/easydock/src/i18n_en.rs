@@ -3267,4 +3267,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Gizlilik korumalı geçmiş", "Privacy-safe history"),
     ("Sabitler", "Pins"),
     ("Kopyalanan metin", "Copied text"),
+    ("EasyPocket dolu", "EasyPocket is full"),
+    ("en eskiler çıkarıldı (en çok 24)", "the oldest were removed (24 at most)"),
+    ("EasyPocket'e eklendi", "Added to EasyPocket"),
 ];

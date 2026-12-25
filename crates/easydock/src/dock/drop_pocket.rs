@@ -22,6 +22,7 @@ use crate::glass_watch::{self, PopupGlass};
 const CARD_W: f32 = 332.0;
 const CARD_H: f32 = 368.0;
 const DRAG_THRESHOLD_PX: f32 = 5.0;
+const MAX_ITEMS: usize = 24;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StagedItem {
@@ -38,7 +39,8 @@ pub struct PocketStore {
 }
 
 impl PocketStore {
-    pub fn add_paths(&mut self, paths: &[PathBuf]) {
+    /// Stages `paths`, newest first. Says whether the limit pushed older items out.
+    pub fn add_paths(&mut self, paths: &[PathBuf]) -> bool {
         for p in paths {
             if self.items.iter().any(|i| i.path.as_ref() == Some(p)) {
                 continue;
@@ -48,7 +50,29 @@ impl PocketStore {
             let detail = p.parent().map(|d| d.display().to_string()).unwrap_or_default();
             self.items.insert(0, StagedItem { id: self.next_id, title, detail, path: Some(p.clone()) });
         }
-        self.items.truncate(24);
+        let over = self.items.len() > MAX_ITEMS;
+        self.items.truncate(MAX_ITEMS);
+        over
+    }
+
+    /// The staged files, one path each, to be kept for the next start.
+    fn save(&self, file: &std::path::Path) {
+        let written = serde_json::to_string(&self.file_paths())
+            .map_err(std::io::Error::from)
+            .and_then(|raw| rf_core::write_atomic(file, raw.as_bytes()));
+        if let Err(e) = written {
+            log::warn!("easypocket: could not be saved: {e}");
+        }
+    }
+
+    fn load(file: &std::path::Path) -> PocketStore {
+        let paths: Vec<PathBuf> = rf_core::read_config(file).ok().and_then(|raw| serde_json::from_str(&raw).ok()).unwrap_or_default();
+        let mut store = PocketStore::default();
+        // (added one by one from the oldest, so that they stand in the order they were in)
+        for p in paths.into_iter().rev() {
+            store.add_paths(&[p]);
+        }
+        store
     }
 
     pub fn add_text(&mut self, text: String) {
@@ -64,7 +88,7 @@ impl PocketStore {
             detail: format!("Text · {} chars", trimmed.chars().count()),
             path: None,
         });
-        self.items.truncate(24);
+        self.items.truncate(MAX_ITEMS);
     }
 
     pub fn remove(&mut self, id: u64) {
@@ -78,7 +102,7 @@ impl PocketStore {
     /// Puts cleared items back, after what was dropped in since.
     pub fn restore(&mut self, gone: Vec<StagedItem>) {
         self.items.extend(gone);
-        self.items.truncate(24);
+        self.items.truncate(MAX_ITEMS);
     }
 
     pub fn items(&self) -> &[StagedItem] {
@@ -95,6 +119,44 @@ pub(crate) fn drag_crossed(from: (f32, f32), to: (f32, f32)) -> bool {
     let dx = to.0 - from.0;
     let dy = to.1 - from.1;
     (dx * dx + dy * dy).sqrt() >= DRAG_THRESHOLD_PX
+}
+
+/// What is staged: kept while EasyShell runs and written to a file at every change.
+struct Pocket(PocketStore);
+
+impl Global for Pocket {}
+
+fn pocket_file() -> Option<PathBuf> {
+    let dir = dirs::config_dir()?.join("rustyfiles");
+    let _ = std::fs::create_dir_all(&dir);
+    Some(dir.join("pocket.json"))
+}
+
+fn pocket(cx: &mut App) -> &PocketStore {
+    if !cx.has_global::<Pocket>() {
+        cx.set_global(Pocket(pocket_file().map(|f| PocketStore::load(&f)).unwrap_or_default()));
+    }
+    &cx.global::<Pocket>().0
+}
+
+fn change<R>(cx: &mut App, f: impl FnOnce(&mut PocketStore) -> R) -> R {
+    pocket(cx);
+    let store = &mut cx.global_mut::<Pocket>().0;
+    let out = f(store);
+    if let Some(file) = pocket_file() {
+        store.save(&file);
+    }
+    cx.refresh_windows();
+    out
+}
+
+/// Stages dropped files (on the card or on the bar's button), and says so when the limit pushed some out.
+pub fn stage(paths: &[PathBuf], cx: &mut App) -> bool {
+    let over = change(cx, |s| s.add_paths(paths));
+    if over {
+        super::osd::failed(t!("EasyPocket dolu"), t!("en eskiler çıkarıldı (en çok 24)"));
+    }
+    !over
 }
 
 struct PocketHost {
@@ -117,7 +179,6 @@ struct PocketView {
     popup: Option<PopupGlass>,
     _watch: Option<Task<()>>,
     open: bool,
-    store: PocketStore,
     press: Option<PocketPress>,
     dragging: bool,
     focus: FocusHandle,
@@ -132,7 +193,6 @@ impl PocketView {
             popup: None,
             _watch: None,
             open: false,
-            store: PocketStore::default(),
             press: None,
             dragging: false,
             focus: cx.focus_handle(),
@@ -278,8 +338,9 @@ impl Render for PocketView {
         let del_hover_bg: Hsla = rgba(0xEF444434).into();
         let del_hover_fg: Hsla = rgb(0xF87171).into();
 
-        let items = self.store.items().to_vec();
-        let all_files = self.store.file_paths();
+        let store = pocket(cx);
+        let items = store.items().to_vec();
+        let all_files = store.file_paths();
         let file_count = all_files.len();
         let dragging = self.dragging;
 
@@ -301,8 +362,8 @@ impl Render for PocketView {
             .border_color(if emperor { gold } else { sep })
             .text_color(text)
             .drag_over::<ExternalPaths>(move |s, _, _, _| s.border_color(accent).bg(drop_hover))
-            .on_drop(cx.listener(|me, paths: &ExternalPaths, _, cx| {
-                me.store.add_paths(paths.paths());
+            .on_drop(cx.listener(|_, paths: &ExternalPaths, _, cx| {
+                stage(paths.paths(), cx);
                 cx.notify();
             }))
             .on_mouse_move(cx.listener(|me, ev: &MouseMoveEvent, _, cx| {
@@ -410,13 +471,9 @@ impl Render for PocketView {
                                         .hover(move |s| s.bg(btn_hover).border_color(sep).text_color(text))
                                         .on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| {
                                             cx.stop_propagation();
-                                            let gone = me.store.clear();
-                                            let pocket = cx.weak_entity();
+                                            let gone = change(cx, PocketStore::clear);
                                             super::osd::offer_undo(cx, L::Trash, t!("Cep boşaltıldı"), move |cx| {
-                                                let _ = pocket.update(cx, |me, cx| {
-                                                    me.store.restore(gone);
-                                                    cx.notify();
-                                                });
+                                                change(cx, |s| s.restore(gone));
                                             });
                                             cx.notify();
                                         }))
@@ -530,7 +587,7 @@ impl Render for PocketView {
                                     .on_mouse_down(MouseButton::Left, cx.listener(move |me, _, _, cx| {
                                         cx.stop_propagation();
                                         me.press = None;
-                                        me.store.remove(id);
+                                        change(cx, |s| s.remove(id));
                                         cx.notify();
                                     }))
                                     .child(Icon::new(L::X).size(px(11.0))),
@@ -650,6 +707,19 @@ pub fn window_ids(cx: &App) -> Vec<WindowId> {
 #[cfg(test)]
 mod tests {
     use super::{PocketStore, drag_crossed};
+
+    #[test]
+    fn staged_files_are_kept_in_order_and_the_limit_is_said() {
+        let file = std::env::temp_dir().join(format!("easyshell-pocket-{}.json", std::process::id()));
+        let mut s = PocketStore::default();
+        let paths: Vec<std::path::PathBuf> = (0..24).map(|i| format!(r"C:\x\{i}.txt").into()).collect();
+        assert!(!s.add_paths(&paths), "24 fit");
+        assert!(s.add_paths(&[r"C:\x\new.txt".into()]), "one more pushes the oldest out");
+        s.save(&file);
+        assert_eq!(PocketStore::load(&file).file_paths(), s.file_paths());
+        let _ = std::fs::remove_file(&file);
+        assert!(PocketStore::load(&file).items().is_empty());
+    }
     use std::path::PathBuf;
 
     #[test]

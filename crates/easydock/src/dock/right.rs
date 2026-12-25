@@ -2237,6 +2237,13 @@ impl Render for RightIsland {
                             cx.stop_propagation();
                             super::drop_pocket::toggle(mon, cx);
                         })
+                        // files dragged onto the button are staged without opening the card
+                        .drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(hover))
+                        .on_drop(|paths: &ExternalPaths, _, cx: &mut App| {
+                            if super::drop_pocket::stage(paths.paths(), cx) {
+                                super::osd::show(super::osd::OsdKind::Done(L::FolderOpen, crate::t!("EasyPocket'e eklendi"), true));
+                            }
+                        })
                         .child(Icon::new(L::FolderOpen).size(px(13.5)).text_color(if pocket_open {
                             if bar_emperor { rgb(super::look::EMPEROR_GOLD).into() } else { bar_icon_col }
                         } else {

@@ -19686,5 +19686,23 @@
   "key": "Kopyalanan metin",
   "tr": "Kopyalanan metin",
   "en": "Copied text"
+ },
+ {
+  "id": "3a88a3e9",
+  "key": "EasyPocket dolu",
+  "tr": "EasyPocket dolu",
+  "en": "EasyPocket is full"
+ },
+ {
+  "id": "d95bec2c",
+  "key": "en eskiler çıkarıldı (en çok 24)",
+  "tr": "en eskiler çıkarıldı (en çok 24)",
+  "en": "the oldest were removed (24 at most)"
+ },
+ {
+  "id": "2ce17b35",
+  "key": "EasyPocket'e eklendi",
+  "tr": "EasyPocket'e eklendi",
+  "en": "Added to EasyPocket"
  }
 ]
