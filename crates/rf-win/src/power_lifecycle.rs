@@ -153,6 +153,19 @@ pub fn on_resume() {
     let _ = on_os_resume();
 }
 
+/// For a worker that was woken while the PC sleeps or is locked: waits for the wake (and a moment more, so that not everything
+/// reads at once), then lets the worker go on and read. Without this the change that came in meanwhile was thrown away and the
+/// old value stayed on screen.
+pub fn hold_while_suspended() {
+    if !is_suspended() {
+        return;
+    }
+    while is_suspended() {
+        wait_while_suspended(Duration::from_secs(60));
+    }
+    std::thread::sleep(Duration::from_millis(2_500));
+}
+
 /// True while the system is entering or inside OS suspend, display-off, Modern Standby, or locked session.
 pub fn is_suspended() -> bool {
     compute_suspended()

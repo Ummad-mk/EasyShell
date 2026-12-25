@@ -405,9 +405,7 @@ pub fn subscribe(callback: impl Fn(&MediaSnapshot) + Send + Sync + 'static) -> M
                     Err(_) => break,
                 }
             }
-            if crate::power_lifecycle::is_suspended() {
-                continue;
-            }
+            crate::power_lifecycle::hold_while_suspended();
             tell(state.read(&mgr), &mut last);
         }
         state.leave();
