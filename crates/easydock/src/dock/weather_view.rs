@@ -309,7 +309,7 @@ pub fn toggle(mon: MonId, cx: &mut App) {
         return;
     }
     let Some(near) = host::visible_glass_rect_on(mon, Kind::Right, cx) else { return };
-    let Some((scale, work)) = host::monitor_work(cx) else { return };
+    let Some((scale, work)) = host::work_on(mon, cx) else { return };
     let dark = host::is_dark(cx);
     let edge = host::dock_edge(cx);
     let cw = (CARD_W * scale).round() as i32;

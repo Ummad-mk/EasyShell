@@ -1175,6 +1175,13 @@ pub fn monitor_work(cx: &App) -> Option<(f32, Rect)> {
     Some((mon.scale(), mon.work))
 }
 
+/// The scale and work area of the monitor `mon`: what a pop-up opened from its dock is sized and kept inside by.
+pub fn work_on(mon: MonId, cx: &App) -> Option<(f32, Rect)> {
+    let h = cx.try_global::<Host>()?;
+    let (mon, _) = h.area_of(h.dock(mon)?)?;
+    Some((mon.scale(), mon.work))
+}
+
 /// The home (primary) monitor's scale and work area: what the tray strip, which is the home dock's, works from.
 pub fn home_work(cx: &App) -> Option<(f32, Rect)> {
     let (mon, _) = cx.try_global::<Host>()?.area()?;
