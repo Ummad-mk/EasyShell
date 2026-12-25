@@ -68,6 +68,7 @@ use super::lens::LensSet;
 use super::rest::{self, Care};
 use super::retry::SessionRetry;
 use super::reveal::AffinityReveal;
+use super::wake;
 use super::watch;
 use super::wgc::{self, Access, Exclusion, Power};
 use super::{CaptureMode, Cmd, GlassOptions, GlassState, Shadow, set_mode};
@@ -1045,6 +1046,9 @@ struct Engine {
     reveal_until: Option<Instant>,
     /// True between `Cmd::Suspend` and `Cmd::Resume` so the engine parks at 0% GPU/CPU without DXGI stalls.
     suspended: bool,
+    /// When the PC last woke: no capture is opened for `RESUME_SETTLE`, and a session that fails within `WAKE_GRACE` is tried
+    /// again instead of turning the engine over to Desktop Duplication (`wake.rs`).
+    woke_at: Option<Instant>,
 }
 
 /// The multithreaded WinRT apartment of the engine thread: entered before any WinRT object is touched, left when the thread ends (also
@@ -1125,6 +1129,7 @@ impl Engine {
             reveal: None,
             reveal_until: None,
             suspended: false,
+            woke_at: None,
         }
     }
 
@@ -1217,8 +1222,12 @@ impl Engine {
                 self.suspended = false;
                 self.instant_flushes = 0;
                 self.reopen = Reopen::default();
-                // Wait briefly after OS wake so DWM & the GPU driver finish settling before opening fresh WGC/DXGI captures.
-                self.session_retry = Some(SessionRetry::new(Instant::now()));
+                // No capture is opened until DWM and the GPU driver have had time to settle (`sync_monitors`).
+                self.woke_at = Some(Instant::now());
+                // (a fallback that was already in use starts its schedule again)
+                if self.session_retry.is_some() {
+                    self.session_retry = Some(SessionRetry::new(Instant::now()));
+                }
                 self.input_desktop = None;
                 self.throttle = None;
                 self.cover_due = true;
@@ -1725,6 +1734,9 @@ impl Engine {
             self.mons.remove(&k);
         }
         let now = Instant::now();
+        if wake::settling(self.woke_at, now) {
+            return;
+        }
         // A capture opened while the lock screen (or a secure desktop) is the input desktop is made from the wrong desktop and never
         // delivers a frame; the windows then stay `Starting` and paint their own fill for good. Wait for the user's desktop first:
         // the loop turns again (and comes back here) while a visible window wants a capture.
