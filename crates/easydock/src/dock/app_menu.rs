@@ -385,6 +385,13 @@ struct Active {
     menu: Menu,
     /// The sections that have lines (the menu's indices count these).
     sections: Vec<Section>,
+    /// When "End task" was chosen once: it asks, and only choosing it again ends the program.
+    end_asked: Option<Instant>,
+}
+
+/// Whether choosing "End task" now ends the program: it has asked, and this is not the second click of a double click.
+fn end_confirmed(asked: Option<Instant>, now: Instant) -> bool {
+    asked.is_some_and(|at| now.saturating_duration_since(at) >= std::time::Duration::from_millis(400))
 }
 
 pub struct MenuView {
@@ -442,7 +449,7 @@ impl MenuView {
         // rustyfiles' Start: the app's pin there too, when Start is ours and the app is in its "All apps" (issue 174)
         let fixed = model::with_start_row(fixed, super::start::dock_pin_state(&app, cx));
         let fixed = model::with_window_rows(fixed, &monitors);
-        self.active = Some(Active { app, windows, jump, icon, display_name: None, menu: Menu::new(fixed), sections: Vec::new() });
+        self.active = Some(Active { app, windows, jump, icon, display_name: None, menu: Menu::new(fixed), sections: Vec::new(), end_asked: None });
         self.shown = true;
         self.closing = false;
         // (a menu that moves from one icon to another does not ease in again from nothing)
@@ -567,6 +574,14 @@ impl MenuView {
         if !self.live() {
             return;
         }
+        if id == RowId::Fixed(Fixed::EndTask)
+            && let Some(a) = self.active.as_mut()
+            && !end_confirmed(a.end_asked, Instant::now())
+        {
+            a.end_asked.get_or_insert_with(Instant::now);
+            cx.notify();
+            return;
+        }
         let Some(a) = self.active.as_ref() else { return };
         match id {
             RowId::Entry(s, e) => {
@@ -671,8 +686,8 @@ impl MenuView {
                 }
             }
             RowId::Fixed(Fixed::EndTask) => {
-                // The user chose "end task": the app's processes are ended without being asked (off the UI thread; the windows are
-                // checked again there, so a handle that went to another program meanwhile ends nothing).
+                // The user chose "end task" and then again when asked: the app's processes are ended (off the UI thread; the windows
+                // are checked again there, so a handle that went to another program meanwhile ends nothing).
                 let (windows, name) = (a.windows.clone(), a.app.name.clone());
                 std::thread::spawn(move || {
                     let (ended, refused) = winops::end_task(&windows);
@@ -732,7 +747,10 @@ impl MenuView {
                 (icon, None, entry.map(|en| en.title.clone()).unwrap_or_default().into())
             }
             RowId::Fixed(f) => {
-                let (glyph, label) = fixed_label(f, a.display_name.as_deref().unwrap_or(&a.app.name));
+                let (glyph, mut label) = fixed_label(f, a.display_name.as_deref().unwrap_or(&a.app.name));
+                if f == Fixed::EndTask && a.end_asked.is_some() {
+                    label = t!("Sonlandırmak için tekrar seçin").to_string();
+                }
                 // the name row wears the app's own picture
                 if f == Fixed::Open { (a.icon.clone(), Some(L::Play), label.into()) } else { (None, glyph, label.into()) }
             }
@@ -889,8 +907,17 @@ fn location_of(file: &std::path::Path) -> std::path::PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::{Basis, EntryPicture, Fixed, basis_changed, entry_picture, fixed_label};
+    use super::{Basis, EntryPicture, Fixed, Instant, basis_changed, end_confirmed, entry_picture, fixed_label};
     use rf_win::dock::layout::Rect;
+
+    #[test]
+    fn end_task_asks_first_and_a_double_click_is_not_an_answer() {
+        let at = Instant::now();
+        let later = |ms| at + std::time::Duration::from_millis(ms);
+        assert!(!end_confirmed(None, at));
+        assert!(!end_confirmed(Some(at), later(150)));
+        assert!(end_confirmed(Some(at), later(900)));
+    }
 
     #[test]
     fn a_line_wears_its_own_icon_the_apps_when_it_has_none_or_it_cannot_be_drawn_and_nothing_while_it_loads() {

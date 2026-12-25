@@ -18918,5 +18918,11 @@
   "key": "invalid SFTP address",
   "tr": "invalid SFTP address",
   "en": "invalid SFTP address"
+ },
+ {
+  "id": "289328f8",
+  "key": "Sonlandırmak için tekrar seçin",
+  "tr": "Sonlandırmak için tekrar seçin",
+  "en": "Choose again to end it"
  }
 ]
