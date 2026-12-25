@@ -3244,4 +3244,5 @@ pub const EN: &[(&str, &str)] = &[
     ("Wi-Fi değiştirilemedi", "Wi-Fi could not be switched"),
     ("Bluetooth değiştirilemedi", "Bluetooth could not be switched"),
     ("Güç modu değiştirilemedi", "The power mode could not be changed"),
+    ("{app} uygulamasını aç", "Open {app}"),
 ];

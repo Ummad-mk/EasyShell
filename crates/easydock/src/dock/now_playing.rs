@@ -24,6 +24,7 @@ use super::np_model;
 use super::popup_win;
 use super::split_motion::SpringTrack;
 use crate::glass_watch::{self, PopupGlass};
+use crate::t;
 
 /// The pill on the bar (logical px): fixed width so switching tracks never shifts EasyBar controls.
 pub const PILL_W: f32 = 248.0;
@@ -851,8 +852,22 @@ impl Render for NpView {
             let inset = (COVER - side) / 2.0;
             gpui_kit::img(img).absolute().left(px(inset + off)).top(px(inset)).size(px(side)).rounded(px(8.0))
         };
+        // a click on the cover opens the player itself
+        let open_it = (!source_id.is_empty()).then(|| source_id.clone());
         let cover = cover
+            .id("np-cover")
             .relative()
+            .when_some(open_it, |d, id| {
+                let name = app.clone();
+                d.cursor_pointer()
+                    .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("{app} uygulamasını aç").replace("{app}", &name)).build(w, cx))
+                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                        cx.stop_propagation();
+                        let id = id.clone();
+                        cx.background_executor().spawn(async move { player::show(&id) }).detach();
+                        cx.defer(hide);
+                    })
+            })
             .when_some(self.leaving.as_ref().filter(|_| p < 1.0), |d, (_, old)| d.child(picture(old.clone(), -way * p * COVER)))
             .when_some(art.clone(), |d, img| d.child(picture(img, way * (1.0 - p) * COVER)));
 

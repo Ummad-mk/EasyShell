@@ -19548,5 +19548,11 @@
   "key": "Güç modu değiştirilemedi",
   "tr": "Güç modu değiştirilemedi",
   "en": "The power mode could not be changed"
+ },
+ {
+  "id": "6950f125",
+  "key": "{app} uygulamasını aç",
+  "tr": "{app} uygulamasını aç",
+  "en": "Open {app}"
  }
 ]
