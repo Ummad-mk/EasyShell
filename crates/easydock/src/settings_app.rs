@@ -289,7 +289,7 @@ impl Category {
 
     fn subtitle(self) -> &'static str {
         match self {
-            Category::Home => "Pick a 1-click desktop preset, preview your workspace live, and check EasySleep Shield health.",
+            Category::Home => "Pick a 1-click desktop preset and preview your workspace live.",
             Category::BarAndDock => "Click EasyBar modules directly to toggle them on or off, choose themes/glass, and tune advanced layout.",
             Category::Widgets => "Pin translucent EasyWidgets onto your desktop or Notification Center drawer.",
             Category::Performance => "Efficiency <-> Balanced <-> Performance lives on EasyBar (1 click); tune 80% EasyBattery bypass, thermal units & EasyStats here.",
@@ -1303,15 +1303,8 @@ fn build_category(
                 section(p, "1-CLICK WORKSPACE PRESETS (AUTO-SAVES SAFE SNAPSHOT)"),
             ];
             out.extend(bento_pairs(preset_cards));
-            out.push(section(p, "SYSTEM HEALTH & SLEEP SHIELD"));
+            out.push(section(p, "POWER"));
             out.extend(bento_pairs(vec![
-                card(
-                    p,
-                    L::ShieldCheck,
-                    "EasySleep Shield (v1.0.10-beta)",
-                    Some("Staggered post-wake GPU recovery, D3cold NVMe guard & 120ms taskbar timeout active to prevent wake lag."),
-                    pill_tag(p, "Armed", true),
-                ),
                 card(
                     p,
                     L::Zap,
@@ -1459,12 +1452,6 @@ fn build_category(
                     ]
                 };
                 out.extend(bento_pairs(vec![
-                    card(p, L::Palette, "Icon Style (macOS 26)", Some("Uniform icon treatment across the dock."), dropdown("sa-icon-style", p, s.dock_icon_style, vec![
-                        (crate::settings::IconStyleMode::Default, "Default".into()),
-                        (crate::settings::IconStyleMode::Dark, "Dark".into()),
-                        (crate::settings::IconStyleMode::Clear, "Clear / Glass".into()),
-                        (crate::settings::IconStyleMode::Tinted, "Tinted".into()),
-                    ], |st, v| st.dock_icon_style = v)),
                     card(p, L::LayoutGrid, "Start Menu Style", Some("Choose macOS Launchpad/Tahoe or classic Windows 11."), dropdown("sa-start-style", p, s.dock_start_style, vec![
                         (crate::settings::StartStyle::MacOS, "macOS (Launchpad)".into()),
                         (crate::settings::StartStyle::Windows, "Windows 11".into()),
@@ -1644,7 +1631,6 @@ fn build_category(
                     bento_sw("sa-dnd", p, L::BellOff, "Do Not Disturb (DND)", "Silence badge notifications on EasyBar and Control Centre.", s.dock_dnd, |st, v| st.dock_dnd = v),
                     bento_sw("sa-mixer-mute", p, L::VolumeX, "Per-App Mixer Mute", "Mute toggles & device switcher in Control Centre.", s.dock_mixer_mute, |st, v| st.dock_mixer_mute = v),
                     bento_sw("sa-sysmon-fan", p, L::Fan, "GPU Fan % Readout", "Show NVIDIA GPU fan telemetry in Sensors.", s.dock_sysmon_gpu_fan, |st, v| st.dock_sysmon_gpu_fan = v),
-                    bento_sw("sa-sysmon-drives", p, L::HardDrive, "Show All Fixed Drives", "Monitor all drives instead of C:\\ only.", s.dock_sysmon_all_drives, |st, v| st.dock_sysmon_all_drives = v),
                     bento_sw("sa-sysmon-end", p, L::X, "Process End Task Button", "Terminate heavy CPU/RAM tasks from EasyStats.", s.dock_sysmon_end_task, |st, v| st.dock_sysmon_end_task = v),
                     bento_sw("sa-sysmon-net", p, L::Wifi, "Live Network Throughput", "Show Rx/Tx speeds in EasyStats and EasyBar.", s.dock_sysmon_net_speed, |st, v| st.dock_sysmon_net_speed = v),
                     bento_sw("sa-media-scrub", p, L::Play, "Media Timeline & EQ", "Interactive timeline seek & EQ presets in Now Playing.", s.dock_media_scrub, |st, v| st.dock_media_scrub = v),

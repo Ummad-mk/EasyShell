@@ -1346,7 +1346,8 @@ fn render_memory_tab(s: &Snapshot, fg: Hsla, track: Hsla, sep: Hsla) -> AnyEleme
         .into_any_element()
 }
 
-fn render_sensors_tab(s: &Snapshot, fahrenheit: bool, _show_fans: bool, fg: Hsla, track: Hsla, sep: Hsla) -> AnyElement {
+fn render_sensors_tab(s: &Snapshot, fahrenheit: bool, show_gpu_fan: bool, fg: Hsla, track: Hsla, sep: Hsla) -> AnyElement {
+    let fans: Vec<_> = s.fan_rpms.iter().filter(|f| show_gpu_fan || f.name != "GPU Fan").take(12).collect();
     let cpu_t = s.cpu_temp_c.map_or_else(|| "--".into(), |t| format_temp(t, fahrenheit, false));
     let cpu_f = s.cpu_temp_c.map_or(0.0, |t| (t / 100.0).clamp(0.0, 1.0));
     let cpu_sub = s.cpu_ghz.map_or_else(|| "CPU".into(), |g| format!("{g:.2}GHz"));
@@ -1409,6 +1410,15 @@ fn render_sensors_tab(s: &Snapshot, fahrenheit: bool, _show_fans: bool, fg: Hsla
                     v_flex()
                         .w_full()
                         .gap(px(3.0))
+                        .when(!fans.is_empty(), |d| {
+                            d.child(div().text_size(px(9.5)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.62, ..fg }).child("FANS")).children(fans.iter().map(|f| {
+                                h_flex()
+                                    .w_full()
+                                    .justify_between()
+                                    .child(div().text_size(px(11.0)).text_color(Hsla { a: 0.85, ..fg }).child(f.name.clone()))
+                                    .child(div().text_size(px(11.0)).font_weight(FontWeight::MEDIUM).text_color(fg).child(format!("{:.0} {}", f.value, f.unit)))
+                            }))
+                        })
                         .child(div().text_size(px(9.5)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.62, ..fg }).child("AMPERAGE"))
                         .child(kv_row("Battery", if b.present { format!("{:+.0} mA", b.current_a * 1000.0) } else { "--".into() }, fg)),
                 )
