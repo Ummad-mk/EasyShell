@@ -28,7 +28,10 @@ pub enum OsdKind {
     Volume(u8, bool),
     PowerMode(&'static str),
     Brightness(u8),
+    /// Something that was switched on or off.
     Toggle(L, &'static str, bool),
+    /// Something that happened once (`true`) or failed (`false`): there is no "on" or "off" to it.
+    Done(L, &'static str, bool),
     LockKey(&'static str, bool),
     Info(L, String),
 }
@@ -42,7 +45,7 @@ impl OsdKind {
             OsdKind::PowerMode(m) if m.contains("Balanced") => L::Gauge,
             OsdKind::PowerMode(_) => L::Zap,
             OsdKind::Brightness(_) => L::Sun,
-            OsdKind::Toggle(ic, ..) | OsdKind::Info(ic, ..) => *ic,
+            OsdKind::Toggle(ic, ..) | OsdKind::Done(ic, ..) | OsdKind::Info(ic, ..) => *ic,
             OsdKind::LockKey(..) => L::Lock,
         }
     }
@@ -55,6 +58,7 @@ impl OsdKind {
             OsdKind::Brightness(p) => format!("Brightness {p}%"),
             OsdKind::Toggle(_, name, on) => format!("{name} {}", if *on { "On" } else { "Off" }),
             OsdKind::LockKey(name, on) => format!("{name} {}", if *on { "ON" } else { "OFF" }),
+            OsdKind::Done(_, name, _) => (*name).to_string(),
             OsdKind::Info(_, text) => text.clone(),
         }
     }
@@ -370,6 +374,7 @@ impl Render for OsdView {
         let bg = st.bg;
 
         let icon = kind.icon();
+        let failed = matches!(kind, OsdKind::Done(_, _, false));
         let _label = kind.label();
         let frac = kind.fraction();
 
@@ -381,6 +386,7 @@ impl Render for OsdView {
             OsdKind::Volume(_, false) => (None, "Volume".into(), None),
             OsdKind::Brightness(_) => (None, "Brightness".into(), None),
             OsdKind::Info(_, text) => (Some("INFO"), text.clone(), None),
+            OsdKind::Done(_, name, worked) => ((!*worked).then_some("FAILED"), (*name).to_string(), None),
         };
         let pct_text = match kind {
             OsdKind::Volume(_, true) => Some("0%".to_string()),
@@ -420,7 +426,7 @@ impl Render for OsdView {
             v_flex()
                 .flex_shrink_0()
                 .gap(px(1.5))
-                .child(div().text_size(px(9.0)).line_height(px(10.5)).font_weight(FontWeight::BOLD).text_color(st.muted).child(k))
+                .child(div().text_size(px(9.0)).line_height(px(10.5)).font_weight(FontWeight::BOLD).text_color(if failed { rgb(0xEF4444).into() } else { st.muted }).child(k))
                 .child(div().text_size(px(13.0)).line_height(px(15.5)).font_weight(FontWeight::SEMIBOLD).text_color(st.fg).whitespace_nowrap().child(title))
                 .into_any_element()
         } else if let Some(f) = frac {
@@ -695,6 +701,7 @@ mod tests {
         assert_eq!(opacity_at(200), 1.0);
         assert_eq!(opacity_at(2000), 0.0);
         assert_eq!(OsdKind::PowerMode("Performance").label(), "Power · Performance");
+        assert_eq!(OsdKind::Done(super::L::Copy, "Copied EasyNote", true).label(), "Copied EasyNote");
         assert_eq!(OsdKind::PowerMode("Best Power Efficiency").label(), "Power · Best Power Efficiency");
     }
 }

@@ -2222,7 +2222,7 @@ impl Render for RightIsland {
                             .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                 cx.stop_propagation();
                                 rf_win::dock::spaces::step(1);
-                                super::osd::show(super::osd::OsdKind::Toggle(L::Monitor, "Next Space", true));
+                                super::osd::show(super::osd::OsdKind::Done(L::Monitor, "Next Space", true));
                             })
                             .on_mouse_down(MouseButton::Middle, |_, _, cx| {
                                 cx.stop_propagation();

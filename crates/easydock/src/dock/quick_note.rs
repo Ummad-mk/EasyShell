@@ -260,7 +260,7 @@ impl NoteView {
         }
         if ks.modifiers.control && ks.key.eq_ignore_ascii_case("c") {
             rf_win::sysstatus::clipboard::copy_text_to_clipboard(&self.data.text);
-            super::osd::show(super::osd::OsdKind::Toggle(L::Copy, "Copied EasyNote", true));
+            super::osd::show(super::osd::OsdKind::Done(L::Copy, "Copied EasyNote", true));
             return;
         }
         if ks.modifiers.control && ks.key.eq_ignore_ascii_case("t") {
@@ -511,7 +511,7 @@ impl Render for NoteView {
                                     .hover(move |s| s.bg(btn_hover))
                                     .on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, _| {
                                         rf_win::sysstatus::clipboard::copy_text_to_clipboard(&me.data.text);
-                                        super::osd::show(super::osd::OsdKind::Toggle(L::Copy, "Copied EasyNote", true));
+                                        super::osd::show(super::osd::OsdKind::Done(L::Copy, "Copied EasyNote", true));
                                     }))
                                     .child(Icon::new(L::Copy).size(px(12.0)).text_color(secondary)),
                             )
