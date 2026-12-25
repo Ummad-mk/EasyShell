@@ -66,15 +66,18 @@ fn is_shell_experience(hwnd: HWND) -> bool {
     if pid == 0 {
         return false;
     }
+    // The last process found to be it, and the last found not to be: Windows ends and restarts ShellExperienceHost, so a process
+    // that is neither is looked at again.
     static KNOWN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    let known = KNOWN.load(std::sync::atomic::Ordering::Relaxed);
-    if known != 0 {
-        return known == pid;
+    static OTHER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    if pid == KNOWN.load(std::sync::atomic::Ordering::Relaxed) {
+        return true;
+    }
+    if pid == OTHER.load(std::sync::atomic::Ordering::Relaxed) {
+        return false;
     }
     let yes = crate::tasklist::process_exe_path(pid).and_then(|p| p.file_name().map(|n| n.to_string_lossy().eq_ignore_ascii_case("ShellExperienceHost.exe"))).unwrap_or(false);
-    if yes {
-        KNOWN.store(pid, std::sync::atomic::Ordering::Relaxed);
-    }
+    if yes { &KNOWN } else { &OTHER }.store(pid, std::sync::atomic::Ordering::Relaxed);
     yes
 }
 
