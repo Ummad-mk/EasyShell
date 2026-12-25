@@ -451,9 +451,7 @@ pub fn subscribe(callback: impl Fn(&WifiSnapshot) + Send + Sync + 'static) -> Wi
                     Err(_) => break,
                 }
             }
-            if crate::power_lifecycle::is_suspended() {
-                continue;
-            }
+            crate::power_lifecycle::hold_while_suspended();
             if want_scan {
                 scan(&wlan);
             }

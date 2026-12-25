@@ -16,10 +16,14 @@ use rf_win::dock::layout::Rect;
 
 use super::host;
 use crate::settings::ThemePref;
+use crate::t;
 
-const OSD_W: f32 = 308.0;
+const OSD_W: f32 = 380.0;
 const OSD_H: f32 = 58.0;
 const HOLD_MS: u64 = 1450;
+/// A failure has a reason to read; an "Undo" has to be reached with the pointer.
+const FAILED_HOLD_MS: u64 = 4_000;
+const UNDO_HOLD_MS: u64 = 6_000;
 const FADE_IN_MS: u64 = 90;
 const FADE_MS: u64 = 240;
 
@@ -28,7 +32,14 @@ pub enum OsdKind {
     Volume(u8, bool),
     PowerMode(&'static str),
     Brightness(u8),
+    /// Something that was switched on or off.
     Toggle(L, &'static str, bool),
+    /// Something that happened once (`true`) or failed (`false`): there is no "on" or "off" to it.
+    Done(L, &'static str, bool),
+    /// Something that failed: what was tried, and why it did not work.
+    Failed(&'static str, String),
+    /// Something that happened and can be taken back ([`offer_undo`]).
+    Undoable(L, &'static str),
     LockKey(&'static str, bool),
     Info(L, String),
 }
@@ -42,7 +53,8 @@ impl OsdKind {
             OsdKind::PowerMode(m) if m.contains("Balanced") => L::Gauge,
             OsdKind::PowerMode(_) => L::Zap,
             OsdKind::Brightness(_) => L::Sun,
-            OsdKind::Toggle(ic, ..) | OsdKind::Info(ic, ..) => *ic,
+            OsdKind::Toggle(ic, ..) | OsdKind::Done(ic, ..) | OsdKind::Info(ic, ..) | OsdKind::Undoable(ic, _) => *ic,
+            OsdKind::Failed(..) => L::TriangleAlert,
             OsdKind::LockKey(..) => L::Lock,
         }
     }
@@ -55,7 +67,18 @@ impl OsdKind {
             OsdKind::Brightness(p) => format!("Brightness {p}%"),
             OsdKind::Toggle(_, name, on) => format!("{name} {}", if *on { "On" } else { "Off" }),
             OsdKind::LockKey(name, on) => format!("{name} {}", if *on { "ON" } else { "OFF" }),
+            OsdKind::Done(_, name, _) | OsdKind::Undoable(_, name) => (*name).to_string(),
+            OsdKind::Failed(what, why) => format!("{what}: {why}"),
             OsdKind::Info(_, text) => text.clone(),
+        }
+    }
+
+    /// How long the message stays before it fades.
+    fn hold_ms(&self) -> u64 {
+        match self {
+            OsdKind::Failed(..) | OsdKind::Done(_, _, false) => FAILED_HOLD_MS,
+            OsdKind::Undoable(..) => UNDO_HOLD_MS,
+            _ => HOLD_MS,
         }
     }
 
@@ -100,6 +123,46 @@ pub fn show(kind: OsdKind) {
     signal_osd();
 }
 
+/// The one way to say that something did not work: what was tried (`what`) and why (`why`, an error).
+pub fn failed(what: &'static str, why: impl std::fmt::Display) {
+    show(OsdKind::Failed(what, reason(&why.to_string())));
+}
+
+/// The part of an error a person can read: the first line, without the error number, not longer than the message.
+fn reason(why: &str) -> String {
+    let line = why.lines().next().unwrap_or_default();
+    let line = line.split(" (0x").next().unwrap_or(line).split(" (os error").next().unwrap_or(line);
+    let line = line.trim().trim_end_matches('.');
+    let mut short: String = line.chars().take(52).collect();
+    if short.len() < line.len() {
+        short.push('…');
+    }
+    short
+}
+
+/// What "Undo" on the message does. Only the newest one is kept: a later message replaces it.
+#[derive(Default)]
+struct Undo(Option<Box<dyn FnOnce(&mut App)>>);
+
+impl Global for Undo {}
+
+/// Says that `title` happened and offers "Undo" for a few seconds.
+pub fn offer_undo(cx: &mut App, icon: L, title: &'static str, undo: impl FnOnce(&mut App) + 'static) {
+    cx.set_global(Undo(Some(Box::new(undo))));
+    show(OsdKind::Undoable(icon, title));
+}
+
+fn take_undo(cx: &mut App) {
+    if !cx.has_global::<Undo>() {
+        return;
+    }
+    let undo = cx.global_mut::<Undo>().0.take();
+    if let Some(undo) = undo {
+        undo(cx);
+        show(OsdKind::Done(L::Undo2, t!("Geri alındı"), true));
+    }
+}
+
 /// Computes OSD placement rectangle (physical device px) centered near top EasyBar or bottom work area.
 pub fn osd_rect(work: Rect, scale: f32, top_bar: bool) -> Rect {
     let w_px = (OSD_W * scale).round() as i32;
@@ -113,13 +176,13 @@ pub fn osd_rect(work: Rect, scale: f32, top_bar: bool) -> Rect {
     Rect::from_xywh(x, y, w_px, h_px)
 }
 
-pub fn opacity_at(elapsed_ms: u64) -> f32 {
+pub fn opacity_at(elapsed_ms: u64, hold_ms: u64) -> f32 {
     if elapsed_ms <= FADE_IN_MS {
         (elapsed_ms as f32 / FADE_IN_MS as f32).clamp(0.0, 1.0)
-    } else if elapsed_ms <= HOLD_MS {
+    } else if elapsed_ms <= hold_ms {
         1.0
     } else {
-        let fade = (elapsed_ms - HOLD_MS) as f32 / FADE_MS as f32;
+        let fade = (elapsed_ms - hold_ms) as f32 / FADE_MS as f32;
         (1.0 - fade).clamp(0.0, 1.0)
     }
 }
@@ -326,17 +389,18 @@ impl Render for OsdView {
         let Some(ref kind) = self.kind else {
             return div().into_any_element();
         };
-        let elapsed_ms = self.shown_at.map_or(HOLD_MS + FADE_MS, |t| t.elapsed().as_millis() as u64);
-        let alpha = opacity_at(elapsed_ms);
+        let hold_ms = kind.hold_ms();
+        let elapsed_ms = self.shown_at.map_or(hold_ms + FADE_MS, |t| t.elapsed().as_millis() as u64);
+        let alpha = opacity_at(elapsed_ms, hold_ms);
         if alpha <= 0.01 {
             return div().into_any_element();
         }
         // Only run display-rate animation frames during fade-in and fade-out (never during the 1360ms flat hold).
-        if elapsed_ms < FADE_IN_MS || elapsed_ms >= HOLD_MS {
+        if elapsed_ms < FADE_IN_MS || elapsed_ms >= hold_ms {
             window.request_animation_frame();
         } else if self.hold_scheduled_for != self.shown_at {
             self.hold_scheduled_for = self.shown_at;
-            let until_fade = Duration::from_millis((HOLD_MS - elapsed_ms).max(16));
+            let until_fade = Duration::from_millis((hold_ms - elapsed_ms).max(16));
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(until_fade).await;
                 let _ = this.update(cx, |v, cx| {
@@ -370,6 +434,7 @@ impl Render for OsdView {
         let bg = st.bg;
 
         let icon = kind.icon();
+        let failed = matches!(kind, OsdKind::Done(_, _, false) | OsdKind::Failed(..));
         let _label = kind.label();
         let frac = kind.fraction();
 
@@ -381,6 +446,9 @@ impl Render for OsdView {
             OsdKind::Volume(_, false) => (None, "Volume".into(), None),
             OsdKind::Brightness(_) => (None, "Brightness".into(), None),
             OsdKind::Info(_, text) => (Some("INFO"), text.clone(), None),
+            OsdKind::Done(_, name, worked) => ((!*worked).then_some("FAILED"), (*name).to_string(), None),
+            OsdKind::Failed(what, why) => (Some(*what), why.clone(), None),
+            OsdKind::Undoable(_, name) => (None, (*name).to_string(), None),
         };
         let pct_text = match kind {
             OsdKind::Volume(_, true) => Some("0%".to_string()),
@@ -388,7 +456,27 @@ impl Render for OsdView {
             _ => None,
         };
 
-        let body: AnyElement = if let Some((b_txt, b_on)) = badge {
+        let body: AnyElement = if matches!(kind, OsdKind::Undoable(..)) {
+            h_flex()
+                .items_center()
+                .gap(px(14.0))
+                .child(div().text_size(px(13.0)).font_weight(FontWeight::SEMIBOLD).text_color(st.fg).whitespace_nowrap().child(title))
+                .child(
+                    div()
+                        .id("osd-undo")
+                        .px(px(12.0))
+                        .py(px(5.0))
+                        .rounded_full()
+                        .bg(Hsla { a: 0.18, ..st.accent })
+                        .text_size(px(12.0))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(st.fg)
+                        .cursor_pointer()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.defer(take_undo))
+                        .child(t!("Geri al")),
+                )
+                .into_any_element()
+        } else if let Some((b_txt, b_on)) = badge {
             h_flex()
                 .items_center()
                 .justify_between()
@@ -418,10 +506,10 @@ impl Render for OsdView {
                 .into_any_element()
         } else if let Some(k) = kicker {
             v_flex()
-                .flex_shrink_0()
+                .min_w_0()
                 .gap(px(1.5))
-                .child(div().text_size(px(9.0)).line_height(px(10.5)).font_weight(FontWeight::BOLD).text_color(st.muted).child(k))
-                .child(div().text_size(px(13.0)).line_height(px(15.5)).font_weight(FontWeight::SEMIBOLD).text_color(st.fg).whitespace_nowrap().child(title))
+                .child(div().text_size(px(11.0)).line_height(px(13.0)).font_weight(FontWeight::BOLD).text_color(if failed { rgb(0xEF4444).into() } else { st.muted }).truncate().child(k))
+                .child(div().text_size(px(13.0)).line_height(px(15.5)).font_weight(FontWeight::SEMIBOLD).text_color(st.fg).truncate().child(title))
                 .into_any_element()
         } else if let Some(f) = frac {
             v_flex()
@@ -583,6 +671,9 @@ pub(super) fn start(cx: &mut App) {
             }
             while wake_rx.try_recv().is_ok() {}
             if rf_win::power_lifecycle::is_suspended() || rf_win::power_lifecycle::in_wake_window(1_200) {
+                rf_win::power_lifecycle::resumed().await;
+                // (a visible pill past its time has nothing else to wait for: without this wait the loop took a whole core)
+                cx.background_executor().timer(Duration::from_millis(250)).await;
                 continue;
             }
             let incoming = {
@@ -608,7 +699,10 @@ pub(super) fn start(cx: &mut App) {
                 let top_bar = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_top_pill.menu_bar_mode);
                 if let Some(ev) = incoming {
                     last_seq = ev.seq;
-                    hide_at = Some(Instant::now() + Duration::from_millis(HOLD_MS + FADE_MS));
+                    hide_at = Some(Instant::now() + Duration::from_millis(ev.kind.hold_ms() + FADE_MS));
+                    if !matches!(ev.kind, OsdKind::Undoable(..)) {
+                        cx.set_global(Undo::default());
+                    }
                     if let Some(ref ent) = entity {
                         let _ = ent.update(cx, |v, cx| {
                             v.kind = Some(ev.kind);
@@ -636,6 +730,7 @@ pub(super) fn start(cx: &mut App) {
                 } else if visible && (full || hide_at.is_some_and(|deadline| Instant::now() >= deadline)) {
                     visible = false;
                     hide_at = None;
+                    cx.set_global(Undo::default());
                     if let Some(ref ent) = entity {
                         let _ = ent.update(cx, |v, cx| {
                             v.kind = None;
@@ -687,11 +782,21 @@ mod tests {
     }
 
     #[test]
+    fn a_reason_is_one_short_line_without_the_error_number() {
+        assert_eq!(super::reason("The system cannot find the file specified. (0x80070002)\nat x"), "The system cannot find the file specified");
+        assert_eq!(super::reason("Access is denied. (os error 5)"), "Access is denied");
+        assert_eq!(super::reason(&"a".repeat(80)).chars().count(), 53);
+        assert!(OsdKind::Failed("x", "y".into()).hold_ms() > OsdKind::Done(super::L::Copy, "x", true).hold_ms());
+    }
+
+    #[test]
     fn osd_opacity_fades_in_holds_and_fades_out() {
-        assert!(opacity_at(0) < 0.05);
-        assert_eq!(opacity_at(200), 1.0);
-        assert_eq!(opacity_at(2000), 0.0);
+        assert!(opacity_at(0, 1450) < 0.05);
+        assert_eq!(opacity_at(200, 1450), 1.0);
+        assert_eq!(opacity_at(2000, 1450), 0.0);
+        assert_eq!(opacity_at(2000, 4000), 1.0);
         assert_eq!(OsdKind::PowerMode("Performance").label(), "Power · Performance");
+        assert_eq!(OsdKind::Done(super::L::Copy, "Copied EasyNote", true).label(), "Copied EasyNote");
         assert_eq!(OsdKind::PowerMode("Best Power Efficiency").label(), "Power · Best Power Efficiency");
     }
 }

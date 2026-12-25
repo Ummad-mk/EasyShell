@@ -1,5 +1,5 @@
 //! macOS-style Hot Corners watcher (`hot_corners.rs`): detects when the cursor enters one of
-//! the four corners of the primary monitor (optionally holding Shift / Ctrl / Alt to prevent
+//! the four corners of a monitor (optionally holding Shift / Ctrl / Alt to prevent
 //! accidental triggers) and runs the configured action after a short dwell delay.
 
 use std::time::{Duration, Instant};
@@ -107,7 +107,31 @@ fn run_action(action: HotCornerAction, cx: &mut App) {
     }
 }
 
+/// The switch being followed (see [`sync`]).
+struct HotCornersFollow {
+    _settings: Subscription,
+}
+
+impl Global for HotCornersFollow {}
+
+/// Watches the corners while the feature is on. Off (as it is by default) there is no loop at all.
 pub(super) fn start(cx: &mut App) {
+    if !cx.has_global::<HotCornersFollow>() {
+        let settings = cx.observe_global::<crate::settings::Settings>(sync);
+        cx.set_global(HotCornersFollow { _settings: settings });
+    }
+    sync(cx);
+}
+
+/// Starts or ends the loop, as the switch says now.
+fn sync(cx: &mut App) {
+    let on = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_hot_corners.enabled);
+    if !on {
+        if cx.has_global::<HotCornersWatch>() {
+            drop(cx.remove_global::<HotCornersWatch>());
+        }
+        return;
+    }
     if cx.has_global::<HotCornersWatch>() {
         return;
     }
@@ -117,6 +141,7 @@ pub(super) fn start(cx: &mut App) {
         loop {
             cx.background_executor().timer(Duration::from_millis(POLL_MS)).await;
             if rf_win::power_lifecycle::is_suspended() {
+                rf_win::power_lifecycle::resumed().await;
                 active = None;
                 continue;
             }
@@ -130,8 +155,9 @@ pub(super) fn start(cx: &mut App) {
             #[cfg(windows)]
             {
                 let Some((x, y)) = cursor_pos() else { continue };
-                let Some((_, work)) = cx.update(|cx| super::host::monitor_work(cx)) else { continue };
-                let corner = detect_corner(x, y, work.left, work.top, work.right, work.bottom);
+                // the real corners of the screen the pointer is on (not of the work area, which ends above a taskbar or the dock)
+                let Some(screen) = rf_win::switcher::source::monitor_at_cursor().map(|m| m.rect) else { continue };
+                let corner = detect_corner(x, y, screen.left, screen.top, screen.right, screen.bottom);
                 let Some(c) = corner else {
                     active = None;
                     continue;
@@ -173,6 +199,9 @@ pub(super) fn start(cx: &mut App) {
 }
 
 pub(super) fn stop(cx: &mut App) {
+    if cx.has_global::<HotCornersFollow>() {
+        drop(cx.remove_global::<HotCornersFollow>());
+    }
     if cx.has_global::<HotCornersWatch>() {
         drop(cx.remove_global::<HotCornersWatch>());
     }
@@ -180,7 +209,7 @@ pub(super) fn stop(cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{WhichCorner, detect_corner};
 
     #[test]
     fn detects_all_four_corners_only_inside_threshold() {

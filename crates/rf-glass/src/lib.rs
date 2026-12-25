@@ -85,6 +85,7 @@ mod look_tests;
 mod shape_tests;
 #[cfg(test)]
 mod tests;
+mod wake;
 mod watch;
 mod wgc;
 

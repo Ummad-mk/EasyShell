@@ -3272,26 +3272,111 @@ impl Settings {
     /// Writes the settings file: only what THIS process changed since it read the file, on top of what the file holds now (a change
     /// another writer made meanwhile survives, a key this build does not know survives, a process that changed nothing writes nothing).
     /// The rule and its tests are in `settings_merge.rs`.
-    pub fn save(&self) {
+    pub fn save(&self) -> crate::settings_merge::Saved {
+        use crate::settings_merge::Saved;
         // One writer at a time inside this process (saves come from several threads); other processes are kept apart by the file lock.
         static LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
         let _one = LOCK.lock();
-        let Some(p) = path() else { return };
+        let Some(p) = path() else { return Saved::Nothing };
         let mine = match toml::Table::try_from(self) {
             Ok(t) => t,
             Err(e) => {
                 log::warn!("settings save: {e}");
-                return;
+                return Saved::Failed;
             }
         };
         // (the baseline moves to what we hold once the save went through or needed no write; a save that did not happen keeps it, so the
         // next one carries the same changes again)
-        crate::settings_merge::save_tracked(&BASELINE, &p, mine, || toml::Table::try_from(Settings::default()).unwrap_or_default());
+        crate::settings_merge::save_tracked(&BASELINE, &p, mine, || toml::Table::try_from(Settings::default()).unwrap_or_default())
     }
 }
 
 /// What this process last knew the settings file to hold (see [`Settings::save`]); `None` before the first `load`.
 static BASELINE: crate::settings_merge::BaselineCell = parking_lot::Mutex::new(None);
+
+struct SaveJob {
+    settings: Settings,
+    switched_off: bool,
+}
+
+/// Saves handed over and not yet done.
+static UNSAVED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static SAVE_FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Saves and tells the dock on one thread, in the order the changes were made. A thread for each change could write an older copy
+/// after a newer one, which then put the newer change back.
+pub fn save_later(settings: Settings, switched_off: bool) {
+    static SAVER: std::sync::OnceLock<std::sync::mpsc::Sender<SaveJob>> = std::sync::OnceLock::new();
+    let saver = SAVER.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<SaveJob>();
+        let _ = std::thread::Builder::new().name("settings-save".into()).spawn(move || {
+            while let Ok(mut job) = rx.recv() {
+                let mut taken = 1;
+                // (each copy holds every change before it: only the newest is written)
+                while let Ok(next) = rx.try_recv() {
+                    job = SaveJob { switched_off: job.switched_off || next.switched_off, ..next };
+                    taken += 1;
+                }
+                note_saved(job.settings.save());
+                crate::dock::control::sync_process(&job.settings, job.switched_off);
+                UNSAVED.fetch_sub(taken, Ordering::SeqCst);
+            }
+        });
+        tx
+    });
+    UNSAVED.fetch_add(1, Ordering::SeqCst);
+    if saver.send(SaveJob { settings, switched_off }).is_err() {
+        UNSAVED.fetch_sub(1, Ordering::SeqCst);
+        log::warn!("settings: the save thread is gone");
+    }
+}
+
+fn note_saved(saved: crate::settings_merge::Saved) {
+    use crate::settings_merge::Saved;
+    SAVE_FAILED.store(matches!(saved, Saved::Failed | Saved::Unreadable), Ordering::Relaxed);
+}
+
+/// The last save did not reach the file (it is tried again with the next change).
+pub fn save_failed() -> bool {
+    SAVE_FAILED.load(Ordering::Relaxed)
+}
+
+/// Before the process ends: waits, a few seconds at most, for the saves still to be done.
+pub fn flush_saves() {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while UNSAVED.load(Ordering::SeqCst) > 0 && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// The settings a process should now hold: what another process wrote into the file, with what this one changed and has not saved on
+/// top. `None` when nothing differs from `mine`.
+fn merge_others(baseline: &toml::Table, mine: &toml::Table, file: &toml::Table) -> Option<toml::Table> {
+    let merged = crate::settings_merge::apply(file.clone(), &crate::settings_merge::changes(baseline, mine));
+    (merged != *mine).then_some(merged)
+}
+
+/// For a process that shows the settings (the Hub): takes over what another process has written to the file (`file`, from
+/// [`Settings::load_followed`]). False while this process's own saves are under way: ask again.
+pub fn follow_others(file: toml::Table, cx: &mut App) -> bool {
+    if UNSAVED.load(Ordering::SeqCst) > 0 {
+        return false;
+    }
+    let Ok(mine) = toml::Table::try_from(cx.global::<Settings>()) else { return true };
+    let baseline = BASELINE.lock().clone().unwrap_or_else(|| mine.clone());
+    let Some(merged) = merge_others(&baseline, &mine, &file) else {
+        Settings::follow_file(file);
+        return true;
+    };
+    let Some(mut fresh) = toml::to_string(&merged).ok().and_then(|t| Settings::parse_lenient(&t).ok()) else { return true };
+    fresh.migrate();
+    Settings::follow_file(file);
+    fresh.apply_side_effects();
+    cx.set_global(fresh);
+    apply_component_theme(cx);
+    cx.refresh_windows();
+    true
+}
 
 /// Windows switched between light and dark. With the system's theme the toolkit's widgets (the tooltips' card, menus, inputs) must
 /// follow as our palette does: their colours were set once, by [`apply_component_theme`] at start, and a hover tooltip kept the
@@ -3352,15 +3437,14 @@ pub fn prewarm_icon_pack(_cx: &mut App) {}
 
 /// Mutates the global settings, applies side effects, saves in the background and refreshes windows.
 pub fn update(cx: &mut App, f: impl FnOnce(&mut Settings)) {
+    let was_on = cx.global::<Settings>().dock_enabled;
     cx.update_global::<Settings, _>(|s, _| f(s));
     let s = cx.global::<Settings>().clone();
     s.apply_side_effects();
     apply_component_theme(cx);
-    std::thread::spawn(move || {
-        s.save();
-        // after the save: the dock process reads the file when it is told to reload
-        crate::dock::control::sync_process(&s);
-    });
+    let switched_off = was_on && !s.dock_enabled;
+    // after the save: the dock process reads the file when it is told to reload
+    save_later(s, switched_off);
     cx.refresh_windows();
 }
 
@@ -3368,7 +3452,12 @@ pub fn update(cx: &mut App, f: impl FnOnce(&mut Settings)) {
 /// written once the changes have settled (the pane resize does the same), so a drag is not hundreds of writes.
 pub fn update_live(cx: &mut App, f: impl FnOnce(&mut Settings)) {
     static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    static SWITCHED_OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let was_on = cx.global::<Settings>().dock_enabled;
     cx.update_global::<Settings, _>(|s, _| f(s));
+    if was_on && !cx.global::<Settings>().dock_enabled {
+        SWITCHED_OFF.store(true, Ordering::Relaxed);
+    }
     cx.global::<Settings>().apply_side_effects();
     cx.refresh_windows();
     let mine = SERIAL.fetch_add(1, Ordering::Relaxed) + 1;
@@ -3376,14 +3465,8 @@ pub fn update_live(cx: &mut App, f: impl FnOnce(&mut Settings)) {
         cx.background_executor().timer(std::time::Duration::from_millis(400)).await;
         // a later step has its own timer: only the last one writes
         if SERIAL.load(Ordering::Relaxed) == mine {
-            cx.update(|cx| {
-                let snapshot = cx.global::<Settings>().clone();
-                std::thread::spawn(move || {
-                    snapshot.save();
-                    // the running dock takes the look from the file: tell it, or it hears of a slider only at its next look at the file
-                    crate::dock::control::sync_process(&snapshot);
-                });
-            });
+            // the running dock takes the look from the file: it is told after the save, or it hears of a slider only at its next look
+            cx.update(|cx| save_later(cx.global::<Settings>().clone(), SWITCHED_OFF.swap(false, Ordering::Relaxed)));
         }
     })
     .detach();
@@ -4159,5 +4242,20 @@ dock_own_notifications = 3
         assert_eq!(bar_parsed.dock_top_pill.bar_opaque, Some(false));
         assert!((bar_parsed.dock_top_pill.bar_opacity.unwrap() - 0.65).abs() < 1e-5);
         assert_eq!(bar_parsed.dock_top_pill.bar_adaptive_tone, Some(true));
+    }
+}
+
+#[cfg(test)]
+mod follow_tests {
+    use super::merge_others;
+
+    #[test]
+    fn another_writers_change_is_taken_and_an_unsaved_one_is_kept() {
+        let t = |s: &str| toml::from_str::<toml::Table>(s).unwrap();
+        let base = t("a = 1\nb = 1\nc = 1");
+        assert!(merge_others(&base, &base, &base).is_none(), "nothing new");
+        // the dock changed b; this process changed c and has not saved it yet
+        let merged = merge_others(&base, &t("a = 1\nb = 1\nc = 2"), &t("a = 1\nb = 3\nc = 1")).unwrap();
+        assert_eq!(merged, t("a = 1\nb = 3\nc = 2"));
     }
 }

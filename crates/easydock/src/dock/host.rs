@@ -368,6 +368,14 @@ pub fn changes(old: &Prefs, new: &Prefs) -> Changes {
     }
 }
 
+/// Whether nothing the dock watches ([`super::control::Keys`]) differs but the widgets, which have a short way of their own.
+/// [`changes`] alone does not do: it has no flag for the clock's seconds, the desktop strip, the Recycle Bin and more, which then
+/// did nothing until a restart.
+fn same_but_widgets(prev: &Settings, fresh: &Settings) -> bool {
+    use super::control::Keys;
+    Keys { widgets: fresh.dock_widgets, ..Keys::of(prev) } == Keys::of(fresh)
+}
+
 /// Whether the settings file is new since last looked at (its modification time differs; a file that appears or disappears counts).
 pub fn file_changed(before: Option<SystemTime>, now: Option<SystemTime>) -> bool {
     before != now
@@ -1172,6 +1180,13 @@ pub fn side_height_on(mon: MonId, cx: &App) -> f32 {
 pub fn monitor_work(cx: &App) -> Option<(f32, Rect)> {
     let h = cx.try_global::<Host>()?;
     let (mon, _) = h.area_of(h.active_dock())?;
+    Some((mon.scale(), mon.work))
+}
+
+/// The scale and work area of the monitor `mon`: what a pop-up opened from its dock is sized and kept inside by.
+pub fn work_on(mon: MonId, cx: &App) -> Option<(f32, Rect)> {
+    let h = cx.try_global::<Host>()?;
+    let (mon, _) = h.area_of(h.dock(mon)?)?;
     Some((mon.scale(), mon.work))
 }
 
@@ -2608,6 +2623,7 @@ fn sync_secondary_watch(cx: &mut App) {
             );
             cx.background_executor().timer(wait).await;
             if rf_win::power_lifecycle::is_suspended() {
+                rf_win::power_lifecycle::resumed().await;
                 continue;
             }
             let alive = cx.update(look_for_fullscreen);
@@ -2671,6 +2687,7 @@ fn sync_autohide(cx: &mut App) {
         loop {
             cx.background_executor().timer(wait).await;
             if rf_win::power_lifecycle::is_suspended() {
+                rf_win::power_lifecycle::resumed().await;
                 wait = Duration::from_millis(1_000);
                 continue;
             }
@@ -3089,7 +3106,7 @@ fn split_hover_step(cx: &mut App) -> Option<Duration> {
     for (id, target) in compact_vis {
         animate_top_compact(id, target, cx);
     }
-    Some(if needs_fast_poll { SPLIT_HOVER_EVERY } else { SPLIT_HOVER_IDLE })
+    Some(if needs_fast_poll { SPLIT_HOVER_EVERY } else { idle_split_wait })
 }
 
 fn wake_glass_poll(cx: &mut App) {
@@ -3371,6 +3388,7 @@ fn apply_reloaded(fresh: Option<Settings>, stamp: Option<SystemTime>, cx: &mut A
         && prev_temp == Some(fresh.temp_unit_fahrenheit)
         && prev_tray == Some((fresh.dock_tray_compact, fresh.dock_tray_two_rows))
         && prev_city.as_ref().is_some_and(|(c, l)| *c == fresh.dock_weather_city && *l == fresh.dock_weather_location)
+        && cx.try_global::<Settings>().is_some_and(|s| same_but_widgets(s, &fresh))
         && cx.try_global::<Host>().is_some_and(|h| changes(&h.prefs, &new) == Changes::NONE);
     if same_core && prev_widgets == Some(fresh.dock_widgets) {
         cx.set_global(fresh);
@@ -3493,11 +3511,10 @@ fn apply_reloaded(fresh: Option<Settings>, stamp: Option<SystemTime>, cx: &mut A
             resync_glass_of(id, cx);
         }
     }
-    if ch.status {
-        // the right island's own buttons have another order, or one was hidden or shown: its width and its picture follow
-        for right in right_islands(cx) {
-            right.update(cx, |v, cx| v.drives_changed(cx));
-        }
+    // the right island's own buttons have another order, one was hidden or shown, or the desktop strip was switched: its width and
+    // its picture follow (nothing is resized when the width is as before)
+    for right in right_islands(cx) {
+        right.update(cx, |v, cx| v.drives_changed(cx));
     }
     // the clock's seconds (each island looks at the setting itself and does nothing when it is as before)
     for right in right_islands(cx) {
@@ -3632,6 +3649,7 @@ pub fn shutdown(cx: &mut App) {
     super::drop_pocket::stop(cx);
     super::snip::close(cx);
     super::osd::stop(cx);
+    super::sysmon_panel::release_heat_pause(cx);
     let mut host = cx.remove_global::<Host>();
     // the news the Settings page read about the parts goes with the dock
     super::parts_status::stop();
@@ -3972,6 +3990,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
     cx.spawn(async move |cx| {
         loop {
             if rf_win::power_lifecycle::is_suspended() || rf_win::power_lifecycle::in_wake_window(1_500) {
+                rf_win::power_lifecycle::resumed().await;
                 cx.background_executor().timer(Duration::from_millis(500)).await;
                 continue;
             }
@@ -4006,6 +4025,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         loop {
             cx.background_executor().timer(wait).await;
             if rf_win::power_lifecycle::is_suspended() || rf_win::power_lifecycle::in_wake_window(700) {
+                rf_win::power_lifecycle::resumed().await;
                 wait = Duration::from_millis(500);
                 continue;
             }
@@ -4077,9 +4097,8 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
             while rx.next().await.is_some() {
                 cx.background_executor().timer(Duration::from_millis(150)).await;
                 while rx.try_recv().is_ok() {}
-                if rf_win::power_lifecycle::is_suspended() {
-                    continue;
-                }
+                // (a change made while the PC was locked is taken in after the unlock)
+                rf_win::power_lifecycle::resumed().await;
                 let alive = cx.update(|cx| {
                     let Some(host) = cx.try_global::<Host>() else { return false };
                     if file_changed(host.settings_stamp, file_stamp()) {
@@ -4095,6 +4114,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
             loop {
                 cx.background_executor().timer(Duration::from_secs(15)).await;
                 if rf_win::power_lifecycle::is_suspended() {
+                    rf_win::power_lifecycle::resumed().await;
                     continue;
                 }
                 let alive = cx.update(|cx| {
@@ -4111,6 +4131,8 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         }
     })
     .detach();
+
+    super::sysmon_panel::watch_heat(cx);
 
     // all islands gone for some other reason: nothing left to run
     cx.on_window_closed(|cx, _| {
@@ -4535,11 +4557,11 @@ mod tests {
         let handle = Rect::new(1916, 200, 1920, 880);
         let panel = Rect::new(1820, 340, 1892, 740);
         // Resting at top of handle (above expanded panel) must stay hot when open -> no shivering!
-        assert!(super::edge_panel_hot(1919, 210, mon, handle, panel, false, true));
+        assert!(super::edge_panel_hot(1919, 210, mon, handle, panel, false, true, None));
         // Resting at physical right screen edge (behind floating panel gap) must stay hot when open.
-        assert!(super::edge_panel_hot(1919, 500, mon, handle, panel, false, true));
+        assert!(super::edge_panel_hot(1919, 500, mon, handle, panel, false, true, None));
         // Moving well away from both handle and panel closes it.
-        assert!(!super::edge_panel_hot(1500, 500, mon, handle, panel, false, true));
+        assert!(!super::edge_panel_hot(1500, 500, mon, handle, panel, false, true, None));
     }
 
     #[test]
@@ -4575,5 +4597,25 @@ mod tests {
         assert!(p3.bar_is_emperor_dark());
         assert!(!p3.is_emperor());
         assert!(p3.right_is_plain());
+    }
+}
+
+#[cfg(test)]
+mod reload_tests {
+    use super::same_but_widgets;
+    use crate::settings::Settings;
+
+    #[test]
+    fn a_setting_without_a_change_flag_is_still_a_change() {
+        let base = Settings::default();
+        assert!(same_but_widgets(&base, &base.clone()));
+        for changed in [
+            Settings { dock_clock_seconds: true, ..base.clone() },
+            Settings { dock_hide_recycle_bin: true, ..base.clone() },
+            Settings { dock_show_desktop: !base.dock_show_desktop, ..base.clone() },
+            Settings { dock_compact_when_thin: !base.dock_compact_when_thin, ..base.clone() },
+        ] {
+            assert!(!same_but_widgets(&base, &changed));
+        }
     }
 }

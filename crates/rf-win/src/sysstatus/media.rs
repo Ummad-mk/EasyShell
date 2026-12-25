@@ -123,11 +123,20 @@ pub struct MediaSnapshot {
 }
 
 /// Where a track is: how long it is, and where it stood at `at`. It moves on from there while it plays.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug)]
 pub struct Timeline {
     pub duration_ms: u64,
     pub position_ms: u64,
     pub at: std::time::Instant,
+}
+
+/// Two readings of one report of the player differ by a few milliseconds in `at` (it is worked out from the clock at each reading):
+/// that alone is no change. The same position told again later (a track that repeats) is one.
+impl PartialEq for Timeline {
+    fn eq(&self, o: &Self) -> bool {
+        let apart = self.at.max(o.at).duration_since(self.at.min(o.at));
+        self.duration_ms == o.duration_ms && self.position_ms == o.position_ms && apart < std::time::Duration::from_secs(1)
+    }
 }
 
 impl Timeline {
@@ -405,9 +414,7 @@ pub fn subscribe(callback: impl Fn(&MediaSnapshot) + Send + Sync + 'static) -> M
                     Err(_) => break,
                 }
             }
-            if crate::power_lifecycle::is_suspended() {
-                continue;
-            }
+            crate::power_lifecycle::hold_while_suspended();
             tell(state.read(&mgr), &mut last);
         }
         state.leave();
@@ -681,6 +688,10 @@ mod tests {
         assert_eq!(timeline_of(0, 60 * s, 90 * s, 0, now).map(|t| t.position_ms), Some(60_000));
         assert_eq!(timeline_of(0, 60 * s, -3 * s, -9, now).map(|t| (t.position_ms, t.at)), Some((0, now)));
         // no length told: no timeline
+        // the same report read a little later is the same; told again a track later, it is not
+        let later = |ms| timeline_of(0, 200 * s, 65 * s, 0, now + std::time::Duration::from_millis(ms)).unwrap();
+        assert_eq!(later(0), later(20));
+        assert_ne!(later(0), later(5_000));
         assert_eq!(timeline_of(0, 0, 0, 0, now), None);
         assert_eq!(timeline_of(9 * s, 3 * s, 0, 0, now), None);
         assert_eq!(Timeline { duration_ms: 0, position_ms: 0, at: now }.fraction_at(now, true), 0.0);

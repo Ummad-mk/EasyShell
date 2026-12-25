@@ -236,7 +236,15 @@ fn capture_loop(out: &Arc<Mutex<[f32; NUM_BANDS]>>, stop: &AtomicBool, has_signa
             continue;
         };
         let frame_stride = channels as usize * bytes_per_sample as usize;
+        let (opened, mut looked) = (default_output_id(), std::time::Instant::now());
         'session: while !stop.load(Ordering::Relaxed) && !crate::power_lifecycle::is_suspended() {
+            // the sound output was changed: this capture still listens to the old one, which is now silent
+            if looked.elapsed() >= Duration::from_secs(1) {
+                if default_output_id() != opened {
+                    break;
+                }
+                looked = std::time::Instant::now();
+            }
             let mut packet_frames = match unsafe { capture.GetNextPacketSize() } {
                 Ok(n) => n,
                 Err(_) => break,
@@ -327,6 +335,17 @@ fn push_pcm_to_ring(ring: &mut [f32; FFT_SIZE], ptr: *const u8, frames: usize, c
             sum += v;
         }
         dst[f] = sum / ch as f32;
+    }
+}
+
+/// The id of the default sound output.
+fn default_output_id() -> Option<String> {
+    unsafe {
+        let enumerator: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+        let id = enumerator.GetDefaultAudioEndpoint(eRender, eConsole).ok()?.GetId().ok()?;
+        let text = id.to_string().ok();
+        CoTaskMemFree(Some(id.0 as *const c_void));
+        text
     }
 }
 

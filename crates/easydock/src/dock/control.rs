@@ -64,11 +64,15 @@ pub enum Step {
     Nothing,
 }
 
-pub fn plan(wanted: bool, running: bool) -> Step {
+/// `switched_off`: this very change turned the switch off. A process whose copy of the switch is merely off (it read the file before
+/// the dock wrote it, or there was no file yet) must not stop a running dock with a change that has nothing to do with it.
+pub fn plan(wanted: bool, running: bool, switched_off: bool) -> Step {
     match (wanted, running) {
         (true, false) => Step::Start,
         (true, true) => Step::Reload,
-        (false, true) => Step::Stop,
+        (false, true) if switched_off => Step::Stop,
+        // (the dock reads the file: when the switch is off there it stops by itself, `host::switch_stops`)
+        (false, true) => Step::Reload,
         (false, false) => Step::Nothing,
     }
 }
@@ -139,11 +143,19 @@ pub fn launch_or_restart_dock() {
     std::thread::spawn(|| {
         if is_running() {
             let _ = rf_win::single_instance::send_to(APP, "stop");
-            for _ in 0..40 {
+            // Ending takes a few seconds on a busy PC (the taskbar is given back first). A dock started before that finds the old
+            // one still there and ends at once, which left no dock at all.
+            let mut gone = false;
+            for _ in 0..300 {
                 std::thread::sleep(Duration::from_millis(50));
                 if !is_running() && !rf_win::single_instance::is_announced(APP) {
+                    gone = true;
                     break;
                 }
+            }
+            if !gone {
+                log::warn!("dock: the running dock did not end in 15 s; no new one is started");
+                return;
             }
         }
         if let Err(e) = start_process() {
@@ -413,7 +425,7 @@ fn wait_until_running(started: Option<Instant>) -> bool {
 /// wanted, tells it to read the file again when it stays and a setting it acts on changed. Blocks briefly (a pipe write, a process
 /// spawn, at most a few seconds when a dock that was just started has to be stopped again): call it off the UI thread.
 /// Does nothing in a side process (DirectLook, the dock itself) or when `RUSTYFILES_NO_DOCK` is set.
-pub fn sync_process(s: &Settings) {
+pub fn sync_process(s: &Settings, switched_off: bool) {
     if disabled_by_environment() || std::env::args().nth(1).as_deref() == Some("--pick") {
         return;
     }
@@ -427,7 +439,7 @@ pub fn sync_process(s: &Settings) {
             running = wait_until_running(started);
         }
     }
-    match plan(s.dock_enabled, running) {
+    match plan(s.dock_enabled, running, switched_off) {
         // rustyfiles is this session's shell: its guard's host runs the dock. A dock started here would be met by that host, which
         // leaves to it, and the guard would count that as a crash (2026-12-11, after an update had ended the guard).
         Step::Start if shell_owns_the_dock(shell_switch_on(), rf_win::shell_switch::explorer_is_shell()) => {
@@ -567,7 +579,7 @@ pub fn start_if_wanted(s: &Settings) {
         return;
     }
     let s = s.clone();
-    std::thread::spawn(move || sync_process(&s));
+    std::thread::spawn(move || sync_process(&s, false));
 }
 
 #[cfg(test)]
@@ -613,10 +625,12 @@ mod tests {
 
     #[test]
     fn what_to_do_about_the_dock() {
-        assert_eq!(plan(true, false), Step::Start);
-        assert_eq!(plan(true, true), Step::Reload);
-        assert_eq!(plan(false, true), Step::Stop);
-        assert_eq!(plan(false, false), Step::Nothing);
+        assert_eq!(plan(true, false, false), Step::Start);
+        assert_eq!(plan(true, true, false), Step::Reload);
+        assert_eq!(plan(false, true, true), Step::Stop);
+        assert_eq!(plan(false, false, true), Step::Nothing);
+        // a change that did not touch the switch never stops the dock (a removed widget, a moved slider)
+        assert_eq!(plan(false, true, false), Step::Reload);
     }
 
     fn keys(reserve: bool, city: &str) -> Keys {

@@ -22,6 +22,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui_kit::assets::IconName as L;
@@ -79,59 +80,91 @@ struct FocusTimerState {
     preset_secs: u64,
     remaining_secs: u64,
     running: bool,
-    last_tick: Instant,
+    /// When a running timer is over. The time left is read off this, so no part of a second is lost between two looks.
+    ends_at: Instant,
 }
 
 impl Default for FocusTimerState {
     fn default() -> Self {
-        Self { preset_secs: 25 * 60, remaining_secs: 25 * 60, running: false, last_tick: Instant::now() }
+        Self { preset_secs: 25 * 60, remaining_secs: 25 * 60, running: false, ends_at: Instant::now() }
     }
 }
 
 static FOCUS_TIMER: Mutex<Option<FocusTimerState>> = Mutex::new(None);
+/// Counts the starts, pauses and resets: an alarm that was set before the latest one keeps quiet.
+static FOCUS_RUN: AtomicU64 = AtomicU64::new(0);
+
+/// The whole seconds still to go, a started one counted: 0 only when the time is really up.
+fn secs_left(ends_at: Instant, now: Instant) -> u64 {
+    ends_at.saturating_duration_since(now).as_millis().div_ceil(1000) as u64
+}
+
+/// Tells of the running timer's end, also when the calendar is closed.
+fn arm_alarm(cx: &mut App) {
+    let st = timer_snapshot();
+    if !st.running {
+        return;
+    }
+    let (run, ends_at) = (FOCUS_RUN.load(Ordering::Relaxed), st.ends_at);
+    cx.spawn(async move |cx| {
+        loop {
+            let left = ends_at.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            // (in short steps: a timer does not count the time the PC slept)
+            cx.background_executor().timer(left.min(Duration::from_secs(15))).await;
+            if FOCUS_RUN.load(Ordering::Relaxed) != run {
+                return;
+            }
+        }
+        super::osd::show(super::osd::OsdKind::Info(L::Clock, t!("Odak süresi doldu").to_string()));
+        rf_win::sound::notify();
+    })
+    .detach();
+}
 
 fn timer_snapshot() -> FocusTimerState {
     let mut g = FOCUS_TIMER.lock().unwrap_or_else(|e| e.into_inner());
     let st = g.get_or_insert_with(FocusTimerState::default);
     if st.running {
-        let now = Instant::now();
-        let dt = now.duration_since(st.last_tick).as_secs();
-        if dt > 0 {
-            st.remaining_secs = st.remaining_secs.saturating_sub(dt);
-            st.last_tick = now;
-            if st.remaining_secs == 0 {
-                st.running = false;
-            }
-        }
+        st.remaining_secs = secs_left(st.ends_at, Instant::now());
+        st.running = st.remaining_secs > 0;
     }
     st.clone()
 }
 
 fn timer_toggle() {
+    FOCUS_RUN.fetch_add(1, Ordering::Relaxed);
     let mut g = FOCUS_TIMER.lock().unwrap_or_else(|e| e.into_inner());
     let st = g.get_or_insert_with(FocusTimerState::default);
+    if st.running {
+        st.remaining_secs = secs_left(st.ends_at, Instant::now());
+        st.running = false;
+        return;
+    }
     if st.remaining_secs == 0 {
         st.remaining_secs = st.preset_secs;
     }
-    st.running = !st.running;
-    st.last_tick = Instant::now();
+    st.ends_at = Instant::now() + Duration::from_secs(st.remaining_secs);
+    st.running = true;
 }
 
 fn timer_set_mins(mins: u64) {
+    FOCUS_RUN.fetch_add(1, Ordering::Relaxed);
     let mut g = FOCUS_TIMER.lock().unwrap_or_else(|e| e.into_inner());
     let st = g.get_or_insert_with(FocusTimerState::default);
     st.preset_secs = mins.saturating_mul(60);
     st.remaining_secs = st.preset_secs;
     st.running = false;
-    st.last_tick = Instant::now();
 }
 
 fn timer_reset() {
+    FOCUS_RUN.fetch_add(1, Ordering::Relaxed);
     let mut g = FOCUS_TIMER.lock().unwrap_or_else(|e| e.into_inner());
     let st = g.get_or_insert_with(FocusTimerState::default);
     st.remaining_secs = st.preset_secs;
     st.running = false;
-    st.last_tick = Instant::now();
 }
 
 /// The language of the names.
@@ -512,7 +545,8 @@ impl CalView {
         let day = super::cal_feed::events(self.model.chosen, self.model.chosen);
         let mut col = v_flex().h(px(AGENDA_H)).flex_shrink_0().overflow_hidden();
         if day.is_empty() {
-            col = col.child(div().h(px(AGENDA_LINE_H)).flex().items_center().text_color(secondary).child(t!("Etkinlik yok")));
+            let none = if super::cal_feed::broken() { t!("Takvim bağlantısı okunamadı") } else { t!("Etkinlik yok") };
+            col = col.child(div().h(px(AGENDA_LINE_H)).flex().items_center().text_color(secondary).child(none));
         }
         for o in day.iter().take(AGENDA_LINES) {
             let when = o.time.map_or_else(|| t!("Tüm gün").to_string(), |t| t.format("%H:%M").to_string());
@@ -610,6 +644,7 @@ impl CalView {
                                 .hover(|s| s.opacity(0.88))
                                 .on_click(|_, _, cx| {
                                     timer_toggle();
+                                    arm_alarm(cx);
                                     cx.refresh_windows();
                                 })
                                 .child(Icon::new(if st.running { L::Pause } else { L::Play }).size(px(13.0)).text_color(look.on_accent)),
@@ -816,6 +851,16 @@ mod tests {
         assert_eq!(ms_to_next_second(250), 750);
         assert_eq!(ms_to_next_second(999), 1);
         assert_eq!(ms_to_next_second(5000), 1, "a bad reading still waits");
+    }
+
+    #[test]
+    fn the_time_left_is_read_off_the_end_and_a_started_second_counts() {
+        let now = std::time::Instant::now();
+        let after = |ms| now + std::time::Duration::from_millis(ms);
+        assert_eq!(super::secs_left(after(1500), now), 2);
+        assert_eq!(super::secs_left(after(1500), after(600)), 1);
+        assert_eq!(super::secs_left(after(1500), after(1500)), 0);
+        assert_eq!(super::secs_left(now, after(9000)), 0);
     }
 
     #[test]

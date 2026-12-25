@@ -48,6 +48,12 @@ fn compute_suspended() -> bool {
         || SESSION_LOCKED.load(Ordering::Acquire)
 }
 
+/// A new suspension: the next wake is a new event, however soon it comes. (The pause below is only for the two broadcasts one
+/// wake sends; a second sleep within it lost its wake, and everything that had paused stayed paused.)
+fn entered_suspend() {
+    LAST_RESUME_EMIT_MS.store(0, Ordering::Release);
+}
+
 fn record_resume_emit(now: u64) -> bool {
     let prev = LAST_RESUME_EMIT_MS.load(Ordering::Acquire);
     if prev != 0 && now.saturating_sub(prev) < RESUME_DEBOUNCE_MS {
@@ -70,12 +76,36 @@ fn notify_wake_waiters() {
         *epoch = epoch.wrapping_add(1);
         cvar.notify_all();
     }
+    let sleepers = SLEEPERS.lock().map(|mut s| std::mem::take(&mut *s)).unwrap_or_default();
+    for sleeper in sleepers {
+        sleeper.wake();
+    }
+}
+
+/// The loops waiting in [`resumed`].
+static SLEEPERS: Mutex<Vec<std::task::Waker>> = Mutex::new(Vec::new());
+
+/// For a loop on an executor: done when the PC is awake, its screen on and unlocked, and at once when it already is. No timer
+/// runs while it waits, so a locked PC is left alone.
+pub async fn resumed() {
+    std::future::poll_fn(|cx| {
+        // (asked under the list's lock: a wake that comes right after finds the waker in the list)
+        if let Ok(mut sleepers) = SLEEPERS.lock()
+            && is_suspended()
+        {
+            sleepers.push(cx.waker().clone());
+            return std::task::Poll::Pending;
+        }
+        std::task::Poll::Ready(())
+    })
+    .await
 }
 
 /// Records OS suspend (`PBT_APMSUSPEND`) and returns `true` when the process enters suspended state.
 pub fn on_os_suspend() -> bool {
     let was = compute_suspended();
     OS_SUSPENDED.store(true, Ordering::Release);
+    entered_suspend();
     !was
 }
 
@@ -98,6 +128,7 @@ pub fn on_display_state(on: bool) -> PowerTransition {
     DISPLAY_OFF.store(!on, Ordering::Release);
     let now_susp = compute_suspended();
     if !was && now_susp {
+        entered_suspend();
         PowerTransition::Suspended
     } else if was && !now_susp {
         let now = now_ms();
@@ -119,6 +150,7 @@ pub fn on_session_lock(locked: bool) -> PowerTransition {
     SESSION_LOCKED.store(locked, Ordering::Release);
     let now_susp = compute_suspended();
     if !was && now_susp {
+        entered_suspend();
         PowerTransition::Suspended
     } else if was && !now_susp {
         let now = now_ms();
@@ -142,6 +174,19 @@ pub fn on_suspend() {
 /// Records OS resume (`PBT_APMRESUMEAUTOMATIC` / `PBT_APMRESUMESUSPEND`) and starts the post-wake cooldown clock.
 pub fn on_resume() {
     let _ = on_os_resume();
+}
+
+/// For a worker that was woken while the PC sleeps or is locked: waits for the wake (and a moment more, so that not everything
+/// reads at once), then lets the worker go on and read. Without this the change that came in meanwhile was thrown away and the
+/// old value stayed on screen.
+pub fn hold_while_suspended() {
+    if !is_suspended() {
+        return;
+    }
+    while is_suspended() {
+        wait_while_suspended(Duration::from_secs(60));
+    }
+    std::thread::sleep(Duration::from_millis(2_500));
 }
 
 /// True while the system is entering or inside OS suspend, display-off, Modern Standby, or locked session.
@@ -296,6 +341,27 @@ mod tests {
 
     static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+    #[test]
+    fn a_loop_waiting_for_the_unlock_is_woken_by_it() {
+        use std::future::Future as _;
+        struct Woken(std::sync::atomic::AtomicBool);
+        impl std::task::Wake for Woken {
+            fn wake(self: std::sync::Arc<Self>) {
+                self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+        let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let woken = std::sync::Arc::new(Woken(Default::default()));
+        let waker = std::task::Waker::from(woken.clone());
+        let mut cx = std::task::Context::from_waker(&waker);
+        super::on_session_lock(true);
+        let mut wait = std::pin::pin!(super::resumed());
+        assert!(wait.as_mut().poll(&mut cx).is_pending());
+        super::on_session_lock(false);
+        assert!(woken.0.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(wait.as_mut().poll(&mut cx).is_ready());
+    }
+
     fn reset_test_globals() {
         LAST_RESUME_MS.store(0, Ordering::Release);
         LAST_RESUME_EMIT_MS.store(0, Ordering::Release);
@@ -322,6 +388,19 @@ mod tests {
         on_resume();
         assert!(!is_suspended());
         assert!(ms_since_resume().is_some());
+        reset_test_globals();
+    }
+
+    #[test]
+    fn a_second_sleep_right_after_a_wake_still_wakes() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        reset_test_globals();
+        for _ in 0..2 {
+            assert_eq!(on_display_state(false), PowerTransition::Suspended);
+            assert_eq!(on_display_state(true), PowerTransition::Resumed);
+        }
+        assert!(on_os_suspend());
+        assert!(on_os_resume());
         reset_test_globals();
     }
 

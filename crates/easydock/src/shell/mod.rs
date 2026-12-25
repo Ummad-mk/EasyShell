@@ -26,6 +26,7 @@ pub mod keylayer;
 pub mod live;
 pub mod lost_guard;
 pub mod probe;
+pub mod restart;
 pub mod startup;
 pub mod theme;
 pub mod timing;

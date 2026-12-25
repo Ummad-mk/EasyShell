@@ -108,6 +108,16 @@ enum Gone {
     All,
 }
 
+/// The drawer's "Pin" and "Desktop" buttons: the setting, and the desktop itself (the reload that follows a save finds the settings
+/// this process already holds, so it changes nothing on screen).
+fn set_on_desktop(id: MacWidgetId, on: bool, cx: &mut App) {
+    cx.defer(move |cx| {
+        crate::settings::update(cx, |st| st.dock_widgets.set_desktop(id, on));
+        super::weather_state::sync(cx);
+        super::widgets::on_settings(cx);
+    });
+}
+
 impl NotifView {
     pub fn new(island: Rc<RefCell<IslandGlass>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         NotifView {
@@ -264,6 +274,7 @@ impl NotifView {
             let mut tick = 0u32;
             loop {
                 if rf_win::power_lifecycle::is_suspended() {
+                    rf_win::power_lifecycle::resumed().await;
                     cx.background_executor().timer(Duration::from_secs(1)).await;
                     continue;
                 }
@@ -803,7 +814,7 @@ impl Render for NotifView {
                         .text_color(if pinned { look.on_accent } else { rgb(0xFFFFFF).into() })
                         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                             cx.stop_propagation();
-                            crate::settings::update(cx, |st| st.dock_widgets.set_desktop(id, !pinned));
+                            set_on_desktop(id, !pinned, cx);
                         })
                         .child(if pinned { "Pinned" } else { "Pin" }),
                 )
@@ -861,7 +872,7 @@ impl Render for NotifView {
                                 .cursor_pointer()
                                 .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                                     cx.stop_propagation();
-                                    crate::settings::update(cx, |st| st.dock_widgets.set_desktop(id, !on_d));
+                                    set_on_desktop(id, !on_d, cx);
                                 })
                                 .child(if on_d { "Desktop On" } else { "Pin Desktop" }),
                         )

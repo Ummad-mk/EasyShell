@@ -1,4 +1,4 @@
-﻿//! EasyStats Menus & EasyBattery â€” macOS iStat Menus + AlDente-inspired performance,
+﻿//! EasyStats Menus & EasyBattery — macOS iStat Menus + AlDente-inspired performance,
 //! sensor, memory, Lenovo Conservation/Bypass Charging, 40°C Heat Protection, Top Up
 //! force charging, and EasyAwake dialog anchored below the Top-Center Pill.
 //!
@@ -45,6 +45,8 @@ pub(super) fn format_temp(temp_c: f32, fahrenheit: bool, with_unit: bool) -> Str
 const HEAT_RESUME_C: f32 = 38.0;
 const CLICK_WATCH_EVERY: Duration = Duration::from_millis(45);
 const REFRESH_EVERY: Duration = Duration::from_secs(1);
+/// How long a first click on a process's X waits for the second one that ends it.
+const END_CONFIRM: Duration = Duration::from_secs(4);
 
 // Signature iStat Menus & EasyBattery accent palette
 pub(super) const CYAN_RGB: u32 = 0x22D3EE;
@@ -118,6 +120,8 @@ struct SysMonHost {
     cpu_history: VecDeque<(u8, u8)>,
     heat_protection: bool,
     heat_tripped: bool,
+    /// Charging is paused because Heat Protection paused it.
+    heat_paused: bool,
     top_up_force: bool,
 }
 
@@ -138,6 +142,7 @@ fn host_mut(cx: &mut App) -> &mut SysMonHost {
             cpu_history: VecDeque::from(vec![(0u8, 0u8); HISTORY_LEN]),
             heat_protection: true,
             heat_tripped: false,
+            heat_paused: false,
             top_up_force: false,
         });
     }
@@ -151,39 +156,104 @@ fn push_history(hist: &mut VecDeque<(u8, u8)>, user: u8, sys: u8) {
     hist.push_back((user, sys));
 }
 
-/// Evaluates 40°C Heat Protection: pauses charging (enables Lenovo Bypass/Conservation)
-/// ONLY when a genuine hardware SMBus battery temperature sensor reads >= 40°C (never from an ACPI chassis fallback)
-/// and Top Up force-charging is OFF.
-fn enforce_heat_protection(st: &mut SysMonHost, snap: &mut Snapshot) -> Option<String> {
-    if !snap.battery.temp_from_hardware {
-        st.heat_tripped = false;
-        return None;
-    }
-    let Some(temp_c) = snap.battery.temp_c else {
-        st.heat_tripped = false;
-        return None;
-    };
-    if !st.heat_protection {
-        st.heat_tripped = false;
-        return None;
-    }
-    if st.top_up_force {
-        // Top Up explicitly overrides Heat Protection to force charging.
-        st.heat_tripped = false;
-        return None;
-    }
-    if temp_c >= HEAT_LIMIT_C {
-        st.heat_tripped = true;
-        if snap.conservation.supported && !snap.conservation.conservation_on {
-            if let Ok(next) = sysmon::set_conservation(true) {
-                snap.conservation = next;
-                return Some(format!("Heat Protection ({temp_c:.0}°C ≥ 40°C): charging paused via Bypass"));
+/// What Heat Protection does about charging now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HeatStep {
+    Pause,
+    Resume,
+    Keep,
+}
+
+/// Pause at `HEAT_LIMIT_C`; give charging back once the battery is at `HEAT_RESUME_C` or cooler, and whenever the guard no longer
+/// applies. Only a pause this program made is ever undone: the user's own charge limit stays.
+fn heat_step(temp: Option<f32>, protect: bool, top_up: bool, charging_paused: bool, paused_by_us: bool) -> HeatStep {
+    match temp {
+        Some(t) if protect && !top_up => {
+            if t >= HEAT_LIMIT_C && !charging_paused {
+                HeatStep::Pause
+            } else if t <= HEAT_RESUME_C && paused_by_us {
+                HeatStep::Resume
+            } else {
+                HeatStep::Keep
             }
         }
-    } else if temp_c <= HEAT_RESUME_C {
-        st.heat_tripped = false;
+        _ if paused_by_us => HeatStep::Resume,
+        _ => HeatStep::Keep,
     }
-    None
+}
+
+/// Evaluates 40°C Heat Protection: pauses charging (enables Lenovo Bypass/Conservation) ONLY when a genuine hardware battery
+/// temperature reads >= 40°C (never from an ACPI chassis fallback) and Top Up is off, and turns charging on again afterwards.
+fn enforce_heat_protection(st: &mut SysMonHost, snap: &mut Snapshot) -> Option<String> {
+    let temp = snap.battery.temp_c.filter(|_| snap.battery.temp_from_hardware);
+    match temp {
+        Some(t) if t >= HEAT_LIMIT_C && st.heat_protection && !st.top_up_force => st.heat_tripped = true,
+        Some(t) if t > HEAT_RESUME_C && st.heat_protection && !st.top_up_force => {}
+        _ => st.heat_tripped = false,
+    }
+    if !snap.conservation.supported {
+        return None;
+    }
+    let pause = match heat_step(temp, st.heat_protection, st.top_up_force, snap.conservation.conservation_on, st.heat_paused) {
+        HeatStep::Pause => true,
+        HeatStep::Resume => false,
+        HeatStep::Keep => return None,
+    };
+    match sysmon::set_conservation(pause) {
+        Ok(next) => {
+            snap.conservation = next;
+            st.heat_paused = pause;
+            let note = if pause {
+                format!("Heat Protection (battery ≥ {HEAT_LIMIT_C:.0}°C): charging paused via Bypass")
+            } else {
+                "Heat Protection: charging is on again".to_string()
+            };
+            log::info!("battery: {note}");
+            Some(note)
+        }
+        Err(e) => {
+            log::warn!("battery: charging could not be switched: {e}");
+            None
+        }
+    }
+}
+
+/// How often the battery is looked at while the panel is closed.
+const HEAT_WATCH_EVERY: Duration = Duration::from_secs(60);
+
+/// Heat Protection with the panel closed: one look a minute, and none at all on a PC whose charging cannot be switched.
+pub fn watch_heat(cx: &mut App) {
+    cx.spawn(async move |cx| {
+        if !cx.background_executor().spawn(async { sysmon::query_conservation().supported }).await {
+            return;
+        }
+        loop {
+            cx.background_executor().timer(HEAT_WATCH_EVERY).await;
+            if rf_win::power_lifecycle::is_suspended() {
+                continue;
+            }
+            let wanted = cx.update(|cx| {
+                let st = host_mut(cx);
+                !st.shown && (st.heat_protection || st.heat_paused)
+            });
+            if !wanted {
+                continue;
+            }
+            let (battery, conservation) = cx.background_executor().spawn(async { sysmon::battery_heat() }).await;
+            cx.update(|cx| {
+                let mut snap = Snapshot { battery, conservation, ..Snapshot::default() };
+                enforce_heat_protection(host_mut(cx), &mut snap);
+            });
+        }
+    })
+    .detach();
+}
+
+/// At the dock's end: a pause made by Heat Protection does not outlive the program that would have ended it.
+pub fn release_heat_pause(cx: &mut App) {
+    if cx.try_global::<SysMonHost>().is_some_and(|h| h.heat_paused) && sysmon::set_conservation(false).is_ok() {
+        host_mut(cx).heat_paused = false;
+    }
 }
 
 pub fn is_shown(cx: &App) -> bool {
@@ -241,7 +311,7 @@ pub fn hide(cx: &mut App) {
 
 fn show(mon: MonId, select_tab: Option<Tab>, cx: &mut App) {
     let Some(glass_rect) = host::visible_glass_rect_on(mon, Kind::Right, cx) else { return };
-    let Some((scale, work)) = host::home_work(cx) else { return };
+    let Some((scale, work)) = host::work_on(mon, cx) else { return };
     let island_glass = host::island_glass(Kind::Right, cx).unwrap_or_else(|| Rc::new(RefCell::new(IslandGlass::new())));
 
     let (snap, history, heat_on, heat_tripped, top_up_force, heat_note, sampler_arc) = {
@@ -311,6 +381,10 @@ fn show(mon: MonId, select_tab: Option<Tab>, cx: &mut App) {
         v.heat_protection = heat_on;
         v.heat_tripped = heat_tripped;
         v.top_up_force = top_up_force;
+        // (a message from the last time the panel was open says nothing now)
+        if !was_shown {
+            v.status_note = None;
+        }
         if let Some(n) = heat_note {
             v.status_note = Some(n);
         }
@@ -443,6 +517,13 @@ pub(super) struct SysMonView {
     top_up_force: bool,
     status_note: Option<String>,
     open_spring: AnimSpring,
+    /// The process whose X was clicked once, and when.
+    end_armed: Option<(u32, Instant)>,
+}
+
+/// Whether a click on `pid`'s X at `now` ends it: it was clicked before, lately, and not so lately that it was a double click.
+fn confirms_end(armed: Option<(u32, Instant)>, pid: u32, now: Instant) -> bool {
+    armed.is_some_and(|(p, at)| p == pid && (Duration::from_millis(400)..END_CONFIRM).contains(&now.saturating_duration_since(at)))
 }
 
 impl SysMonView {
@@ -471,6 +552,7 @@ impl SysMonView {
             top_up_force,
             status_note: None,
             open_spring: AnimSpring::new(220.0, 0.0),
+            end_armed: None,
         }
     }
 
@@ -509,12 +591,12 @@ impl SysMonView {
                 match sysmon::set_conservation(false) {
                     Ok(next) => {
                         self.snap.conservation = next;
-                        self.status_note = Some("Top Up ON â€” Bypass disabled & force charging to 100%".into());
+                        self.status_note = Some("Top Up ON — Bypass disabled & force charging to 100%".into());
                     }
                     Err(err) => self.status_note = Some(err),
                 }
             } else {
-                self.status_note = Some("Top Up ON â€” Force charging to 100% (overrides Heat Guard)".into());
+                self.status_note = Some("Top Up ON — Force charging to 100% (overrides Heat Guard)".into());
             }
         } else {
             // Top Up OFF: re-check Heat Protection immediately
@@ -525,7 +607,7 @@ impl SysMonView {
             };
             self.snap = snap_copy;
             self.heat_tripped = host_mut(cx).heat_tripped;
-            self.status_note = note.or_else(|| Some("Top Up OFF â€” normal charging rules active".into()));
+            self.status_note = note.or_else(|| Some("Top Up OFF — normal charging rules active".into()));
         }
         cx.notify();
     }
@@ -542,7 +624,7 @@ impl SysMonView {
             };
             self.snap = snap_copy;
             self.heat_tripped = host_mut(cx).heat_tripped;
-            self.status_note = note.or_else(|| Some("Heat Protection ON â€” pauses charging at â‰¥ 40°C".into()));
+            self.status_note = note.or_else(|| Some("Heat Protection ON — pauses charging at ≥ 40°C".into()));
         } else {
             self.heat_tripped = false;
             host_mut(cx).heat_tripped = false;
@@ -556,9 +638,9 @@ impl SysMonView {
         toggles::set_awake(next);
         self.awake_on = toggles::is_awake();
         self.status_note = Some(if self.awake_on {
-            "EasyAwake ON â€” display & sleep prevented".into()
+            "EasyAwake ON — display & sleep prevented".into()
         } else {
-            "EasyAwake OFF â€” normal sleep restored".into()
+            "EasyAwake OFF — normal sleep restored".into()
         });
         cx.notify();
     }
@@ -1018,7 +1100,8 @@ fn compact_core_rings(cores: &[u8]) -> Vec<u8> {
 
 // ---------------------------------------------------------------- Tab Views
 
-fn render_cpu_tab(s: &Snapshot, hist: &VecDeque<(u8, u8)>, fahrenheit: bool, allow_end: bool, fg: Hsla, track: Hsla, sep: Hsla) -> AnyElement {
+#[allow(clippy::too_many_arguments)]
+fn render_cpu_tab(s: &Snapshot, hist: &VecDeque<(u8, u8)>, fahrenheit: bool, allow_end: bool, fg: Hsla, track: Hsla, sep: Hsla, armed: Option<(u32, Instant)>, cx: &mut Context<SysMonView>) -> AnyElement {
     let cpu_right = match (s.cpu_ghz, s.cpu_temp_c) {
         (Some(g), Some(t)) => format!("{g:.2} GHz, {}", format_temp(t, fahrenheit, false)),
         (Some(g), None) => format!("{g:.2} GHz"),
@@ -1106,6 +1189,7 @@ fn render_cpu_tab(s: &Snapshot, hist: &VecDeque<(u8, u8)>, fahrenheit: bool, all
                 .child(div().text_size(px(9.5)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.62, ..fg }).child("PROCESSES"))
                 .children(s.top_cpu_procs.iter().take(5).enumerate().map(|(ix, p)| {
                     let pid = p.pid;
+                    let asking = armed.is_some_and(|(a, at)| a == pid && at.elapsed() < END_CONFIRM);
                     h_flex()
                         .w_full()
                         .gap(px(4.0))
@@ -1117,7 +1201,7 @@ fn render_cpu_tab(s: &Snapshot, hist: &VecDeque<(u8, u8)>, fahrenheit: bool, all
                             d.child(
                                 div()
                                     .id(("sysmon-end-cpu", ix))
-                                    .w(px(16.0))
+                                    .min_w(px(16.0))
                                     .h(px(16.0))
                                     .rounded(px(4.0))
                                     .flex()
@@ -1125,11 +1209,23 @@ fn render_cpu_tab(s: &Snapshot, hist: &VecDeque<(u8, u8)>, fahrenheit: bool, all
                                     .justify_center()
                                     .cursor_pointer()
                                     .hover(|st| st.bg(rgba(0xEF444433)))
-                                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                    .on_mouse_down(MouseButton::Left, cx.listener(move |me, _, _, cx| {
                                         cx.stop_propagation();
-                                        rf_win::dock::winops::end_pid(pid);
-                                    })
-                                    .child(Icon::new(L::X).size(px(10.0)).text_color(Hsla { a: 0.65, ..fg })),
+                                        if confirms_end(me.end_armed, pid, Instant::now()) {
+                                            me.end_armed = None;
+                                            rf_win::dock::winops::end_pid(pid);
+                                        } else {
+                                            me.end_armed = Some((pid, Instant::now()));
+                                        }
+                                        cx.notify();
+                                    }))
+                                    .map(|d| {
+                                        if asking {
+                                            d.px(px(4.0)).text_size(px(10.0)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(RED_RGB)).child("End?")
+                                        } else {
+                                            d.child(Icon::new(L::X).size(px(10.0)).text_color(Hsla { a: 0.65, ..fg }))
+                                        }
+                                    }),
                             )
                         })
                 })),
@@ -1250,7 +1346,8 @@ fn render_memory_tab(s: &Snapshot, fg: Hsla, track: Hsla, sep: Hsla) -> AnyEleme
         .into_any_element()
 }
 
-fn render_sensors_tab(s: &Snapshot, fahrenheit: bool, _show_fans: bool, fg: Hsla, track: Hsla, sep: Hsla) -> AnyElement {
+fn render_sensors_tab(s: &Snapshot, fahrenheit: bool, show_gpu_fan: bool, fg: Hsla, track: Hsla, sep: Hsla) -> AnyElement {
+    let fans: Vec<_> = s.fan_rpms.iter().filter(|f| show_gpu_fan || f.name != "GPU Fan").take(12).collect();
     let cpu_t = s.cpu_temp_c.map_or_else(|| "--".into(), |t| format_temp(t, fahrenheit, false));
     let cpu_f = s.cpu_temp_c.map_or(0.0, |t| (t / 100.0).clamp(0.0, 1.0));
     let cpu_sub = s.cpu_ghz.map_or_else(|| "CPU".into(), |g| format!("{g:.2}GHz"));
@@ -1313,6 +1410,15 @@ fn render_sensors_tab(s: &Snapshot, fahrenheit: bool, _show_fans: bool, fg: Hsla
                     v_flex()
                         .w_full()
                         .gap(px(3.0))
+                        .when(!fans.is_empty(), |d| {
+                            d.child(div().text_size(px(9.5)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.62, ..fg }).child("FANS")).children(fans.iter().map(|f| {
+                                h_flex()
+                                    .w_full()
+                                    .justify_between()
+                                    .child(div().text_size(px(11.0)).text_color(Hsla { a: 0.85, ..fg }).child(f.name.clone()))
+                                    .child(div().text_size(px(11.0)).font_weight(FontWeight::MEDIUM).text_color(fg).child(format!("{:.0} {}", f.value, f.unit)))
+                            }))
+                        })
                         .child(div().text_size(px(9.5)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.62, ..fg }).child("AMPERAGE"))
                         .child(kv_row("Battery", if b.present { format!("{:+.0} mA", b.current_a * 1000.0) } else { "--".into() }, fg)),
                 )
@@ -1440,7 +1546,7 @@ impl Render for SysMonView {
 
         let body = match self.tab {
             Tab::Combined => render_combined_tab(s, &self.cpu_history, fahrenheit, show_net, show_fans, fg, track, sep),
-            Tab::Cpu => render_cpu_tab(s, &self.cpu_history, fahrenheit, allow_end, fg, track, sep),
+            Tab::Cpu => render_cpu_tab(s, &self.cpu_history, fahrenheit, allow_end, fg, track, sep, self.end_armed, cx),
             Tab::Memory => render_memory_tab(s, fg, track, sep),
             Tab::Sensors => render_sensors_tab(s, fahrenheit, show_fans, fg, track, sep),
             Tab::EasyBattery => super::easybattery_view::render(
@@ -1596,8 +1702,47 @@ impl Render for SysMonView {
                                 }),
                             )),
                     )
+                    // What the last battery action did, or why it could not
+                    .when_some(self.status_note.clone().filter(|_| self.tab == Tab::EasyBattery), |d, note| {
+                        d.child(div().w_full().flex_shrink_0().text_size(px(10.5)).text_color(Hsla { a: 0.80, ..fg }).child(note))
+                    })
                     // Active Component View
                     .child(div().w_full().flex_1().min_h_0().overflow_hidden().flex().flex_col().child(body)),
             )
+    }
+}
+
+#[cfg(test)]
+mod heat_tests {
+    use super::{HeatStep, heat_step};
+
+    #[test]
+    fn charging_pauses_when_hot_and_comes_back_when_cool() {
+        assert_eq!(heat_step(Some(41.0), true, false, false, false), HeatStep::Pause);
+        assert_eq!(heat_step(Some(39.0), true, false, true, true), HeatStep::Keep);
+        assert_eq!(heat_step(Some(38.0), true, false, true, true), HeatStep::Resume);
+        // the user's own charge limit is never taken off
+        assert_eq!(heat_step(Some(20.0), true, false, true, false), HeatStep::Keep);
+        // switched off, topped up or no sensor: a pause of ours is undone
+        assert_eq!(heat_step(Some(45.0), false, false, true, true), HeatStep::Resume);
+        assert_eq!(heat_step(Some(45.0), true, true, true, true), HeatStep::Resume);
+        assert_eq!(heat_step(None, true, false, true, true), HeatStep::Resume);
+        assert_eq!(heat_step(Some(45.0), false, false, false, false), HeatStep::Keep);
+    }
+}
+
+#[cfg(test)]
+mod end_confirm_tests {
+    use super::{Duration, Instant, confirms_end};
+
+    #[test]
+    fn a_program_is_ended_only_on_a_second_click_that_is_not_a_double_click() {
+        let at = Instant::now();
+        let later = |ms| at + Duration::from_millis(ms);
+        assert!(!confirms_end(None, 100, at));
+        assert!(!confirms_end(Some((100, at)), 100, later(150)));
+        assert!(confirms_end(Some((100, at)), 100, later(1000)));
+        assert!(!confirms_end(Some((100, at)), 200, later(1000)));
+        assert!(!confirms_end(Some((100, at)), 100, later(5000)));
     }
 }

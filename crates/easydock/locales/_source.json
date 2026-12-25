@@ -18918,5 +18918,29 @@
   "key": "invalid SFTP address",
   "tr": "invalid SFTP address",
   "en": "invalid SFTP address"
+ },
+ {
+  "id": "289328f8",
+  "key": "Sonlandırmak için tekrar seçin",
+  "tr": "Sonlandırmak için tekrar seçin",
+  "en": "Choose again to end it"
+ },
+ {
+  "id": "dc49440d",
+  "key": "Odak süresi doldu",
+  "tr": "Odak süresi doldu",
+  "en": "Focus time is up"
+ },
+ {
+  "id": "795bb9a2",
+  "key": "Takvim bağlantısı okunamadı",
+  "tr": "Takvim bağlantısı okunamadı",
+  "en": "The calendar link could not be read"
+ },
+ {
+  "id": "c78b0803",
+  "key": "Geri alındı",
+  "tr": "Geri alındı",
+  "en": "Undone"
  }
 ]

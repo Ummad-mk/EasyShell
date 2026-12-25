@@ -68,6 +68,7 @@ use super::lens::LensSet;
 use super::rest::{self, Care};
 use super::retry::SessionRetry;
 use super::reveal::AffinityReveal;
+use super::wake;
 use super::watch;
 use super::wgc::{self, Access, Exclusion, Power};
 use super::{CaptureMode, Cmd, GlassOptions, GlassState, Shadow, set_mode};
@@ -116,6 +117,8 @@ const FROZEN_NET: Duration = Duration::from_millis(1000);
 /// The pauses before a capture session that could not be opened again (after it had worked in this run) is tried once more. A failure
 /// after the last of them is a real one: the process goes over to Desktop Duplication.
 const REOPEN_PAUSES: [Duration; 3] = [Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(5)];
+/// Breaks further apart than this are separate events (`Reopen::broke`).
+const BREAKS_FORGOTTEN_AFTER: Duration = Duration::from_secs(60);
 const POWER_CHECK_EVERY: Duration = Duration::from_secs(15);
 const STATS_EVERY: Duration = Duration::from_secs(5);
 const DEVICE_CHECK_EVERY: Duration = Duration::from_secs(2);
@@ -950,6 +953,8 @@ enum Retry {
 struct Reopen {
     /// Per monitor: failures in a row, and when the next attempt may be made.
     failed: BTreeMap<isize, (usize, Instant)>,
+    /// Per monitor: sessions that opened and then broke, and when the last one did.
+    broken: BTreeMap<isize, (usize, Instant)>,
 }
 
 impl Reopen {
@@ -974,6 +979,31 @@ impl Reopen {
 
     fn opened(&mut self, hmon: isize) {
         self.failed.remove(&hmon);
+    }
+
+    /// A session that was open broke. Each break within `BREAKS_FORGOTTEN_AFTER` of the last one waits longer; a fourth one is a
+    /// real failure. (Counted apart from `failed`: a session that opens fine and breaks at once must still come to an end.)
+    fn broke(&mut self, hmon: isize, now: Instant) -> Retry {
+        let n = match self.broken.get(&hmon) {
+            Some((n, at)) if now.saturating_duration_since(*at) < BREAKS_FORGOTTEN_AFTER => *n,
+            _ => 0,
+        };
+        match REOPEN_PAUSES.get(n) {
+            Some(pause) => {
+                self.broken.insert(hmon, (n + 1, now));
+                self.failed.insert(hmon, (0, now + *pause));
+                Retry::Later
+            }
+            None => {
+                self.broken.remove(&hmon);
+                Retry::GiveUp
+            }
+        }
+    }
+
+    /// A failure just after a wake: try again after a pause that grows with the time awake, and count nothing against the monitor.
+    fn after_wake(&mut self, hmon: isize, woke_at: Option<Instant>, now: Instant) {
+        self.failed.insert(hmon, (0, now + wake::pause(woke_at, now)));
     }
 }
 
@@ -1045,6 +1075,9 @@ struct Engine {
     reveal_until: Option<Instant>,
     /// True between `Cmd::Suspend` and `Cmd::Resume` so the engine parks at 0% GPU/CPU without DXGI stalls.
     suspended: bool,
+    /// When the PC last woke: no capture is opened for `RESUME_SETTLE`, and a session that fails within `WAKE_GRACE` is tried
+    /// again instead of turning the engine over to Desktop Duplication (`wake.rs`).
+    woke_at: Option<Instant>,
 }
 
 /// The multithreaded WinRT apartment of the engine thread: entered before any WinRT object is touched, left when the thread ends (also
@@ -1125,6 +1158,7 @@ impl Engine {
             reveal: None,
             reveal_until: None,
             suspended: false,
+            woke_at: None,
         }
     }
 
@@ -1217,8 +1251,12 @@ impl Engine {
                 self.suspended = false;
                 self.instant_flushes = 0;
                 self.reopen = Reopen::default();
-                // Wait briefly after OS wake so DWM & the GPU driver finish settling before opening fresh WGC/DXGI captures.
-                self.session_retry = Some(SessionRetry::new(Instant::now()));
+                // No capture is opened until DWM and the GPU driver have had time to settle (`sync_monitors`).
+                self.woke_at = Some(Instant::now());
+                // (a fallback that was already in use starts its schedule again)
+                if self.session_retry.is_some() {
+                    self.session_retry = Some(SessionRetry::new(Instant::now()));
+                }
                 self.input_desktop = None;
                 self.throttle = None;
                 self.cover_due = true;
@@ -1725,6 +1763,9 @@ impl Engine {
             self.mons.remove(&k);
         }
         let now = Instant::now();
+        if wake::settling(self.woke_at, now) {
+            return;
+        }
         // A capture opened while the lock screen (or a secure desktop) is the input desktop is made from the wrong desktop and never
         // delivers a frame; the windows then stay `Starting` and paint their own fill for good. Wait for the user's desktop first:
         // the loop turns again (and comes back here) while a visible window wants a capture.
@@ -1870,6 +1911,12 @@ impl Engine {
                 }
                 // Sessions worked in this run: this failure is probably a passing one (a display waking up, a mode change). The
                 // windows keep their last picture and the session is tried again after a pause; only repeated failures change the backend.
+                // Just after a wake a failure says nothing yet: keep the last picture and try again.
+                Some(Err(why)) if self.session_worked && wake::in_grace(self.woke_at, Instant::now()) => {
+                    log::info!("glass: the capture session of monitor {hmon:#x} could not be opened just after wake ({why}); trying again shortly");
+                    self.reopen.after_wake(hmon, self.woke_at, Instant::now());
+                    return;
+                }
                 Some(Err(why)) if self.session_worked && self.reopen.failed(hmon, Instant::now()) == Retry::Later => {
                     log::info!("glass: the capture session of monitor {hmon:#x} could not be opened again ({why}); trying again shortly");
                     return;
@@ -1994,6 +2041,22 @@ impl Engine {
                 }
                 MonError::Monitor(why) => self.fail_on_monitor(hmon, &why),
                 MonError::Backend(why) => {
+                    // A capture that breaks is opened again, like one that could not be opened: a display that resets (at wake, at
+                    // a mode change) breaks it once and is fine a second later. The windows keep their last picture meanwhile.
+                    let now = Instant::now();
+                    if self.mode == CaptureMode::Session {
+                        self.mons.remove(&hmon);
+                        let retry = if wake::in_grace(self.woke_at, now) {
+                            self.reopen.after_wake(hmon, self.woke_at, now);
+                            Retry::Later
+                        } else {
+                            self.reopen.broke(hmon, now)
+                        };
+                        if retry == Retry::Later {
+                            log::info!("glass: the capture session of monitor {hmon:#x} broke ({why}); opening it again shortly");
+                            continue;
+                        }
+                    }
                     // the windows are not failed: Desktop Duplication takes over for all of them (opened on the next turn)
                     self.use_affinity(&why, true, true);
                     return waited;
@@ -2212,6 +2275,21 @@ impl Engine {
 
     /// Lets go of the captures and the device. The next device made chooses the backend anew.
     fn release_gfx(&mut self) {
+        // what the windows hold belongs to the device that is going: their next draw makes it again
+        let keys: Vec<isize> = self.wins.keys().copied().collect();
+        if let Some(gfx) = &self.gfx {
+            for w in self.wins.values() {
+                if let Some(t) = &w.target {
+                    unsafe { t.remove(gfx) };
+                }
+            }
+        }
+        for w in self.wins.values_mut() {
+            w.target = None;
+            w.region = None;
+            w.presented = None;
+            w.had_picture = false;
+        }
         self.mons.clear();
         self.parked = Parking::default();
         self.reopen = Reopen::default();
@@ -2224,7 +2302,11 @@ impl Engine {
         self.access_job = None;
         self.mode = CaptureMode::Off;
         set_mode(CaptureMode::Off);
+        // (the windows that stay attached stay left out of the capture that comes next)
         self.excl = Exclusion::default();
+        for k in keys {
+            self.excl.attach(k);
+        }
         self.foreign = Foreign::default();
         self.foreign_seen = false;
         super::set_not_front(BTreeSet::new());

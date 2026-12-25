@@ -20,6 +20,8 @@ use crate::settings::{MacWidgetId, ThemePref};
 #[derive(Clone)]
 pub struct MacWidgetFeed {
     pub local: ClockTime,
+    /// The user's short time runs 0 to 23.
+    pub h24: bool,
     pub batteries: Vec<DeviceBattery>,
     pub world: Vec<WorldCityTime>,
     pub screen_time: ScreenTimeSnapshot,
@@ -37,6 +39,31 @@ pub struct MacWidgetFeed {
     pub dark: bool,
     pub theme: ThemePref,
     pub opacity: f32,
+    /// The first day of the week, 0 Monday .. 6 Sunday.
+    pub first_dow: u8,
+}
+
+impl MacWidgetFeed {
+    /// Whether the widget `id` draws something else from this feed than from `old`. (The digital clock reads the time when it is
+    /// drawn: it is drawn every time and not asked about here.)
+    pub fn differs_for(&self, old: &MacWidgetFeed, id: MacWidgetId) -> bool {
+        if self.h24 != old.h24 || (self.dark, self.theme, self.opacity) != (old.dark, old.theme, old.opacity) {
+            return true;
+        }
+        let day = |f: &MacWidgetFeed| (f.local.year, f.local.month, f.local.day);
+        match id {
+            MacWidgetId::DigitalClock => false,
+            MacWidgetId::MonthCalendar => (day(self), self.first_dow) != (day(old), old.first_dow),
+            MacWidgetId::Batteries => self.batteries != old.batteries,
+            MacWidgetId::WorldClock => self.world != old.world,
+            MacWidgetId::ScreenTime => self.screen_time != old.screen_time,
+            MacWidgetId::Weather => {
+                (self.obs != old.obs || self.city != old.city || self.hourly != old.hourly || self.temp_f != old.temp_f || self.local.hour != old.local.hour)
+                    || (self.feels_like_c, self.humidity_pct, self.wind_kph) != (old.feels_like_c, old.humidity_pct, old.wind_kph)
+                    || (self.precip_prob, self.uv_index, self.high_c, self.low_c) != (old.precip_prob, old.uv_index, old.high_c, old.low_c)
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -189,21 +216,20 @@ fn weekday_index(y: u16, m: u8, d: u8) -> usize {
     ((year + year / 4 - year / 100 + year / 400 + T[mon - 1] + i32::from(d)).rem_euclid(7)) as usize
 }
 
+/// `16:05` on a 24 hour clock, `4:05` on a 12 hour one (the AM or PM beside it is the caller's).
+fn hour_minute(hour: u8, minute: u8, h24: bool) -> String {
+    let h = if h24 { hour } else { (hour + 11) % 12 + 1 };
+    format!("{h}:{minute:02}")
+}
+
 // ------------------------------------------------------------------ 1. Digital Clock (60 perimeter ticks + date & AM/PM)
 
 fn render_digital_clock(feed: &MacWidgetFeed) -> AnyElement {
     let s = widget_surface(feed);
     let dim_tick: Hsla = Hsla { a: 0.22, ..s.fg };
     let sec = feed.local.second;
-    let h12 = if feed.local.hour == 0 {
-        12
-    } else if feed.local.hour > 12 {
-        feed.local.hour - 12
-    } else {
-        feed.local.hour
-    };
     let am_pm = if feed.local.hour < 12 { "AM" } else { "PM" };
-    let time_str = format!("{h12}:{:02}", feed.local.minute);
+    let time_str = hour_minute(feed.local.hour, feed.local.minute, feed.h24);
     const WDAYS: [&str; 7] = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
     const MONS: [&str; 12] = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
     let wd = WDAYS[weekday_index(feed.local.year, feed.local.month, feed.local.day)];
@@ -283,6 +309,7 @@ fn render_digital_clock(feed: &MacWidgetFeed) -> AnyElement {
                         .line_height(px(10.0))
                         .font_weight(FontWeight::BOLD)
                         .text_color(s.accent)
+                        .when(feed.h24, |d| d.invisible())
                         .child(am_pm),
                 )
                 .child(
@@ -313,14 +340,15 @@ fn render_month_calendar(feed: &MacWidgetFeed) -> AnyElement {
     let m = feed.local.month;
     let d = feed.local.day;
     let today = calendar::Date::new(y, m, d).unwrap_or_else(calendar::Date::first);
-    let cells = calendar::month_grid(y, m, 0, Some(today));
+    let cells = calendar::month_grid(y, m, feed.first_dow, Some(today));
 
     const MONTHS: [&str; 12] = [
         "JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE",
         "JULY", "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER",
     ];
     let month_name = MONTHS.get(usize::from(m.saturating_sub(1))).copied().unwrap_or("MONTH");
-    let day_hdr = ["M", "T", "W", "T", "F", "S", "S"];
+    let mut day_hdr = ["M", "T", "W", "T", "F", "S", "S"];
+    day_hdr.rotate_left(usize::from(feed.first_dow % 7));
 
     v_flex()
         .size_full()
@@ -468,131 +496,92 @@ fn render_batteries(feed: &MacWidgetFeed) -> AnyElement {
         .py(px(12.0))
         .items_center()
         .justify_between()
-        .children((0..4usize).map(|idx| {
-            if let Some(dev) = feed.batteries.get(idx) {
-                let frac = f32::from(dev.percent) / 100.0;
-                let ring_col = if dev.charging {
-                    green
-                } else if dev.percent <= 10 {
-                    red
-                } else if dev.percent <= 25 {
-                    amber
-                } else if idx == 0 {
-                    green
-                } else {
-                    s.accent
-                };
-                let icon = device_icon(dev.kind);
-                let name = short_device_label(dev);
-                v_flex()
-                    .w(px(74.0))
-                    .items_center()
-                    .gap(px(5.0))
-                    .child(
-                        div()
-                            .relative()
-                            .size(px(58.0))
-                            .child(
-                                canvas(
-                                    move |_, _, _| {},
-                                    move |bounds, _, window, _| {
-                                        let cx_p = f32::from(bounds.origin.x) + f32::from(bounds.size.width) * 0.5;
-                                        let cy_p = f32::from(bounds.origin.y) + f32::from(bounds.size.height) * 0.5;
-                                        let r = f32::from(bounds.size.width) * 0.5 - 4.0;
-                                        paint_battery_arc(window, cx_p, cy_p, r, frac, track, ring_col);
-                                    },
-                                )
-                                .size_full(),
-                            )
-                            .child(
-                                div()
-                                    .absolute()
-                                    .inset_0()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .child(Icon::new(icon).size(px(20.0)).text_color(s.fg)),
-                            )
-                            .when(dev.charging, |d| {
-                                d.child(
-                                    div()
-                                        .absolute()
-                                        .right(px(0.0))
-                                        .bottom(px(0.0))
-                                        .size(px(16.0))
-                                        .rounded_full()
-                                        .bg(green)
-                                        .border_1()
-                                        .border_color(s.bg)
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .child(Icon::new(L::Zap).size(px(9.0)).text_color(rgb(0x09090B))),
-                                )
-                            }),
-                    )
-                    .child(
-                        v_flex()
-                            .w_full()
-                            .items_center()
-                            .gap(px(1.0))
-                            .child(
-                                div()
-                                    .text_size(px(13.0))
-                                    .line_height(px(14.5))
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(s.fg)
-                                    .child(format!("{}%", dev.percent)),
-                            )
-                            .child(
-                                div()
-                                    .max_w(px(72.0))
-                                    .truncate()
-                                    .text_size(px(9.0))
-                                    .line_height(px(10.5))
-                                    .text_color(s.muted)
-                                    .child(name),
-                            ),
-                    )
+        .when(feed.batteries.is_empty(), |d| d.justify_center().text_size(px(12.0)).text_color(s.muted).child("No devices with a battery"))
+        .children(feed.batteries.iter().take(4).enumerate().map(|(idx, dev)| {
+            let frac = f32::from(dev.percent) / 100.0;
+            let ring_col = if dev.charging {
+                green
+            } else if dev.percent <= 10 {
+                red
+            } else if dev.percent <= 25 {
+                amber
+            } else if idx == 0 {
+                green
             } else {
-                v_flex()
-                    .w(px(74.0))
-                    .items_center()
-                    .gap(px(5.0))
-                    .child(
-                        div()
-                            .relative()
-                            .size(px(58.0))
-                            .child(
-                                canvas(
-                                    move |_, _, _| {},
-                                    move |bounds, _, window, _| {
-                                        let cx_p = f32::from(bounds.origin.x) + f32::from(bounds.size.width) * 0.5;
-                                        let cy_p = f32::from(bounds.origin.y) + f32::from(bounds.size.height) * 0.5;
-                                        let r = f32::from(bounds.size.width) * 0.5 - 4.0;
-                                        paint_battery_arc(window, cx_p, cy_p, r, 0.0, track, track);
-                                    },
-                                )
-                                .size_full(),
+                s.accent
+            };
+            let icon = device_icon(dev.kind);
+            let name = short_device_label(dev);
+            v_flex()
+                .w(px(74.0))
+                .items_center()
+                .gap(px(5.0))
+                .child(
+                    div()
+                        .relative()
+                        .size(px(58.0))
+                        .child(
+                            canvas(
+                                move |_, _, _| {},
+                                move |bounds, _, window, _| {
+                                    let cx_p = f32::from(bounds.origin.x) + f32::from(bounds.size.width) * 0.5;
+                                    let cy_p = f32::from(bounds.origin.y) + f32::from(bounds.size.height) * 0.5;
+                                    let r = f32::from(bounds.size.width) * 0.5 - 4.0;
+                                    paint_battery_arc(window, cx_p, cy_p, r, frac, track, ring_col);
+                                },
                             )
-                            .child(
+                            .size_full(),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(Icon::new(icon).size(px(20.0)).text_color(s.fg)),
+                        )
+                        .when(dev.charging, |d| {
+                            d.child(
                                 div()
                                     .absolute()
-                                    .inset_0()
+                                    .right(px(0.0))
+                                    .bottom(px(0.0))
+                                    .size(px(16.0))
+                                    .rounded_full()
+                                    .bg(green)
+                                    .border_1()
+                                    .border_color(s.bg)
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .child(Icon::new(L::Bluetooth).size(px(16.0)).text_color(Hsla { a: 0.28, ..s.muted })),
-                            ),
-                    )
-                    .child(
-                        v_flex()
-                            .items_center()
-                            .gap(px(1.0))
-                            .child(div().text_size(px(12.0)).text_color(Hsla { a: 0.45, ..s.muted }).child("--"))
-                            .child(div().text_size(px(9.0)).text_color(Hsla { a: 0.45, ..s.muted }).child("Empty")),
-                    )
-            }
+                                    .child(Icon::new(L::Zap).size(px(9.0)).text_color(rgb(0x09090B))),
+                            )
+                        }),
+                )
+                .child(
+                    v_flex()
+                        .w_full()
+                        .items_center()
+                        .gap(px(1.0))
+                        .child(
+                            div()
+                                .text_size(px(13.0))
+                                .line_height(px(14.5))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(s.fg)
+                                .child(format!("{}%", dev.percent)),
+                        )
+                        .child(
+                            div()
+                                .max_w(px(72.0))
+                                .truncate()
+                                .text_size(px(9.0))
+                                .line_height(px(10.5))
+                                .text_color(s.muted)
+                                .child(name),
+                        ),
+                )
         }))
         .into_any_element()
 }
@@ -618,7 +607,11 @@ fn render_world_clock(feed: &MacWidgetFeed) -> AnyElement {
             let dial_border: Hsla = if is_day { rgba(0x00000018).into() } else { rgba(0xFFFFFF22).into() };
             let hand_col: Hsla = if is_day { rgb(0x111827).into() } else { rgb(0xF8FAFC).into() };
             let tick_col: Hsla = if is_day { rgba(0x11182766).into() } else { rgba(0xFFFFFF66).into() };
-            let digital = format!("{:02}:{:02}", city.hour, city.minute);
+            let digital = if feed.h24 {
+                format!("{:02}:{:02}", city.hour, city.minute)
+            } else {
+                format!("{} {}", hour_minute(city.hour, city.minute, false), if city.hour < 12 { "AM" } else { "PM" })
+            };
 
             v_flex()
                 .w(px(76.0))
@@ -812,10 +805,7 @@ fn render_screen_time(feed: &MacWidgetFeed) -> AnyElement {
                         .justify_between()
                         .text_size(px(8.5))
                         .text_color(s.muted)
-                        .child("12 AM")
-                        .child("6 AM")
-                        .child("12 PM")
-                        .child("6 PM"),
+                        .children(if feed.h24 { ["00", "06", "12", "18", "24"] } else { ["12 AM", "6 AM", "12 PM", "6 PM", "12 AM"] }),
                 ),
         )
         .child(
@@ -917,8 +907,8 @@ fn render_weather(feed: &MacWidgetFeed) -> AnyElement {
     let cur_temp = feed.obs.map_or_else(|| "--°".into(), |o| fmt_deg(o.temp_c, feed.temp_f));
     let cur_is_day = feed.obs.is_none_or(|o| o.is_day);
     let cur_code = feed.obs.map_or(0, |o| o.code);
-    let cur_word = rf_win::weather::condition(cur_code);
-    let cond_label = format!("{cur_word:?}");
+    // (before the first reading there is no code: 0 would read as a clear sky)
+    let cond_label = feed.obs.and_then(|o| super::weather_text::code_label(o.code)).unwrap_or(if feed.obs.is_some() { "" } else { "No weather yet" });
     let hl_str = match (feed.high_c, feed.low_c) {
         (Some(hi), Some(lo)) => format!("H:{}  L:{}", fmt_deg(hi, feed.temp_f), fmt_deg(lo, feed.temp_f)),
         _ => String::new(),
@@ -963,7 +953,7 @@ fn render_weather(feed: &MacWidgetFeed) -> AnyElement {
                             h_flex()
                                 .gap(px(5.0))
                                 .items_center()
-                                .child(Icon::new(wx_icon(cur_code, cur_is_day)).size(px(17.0)).text_color(wx_icon_color(cur_code, cur_is_day, s.fg)))
+                                .when(feed.obs.is_some(), |d| d.child(Icon::new(wx_icon(cur_code, cur_is_day)).size(px(17.0)).text_color(wx_icon_color(cur_code, cur_is_day, s.fg))))
                                 .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(s.fg).child(cond_label)),
                         )
                         .when(!hl_str.is_empty(), |d| d.child(div().text_size(px(9.5)).text_color(s.muted).child(hl_str)))
@@ -1111,6 +1101,7 @@ pub fn assemble_feed(dark: bool, bg: BgWidgetSnapshot, cx: &App) -> MacWidgetFee
 
     MacWidgetFeed {
         local: rf_win::dock::clock::local_time(),
+        h24: rf_win::dock::clock::system_formats().time.contains('H'),
         batteries: bg.batteries,
         world: bg.world,
         screen_time: bg.screen_time,
@@ -1128,6 +1119,7 @@ pub fn assemble_feed(dark: bool, bg: BgWidgetSnapshot, cx: &App) -> MacWidgetFee
         dark,
         theme: super::host::effective_panel_theme(cx),
         opacity: super::host::effective_panel_opacity(cx),
+        first_dow: calendar::first_day_of_week(),
     }
 }
 
@@ -1159,5 +1151,61 @@ mod tests {
             assert!(w >= 160.0 && h >= 130.0);
         }
         assert_eq!(bits, 0b0011_1111);
+    }
+}
+
+#[cfg(test)]
+mod redraw_tests {
+    use super::{MacWidgetFeed, MacWidgetId};
+    use crate::settings::ThemePref;
+    use rf_win::dock::clock::ClockTime;
+
+    #[test]
+    fn a_widget_is_drawn_again_only_for_its_own_data() {
+        let local = ClockTime { year: 2026, month: 1, day: 2, hour: 3, minute: 4, second: 5, millisecond: 0 };
+        let old = MacWidgetFeed {
+            local,
+            batteries: Vec::new(),
+            world: Vec::new(),
+            screen_time: Default::default(),
+            obs: None,
+            city: "Lahore".into(),
+            feels_like_c: None,
+            humidity_pct: None,
+            wind_kph: None,
+            precip_prob: None,
+            uv_index: None,
+            high_c: None,
+            low_c: None,
+            hourly: Vec::new(),
+            temp_f: false,
+            dark: true,
+            theme: ThemePref::Dark,
+            opacity: 0.5,
+            h24: true,
+            first_dow: 0,
+        };
+        let mut new = old.clone();
+        new.local.second = 6;
+        assert!(MacWidgetId::ALL.iter().all(|&id| !new.differs_for(&old, id)), "a new second changes nothing but the clock");
+        new.screen_time.total_minutes = 1;
+        assert!(new.differs_for(&old, MacWidgetId::ScreenTime) && !new.differs_for(&old, MacWidgetId::Weather));
+        new.local.day = 3;
+        assert!(new.differs_for(&old, MacWidgetId::MonthCalendar) && !new.differs_for(&old, MacWidgetId::Batteries));
+        new.dark = false;
+        assert!(new.differs_for(&old, MacWidgetId::Batteries), "a new look draws every one");
+    }
+}
+
+#[cfg(test)]
+mod hour_tests {
+    use super::hour_minute;
+
+    #[test]
+    fn the_time_is_written_as_the_users_clock_runs() {
+        assert_eq!(hour_minute(0, 5, false), "12:05");
+        assert_eq!(hour_minute(12, 0, false), "12:00");
+        assert_eq!(hour_minute(16, 7, false), "4:07");
+        assert_eq!(hour_minute(16, 7, true), "16:07");
     }
 }

@@ -99,6 +99,47 @@ pub fn apply_shell_theme(st: &mut Settings, v: ThemePref) {
     };
 }
 
+/// Everything about looks and layout, taken from `from`: the defaults for "Reset", the copy made just before it for "Undo".
+/// What the user typed in (the city, the calendar link) and the pins stay as they are.
+fn copy_looks(to: &mut Settings, from: &Settings) {
+    to.theme = from.theme;
+    to.backdrop = from.backdrop;
+    to.animations = from.animations;
+    to.translucent_opacity = from.translucent_opacity;
+    to.dock_theme = from.dock_theme;
+    to.dock_opaque = from.dock_opaque;
+    to.dock_adaptive_tone = from.dock_adaptive_tone;
+    to.dock_corner_radius = from.dock_corner_radius;
+    to.dock_magnify = from.dock_magnify;
+    to.dock_layout_mode = from.dock_layout_mode;
+    to.dock_position = from.dock_position;
+    to.dock_edge_panel = from.dock_edge_panel;
+    to.dock_top_pill = from.dock_top_pill;
+    to.dock_motion = from.dock_motion;
+    to.dock_widgets = from.dock_widgets;
+    to.dock_hot_corners = from.dock_hot_corners;
+}
+
+/// The settings as they were before the last reset, kept on disk so that it can be undone after the Hub was closed.
+fn before_reset_path() -> Option<std::path::PathBuf> {
+    crate::settings::app_dir().map(|d| d.join("before-reset.json"))
+}
+
+fn reset_looks(cx: &mut App) {
+    let kept = before_reset_path().zip(serde_json::to_string(cx.global::<Settings>()).ok()).map(|(path, json)| std::fs::write(path, json));
+    if let Some(Err(e)) = kept {
+        log::warn!("settings: the copy to undo the reset with could not be written: {e}");
+    }
+    settings::update(cx, |st| copy_looks(st, &Settings::default()));
+}
+
+fn undo_reset(cx: &mut App) {
+    let Some(path) = before_reset_path() else { return };
+    let Some(before) = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str::<Settings>(&t).ok()) else { return };
+    settings::update(cx, |st| copy_looks(st, &before));
+    let _ = std::fs::remove_file(path);
+}
+
 pub fn apply_preset(st: &mut Settings, preset: HubPreset) {
     match preset {
         HubPreset::MacSequoia => {
@@ -289,11 +330,11 @@ impl Category {
 
     fn subtitle(self) -> &'static str {
         match self {
-            Category::Home => "Pick a 1-click desktop preset, preview your workspace live, and check EasySleep Shield health.",
+            Category::Home => "Pick a 1-click desktop preset and preview your workspace live.",
             Category::BarAndDock => "Click EasyBar modules directly to toggle them on or off, choose themes/glass, and tune advanced layout.",
             Category::Widgets => "Pin translucent EasyWidgets onto your desktop or Notification Center drawer.",
             Category::Performance => "Efficiency <-> Balanced <-> Performance lives on EasyBar (1 click); tune 80% EasyBattery bypass, thermal units & EasyStats here.",
-            Category::SystemAndHelp => "Instant zero-delay Windows startup, Emergency Taskbar Restore, Apple HIG spring physics, and guide.",
+            Category::SystemAndHelp => "Start with Windows, get the Windows taskbar back, set the motion, and read the guide.",
         }
     }
 
@@ -1044,7 +1085,7 @@ fn build_live_search_cards(
         })));
     }
     if matches_q("startup windows sign in boot auto start logon delay") {
-        out.push(card(p, L::Play, "Start EasyShell at Windows Startup (PT0S)", Some("Instant logon start without Explorer Run queue delay."), switch("sa-srch-startup", p, run_at_startup, on_startup_toggle)));
+        out.push(card(p, L::Play, "Start EasyShell at Windows Startup", Some("Instant logon start without Explorer Run queue delay."), switch("sa-srch-startup", p, run_at_startup, on_startup_toggle)));
     }
     if matches_q("enable easyshell dock toggle restore windows taskbar hide") {
         out.push(card(p, L::Power, "Enable EasyShell", Some("Start or stop the EasyShell dock process."), sw("sa-srch-dock-en", p, s.dock_enabled, |st, v| st.dock_enabled = v)));
@@ -1063,6 +1104,8 @@ pub struct SettingsAppView {
     run_at_startup: bool,
     conservation: rf_win::dock::sysmon::ConservationState,
     saved_snapshot: Option<Settings>,
+    /// "Reset Defaults" was clicked once and asks for a second click.
+    reset_armed: bool,
     active_preset: Option<HubPreset>,
     advanced_open: HashSet<AdvKey>,
 }
@@ -1094,10 +1137,34 @@ impl SettingsAppView {
             run_at_startup: rf_win::startup::autostart::is_enabled(),
             conservation: rf_win::dock::sysmon::ConservationState::default(),
             saved_snapshot: None,
+            reset_armed: false,
             active_preset: None,
             advanced_open: HashSet::new(),
         }
     }
+}
+
+/// When the report was last copied: the button says so for a moment.
+static DIAGNOSTICS_COPIED: parking_lot::Mutex<Option<std::time::Instant>> = parking_lot::Mutex::new(None);
+const COPIED_FOR: std::time::Duration = std::time::Duration::from_secs(2);
+
+fn diagnostics_label() -> &'static str {
+    if DIAGNOSTICS_COPIED.lock().is_some_and(|t| t.elapsed() < COPIED_FOR) { "Copied" } else { "Copy diagnostics" }
+}
+
+/// Puts the report for a bug on the clipboard (the log is read off the UI thread).
+fn copy_diagnostics(cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let report = cx.background_executor().spawn(async { crate::logfile::diagnostics() }).await;
+        cx.update(|cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(report));
+            *DIAGNOSTICS_COPIED.lock() = Some(std::time::Instant::now());
+            cx.refresh_windows();
+        });
+        cx.background_executor().timer(COPIED_FOR).await;
+        cx.update(|cx| cx.refresh_windows());
+    })
+    .detach();
 }
 
 pub fn open_window(cx: &mut App) {
@@ -1128,7 +1195,12 @@ pub fn open_window(cx: &mut App) {
 
 pub fn run_settings_app() {
     crate::background::DOCK_PROCESS.store(false, Ordering::Relaxed);
-    let _ = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).try_init();
+    crate::logfile::init(crate::logfile::HUB_LOG);
+    let prev_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        log::error!("hub panic: {info}");
+        prev_hook(info);
+    }));
     rf_win::window::set_app_id("com.easydock.app");
 
     let (guard, mut rx) = match rf_win::single_instance::acquire_app(SETTINGS_APP, "focus") {
@@ -1152,6 +1224,7 @@ pub fn run_settings_app() {
         theme::follow_system_accent(cx);
 
         open_window(cx);
+        follow_the_file(cx);
 
         cx.spawn(async move |cx| {
             while let Some(msg) = rx.next().await {
@@ -1164,6 +1237,35 @@ pub fn run_settings_app() {
 
         cx.set_quit_mode(gpui_kit::QuitMode::LastWindowClosed);
     });
+    settings::flush_saves();
+}
+
+/// The dock writes the settings too (a widget removed on the desktop, a tray icon moved): the Hub reads the file again when its
+/// date changes, so that it shows what is true and never writes an old value back. It also shows when a save failed.
+fn follow_the_file(cx: &mut App) {
+    fn stamp() -> Option<std::time::SystemTime> {
+        std::fs::metadata(settings::path()?).ok()?.modified().ok()
+    }
+    cx.spawn(async move |cx| {
+        let mut seen = stamp();
+        let mut failed = false;
+        loop {
+            cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
+            if settings::save_failed() != failed {
+                failed = !failed;
+                cx.update(|cx| cx.refresh_windows());
+            }
+            let now = cx.background_executor().spawn(async { stamp() }).await;
+            if now == seen {
+                continue;
+            }
+            let Some((_, file)) = cx.background_executor().spawn(async { Settings::load_followed() }).await else { continue };
+            if cx.update(|cx| settings::follow_others(file, cx)) {
+                seen = now;
+            }
+        }
+    })
+    .detach();
 }
 
 fn build_category(
@@ -1245,15 +1347,8 @@ fn build_category(
                 section(p, "1-CLICK WORKSPACE PRESETS (AUTO-SAVES SAFE SNAPSHOT)"),
             ];
             out.extend(bento_pairs(preset_cards));
-            out.push(section(p, "SYSTEM HEALTH & SLEEP SHIELD"));
+            out.push(section(p, "POWER"));
             out.extend(bento_pairs(vec![
-                card(
-                    p,
-                    L::ShieldCheck,
-                    "EasySleep Shield (v1.0.10-beta)",
-                    Some("Staggered post-wake GPU recovery, D3cold NVMe guard & 120ms taskbar timeout active to prevent wake lag."),
-                    pill_tag(p, "Armed", true),
-                ),
                 card(
                     p,
                     L::Zap,
@@ -1378,7 +1473,7 @@ fn build_category(
                     bento_sw("sa-run-div", p, L::Minus, "Running Apps Divider", "Divider between pins & running.", s.dock_running_divider, |st, v| st.dock_running_divider = v),
                     bento_sw("sa-lock-icons", p, L::Lock, "Lock App Order", "Prevent accidental drag reordering.", s.dock_lock_icons, |st, v| st.dock_lock_icons = v),
                     bento_sw("sa-clk-sec", p, L::Clock, "Show Clock Seconds", "Display live seconds in EasyClock.", s.dock_clock_seconds, |st, v| st.dock_clock_seconds = v),
-                    bento_sw("sa-min-flight", p, L::Sparkles, "Minimize Flight", "Windows DWM animates to Explorer's hidden taskbar (turn off to suppress).", s.dock_minimize_flight, |st, v| st.dock_minimize_flight = v),
+                    bento_sw("sa-min-flight", p, L::Sparkles, "Minimize Flight", "Windows flies a minimized window down to its hidden taskbar. Turn off to stop that.", s.dock_minimize_flight, |st, v| st.dock_minimize_flight = v),
                     bento_sw("sa-thin-max", p, L::Minimize2, "Compact When Maximized", "Squeeze dock when a window is maximized.", s.dock_thin_when_maximized, |st, v| st.dock_thin_when_maximized = v),
                     bento_sw("sa-ah-slide", p, L::ArrowDown, "Auto-Hide Slide", "Smoothly slide dock when auto-hiding.", s.dock_autohide_slide, |st, v| st.dock_autohide_slide = v),
                     bento_sw("sa-ah-win", p, L::Layers, "Auto-Hide on Overlap", "Hide dock only when a window touches it.", s.dock_autohide_windows, |st, v| st.dock_autohide_windows = v),
@@ -1401,12 +1496,6 @@ fn build_category(
                     ]
                 };
                 out.extend(bento_pairs(vec![
-                    card(p, L::Palette, "Icon Style (macOS 26)", Some("Uniform icon treatment across the dock."), dropdown("sa-icon-style", p, s.dock_icon_style, vec![
-                        (crate::settings::IconStyleMode::Default, "Default".into()),
-                        (crate::settings::IconStyleMode::Dark, "Dark".into()),
-                        (crate::settings::IconStyleMode::Clear, "Clear / Glass".into()),
-                        (crate::settings::IconStyleMode::Tinted, "Tinted".into()),
-                    ], |st, v| st.dock_icon_style = v)),
                     card(p, L::LayoutGrid, "Start Menu Style", Some("Choose macOS Launchpad/Tahoe or classic Windows 11."), dropdown("sa-start-style", p, s.dock_start_style, vec![
                         (crate::settings::StartStyle::MacOS, "macOS (Launchpad)".into()),
                         (crate::settings::StartStyle::Windows, "Windows 11".into()),
@@ -1586,7 +1675,6 @@ fn build_category(
                     bento_sw("sa-dnd", p, L::BellOff, "Do Not Disturb (DND)", "Silence badge notifications on EasyBar and Control Centre.", s.dock_dnd, |st, v| st.dock_dnd = v),
                     bento_sw("sa-mixer-mute", p, L::VolumeX, "Per-App Mixer Mute", "Mute toggles & device switcher in Control Centre.", s.dock_mixer_mute, |st, v| st.dock_mixer_mute = v),
                     bento_sw("sa-sysmon-fan", p, L::Fan, "GPU Fan % Readout", "Show NVIDIA GPU fan telemetry in Sensors.", s.dock_sysmon_gpu_fan, |st, v| st.dock_sysmon_gpu_fan = v),
-                    bento_sw("sa-sysmon-drives", p, L::HardDrive, "Show All Fixed Drives", "Monitor all drives instead of C:\\ only.", s.dock_sysmon_all_drives, |st, v| st.dock_sysmon_all_drives = v),
                     bento_sw("sa-sysmon-end", p, L::X, "Process End Task Button", "Terminate heavy CPU/RAM tasks from EasyStats.", s.dock_sysmon_end_task, |st, v| st.dock_sysmon_end_task = v),
                     bento_sw("sa-sysmon-net", p, L::Wifi, "Live Network Throughput", "Show Rx/Tx speeds in EasyStats and EasyBar.", s.dock_sysmon_net_speed, |st, v| st.dock_sysmon_net_speed = v),
                     bento_sw("sa-media-scrub", p, L::Play, "Media Timeline & EQ", "Interactive timeline seek & EQ presets in Now Playing.", s.dock_media_scrub, |st, v| st.dock_media_scrub = v),
@@ -1610,7 +1698,7 @@ fn build_category(
                 card(
                     p,
                     L::Play,
-                    "Start EasyShell at Windows Startup (Zero-Delay PT0S)",
+                    "Start EasyShell at Windows Startup",
                     Some("Registers an instant LogonTrigger task — bypasses Windows Explorer's startup delay cleanly."),
                     switch("sa-run-at-startup", p, run_at_startup, on_startup_toggle),
                 ),
@@ -1644,9 +1732,9 @@ fn build_category(
                 p,
                 AdvKey::MotionSprings,
                 adv_open,
-                "Apple HIG Spring Physics, Motion Mode & Factory Reset",
+                "Motion and Reset",
                 "Tune transition durations, hover speed, or restore EasyShell defaults.",
-                view,
+                view.clone(),
             ));
             if adv_open {
                 out.push(card(p, L::Zap, "Motion Mode", Some("Control hover and spring animations globally."), dropdown("sa-anim", p, s.animations, vec![(AnimPref::System, "System".into()), (AnimPref::On, "On".into()), (AnimPref::Off, "Off".into())], |st, v| st.animations = v)));
@@ -1654,23 +1742,28 @@ fn build_category(
                 out.push(live_slider_row(p, 19, L::Zap, "Collapse Spring Speed", "Critically damped closing spring speed.", format!("{} ms", mot.collapse_ms.clamp(140, 500)), col_pos, 18, 5, Rc::new(|cx| ((cx.global::<Settings>().dock_motion.collapse_ms.clamp(140, 500) - 140) / 20) as u8), Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_motion.collapse_ms = u32::from(pos) * 20 + 140)), cx));
                 out.push(live_slider_row(p, 20, L::Activity, "Spring Bounce", "0% = crisp critically damped motion; 10–25% = organic overshoot.", if mot.spring_bounce_pct == 0 { "Smooth (0%)".into() } else { format!("{}%", mot.spring_bounce_pct.min(25)) }, bnc_pos, 5, 1, Rc::new(|cx| (cx.global::<Settings>().dock_motion.spring_bounce_pct.min(25) / 5) as u8), Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_motion.spring_bounce_pct = (pos * 5).min(25))), cx));
                 out.push(live_slider_row(p, 21, L::SlidersHorizontal, "Icon Hover Speed", "Smooth bar hover & icon zoom interpolation speed.", format!("{} ms", mot.hover_ms.clamp(80, 360)), hov_pos, 14, 3, Rc::new(|cx| ((cx.global::<Settings>().dock_motion.hover_ms.clamp(80, 360) - 80) / 20) as u8), Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_motion.hover_ms = u32::from(pos) * 20 + 80)), cx));
+                let asking = view.upgrade().is_some_and(|e| e.read(cx).reset_armed);
+                let v = view.clone();
+                let reset = button("sa-reset-defaults", p, if asking { "Click again to reset" } else { "Reset Defaults" }, move |_, cx| {
+                    let Some(hub) = v.upgrade() else { return };
+                    let confirmed = hub.update(cx, |me, cx| {
+                        cx.notify();
+                        me.reset_armed = !me.reset_armed;
+                        !me.reset_armed
+                    });
+                    if confirmed {
+                        reset_looks(cx);
+                    }
+                });
+                let undo = before_reset_path().is_some_and(|path| path.exists()).then(|| button("sa-reset-undo", p, "Undo Last Reset", |_, cx| undo_reset(cx)));
                 out.push(
                     shell(p)
                         .child(card_body(
                             p,
                             L::RotateCcw,
                             "Reset EasyShell Settings".into(),
-                            Some("Restore layout mode, Edge Panel dimensions, EasyBar theme/opacity, motion, and surface opacity to defaults.".into()),
-                            Some(button("sa-reset-defaults", p, "Reset Defaults", |_, cx| {
-                                settings::update(cx, |st| {
-                                    st.dock_layout_mode = DockLayoutMode::default();
-                                    st.dock_position = DockPosition::default();
-                                    st.dock_edge_panel = Default::default();
-                                    st.dock_top_pill = Default::default();
-                                    st.dock_motion = Default::default();
-                                    st.translucent_opacity = 0.38;
-                                });
-                            })),
+                            Some("Put theme, layout, widgets, hot corners and motion back to defaults. Weather city, calendar link and pins stay.".into()),
+                            Some(h_flex().gap_2().child(reset).children(undo).into_any_element()),
                         ))
                         .into_any_element(),
                 );
@@ -1911,6 +2004,19 @@ impl Render for SettingsAppView {
                         .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("EasyShell Hub")),
                 ),
             )
+            .when(settings::save_failed(), |d| {
+                d.child(
+                    div()
+                        .id("sa-save-failed")
+                        .w_full()
+                        .px_4()
+                        .py_2()
+                        .bg(rgb(0xB3271A))
+                        .text_color(gpui_kit::white())
+                        .text_xs()
+                        .child("The last change could not be saved. Check that the EasyDock folder in AppData is not read-only; it is tried again with your next change."),
+                )
+            })
             .child(
                 h_flex()
                     .flex_1()
@@ -1999,6 +2105,25 @@ impl Render for SettingsAppView {
                                             .child(Icon::new(L::RotateCcw).size(px(12.5)).text_color(p.text_secondary))
                                             .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.text).child("Restore Taskbar"))
                                             .on_click(|_, _, _| crate::shell::taskbar_hide::emergency_restore_now()),
+                                    )
+                                    .child(
+                                        h_flex()
+                                            .id("sa-copy-diagnostics")
+                                            .w_full()
+                                            .h(px(32.))
+                                            .px_3()
+                                            .gap_2()
+                                            .items_center()
+                                            .justify_center()
+                                            .rounded(px(9.))
+                                            .bg(p.card_bg)
+                                            .border_1()
+                                            .border_color(p.border)
+                                            .cursor_pointer()
+                                            .hover(|st| st.bg(p.hover))
+                                            .child(Icon::new(L::Copy).size(px(12.5)).text_color(p.text_secondary))
+                                            .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.text).child(diagnostics_label()))
+                                            .on_click(|_, _, cx| copy_diagnostics(cx)),
                                     ),
                             ),
                     )
@@ -2184,5 +2309,22 @@ mod tests {
         assert_eq!((s.dock_theme, s.theme, s.dock_opaque, s.dock_top_pill.menu_bar_theme), (ThemePref::Light, ThemePref::Light, false, None));
         apply_shell_theme(&mut s, ThemePref::Black);
         assert_eq!((s.dock_theme, s.theme, s.dock_opaque, s.backdrop), (ThemePref::Black, ThemePref::Black, true, BackdropPref::Solid));
+    }
+}
+
+#[cfg(test)]
+mod reset_tests {
+    use super::{Settings, copy_looks};
+
+    #[test]
+    fn a_reset_puts_the_looks_back_keeps_what_was_typed_and_can_be_undone() {
+        let mine = Settings { dock_corner_radius: 8, dock_weather_city: "Lahore".into(), translucent_opacity: 0.7, ..Settings::default() };
+        let mut now = mine.clone();
+        copy_looks(&mut now, &Settings::default());
+        assert_eq!(now.dock_corner_radius, Settings::default().dock_corner_radius);
+        assert_eq!(now.translucent_opacity, Settings::default().translucent_opacity);
+        assert_eq!(now.dock_weather_city, "Lahore");
+        copy_looks(&mut now, &mine);
+        assert_eq!(now.dock_corner_radius, 8);
     }
 }

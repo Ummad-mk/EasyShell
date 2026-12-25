@@ -68,6 +68,25 @@ use crate::tray_wire::TRAY_CLASS;
 /// calls that would have succeeded, and Explorer would still process the message afterwards (a program that tries again adds twice).
 pub const FORWARD_TIMEOUT_MS: u32 = 4000;
 
+/// The limit once Explorer has not answered in time, until it answers in time again: every program that updates its icon waits
+/// behind this thread, so an Explorer that is stuck (after a wake, say) otherwise holds them all for 4 s a message.
+const SLOW_EXPLORER_TIMEOUT_MS: u32 = 400;
+static EXPLORER_SLOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The limit for the next message to Explorer.
+fn forward_timeout(default_ms: u32) -> u32 {
+    let ms = crate::power_lifecycle::wake_timeout_ms(default_ms);
+    if EXPLORER_SLOW.load(std::sync::atomic::Ordering::Relaxed) { ms.min(SLOW_EXPLORER_TIMEOUT_MS) } else { ms }
+}
+
+/// Remembers whether Explorer answered in time.
+fn explorer_answered(in_time: bool) {
+    let was_slow = EXPLORER_SLOW.swap(!in_time, std::sync::atomic::Ordering::Relaxed);
+    if !in_time && !was_slow {
+        log::warn!("tray: Explorer did not answer in time; shorter waits until it does");
+    }
+}
+
 const TIMER_TICK: usize = 1;
 
 fn hwnd_of(h: isize) -> HWND {
@@ -142,11 +161,13 @@ impl MsgSender for Win32Sender {
                 return Outcome::TargetGone;
             }
             let mut result = 0usize;
-            let timeout = crate::power_lifecycle::wake_timeout_ms(self.timeout_ms);
+            let timeout = forward_timeout(self.timeout_ms);
             let r = SendMessageTimeoutW(h, raw.msg, WPARAM(raw.wparam), LPARAM(raw.lparam), SMTO_ABORTIFHUNG, timeout, Some(&mut result));
             if r.0 != 0 {
+                explorer_answered(true);
                 Outcome::Delivered(result as isize)
             } else if IsWindow(Some(h)).as_bool() {
+                explorer_answered(false);
                 Outcome::TimedOut
             } else {
                 Outcome::TargetGone
@@ -569,8 +590,9 @@ unsafe extern "system" fn band_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     if explorer != 0 {
         unsafe {
             if InSendMessage().as_bool() || msg == WM_COPYDATA {
-                let timeout = crate::power_lifecycle::wake_timeout_ms(FORWARD_TIMEOUT_MS);
-                let _ = SendMessageTimeoutW(hwnd_of(explorer), msg, wp, lp, SMTO_ABORTIFHUNG, timeout, Some(&mut answer));
+                let timeout = forward_timeout(FORWARD_TIMEOUT_MS);
+                let r = SendMessageTimeoutW(hwnd_of(explorer), msg, wp, lp, SMTO_ABORTIFHUNG, timeout, Some(&mut answer));
+                explorer_answered(r.0 != 0);
             } else {
                 let _ = PostMessageW(Some(hwnd_of(explorer)), msg, wp, lp);
             }
@@ -810,7 +832,7 @@ pub(crate) fn request_close(hwnd: isize) {
 }
 
 fn host_thread(cfg: &TrayHostConfig, shared: Arc<Shared>, hs: &Handshake, ready: &crossbeam_channel::Sender<Result<(), String>>) {
-    crate::power_lifecycle::apply_eco_qos();
+    // (no efficiency mode: programs wait on this thread for every icon they add or change)
     unsafe {
         // physical pixels: the rectangles copied from Explorer's windows must match what programs compute from them
         let _ = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);

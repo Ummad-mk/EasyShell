@@ -327,7 +327,8 @@ fn when(params: &str, value: &str) -> Option<When> {
     let v = value.trim();
     let date_only = params.to_ascii_uppercase().contains("VALUE=DATE") && !params.to_ascii_uppercase().contains("VALUE=DATE-TIME");
     if date_only || v.len() == 8 {
-        return NaiveDate::parse_from_str(&v[..8.min(v.len())], "%Y%m%d").ok().map(When::Day);
+        // (`get`, not a slice: a feed may hold any text here, and a cut inside a letter ends the program)
+        return NaiveDate::parse_from_str(v.get(..8).unwrap_or(v), "%Y%m%d").ok().map(When::Day);
     }
     let (body, utc) = match v.strip_suffix(['Z', 'z']) {
         Some(b) => (b, true),
@@ -394,6 +395,13 @@ fn rule(v: &str) -> Option<Rule> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_date_value_of_any_text_is_refused_not_a_crash() {
+        assert!(super::when("VALUE=DATE", "2026122é5").is_none());
+        assert!(super::when("", "abcdefg€").is_none());
+        assert!(super::when("VALUE=DATE", "20261225").is_some());
+    }
+
     use super::*;
 
     fn d(y: i32, m: u32, day: u32) -> NaiveDate {

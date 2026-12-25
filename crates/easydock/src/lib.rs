@@ -6,6 +6,7 @@ pub mod glass_watch;
 pub mod i18n;
 pub mod i18n_en;
 pub mod liquid;
+pub mod logfile;
 pub mod look {
     pub mod window;
 }
@@ -106,6 +107,15 @@ pub(crate) fn log_drive_holders(letter: char) {
 }
 
 pub fn run_dock() {
+    if std::env::args().nth(1).as_deref() == Some(shell::restart::NOTICE_ARG) {
+        shell::restart::notice();
+        return;
+    }
+    if std::env::args().nth(1).as_deref() == Some(shell::restart::AFTER_CRASH_ARG) {
+        // the one that panicked is still ending: taken for a running dock, it would make this one leave
+        let _ = rf_win::single_instance::wait_until_gone(dock::control::APP);
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
     if std::env::args().nth(1).as_deref() == Some(rf_win::inputlang::SETTINGS_ARG) {
         let rest: Vec<String> = std::env::args().skip(2).collect();
         std::process::exit(rf_win::inputlang::settings_helper_main(&rest));
@@ -135,11 +145,12 @@ pub fn run_dock() {
         return;
     }
 
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    logfile::init(logfile::DOCK_LOG);
     let prev_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         shell::exits::on_panic(info);
         prev_hook(info);
+        shell::restart::after_panic();
     }));
     rf_win::window::set_app_id("com.easydock.app");
     rf_win::shell::suppress_critical_error_dialogs();
@@ -158,7 +169,12 @@ pub fn run_dock() {
 
         cx.set_global({
             let mut s = settings::Settings::load();
-            s.dock_enabled = true;
+            // A dock that runs has the switch on, and the file must say so: the Hub reads the file, and a Hub that read "off" told
+            // the dock to stop with the next change of anything. (Saved before `hold_on_as_shell`, whose changes are not for the file.)
+            if !s.dock_enabled {
+                s.dock_enabled = true;
+                s.save();
+            }
             dock::parts::hold_on_as_shell(&mut s);
             s
         });
@@ -175,6 +191,7 @@ pub fn run_dock() {
         dock::run(Some(dock_messages), cx);
         cx.set_quit_mode(gpui_kit::QuitMode::Explicit);
     });
+    settings::flush_saves();
     shell::exits::after_run();
 }
 

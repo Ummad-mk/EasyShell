@@ -85,10 +85,10 @@ pub fn has_active_media(cx: &App) -> bool {
     cx.try_global::<super::sysstate::SysState>()
         .and_then(|s| s.media.as_ref())
         .and_then(|m| m.session.as_ref())
-        .is_some_and(|s| s.playing && !s.title.trim().is_empty())
+        .is_some_and(|s| !s.title.trim().is_empty())
 }
 
-/// Dismisses the popup automatically if playback stopped past the pause grace window.
+/// Dismisses the popup when there is no track any more (the player was closed).
 pub fn dismiss_if_idle(cx: &mut App) {
     if is_open(cx) && !has_active_media(cx) {
         hide(cx);
@@ -130,7 +130,7 @@ pub fn hide(cx: &mut App) {
 
 fn show(mon: MonId, cx: &mut App) {
     let Some(glass) = host::visible_glass_rect_on(mon, Kind::Right, cx) else { return };
-    let Some((scale, work)) = host::home_work(cx) else { return };
+    let Some((scale, work)) = host::work_on(mon, cx) else { return };
     let island_glass = host::island_glass(Kind::Right, cx).unwrap_or_else(|| Rc::new(RefCell::new(IslandGlass::new())));
 
     let (cw, ch) = ((CARD_W * scale).round() as i32, (CARD_H * scale).round() as i32);
@@ -153,10 +153,11 @@ fn show(mon: MonId, cx: &mut App) {
                 card,
                 scale,
                 hide,
-                move |window, _cx| {
+                move |window, cx| {
                     let hwnd = crate::look::window::hwnd_of(window);
                     let _ = island::make_popup(hwnd);
-                    NpView::new(hwnd, ig)
+                    cx.observe_global::<super::sysstate::SysState>(NpView::heard).detach();
+                    NpView::new(hwnd, ig, cx.focus_handle())
                 },
                 cx,
             ) else {
@@ -185,6 +186,7 @@ fn show(mon: MonId, cx: &mut App) {
         v.island = island_glass;
         let dark = if emp { emp_dark } else { v.island.borrow().dark() };
         v.open(dark, cx);
+        window.focus(&v.focus, cx);
         window.refresh();
     });
     if hwnd != 0 {
@@ -200,6 +202,7 @@ fn show(mon: MonId, cx: &mut App) {
         loop {
             cx.background_executor().timer(WATCH_EVERY).await;
             if rf_win::power_lifecycle::is_suspended() {
+                rf_win::power_lifecycle::resumed().await;
                 continue;
             }
             let keep = cx.update(|cx| {
@@ -225,12 +228,52 @@ fn show(mon: MonId, cx: &mut App) {
     host_mut(cx).watch = Some(watch);
 }
 
+/// Lets go of a cover that is shown no more: GPUI keeps an uploaded picture in each window's sprite atlas until it is told to drop
+/// it, so memory grew with every track. (Put off to after this draw: the frame on screen may still use the picture.)
+pub(super) fn release_art(old: Option<(u64, Arc<RenderImage>)>, cx: &mut App) {
+    if let Some((_, img)) = old {
+        cx.defer(move |cx| cx.drop_image(img, None));
+    }
+}
+
 fn art_image(a: &media::Artwork) -> Option<Arc<RenderImage>> {
     let buf = image::RgbaImage::from_raw(a.size, a.size, a.bgra.clone())?;
     Some(Arc::new(RenderImage::new(vec![image::Frame::new(buf)])))
 }
 
+/// How far an arrow key or one notch of the wheel moves the track, ms.
+const SEEK_STEP: i64 = 5_000;
+
+/// What a key does on the card.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum CardKey {
+    PlayPause,
+    /// Move the track by this many ms.
+    Seek(i64),
+    /// Move the volume slider by this much (the slider runs from 0 to 1).
+    Volume(f32),
+    Close,
+}
+
+fn card_key(key: &str) -> Option<CardKey> {
+    match key {
+        "space" => Some(CardKey::PlayPause),
+        "left" => Some(CardKey::Seek(-SEEK_STEP)),
+        "right" => Some(CardKey::Seek(SEEK_STEP)),
+        "up" => Some(CardKey::Volume(0.05)),
+        "down" => Some(CardKey::Volume(-0.05)),
+        "escape" => Some(CardKey::Close),
+        _ => None,
+    }
+}
+
+/// The place `by` ms from `from`, inside a track of `total` ms.
+fn seek_to(from: u64, by: i64, total: u64) -> u64 {
+    from.saturating_add_signed(by).min(total)
+}
+
 struct NpView {
+    focus: FocusHandle,
     hwnd: isize,
     island: Rc<RefCell<IslandGlass>>,
     popup: Option<PopupGlass>,
@@ -244,11 +287,14 @@ struct NpView {
     repeat_ui: RepeatMode,
     tick: Option<Task<()>>,
     spectrum: Option<SpectrumTap>,
+    /// The sound and the track as the card last heard of them (see [`NpView::heard`]).
+    seen: Option<(Option<media::MediaSnapshot>, Option<rf_win::sysstatus::audio::AudioSnapshot>)>,
 }
 
 impl NpView {
-    fn new(hwnd: isize, island: Rc<RefCell<IslandGlass>>) -> Self {
+    fn new(hwnd: isize, island: Rc<RefCell<IslandGlass>>, focus: FocusHandle) -> Self {
         NpView {
+            focus,
             hwnd,
             island,
             popup: None,
@@ -262,11 +308,24 @@ impl NpView {
             repeat_ui: RepeatMode::Off,
             tick: None,
             spectrum: None,
+            seen: None,
         }
     }
 
     fn now_ms(&self) -> u64 {
         self.t0.elapsed().as_millis() as u64
+    }
+
+    /// The system status changed: draw again if it is something the card shows.
+    fn heard(&mut self, cx: &mut Context<Self>) {
+        if !self.open {
+            return;
+        }
+        let seen = cx.try_global::<super::sysstate::SysState>().map(|s| (s.media.clone(), s.audio.clone()));
+        if self.seen != seen {
+            self.seen = seen;
+            cx.notify();
+        }
     }
 
     fn release_glass(&mut self) {
@@ -295,11 +354,14 @@ impl NpView {
             );
             cx.background_executor().timer(wait).await;
             if rf_win::power_lifecycle::is_suspended() {
+                rf_win::power_lifecycle::resumed().await;
                 cx.background_executor().timer(Duration::from_millis(500)).await;
                 continue;
             }
             if !matches!(this.update(cx, |v, cx| {
-                if v.open {
+                // only a playing track moves; a paused one is drawn when something is heard (see `heard`)
+                let playing = cx.try_global::<super::sysstate::SysState>().and_then(|s| s.media.as_ref()?.session.as_ref()).is_some_and(|s| s.playing);
+                if v.open && playing {
                     cx.notify();
                 }
                 v.open
@@ -330,6 +392,7 @@ fn control_btn(
     bg: Hsla,
     hover: Hsla,
     border: Option<Hsla>,
+    enabled: bool,
     on: impl Fn(&mut App) + 'static,
 ) -> impl IntoElement {
     div()
@@ -341,11 +404,13 @@ fn control_btn(
         .rounded_full()
         .bg(bg)
         .when_some(border, |d, b| d.border_1().border_color(b))
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover))
-        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-            cx.stop_propagation();
-            on(cx);
+        // (greyed and dead when the player cannot do it)
+        .when(!enabled, |d| d.opacity(0.35))
+        .when(enabled, |d| {
+            d.cursor_pointer().hover(move |s| s.bg(hover)).on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                cx.stop_propagation();
+                on(cx);
+            })
         })
         .child(Icon::new(icon).size(px(glyph)).text_color(fg))
 }
@@ -449,6 +514,7 @@ fn skip_step_btn(
     label: &'static str,
     fg: Hsla,
     hover: Hsla,
+    enabled: bool,
     on: impl Fn(&mut App) + 'static,
 ) -> impl IntoElement {
     div()
@@ -460,14 +526,15 @@ fn skip_step_btn(
         .flex()
         .items_center()
         .justify_center()
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover))
+        .when(!enabled, |d| d.opacity(0.35))
         .text_size(px(10.5))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(fg)
-        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-            cx.stop_propagation();
-            on(cx);
+        .when(enabled, |d| {
+            d.cursor_pointer().hover(move |s| s.bg(hover)).on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                cx.stop_propagation();
+                on(cx);
+            })
         })
         .child(label)
 }
@@ -554,15 +621,17 @@ impl Render for NpView {
         let (session, timeline) = (media_snap.session, media_snap.timeline);
         let sources = media_snap.sources;
         let source_idx = media_snap.source;
+        let sound = sys.and_then(|s| s.audio.clone());
         let playing = session.as_ref().is_some_and(|s| s.playing);
         let elapsed_s = self.t0.elapsed().as_secs_f32();
 
         if let Some(a) = session.as_ref().and_then(|s| s.artwork.as_ref()) {
             if self.art.as_ref().map(|(id, _)| *id) != Some(a.id) {
-                self.art = art_image(a).map(|img| (a.id, img));
+                let new = art_image(a).map(|img| (a.id, img));
+                release_art(std::mem::replace(&mut self.art, new), cx);
             }
         } else {
-            self.art = None;
+            release_art(self.art.take(), cx);
         }
 
         let elapsed = timeline.map(|tl| tl.position_at(Instant::now(), playing));
@@ -585,13 +654,15 @@ impl Render for NpView {
         let has_track = session.as_ref().is_some_and(|s| !s.title.trim().is_empty());
         let can_prev = session.as_ref().is_some_and(|s| s.can_previous);
         let can_next = session.as_ref().is_some_and(|s| s.can_next);
+        let can_shuffle = session.as_ref().is_some_and(|s| s.can_shuffle);
+        let can_repeat = session.as_ref().is_some_and(|s| s.can_repeat);
         let can_seek = session.as_ref().is_some_and(|s| s.can_seek) || total.is_some_and(|d| d > 0);
         let shuffle_on = session.as_ref().and_then(|s| s.shuffle).unwrap_or(self.shuffle_ui);
         let repeat_mode = session.as_ref().and_then(|s| s.repeat).unwrap_or(self.repeat_ui);
         let art = self.art.as_ref().map(|(_, img)| img.clone());
 
         let scrub_on = cx.try_global::<crate::settings::Settings>().is_none_or(|st| st.dock_media_scrub);
-        let audio_snap = sys.and_then(|s| s.audio.clone()).or_else(audio::snapshot);
+        let audio_snap = sound.or_else(audio::snapshot);
         let vol_frac = audio_snap.as_ref().map_or(0.65, |a| if a.muted { 0.0 } else { audio::volume_to_slider(a.volume) });
         let vol_pct = audio_snap.as_ref().map_or(65, |a| if a.muted { 0 } else { audio::percent(a.volume) });
         let is_muted = audio_snap.as_ref().is_some_and(|a| a.muted);
@@ -652,8 +723,6 @@ impl Render for NpView {
 
         // Borderless, organic 30-bar harmonic spectrum equalizer integrated cleanly into the hero track card
         let (fft_bands, fft_live) = self.spectrum.as_ref().map_or(([0.0; spectrum::NUM_BANDS], false), |tap| tap.latest());
-        let spectrum_phase = elapsed_s * if playing { 5.4 } else { 0.8 };
-        let amp_mul = if playing { 1.0 } else { 0.18 };
         let spectrum = div()
             .w_full()
             .h(px(22.0))
@@ -672,13 +741,8 @@ impl Render for NpView {
                             let u = i as f32 / (bars - 1) as f32;
                             let bell = (u * std::f32::consts::PI).sin().powf(0.45);
                             let band_idx = ((u * (spectrum::NUM_BANDS - 1) as f32).round() as usize).min(spectrum::NUM_BANDS - 1);
-                            let lvl = if fft_live {
-                                (fft_bands[band_idx] * 0.85 + 0.12) * bell
-                            } else {
-                                let wave = (spectrum_phase + i as f32 * 0.55).sin() * 0.55
-                                    + (spectrum_phase * 1.45 - i as f32 * 0.78).cos() * 0.45;
-                                (wave.abs() * 0.78 + 0.16) * bell * amp_mul
-                            };
+                            // only the real sound moves them: without it they lie flat
+                            let lvl = if fft_live { (fft_bands[band_idx] * 0.85 + 0.12) * bell } else { 0.0 };
                             let bh = (lvl.clamp(0.0, 1.0) * (h - 3.0)).clamp(3.0, h - 1.0);
                             let bx = ox + i as f32 * step + (step - bw) * 0.5;
                             let by = oy + (h - bh);
@@ -723,6 +787,18 @@ impl Render for NpView {
         };
         div()
             .id("now-playing-dialog-card")
+            .track_focus(&self.focus)
+            .on_key_down(move |ev: &KeyDownEvent, _, cx| {
+                let Some(action) = card_key(ev.keystroke.key.as_str()) else { return };
+                cx.stop_propagation();
+                match action {
+                    CardKey::PlayPause => super::sysstate::media_transport(Transport::PlayPause, cx),
+                    CardKey::Seek(by) if can_seek && dur_ms_val > 0 => super::sysstate::media_seek(seek_to(cur_pos, by, dur_ms_val), cx),
+                    CardKey::Seek(_) => {}
+                    CardKey::Volume(by) => audio::set_volume((vol_frac + by).clamp(0.0, 1.0)),
+                    CardKey::Close => cx.defer(hide),
+                }
+            })
             .size_full()
             .bg(card_bg)
             .border_1()
@@ -806,17 +882,17 @@ impl Render for NpView {
                                                                 .child(format!("{r:.2}x")),
                                                         )
                                                     })
-                                                    .when(has_track, |d| {
+                                                    .when(has_track && !playing, |d| {
                                                         d.child(
                                                             div()
                                                                 .px(px(5.5))
                                                                 .py(px(1.5))
                                                                 .rounded(px(5.0))
-                                                                .bg(if playing { Hsla { a: 0.14, ..accent } } else { card_surface })
+                                                                .bg(card_surface)
                                                                 .text_size(px(8.5))
                                                                 .font_weight(FontWeight::BOLD)
-                                                                .text_color(if playing { accent } else { secondary })
-                                                                .child(if playing { "LIVE" } else { "PAUSED" }),
+                                                                .text_color(secondary)
+                                                                .child("PAUSED"),
                                                         )
                                                     }),
                                             ),
@@ -858,6 +934,15 @@ impl Render for NpView {
                                     .h(px(14.0))
                                     .flex()
                                     .items_center()
+                                    .when(can_seek && dur_ms_val > 0, |d| {
+                                        d.on_scroll_wheel(move |ev: &ScrollWheelEvent, _, cx| {
+                                            cx.stop_propagation();
+                                            let up = f32::from(ev.delta.pixel_delta(px(20.0)).y);
+                                            if up != 0.0 {
+                                                super::sysstate::media_seek(seek_to(cur_pos, if up > 0.0 { SEEK_STEP } else { -SEEK_STEP }, dur_ms_val), cx);
+                                            }
+                                        })
+                                    })
                                     .when(scrub_on && can_seek && dur_ms_val > 0, |d| {
                                         d.cursor_pointer().on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, _, cx| {
                                             cx.stop_propagation();
@@ -924,6 +1009,7 @@ impl Render for NpView {
                             .child(
                                 div()
                                     .id("np-shuffle")
+                                    .when(!can_shuffle, |d| d.opacity(0.35))
                                     .size(px(28.0))
                                     .rounded_full()
                                     .bg(if shuffle_on { Hsla { a: 0.18, ..accent } } else { Hsla::transparent_black() })
@@ -934,6 +1020,9 @@ impl Render for NpView {
                                     .hover(|s| s.bg(hover))
                                     .on_mouse_down(MouseButton::Left, cx.listener(move |me, _, _, cx| {
                                         cx.stop_propagation();
+                                        if !can_shuffle {
+                                            return;
+                                        }
                                         let next = !shuffle_on;
                                         me.shuffle_ui = next;
                                         super::sysstate::media_shuffle(next, cx);
@@ -947,6 +1036,7 @@ impl Render for NpView {
                                     "-15s",
                                     if can_seek && has_track { text } else { secondary },
                                     hover,
+                                    can_seek && has_track,
                                     move |cx| super::sysstate::media_seek(cur_pos.saturating_sub(15_000), cx),
                                 ))
                             })
@@ -959,6 +1049,7 @@ impl Render for NpView {
                                 Hsla::transparent_black(),
                                 hover,
                                 None,
+                                can_prev,
                                 |cx| super::sysstate::media_transport(Transport::Previous, cx),
                             ))
                             .child(control_btn(
@@ -974,6 +1065,7 @@ impl Render for NpView {
                                 } else {
                                     Some(sep)
                                 },
+                                has_track,
                                 |cx| super::sysstate::media_transport(Transport::PlayPause, cx),
                             ))
                             .child(control_btn(
@@ -985,6 +1077,7 @@ impl Render for NpView {
                                 Hsla::transparent_black(),
                                 hover,
                                 None,
+                                can_next,
                                 |cx| super::sysstate::media_transport(Transport::Next, cx),
                             ))
                             .when(scrub_on, |d| {
@@ -993,6 +1086,7 @@ impl Render for NpView {
                                     "+15s",
                                     if can_seek && has_track { text } else { secondary },
                                     hover,
+                                    can_seek && has_track,
                                     move |cx| {
                                         let limit = if dur_ms_val > 0 { dur_ms_val } else { cur_pos + 15_000 };
                                         super::sysstate::media_seek((cur_pos + 15_000).min(limit), cx);
@@ -1002,6 +1096,7 @@ impl Render for NpView {
                             .child(
                                 div()
                                     .id("np-repeat")
+                                    .when(!can_repeat, |d| d.opacity(0.35))
                                     .size(px(28.0))
                                     .rounded_full()
                                     .bg(if repeat_mode != RepeatMode::Off { Hsla { a: 0.18, ..accent } } else { Hsla::transparent_black() })
@@ -1012,6 +1107,9 @@ impl Render for NpView {
                                     .hover(|s| s.bg(hover))
                                     .on_mouse_down(MouseButton::Left, cx.listener(move |me, _, _, cx| {
                                         cx.stop_propagation();
+                                        if !can_repeat {
+                                            return;
+                                        }
                                         let next = repeat_mode.next();
                                         me.repeat_ui = next;
                                         super::sysstate::media_repeat(next, cx);
@@ -1133,5 +1231,19 @@ impl Render for NpView {
                     ),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod key_tests {
+    use super::{CardKey, card_key, seek_to};
+
+    #[test]
+    fn keys_control_the_track_and_seeking_stays_inside_it() {
+        assert_eq!(card_key("space"), Some(CardKey::PlayPause));
+        assert_eq!(card_key("left"), Some(CardKey::Seek(-5_000)));
+        assert_eq!(card_key("a"), None);
+        assert_eq!(seek_to(2_000, -5_000, 60_000), 0);
+        assert_eq!(seek_to(58_000, 5_000, 60_000), 60_000);
     }
 }

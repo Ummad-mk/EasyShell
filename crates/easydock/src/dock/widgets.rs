@@ -183,6 +183,10 @@ fn sync(cx: &mut App) {
             }
             keep
         });
+        // (a widget removed in the middle of its drag: its drag loop ends without clearing this, and the others would stay frozen)
+        if h.dragging.is_some_and(|d| !h.slots.iter().any(|s| s.id == d)) {
+            h.dragging = None;
+        }
     });
     for handle in removed {
         let _ = handle.update(cx, |_, window, _| window.remove_window());
@@ -247,8 +251,9 @@ fn sync(cx: &mut App) {
                     window.on_window_should_close(cx, |_, _| false);
                     let hwnd = crate::look::window::hwnd_of(window);
                     cx.new(|cx| {
-                        cx.observe_global::<super::weather_state::WeatherState>(|_, cx| cx.notify()).detach();
-                        cx.observe_global::<super::sysstate::SysState>(|_, cx| cx.notify()).detach();
+                        if id == MacWidgetId::Weather {
+                            cx.observe_global::<super::weather_state::WeatherState>(|_, cx| cx.notify()).detach();
+                        }
                         WidgetView::new(id, hwnd, sz)
                     })
                 }) {
@@ -276,6 +281,7 @@ fn sync(cx: &mut App) {
             );
             cx.background_executor().timer(wait).await;
             if rf_win::power_lifecycle::is_suspended() {
+                rf_win::power_lifecycle::resumed().await;
                 continue;
             }
             let (dragging, hwnds): (bool, Vec<isize>) = cx.update(|cx| {
@@ -322,6 +328,7 @@ fn sync(cx: &mut App) {
                     break;
                 };
                 if rf_win::power_lifecycle::is_suspended() {
+                    rf_win::power_lifecycle::resumed().await;
                     cx.background_executor().timer(Duration::from_secs(2)).await;
                     continue;
                 }
@@ -342,33 +349,32 @@ fn sync(cx: &mut App) {
                         .await;
                     cx.update(|cx| {
                         let next = assemble_feed(dark, bg, cx);
-                        let handles: Vec<WindowHandle<WidgetView>> = cx
-                            .try_global::<WidgetsHost>()
-                            .map(|h| h.slots.iter().map(|s| s.handle).collect())
-                            .unwrap_or_default();
-                        if cx.has_global::<WidgetsHost>() {
-                            cx.update_global::<WidgetsHost, _>(|h, _| h.feed = Some(next));
+                        if !cx.has_global::<WidgetsHost>() {
+                            return;
                         }
-                        for h in handles {
-                            let _ = h.update(cx, |_, _, cx| cx.notify());
-                        }
+                        let old = cx.update_global::<WidgetsHost, _>(|h, _| h.feed.replace(next.clone()));
+                        // the digital clock every time; another widget only when its own data changed
+                        redraw(cx, |id| id == MacWidgetId::DigitalClock || old.as_ref().is_none_or(|old| next.differs_for(old, id)));
                     });
                 } else {
-                    cx.update(|cx| {
-                        let handles: Vec<WindowHandle<WidgetView>> = cx
-                            .try_global::<WidgetsHost>()
-                            .map(|h| h.slots.iter().map(|s| s.handle).collect())
-                            .unwrap_or_default();
-                        for h in handles {
-                            let _ = h.update(cx, |_, _, cx| cx.notify());
-                        }
-                    });
+                    cx.update(|cx| redraw(cx, |id| id == MacWidgetId::DigitalClock));
                 }
                 tick = tick.wrapping_add(1);
                 cx.background_executor().timer(Duration::from_secs(step_s)).await;
             }
         });
         cx.update_global::<WidgetsHost, _>(|h, _| h.feed_task = Some(feed_task));
+    }
+}
+
+/// Draws again the widgets `wants` picks.
+fn redraw(cx: &mut App, wants: impl Fn(MacWidgetId) -> bool) {
+    let handles: Vec<WindowHandle<WidgetView>> = cx
+        .try_global::<WidgetsHost>()
+        .map(|h| h.slots.iter().filter(|s| wants(s.id)).map(|s| s.handle).collect())
+        .unwrap_or_default();
+    for h in handles {
+        let _ = h.update(cx, |_, _, cx| cx.notify());
     }
 }
 
@@ -384,11 +390,28 @@ struct WidgetView {
     drag: Option<DragState>,
     hovered: bool,
     hover_watch: Option<Task<()>>,
+    /// The X was clicked: the widget leaves when this runs out, unless "Undo" drops it first.
+    removing: Option<Task<()>>,
 }
 
+/// How long a removed widget offers "Undo".
+const UNDO_FOR: Duration = Duration::from_secs(6);
+
 impl WidgetView {
+    fn remove_later(&mut self, cx: &mut Context<Self>) {
+        let id = self.id;
+        self.removing = Some(cx.spawn(async move |_, cx| {
+            cx.background_executor().timer(UNDO_FOR).await;
+            cx.update(|cx| {
+                crate::settings::update(cx, |st| st.dock_widgets.set_desktop(id, false));
+                on_settings(cx);
+            });
+        }));
+        cx.notify();
+    }
+
     fn new(id: MacWidgetId, hwnd: isize, size: (f32, f32)) -> Self {
-        Self { id, hwnd, size, drag: None, hovered: false, hover_watch: None }
+        Self { id, hwnd, size, drag: None, hovered: false, hover_watch: None, removing: None }
     }
 
     fn sync_hover(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -508,8 +531,7 @@ impl WidgetView {
                                     }
                                 });
                             }
-                            let snapshot = cx.global::<crate::settings::Settings>().clone();
-                            std::thread::spawn(move || snapshot.save());
+                            crate::settings::save_later(cx.global::<crate::settings::Settings>().clone(), false);
                         }
                         return false;
                     }
@@ -553,6 +575,38 @@ impl Render for WidgetView {
         if self.hovered && !active_drag && self.hwnd != 0 && !island::is_cursor_over_hwnd(self.hwnd) {
             self.hovered = false;
             self.hover_watch = None;
+        }
+        if self.removing.is_some() {
+            return div()
+                .id(("mac-desktop-widget", id.index()))
+                .size_full()
+                .rounded(px(22.0))
+                .bg(rgba(0x1C1C1EF2))
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(10.0))
+                .child(div().text_size(px(12.5)).text_color(rgb(0xFFFFFF)).child("Widget removed"))
+                .child(
+                    div()
+                        .id(("mac-wd-undo", id.index()))
+                        .px(px(14.0))
+                        .py(px(6.0))
+                        .rounded(px(8.0))
+                        .bg(rgba(0xFFFFFF2E))
+                        .cursor_pointer()
+                        .text_size(px(12.5))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(0xFFFFFF))
+                        .on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| {
+                            cx.stop_propagation();
+                            me.removing = None;
+                            cx.notify();
+                        }))
+                        .child("Undo"),
+                )
+                .into_any_element();
         }
         div()
             .id(("mac-desktop-widget", id.index()))
@@ -617,15 +671,14 @@ impl Render for WidgetView {
                         .items_center()
                         .justify_center()
                         .cursor_pointer()
-                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                        .on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| {
                             cx.stop_propagation();
-                            window.remove_window();
-                            crate::settings::update(cx, |st| st.dock_widgets.set_desktop(id, false));
-                            cx.defer(|cx| super::widgets::on_settings(cx));
-                        })
+                            me.remove_later(cx);
+                        }))
                         .child(Icon::new(L::X).size(px(11.0)).text_color(rgb(0xFFFFFF))),
                 )
             })
+            .into_any_element()
     }
 }
 

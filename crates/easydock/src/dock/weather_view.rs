@@ -139,7 +139,8 @@ impl Render for WeatherView {
                     .hover(move |s| s.bg(btn_hover))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| {
                         cx.stop_propagation();
-                        dismiss(cx);
+                        // (after the click: a window cannot be hidden from inside its own event)
+                        cx.defer(dismiss);
                     })
                     .child(Icon::new(L::X).size(px(12.0)).text_color(secondary)),
             );
@@ -274,7 +275,7 @@ impl Render for WeatherView {
                     .hover(move |s| s.bg(btn_hover))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| {
                         cx.stop_propagation();
-                        dismiss(cx);
+                        cx.defer(dismiss);
                         super::actions::open_dock_settings_app(cx);
                     })
                     .child("Weather Settings"),
@@ -308,7 +309,7 @@ pub fn toggle(mon: MonId, cx: &mut App) {
         return;
     }
     let Some(near) = host::visible_glass_rect_on(mon, Kind::Right, cx) else { return };
-    let Some((scale, work)) = host::monitor_work(cx) else { return };
+    let Some((scale, work)) = host::work_on(mon, cx) else { return };
     let dark = host::is_dark(cx);
     let edge = host::dock_edge(cx);
     let cw = (CARD_W * scale).round() as i32;
