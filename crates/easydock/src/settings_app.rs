@@ -1100,6 +1100,29 @@ impl SettingsAppView {
     }
 }
 
+/// When the report was last copied: the button says so for a moment.
+static DIAGNOSTICS_COPIED: parking_lot::Mutex<Option<std::time::Instant>> = parking_lot::Mutex::new(None);
+const COPIED_FOR: std::time::Duration = std::time::Duration::from_secs(2);
+
+fn diagnostics_label() -> &'static str {
+    if DIAGNOSTICS_COPIED.lock().is_some_and(|t| t.elapsed() < COPIED_FOR) { "Copied" } else { "Copy diagnostics" }
+}
+
+/// Puts the report for a bug on the clipboard (the log is read off the UI thread).
+fn copy_diagnostics(cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let report = cx.background_executor().spawn(async { crate::logfile::diagnostics() }).await;
+        cx.update(|cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(report));
+            *DIAGNOSTICS_COPIED.lock() = Some(std::time::Instant::now());
+            cx.refresh_windows();
+        });
+        cx.background_executor().timer(COPIED_FOR).await;
+        cx.update(|cx| cx.refresh_windows());
+    })
+    .detach();
+}
+
 pub fn open_window(cx: &mut App) {
     if let Some(handle) = cx.windows().into_iter().find_map(|h| h.downcast::<SettingsAppView>()) {
         let _ = handle.update(cx, |_, window, _| {
@@ -2004,6 +2027,25 @@ impl Render for SettingsAppView {
                                             .child(Icon::new(L::RotateCcw).size(px(12.5)).text_color(p.text_secondary))
                                             .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.text).child("Restore Taskbar"))
                                             .on_click(|_, _, _| crate::shell::taskbar_hide::emergency_restore_now()),
+                                    )
+                                    .child(
+                                        h_flex()
+                                            .id("sa-copy-diagnostics")
+                                            .w_full()
+                                            .h(px(32.))
+                                            .px_3()
+                                            .gap_2()
+                                            .items_center()
+                                            .justify_center()
+                                            .rounded(px(9.))
+                                            .bg(p.card_bg)
+                                            .border_1()
+                                            .border_color(p.border)
+                                            .cursor_pointer()
+                                            .hover(|st| st.bg(p.hover))
+                                            .child(Icon::new(L::Copy).size(px(12.5)).text_color(p.text_secondary))
+                                            .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.text).child(diagnostics_label()))
+                                            .on_click(|_, _, cx| copy_diagnostics(cx)),
                                     ),
                             ),
                     )

@@ -87,9 +87,64 @@ pub fn init(name: &str) {
     }
 }
 
+/// The last line of `text` that holds `needle`.
+fn last_line<'a>(text: &'a str, needle: &str) -> Option<&'a str> {
+    text.lines().rev().find(|l| l.contains(needle))
+}
+
+/// Takes the user's folder out of a line, so a pasted report does not carry their name.
+fn anonymise(line: &str, profile: &str) -> String {
+    if profile.is_empty() { line.to_string() } else { line.replace(profile, "%USERPROFILE%").replace(&profile.replace('\\', "/"), "%USERPROFILE%") }
+}
+
+fn windows_build() -> String {
+    let read = || -> Option<String> {
+        let key = windows_registry::LOCAL_MACHINE.open(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion").ok()?;
+        let build = key.get_string("CurrentBuildNumber").ok()?;
+        let ubr = key.get_u32("UBR").map(|u| format!(".{u}")).unwrap_or_default();
+        let name = key.get_string("DisplayVersion").unwrap_or_default();
+        Some(format!("{name} build {build}{ubr}").trim().to_string())
+    };
+    read().unwrap_or_else(|| "unknown".into())
+}
+
+/// The report for a bug: version, Windows build, graphics card, the last time the shell ended and the last wake. Read from the dock's
+/// log (and the one before it).
+pub fn diagnostics() -> String {
+    let logs = dir().map_or_else(String::new, |d| {
+        let path = d.join(DOCK_LOG);
+        let mut text = std::fs::read(old_of(&path)).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+        text.push_str(&std::fs::read(&path).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default());
+        text
+    });
+    let profile = std::env::var("USERPROFILE").unwrap_or_default();
+    report(&logs, env!("CARGO_PKG_VERSION"), &windows_build(), &profile)
+}
+
+fn report(log: &str, version: &str, windows: &str, profile: &str) -> String {
+    let pick = |needle: &str| last_line(log, needle).map_or_else(|| "not in the log".to_string(), |l| anonymise(l.trim(), profile));
+    format!(
+        "EasyShell {version}\nWindows: {windows}\nGraphics: {}\nLast exit: {}\nLast panic: {}\nLast wake: {}\n",
+        pick("Using GPU:"),
+        pick("shell host exits:"),
+        pick("panic:"),
+        pick("resumed from OS sleep"),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_report_takes_the_newest_lines_and_hides_the_user_folder() {
+        let log = "[a] shell host exits: old\n[b] glass: resumed from OS sleep\n[c] shell host exits: a panic (C:\\Users\\Sam\\x.rs)\n";
+        let r = report(log, "1.0", "build 1", r"C:\Users\Sam");
+        assert!(r.contains("Last exit: [c] shell host exits: a panic (%USERPROFILE%\\x.rs)"), "{r}");
+        assert!(r.contains("Last wake: [b]"), "{r}");
+        assert!(r.contains("Graphics: not in the log"), "{r}");
+        assert!(!r.contains("Sam"), "{r}");
+    }
 
     #[test]
     fn lines_are_appended_and_a_full_file_becomes_old() {
