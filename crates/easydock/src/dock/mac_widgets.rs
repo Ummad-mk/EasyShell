@@ -940,8 +940,8 @@ fn render_weather(feed: &MacWidgetFeed) -> AnyElement {
     let cur_temp = feed.obs.map_or_else(|| "--°".into(), |o| fmt_deg(o.temp_c, feed.temp_f));
     let cur_is_day = feed.obs.is_none_or(|o| o.is_day);
     let cur_code = feed.obs.map_or(0, |o| o.code);
-    let cur_word = rf_win::weather::condition(cur_code);
-    let cond_label = format!("{cur_word:?}");
+    // (before the first reading there is no code: 0 would read as a clear sky)
+    let cond_label = feed.obs.and_then(|o| super::weather_text::code_label(o.code)).unwrap_or(if feed.obs.is_some() { "" } else { "No weather yet" });
     let hl_str = match (feed.high_c, feed.low_c) {
         (Some(hi), Some(lo)) => format!("H:{}  L:{}", fmt_deg(hi, feed.temp_f), fmt_deg(lo, feed.temp_f)),
         _ => String::new(),
@@ -986,7 +986,7 @@ fn render_weather(feed: &MacWidgetFeed) -> AnyElement {
                             h_flex()
                                 .gap(px(5.0))
                                 .items_center()
-                                .child(Icon::new(wx_icon(cur_code, cur_is_day)).size(px(17.0)).text_color(wx_icon_color(cur_code, cur_is_day, s.fg)))
+                                .when(feed.obs.is_some(), |d| d.child(Icon::new(wx_icon(cur_code, cur_is_day)).size(px(17.0)).text_color(wx_icon_color(cur_code, cur_is_day, s.fg))))
                                 .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(s.fg).child(cond_label)),
                         )
                         .when(!hl_str.is_empty(), |d| d.child(div().text_size(px(9.5)).text_color(s.muted).child(hl_str)))
