@@ -3044,6 +3044,7 @@ mod tests {
             timeline: None,
             source: 0,
             sources: 1,
+            ..Default::default()
         };
         assert!(super::select_active_media_pill(None, None, now).is_none());
         let paused = make("Track", false);

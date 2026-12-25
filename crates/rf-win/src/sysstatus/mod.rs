@@ -38,6 +38,7 @@ pub mod camera;
 pub mod clipboard;
 pub mod media;
 pub mod network;
+pub mod player;
 pub mod inuse;
 pub mod power;
 pub mod radio;
