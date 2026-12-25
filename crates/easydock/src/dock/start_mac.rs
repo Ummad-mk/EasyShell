@@ -287,6 +287,8 @@ impl StartView {
             .id("mac-apps-grid")
             .flex_1()
             .w_full()
+            .min_h_0()
+            .overflow_hidden()
             .overflow_y_scroll()
             .gap(px(4.0));
 
@@ -349,7 +351,7 @@ impl StartView {
             }
         }
 
-        v_flex().size_full().child(cat_row).child(subheader).child(grid).into_any_element()
+        v_flex().size_full().min_h_0().overflow_hidden().child(cat_row).child(subheader).child(grid).into_any_element()
     }
 
     /// Exceptional 2-column Bento Spotlight Actions grid with semantic tinted icon squircles.
@@ -381,6 +383,8 @@ impl StartView {
             .id("mac-actions-list")
             .w_full()
             .flex_1()
+            .min_h_0()
+            .overflow_hidden()
             .overflow_y_scroll()
             .gap(px(8.0))
             .pt(px(2.0));

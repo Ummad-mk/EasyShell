@@ -426,6 +426,8 @@ impl StartView {
             };
             return v_flex()
                 .size_full()
+                .min_h_0()
+                .overflow_hidden()
                 .px(px(PAD))
                 .when(folder_open, |d| d.opacity(0.08))
                 .child(tabs)
