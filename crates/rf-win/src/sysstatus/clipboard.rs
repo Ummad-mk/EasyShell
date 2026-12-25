@@ -23,7 +23,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 const CF_UNICODETEXT: u32 = 13;
-const MAX_CLIP_LEN_BYTES: usize = 16 * 1024;
+/// The longest text the history keeps. A longer one is left out whole, never cut.
+const MAX_CLIP_LEN_BYTES: usize = 1024 * 1024;
 const MAX_ITEMS: usize = 30;
 
 const SENSITIVE_SOURCES: &[&str] = &[
@@ -170,6 +171,20 @@ fn clipboard_owner_app() -> String {
     }
 }
 
+/// Opens the clipboard, waiting a moment while another program holds it (the program that just copied often still does).
+fn open_clipboard() -> bool {
+    for attempt in 0..10 {
+        // SAFETY: closed again by the caller's `ClipboardGuard`
+        if unsafe { OpenClipboard(None) }.is_ok() {
+            return true;
+        }
+        if attempt < 9 {
+            std::thread::sleep(std::time::Duration::from_millis(15));
+        }
+    }
+    false
+}
+
 unsafe fn read_clipboard_text_if_safe() -> Option<(String, String)> {
     let seq = unsafe { GetClipboardSequenceNumber() };
     let ignore = IGNORE_SEQ.swap(0, Ordering::Relaxed);
@@ -185,7 +200,7 @@ unsafe fn read_clipboard_text_if_safe() -> Option<(String, String)> {
     if is_sensitive_source(&source_app) {
         return None;
     }
-    if unsafe { OpenClipboard(None) }.is_err() {
+    if !open_clipboard() {
         return None;
     }
     let _guard = ClipboardGuard;
@@ -216,9 +231,13 @@ unsafe fn read_clipboard_text_if_safe() -> Option<(String, String)> {
     }
     let mut len = 0usize;
     unsafe {
-        while len < MAX_CLIP_LEN_BYTES / 2 && *ptr.add(len) != 0 {
+        while len <= MAX_CLIP_LEN_BYTES && *ptr.add(len) != 0 {
             len += 1;
         }
+    }
+    if len > MAX_CLIP_LEN_BYTES {
+        let _ = unsafe { GlobalUnlock(hglobal) };
+        return None;
     }
     let text = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(ptr, len) });
     let _ = unsafe { GlobalUnlock(hglobal) };
@@ -312,7 +331,7 @@ pub fn copy_text_to_clipboard(text: &str) -> bool {
     wide.push(0);
     let byte_len = wide.len() * 2;
     unsafe {
-        if OpenClipboard(None).is_err() {
+        if !open_clipboard() {
             return false;
         }
         let _guard = ClipboardGuard;
