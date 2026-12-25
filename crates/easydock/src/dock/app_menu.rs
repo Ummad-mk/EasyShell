@@ -378,6 +378,8 @@ struct Active {
     /// The app's windows as seen when the menu opened (handle and process): "close" acts on these only while they are still the same
     /// windows, however long the menu has been open.
     windows: Vec<WinRef>,
+    /// Their captions, for the list of windows.
+    titles: Vec<String>,
     jump: JumpApp,
     icon: Option<Arc<RenderImage>>,
     /// A better name for the bold line than the dock's, once the shell has answered (see `jump_source::display_name`).
@@ -449,7 +451,10 @@ impl MenuView {
         // rustyfiles' Start: the app's pin there too, when Start is ours and the app is in its "All apps" (issue 174)
         let fixed = model::with_start_row(fixed, super::start::dock_pin_state(&app, cx));
         let fixed = model::with_window_rows(fixed, &monitors);
-        self.active = Some(Active { app, windows, jump, icon, display_name: None, menu: Menu::new(fixed), sections: Vec::new(), end_asked: None });
+        let fixed = model::with_window_list(fixed, windows.len());
+        // (the caption of another program's window is read without asking the program)
+        let titles = windows.iter().take(model::MAX_WINDOWS).map(|w| winops::window_title(w.hwnd)).collect();
+        self.active = Some(Active { app, windows, titles, jump, icon, display_name: None, menu: Menu::new(fixed), sections: Vec::new(), end_asked: None });
         self.shown = true;
         self.closing = false;
         // (a menu that moves from one icon to another does not ease in again from nothing)
@@ -594,6 +599,11 @@ impl MenuView {
                             super::osd::failed(t!("Açılamadı"), err.root_cause());
                         }
                     });
+                }
+            }
+            RowId::Fixed(Fixed::Window(i)) => {
+                if let Some(w) = a.windows.get(usize::from(i)).copied().filter(WinRef::is_still) {
+                    std::thread::spawn(move || rf_win::dock::launch::activate(w.hwnd));
                 }
             }
             RowId::Fixed(Fixed::Open) => super::actions::middle_click_app(&a.app),
@@ -750,6 +760,11 @@ impl MenuView {
                 };
                 (icon, None, entry.map(|en| en.title.clone()).unwrap_or_default().into())
             }
+            RowId::Fixed(Fixed::Window(i)) => {
+                let title = a.titles.get(usize::from(i)).map(String::as_str).unwrap_or_default();
+                let title = if title.trim().is_empty() { a.display_name.as_deref().unwrap_or(&a.app.name) } else { title };
+                (a.icon.clone(), Some(L::AppWindow), title.to_string().into())
+            }
             RowId::Fixed(f) => {
                 let (glyph, mut label) = fixed_label(f, a.display_name.as_deref().unwrap_or(&a.app.name));
                 if f == Fixed::EndTask && a.end_asked.is_some() {
@@ -765,6 +780,7 @@ impl MenuView {
         let (hover, text) = (pal.hover_fill().hsla(), pal.text().hsla());
         let (image, glyph, label) = self.row_content(id);
         let name_row = id == RowId::Fixed(Fixed::Open);
+        let text = if id == RowId::Fixed(Fixed::EndTask) { Hsla::from(rgb(if pal.mix < 0.5 { 0xFF6B6B } else { 0xC42B1C })) } else { text };
         let lead: AnyElement = match (image, glyph) {
             (Some(img), _) => gpui_kit::img(img).size(px(18.)).into_any_element(),
             (None, Some(g)) => Icon::new(g).size(px(16.)).text_color(text).into_any_element(),
@@ -783,6 +799,7 @@ impl MenuView {
             .rounded(px(8.))
             .cursor_pointer()
             .text_size(px(13.))
+            .text_color(text)
             .when(name_row, |d| d.font_weight(FontWeight::SEMIBOLD))
             .when(hot, move |d| d.bg(hover))
             .child(div().size(px(18.)).flex_shrink_0().flex().items_center().justify_center().child(lead))
@@ -830,6 +847,8 @@ fn fixed_label(f: Fixed, app_name: &str) -> (Option<L>, String) {
         Fixed::CloseWindow => (Some(L::X), t!("Pencereyi kapat").to_string()),
         Fixed::CloseAll(n) => (Some(L::X), format!("{} ({n})", t!("Tüm pencereleri kapat"))),
         Fixed::EndTask => (Some(L::CircleSlash), t!("Görevi sonlandır").to_string()),
+        // (its text is the window's caption, see `row_content`)
+        Fixed::Window(_) => (Some(L::AppWindow), String::new()),
     }
 }
 
