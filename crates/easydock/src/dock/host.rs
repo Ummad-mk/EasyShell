@@ -3632,6 +3632,7 @@ pub fn shutdown(cx: &mut App) {
     super::drop_pocket::stop(cx);
     super::snip::close(cx);
     super::osd::stop(cx);
+    super::sysmon_panel::release_heat_pause(cx);
     let mut host = cx.remove_global::<Host>();
     // the news the Settings page read about the parts goes with the dock
     super::parts_status::stop();
@@ -4111,6 +4112,8 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         }
     })
     .detach();
+
+    super::sysmon_panel::watch_heat(cx);
 
     // all islands gone for some other reason: nothing left to run
     cx.on_window_closed(|cx, _| {

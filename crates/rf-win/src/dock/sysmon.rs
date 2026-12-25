@@ -492,6 +492,13 @@ const BATTERY_UNKNOWN_CAPACITY: u32 = 0xFFFF_FFFF;
 const BATTERY_UNKNOWN_VOLTAGE: u32 = 0xFFFF_FFFF;
 const BATTERY_UNKNOWN_RATE: i32 = i32::MIN;
 
+/// The battery and the charging switch alone, for a watcher that needs nothing else.
+pub fn battery_heat() -> (BatteryDetail, ConservationState) {
+    let mut battery = read_battery_detail();
+    battery.temp_from_hardware = battery.temp_c.is_some();
+    (battery, query_conservation())
+}
+
 fn read_battery_detail() -> BatteryDetail {
     let Ok(hdev) = (unsafe {
         SetupDiGetClassDevsW(

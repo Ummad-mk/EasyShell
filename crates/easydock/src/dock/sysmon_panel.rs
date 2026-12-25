@@ -118,6 +118,8 @@ struct SysMonHost {
     cpu_history: VecDeque<(u8, u8)>,
     heat_protection: bool,
     heat_tripped: bool,
+    /// Charging is paused because Heat Protection paused it.
+    heat_paused: bool,
     top_up_force: bool,
 }
 
@@ -138,6 +140,7 @@ fn host_mut(cx: &mut App) -> &mut SysMonHost {
             cpu_history: VecDeque::from(vec![(0u8, 0u8); HISTORY_LEN]),
             heat_protection: true,
             heat_tripped: false,
+            heat_paused: false,
             top_up_force: false,
         });
     }
@@ -151,39 +154,104 @@ fn push_history(hist: &mut VecDeque<(u8, u8)>, user: u8, sys: u8) {
     hist.push_back((user, sys));
 }
 
-/// Evaluates 40°C Heat Protection: pauses charging (enables Lenovo Bypass/Conservation)
-/// ONLY when a genuine hardware SMBus battery temperature sensor reads >= 40°C (never from an ACPI chassis fallback)
-/// and Top Up force-charging is OFF.
-fn enforce_heat_protection(st: &mut SysMonHost, snap: &mut Snapshot) -> Option<String> {
-    if !snap.battery.temp_from_hardware {
-        st.heat_tripped = false;
-        return None;
-    }
-    let Some(temp_c) = snap.battery.temp_c else {
-        st.heat_tripped = false;
-        return None;
-    };
-    if !st.heat_protection {
-        st.heat_tripped = false;
-        return None;
-    }
-    if st.top_up_force {
-        // Top Up explicitly overrides Heat Protection to force charging.
-        st.heat_tripped = false;
-        return None;
-    }
-    if temp_c >= HEAT_LIMIT_C {
-        st.heat_tripped = true;
-        if snap.conservation.supported && !snap.conservation.conservation_on {
-            if let Ok(next) = sysmon::set_conservation(true) {
-                snap.conservation = next;
-                return Some(format!("Heat Protection ({temp_c:.0}°C ≥ 40°C): charging paused via Bypass"));
+/// What Heat Protection does about charging now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HeatStep {
+    Pause,
+    Resume,
+    Keep,
+}
+
+/// Pause at `HEAT_LIMIT_C`; give charging back once the battery is at `HEAT_RESUME_C` or cooler, and whenever the guard no longer
+/// applies. Only a pause this program made is ever undone: the user's own charge limit stays.
+fn heat_step(temp: Option<f32>, protect: bool, top_up: bool, charging_paused: bool, paused_by_us: bool) -> HeatStep {
+    match temp {
+        Some(t) if protect && !top_up => {
+            if t >= HEAT_LIMIT_C && !charging_paused {
+                HeatStep::Pause
+            } else if t <= HEAT_RESUME_C && paused_by_us {
+                HeatStep::Resume
+            } else {
+                HeatStep::Keep
             }
         }
-    } else if temp_c <= HEAT_RESUME_C {
-        st.heat_tripped = false;
+        _ if paused_by_us => HeatStep::Resume,
+        _ => HeatStep::Keep,
     }
-    None
+}
+
+/// Evaluates 40°C Heat Protection: pauses charging (enables Lenovo Bypass/Conservation) ONLY when a genuine hardware battery
+/// temperature reads >= 40°C (never from an ACPI chassis fallback) and Top Up is off, and turns charging on again afterwards.
+fn enforce_heat_protection(st: &mut SysMonHost, snap: &mut Snapshot) -> Option<String> {
+    let temp = snap.battery.temp_c.filter(|_| snap.battery.temp_from_hardware);
+    match temp {
+        Some(t) if t >= HEAT_LIMIT_C && st.heat_protection && !st.top_up_force => st.heat_tripped = true,
+        Some(t) if t > HEAT_RESUME_C && st.heat_protection && !st.top_up_force => {}
+        _ => st.heat_tripped = false,
+    }
+    if !snap.conservation.supported {
+        return None;
+    }
+    let pause = match heat_step(temp, st.heat_protection, st.top_up_force, snap.conservation.conservation_on, st.heat_paused) {
+        HeatStep::Pause => true,
+        HeatStep::Resume => false,
+        HeatStep::Keep => return None,
+    };
+    match sysmon::set_conservation(pause) {
+        Ok(next) => {
+            snap.conservation = next;
+            st.heat_paused = pause;
+            let note = if pause {
+                format!("Heat Protection (battery ≥ {HEAT_LIMIT_C:.0}°C): charging paused via Bypass")
+            } else {
+                "Heat Protection: charging is on again".to_string()
+            };
+            log::info!("battery: {note}");
+            Some(note)
+        }
+        Err(e) => {
+            log::warn!("battery: charging could not be switched: {e}");
+            None
+        }
+    }
+}
+
+/// How often the battery is looked at while the panel is closed.
+const HEAT_WATCH_EVERY: Duration = Duration::from_secs(60);
+
+/// Heat Protection with the panel closed: one look a minute, and none at all on a PC whose charging cannot be switched.
+pub fn watch_heat(cx: &mut App) {
+    cx.spawn(async move |cx| {
+        if !cx.background_executor().spawn(async { sysmon::query_conservation().supported }).await {
+            return;
+        }
+        loop {
+            cx.background_executor().timer(HEAT_WATCH_EVERY).await;
+            if rf_win::power_lifecycle::is_suspended() {
+                continue;
+            }
+            let wanted = cx.update(|cx| {
+                let st = host_mut(cx);
+                !st.shown && (st.heat_protection || st.heat_paused)
+            });
+            if !wanted {
+                continue;
+            }
+            let (battery, conservation) = cx.background_executor().spawn(async { sysmon::battery_heat() }).await;
+            cx.update(|cx| {
+                let mut snap = Snapshot { battery, conservation, ..Snapshot::default() };
+                enforce_heat_protection(host_mut(cx), &mut snap);
+            });
+        }
+    })
+    .detach();
+}
+
+/// At the dock's end: a pause made by Heat Protection does not outlive the program that would have ended it.
+pub fn release_heat_pause(cx: &mut App) {
+    if cx.try_global::<SysMonHost>().is_some_and(|h| h.heat_paused) && sysmon::set_conservation(false).is_ok() {
+        host_mut(cx).heat_paused = false;
+    }
 }
 
 pub fn is_shown(cx: &App) -> bool {
@@ -1599,5 +1667,24 @@ impl Render for SysMonView {
                     // Active Component View
                     .child(div().w_full().flex_1().min_h_0().overflow_hidden().flex().flex_col().child(body)),
             )
+    }
+}
+
+#[cfg(test)]
+mod heat_tests {
+    use super::{HeatStep, heat_step};
+
+    #[test]
+    fn charging_pauses_when_hot_and_comes_back_when_cool() {
+        assert_eq!(heat_step(Some(41.0), true, false, false, false), HeatStep::Pause);
+        assert_eq!(heat_step(Some(39.0), true, false, true, true), HeatStep::Keep);
+        assert_eq!(heat_step(Some(38.0), true, false, true, true), HeatStep::Resume);
+        // the user's own charge limit is never taken off
+        assert_eq!(heat_step(Some(20.0), true, false, true, false), HeatStep::Keep);
+        // switched off, topped up or no sensor: a pause of ours is undone
+        assert_eq!(heat_step(Some(45.0), false, false, true, true), HeatStep::Resume);
+        assert_eq!(heat_step(Some(45.0), true, true, true, true), HeatStep::Resume);
+        assert_eq!(heat_step(None, true, false, true, true), HeatStep::Resume);
+        assert_eq!(heat_step(Some(45.0), false, false, false, false), HeatStep::Keep);
     }
 }
