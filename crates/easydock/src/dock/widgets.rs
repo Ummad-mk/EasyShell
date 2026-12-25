@@ -5,7 +5,6 @@
 use std::time::Duration;
 
 use gpui_kit::assets::IconName as L;
-use gpui_kit::component::{Icon, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use rf_win::dock::island;
@@ -17,7 +16,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_MENU};
 use super::host;
 use super::mac_widgets::{MacWidgetFeed, NeedBgFeeds, assemble_feed, cached_fallback_feed, read_bg_snapshot_for, render_widget};
 use super::plan;
-use crate::settings::{EasyWidgetsSettings, MacWidgetId};
+use crate::fluent_menu::{Item, Menu, MenuIcon};
+use crate::settings::{EasyWidgetsSettings, MacWidgetId, WidgetSize};
+use crate::t;
 
 struct WidgetSlot {
     id: MacWidgetId,
@@ -176,6 +177,28 @@ fn place_of(at: (i32, i32), size_px: (i32, i32), home: (f32, Rect), displays: &[
         Some((n, x, y))
     });
     (from(home.0, home.1), away)
+}
+
+fn set_size(id: MacWidgetId, size: WidgetSize, cx: &mut App) {
+    cx.defer(move |cx| {
+        crate::settings::update(cx, |st| st.dock_widgets.set_size(id, size));
+        on_settings(cx);
+    });
+}
+
+/// A click on a card opens the panel that says more about it (plan 7.7). There is no weather panel: there the click swaps the
+/// medium card for the large one with the rest of the reading, and back.
+fn clicked(id: MacWidgetId, cx: &mut App) {
+    let home = host::MonId::HOME;
+    match id {
+        MacWidgetId::DigitalClock | MacWidgetId::MonthCalendar | MacWidgetId::WorldClock => super::panel::toggle_calendar_on(home, cx),
+        MacWidgetId::Batteries => super::sysmon_panel::open_tab(home, super::sysmon_panel::Tab::EasyBattery, cx),
+        MacWidgetId::ScreenTime => super::sysmon_panel::open_tab(home, super::sysmon_panel::Tab::Combined, cx),
+        MacWidgetId::Weather => {
+            let large = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_widgets.size_of(id) == WidgetSize::Large);
+            set_size(id, if large { WidgetSize::Medium } else { WidgetSize::Large }, cx);
+        }
+    }
 }
 
 fn sync(cx: &mut App) {
@@ -409,8 +432,6 @@ struct WidgetView {
     hwnd: isize,
     size: (f32, f32),
     drag: Option<DragState>,
-    hovered: bool,
-    hover_watch: Option<Task<()>>,
     /// The X was clicked: the widget leaves when this runs out, unless "Undo" drops it first.
     removing: Option<Task<()>>,
 }
@@ -432,55 +453,31 @@ impl WidgetView {
     }
 
     fn new(id: MacWidgetId, hwnd: isize, size: (f32, f32)) -> Self {
-        Self { id, hwnd, size, drag: None, hovered: false, hover_watch: None, removing: None }
+        Self { id, hwnd, size, drag: None, removing: None }
     }
 
-    fn sync_hover(&mut self, on: bool, cx: &mut Context<Self>) {
-        if !on {
-            self.hovered = false;
-            self.hover_watch = None;
-            cx.notify();
-            return;
-        }
-        let hwnd = self.hwnd;
-        if hwnd != 0 && !island::is_cursor_over_hwnd(hwnd) {
-            self.hovered = false;
-            self.hover_watch = None;
-            cx.notify();
-            return;
-        }
-        self.hovered = true;
-        cx.notify();
-        if hwnd == 0 || self.hover_watch.is_some() {
-            return;
-        }
-        self.hover_watch = Some(cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(Duration::from_millis(70)).await;
-                let cont = cx.update(|cx| {
-                    this.update(cx, |v, cx| {
-                        if !v.hovered {
-                            v.hover_watch = None;
-                            return false;
-                        }
-                        if v.drag.is_some() {
-                            return true;
-                        }
-                        if !island::is_cursor_over_hwnd(hwnd) {
-                            v.hovered = false;
-                            v.hover_watch = None;
-                            cx.notify();
-                            return false;
-                        }
-                        true
-                    })
-                    .unwrap_or(false)
-                });
-                if !cont {
-                    break;
-                }
+    /// Right-click: the sizes the kind offers, its settings, remove.
+    fn menu(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let id = self.id;
+        let cfg = cx.try_global::<crate::settings::Settings>().map(|s| s.dock_widgets).unwrap_or_default();
+        let view = cx.entity().downgrade();
+        let mut items = Vec::new();
+        if id.sizes().len() > 1 {
+            for &size in id.sizes() {
+                let label = match size {
+                    WidgetSize::Small => t!("Küçük"),
+                    WidgetSize::Medium => t!("Orta"),
+                    WidgetSize::Large => t!("Büyük"),
+                };
+                items.push(Item::action(label, MenuIcon::None, move |_, cx| set_size(id, size, cx)).checked(cfg.size_of(id) == size));
             }
+            items.push(Item::Separator);
+        }
+        items.push(Item::action(t!("Widget ayarları"), MenuIcon::Lucide(L::Settings), |_, cx| cx.defer(super::actions::open_widget_settings)));
+        items.push(Item::action(t!("Widget'ı kaldır"), MenuIcon::Lucide(L::Trash), move |_, cx| {
+            let _ = view.update(cx, |me, cx| me.remove_later(cx));
         }));
+        crate::fluent_menu::show(Menu { quick: Vec::new(), items }, at, window, cx);
     }
 
     fn begin_drag(&mut self, cx: &mut Context<Self>) {
@@ -510,6 +507,8 @@ impl WidgetView {
             .unwrap_or_default();
         cx.spawn(async move |this, cx| {
             let mut prev_screen = (sx, sy);
+            // (a few pixels of play, so that a click is not taken for a move)
+            let mut moved = false;
             loop {
                 cx.background_executor().timer(Duration::from_millis(8)).await;
                 let down = geo::any_button_down();
@@ -526,15 +525,13 @@ impl WidgetView {
                         return false;
                     };
                     if !down {
-                        let still_over = hwnd != 0 && island::is_cursor_over_hwnd(hwnd);
                         let _ = this.update(cx, |v, cx| {
                             v.drag = None;
-                            if !still_over {
-                                v.hovered = false;
-                                v.hover_watch = None;
-                            }
                             cx.notify();
                         });
+                        if !moved {
+                            cx.defer(move |cx| clicked(id, cx));
+                        }
                         if cx.has_global::<WidgetsHost>() {
                             cx.update_global::<WidgetsHost, _>(|h, _| h.dragging = None);
                         }
@@ -555,6 +552,10 @@ impl WidgetView {
                         return false;
                     }
                     if let Some((mx, my)) = cursor {
+                        moved = moved || (mx - cx0).abs().max((my - cy0).abs()) > 4;
+                        if !moved {
+                            return true;
+                        }
                         let w_px = (sz.0 * sc).round() as i32;
                         let h_px = (sz.1 * sc).round() as i32;
                         let raw = clamp_widget_rect(bounds, sx0 + (mx - cx0), sy0 + (my - cy0), w_px, h_px);
@@ -590,10 +591,6 @@ impl Render for WidgetView {
 
         let id = self.id;
         let active_drag = self.drag.is_some();
-        if self.hovered && !active_drag && self.hwnd != 0 && !island::is_cursor_over_hwnd(self.hwnd) {
-            self.hovered = false;
-            self.hover_watch = None;
-        }
         if self.removing.is_some() {
             return div()
                 .id(("mac-desktop-widget", id.index()))
@@ -605,7 +602,7 @@ impl Render for WidgetView {
                 .items_center()
                 .justify_center()
                 .gap(px(10.0))
-                .child(div().text_size(px(12.5)).text_color(rgb(0xFFFFFF)).child("Widget removed"))
+                .child(div().text_size(px(12.5)).text_color(rgb(0xFFFFFF)).child(t!("Widget kaldırıldı")))
                 .child(
                     div()
                         .id(("mac-wd-undo", id.index()))
@@ -622,7 +619,7 @@ impl Render for WidgetView {
                             me.removing = None;
                             cx.notify();
                         }))
-                        .child("Undo"),
+                        .child(t!("Geri al")),
                 )
                 .into_any_element();
         }
@@ -631,71 +628,19 @@ impl Render for WidgetView {
             .relative()
             .size_full()
             .rounded(px(22.0))
-            .when(active_drag, |d| d.cursor_grabbing())
-            .when(!active_drag, |d| d.cursor_grab())
-            .on_hover(cx.listener(|me, on: &bool, _, cx| {
-                me.sync_hover(*on, cx);
-            }))
+            .map(|d| if active_drag { d.cursor_grabbing() } else { d.cursor_pointer() })
             .on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| {
                 cx.stop_propagation();
                 me.begin_drag(cx);
                 cx.notify();
             }))
+            .on_mouse_down(MouseButton::Right, cx.listener(|me, ev: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                me.menu(ev.position, window, cx);
+            }))
             .child(render_widget(id, cx.try_global::<crate::settings::Settings>().map_or(id.sizes()[0], |s| s.dock_widgets.size_of(id)), &feed))
-            .when(self.hovered || active_drag, |d| {
-                d.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .rounded(px(22.0))
-                        .border(px(if active_drag { 2.0 } else { 1.0 }))
-                        .border_color(if active_drag { rgba(0x38BDF8C8) } else { rgba(0xFFFFFF44) }),
-                )
-                .child(
-                    h_flex()
-                        .id(("mac-wd-move-hint", id.index()))
-                        .absolute()
-                        .top(px(6.0))
-                        .left(px(6.0))
-                        .h(px(20.0))
-                        .px(px(7.0))
-                        .gap(px(4.0))
-                        .rounded_full()
-                        .bg(rgba(if active_drag { 0x0284C7D8 } else { 0x00000099 }))
-                        .border_1()
-                        .border_color(rgba(0xFFFFFF44))
-                        .items_center()
-                        .child(Icon::new(L::LayoutGrid).size(px(10.0)).text_color(rgb(0xFFFFFF)))
-                        .child(
-                            div()
-                                .text_size(px(11.0))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(0xFFFFFF))
-                                .child(if active_drag { "Moving · Hold Alt for free" } else { "Drag to move" }),
-                        ),
-                )
-                .child(
-                    div()
-                        .id(("mac-wd-unpin", id.index()))
-                        .absolute()
-                        .top(px(6.0))
-                        .right(px(6.0))
-                        .size(px(20.0))
-                        .rounded_full()
-                        .bg(rgba(0x00000099))
-                        .border_1()
-                        .border_color(rgba(0xFFFFFF44))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| {
-                            cx.stop_propagation();
-                            me.remove_later(cx);
-                        }))
-                        .child(Icon::new(L::X).size(px(11.0)).text_color(rgb(0xFFFFFF))),
-                )
-            })
+            // (only while it is being moved: nothing covers the card otherwise)
+            .when(active_drag, |d| d.child(div().absolute().inset_0().rounded(px(20.0)).border_2().border_color(rgba(0x38BDF8C8))))
             .into_any_element()
     }
 }
