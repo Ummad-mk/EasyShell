@@ -227,6 +227,14 @@ fn show(mon: MonId, cx: &mut App) {
     host_mut(cx).watch = Some(watch);
 }
 
+/// Lets go of a cover that is shown no more: GPUI keeps an uploaded picture in each window's sprite atlas until it is told to drop
+/// it, so memory grew with every track. (Put off to after this draw: the frame on screen may still use the picture.)
+pub(super) fn release_art(old: Option<(u64, Arc<RenderImage>)>, cx: &mut App) {
+    if let Some((_, img)) = old {
+        cx.defer(move |cx| cx.drop_image(img, None));
+    }
+}
+
 fn art_image(a: &media::Artwork) -> Option<Arc<RenderImage>> {
     let buf = image::RgbaImage::from_raw(a.size, a.size, a.bgra.clone())?;
     Some(Arc::new(RenderImage::new(vec![image::Frame::new(buf)])))
@@ -574,15 +582,17 @@ impl Render for NpView {
         let (session, timeline) = (media_snap.session, media_snap.timeline);
         let sources = media_snap.sources;
         let source_idx = media_snap.source;
+        let sound = sys.and_then(|s| s.audio.clone());
         let playing = session.as_ref().is_some_and(|s| s.playing);
         let elapsed_s = self.t0.elapsed().as_secs_f32();
 
         if let Some(a) = session.as_ref().and_then(|s| s.artwork.as_ref()) {
             if self.art.as_ref().map(|(id, _)| *id) != Some(a.id) {
-                self.art = art_image(a).map(|img| (a.id, img));
+                let new = art_image(a).map(|img| (a.id, img));
+                release_art(std::mem::replace(&mut self.art, new), cx);
             }
         } else {
-            self.art = None;
+            release_art(self.art.take(), cx);
         }
 
         let elapsed = timeline.map(|tl| tl.position_at(Instant::now(), playing));
@@ -611,7 +621,7 @@ impl Render for NpView {
         let art = self.art.as_ref().map(|(_, img)| img.clone());
 
         let scrub_on = cx.try_global::<crate::settings::Settings>().is_none_or(|st| st.dock_media_scrub);
-        let audio_snap = sys.and_then(|s| s.audio.clone()).or_else(audio::snapshot);
+        let audio_snap = sound.or_else(audio::snapshot);
         let vol_frac = audio_snap.as_ref().map_or(0.65, |a| if a.muted { 0.0 } else { audio::volume_to_slider(a.volume) });
         let vol_pct = audio_snap.as_ref().map_or(65, |a| if a.muted { 0 } else { audio::percent(a.volume) });
         let is_muted = audio_snap.as_ref().is_some_and(|a| a.muted);
