@@ -657,8 +657,7 @@ impl Render for NpView {
         let sys = cx.try_global::<super::sysstate::SysState>();
         let media_snap = sys.and_then(|s| s.media.clone()).unwrap_or_default();
         let (session, timeline) = (media_snap.session, media_snap.timeline);
-        let sources = media_snap.sources;
-        let source_idx = media_snap.source;
+        let (players, source_id) = (media_snap.players, media_snap.source_id);
         let sound = sys.and_then(|s| s.audio.clone());
         let playing = session.as_ref().is_some_and(|s| s.playing);
 
@@ -773,7 +772,36 @@ impl Render for NpView {
             (Some(e), Some(tot)) if tot >= e => format!("-{}", media::clock(tot - e)),
             _ => String::from("-:--"),
         };
-        let source_label = if sources > 1 { format!("{app}  {}/{}", source_idx + 1, sources) } else { app.clone() };
+        // every program that plays, by name (one alone: just its name)
+        let several = players.len() > 1;
+        let mut names: Vec<AnyElement> = np_model::players_shown(&players, &source_id)
+            .into_iter()
+            .enumerate()
+            .map(|(i, (id, name))| {
+                let (mine, id) = (*id == source_id, id.clone());
+                div()
+                    .id(("np-player", i))
+                    .max_w(px(84.0))
+                    .truncate()
+                    .px(px(8.0))
+                    .py(px(4.0))
+                    .rounded(px(6.0))
+                    .text_size(px(12.0))
+                    .text_color(if mine && several { text } else { secondary })
+                    .when(mine && several, |d| d.font_weight(FontWeight::SEMIBOLD))
+                    .when(several && !mine, |d| {
+                        d.cursor_pointer().hover(move |s| s.bg(hover)).on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                            cx.stop_propagation();
+                            super::sysstate::media_pick_source(&id, cx);
+                        })
+                    })
+                    .child(name.clone())
+                    .into_any_element()
+            })
+            .collect();
+        if names.is_empty() {
+            names.push(div().px(px(8.0)).py(px(4.0)).text_size(px(12.0)).text_color(secondary).child(app.clone()).into_any_element());
+        }
         let artist_line = if artist.trim().is_empty() && album.trim().is_empty() { app.clone() } else { artist.clone() };
         let track_inner_w = CARD_W - CARD_PAD * 2.0;
         let cur_pos = elapsed.unwrap_or(0);
@@ -796,23 +824,7 @@ impl Render for NpView {
                     .mt_auto()
                     .justify_between()
                     .items_center()
-                    .child(
-                        div()
-                            .id("np-source-btn")
-                            .ml(px(-8.0))
-                            .px(px(8.0))
-                            .py(px(4.0))
-                            .rounded(px(6.0))
-                            .text_size(px(12.0))
-                            .text_color(secondary)
-                            .when(sources > 1, |d| {
-                                d.cursor_pointer().hover(move |s| s.bg(hover)).on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                    cx.stop_propagation();
-                                    super::sysstate::media_next_source(cx);
-                                })
-                            })
-                            .child(source_label),
-                    )
+                    .child(h_flex().min_w_0().ml(px(-8.0)).gap(px(2.0)).children(names))
                     .when_some(rate.filter(|r| (*r - 1.0).abs() > 0.05), |d, r| {
                         d.child(div().text_size(px(12.0)).text_color(secondary).child(format!("{r:.2}x")))
                     }),

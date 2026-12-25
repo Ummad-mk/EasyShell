@@ -146,9 +146,31 @@ impl Tween {
     }
 }
 
+/// The players offered by name: the first three, the one shown taking the third place when it is further down the list.
+pub fn players_shown<'a>(players: &'a [(String, String)], current: &str) -> Vec<&'a (String, String)> {
+    let mut shown: Vec<_> = players.iter().take(3).collect();
+    if !shown.iter().any(|(id, _)| id == current)
+        && let Some(now) = players.iter().find(|(id, _)| id == current)
+        && let Some(last) = shown.last_mut()
+    {
+        *last = now;
+    }
+    shown
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn three_players_are_offered_and_the_one_shown_is_among_them() {
+        let all: Vec<(String, String)> = ["a", "b", "c", "d"].map(|n| (n.to_string(), n.to_uppercase())).into();
+        let ids = |current| players_shown(&all, current).iter().map(|p| p.0.as_str()).collect::<Vec<_>>();
+        assert_eq!(ids("a"), ["a", "b", "c"]);
+        assert_eq!(ids("d"), ["a", "b", "d"]);
+        assert_eq!(players_shown(&all[..1], "a").len(), 1);
+        assert!(players_shown(&[], "a").is_empty());
+    }
 
     #[test]
     fn a_tween_eases_out_turns_round_from_where_it_is_and_snaps_when_off() {
