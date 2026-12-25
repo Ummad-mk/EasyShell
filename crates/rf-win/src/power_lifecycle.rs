@@ -48,6 +48,12 @@ fn compute_suspended() -> bool {
         || SESSION_LOCKED.load(Ordering::Acquire)
 }
 
+/// A new suspension: the next wake is a new event, however soon it comes. (The pause below is only for the two broadcasts one
+/// wake sends; a second sleep within it lost its wake, and everything that had paused stayed paused.)
+fn entered_suspend() {
+    LAST_RESUME_EMIT_MS.store(0, Ordering::Release);
+}
+
 fn record_resume_emit(now: u64) -> bool {
     let prev = LAST_RESUME_EMIT_MS.load(Ordering::Acquire);
     if prev != 0 && now.saturating_sub(prev) < RESUME_DEBOUNCE_MS {
@@ -76,6 +82,7 @@ fn notify_wake_waiters() {
 pub fn on_os_suspend() -> bool {
     let was = compute_suspended();
     OS_SUSPENDED.store(true, Ordering::Release);
+    entered_suspend();
     !was
 }
 
@@ -98,6 +105,7 @@ pub fn on_display_state(on: bool) -> PowerTransition {
     DISPLAY_OFF.store(!on, Ordering::Release);
     let now_susp = compute_suspended();
     if !was && now_susp {
+        entered_suspend();
         PowerTransition::Suspended
     } else if was && !now_susp {
         let now = now_ms();
@@ -119,6 +127,7 @@ pub fn on_session_lock(locked: bool) -> PowerTransition {
     SESSION_LOCKED.store(locked, Ordering::Release);
     let now_susp = compute_suspended();
     if !was && now_susp {
+        entered_suspend();
         PowerTransition::Suspended
     } else if was && !now_susp {
         let now = now_ms();
@@ -322,6 +331,19 @@ mod tests {
         on_resume();
         assert!(!is_suspended());
         assert!(ms_since_resume().is_some());
+        reset_test_globals();
+    }
+
+    #[test]
+    fn a_second_sleep_right_after_a_wake_still_wakes() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        reset_test_globals();
+        for _ in 0..2 {
+            assert_eq!(on_display_state(false), PowerTransition::Suspended);
+            assert_eq!(on_display_state(true), PowerTransition::Resumed);
+        }
+        assert!(on_os_suspend());
+        assert!(on_os_resume());
         reset_test_globals();
     }
 
