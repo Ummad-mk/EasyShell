@@ -153,9 +153,10 @@ fn show(mon: MonId, cx: &mut App) {
                 card,
                 scale,
                 hide,
-                move |window, _cx| {
+                move |window, cx| {
                     let hwnd = crate::look::window::hwnd_of(window);
                     let _ = island::make_popup(hwnd);
+                    cx.observe_global::<super::sysstate::SysState>(NpView::heard).detach();
                     NpView::new(hwnd, ig)
                 },
                 cx,
@@ -244,6 +245,8 @@ struct NpView {
     repeat_ui: RepeatMode,
     tick: Option<Task<()>>,
     spectrum: Option<SpectrumTap>,
+    /// The sound and the track as the card last heard of them (see [`NpView::heard`]).
+    seen: Option<(Option<media::MediaSnapshot>, Option<rf_win::sysstatus::audio::AudioSnapshot>)>,
 }
 
 impl NpView {
@@ -262,11 +265,24 @@ impl NpView {
             repeat_ui: RepeatMode::Off,
             tick: None,
             spectrum: None,
+            seen: None,
         }
     }
 
     fn now_ms(&self) -> u64 {
         self.t0.elapsed().as_millis() as u64
+    }
+
+    /// The system status changed: draw again if it is something the card shows.
+    fn heard(&mut self, cx: &mut Context<Self>) {
+        if !self.open {
+            return;
+        }
+        let seen = cx.try_global::<super::sysstate::SysState>().map(|s| (s.media.clone(), s.audio.clone()));
+        if self.seen != seen {
+            self.seen = seen;
+            cx.notify();
+        }
     }
 
     fn release_glass(&mut self) {
@@ -299,7 +315,9 @@ impl NpView {
                 continue;
             }
             if !matches!(this.update(cx, |v, cx| {
-                if v.open {
+                // only a playing track moves; a paused one is drawn when something is heard (see `heard`)
+                let playing = cx.try_global::<super::sysstate::SysState>().and_then(|s| s.media.as_ref()?.session.as_ref()).is_some_and(|s| s.playing);
+                if v.open && playing {
                     cx.notify();
                 }
                 v.open
