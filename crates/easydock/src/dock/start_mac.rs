@@ -161,6 +161,8 @@ impl StartView {
                         cx.stop_propagation();
                         me.mac_tab = tab;
                         me.spot = None;
+                        me.mac_hi = None;
+                        me.mac_scroll = ScrollHandle::new();
                         cx.notify();
                     }))
                     .child(Icon::new(icon).size(px(12.0)).text_color(if on { mac_blue } else { secondary }))
@@ -187,7 +189,47 @@ impl StartView {
 
     /// Authentic macOS 26 Tahoe Spotlight Applications view: clean hairline category strip +
     /// airy 6-column icon grid with soft Launchpad hover highlights and strict bottom clipping.
-    pub(super) fn render_mac_apps(&mut self, pal: Palette, _theme: ThemePalette, cx: &mut Context<Self>) -> AnyElement {
+    /// The mac-style tab with tiles of its own that is on the screen ("Applications", "Actions"); `None` for the pinned grid.
+    pub(super) fn mac_list(&self, cx: &App) -> Option<MacTab> {
+        let mac = cx.try_global::<Settings>().is_none_or(|s| s.dock_start_style == crate::settings::StartStyle::MacOS);
+        (mac && self.mac_tab != MacTab::Launchpad).then_some(self.mac_tab)
+    }
+
+    fn mac_shown(&self) -> impl Iterator<Item = &AppEntry> {
+        self.apps.iter().filter(|a| self.mac_cat == AppCategory::All || classify_app(&a.name) == self.mac_cat)
+    }
+
+    /// An arrow on such a tab: the cursor moves over what is drawn, and the list follows it.
+    pub(super) fn mac_move(&mut self, key: &str, cx: &mut Context<Self>) {
+        let (n, cols) = match self.mac_tab {
+            MacTab::Apps => (self.mac_shown().count(), page::COLS),
+            _ => (ACTIONS.len(), 1),
+        };
+        self.mac_hi = grid_step(self.mac_hi, key, n, cols);
+        if let Some(i) = self.mac_hi {
+            self.mac_scroll.scroll_to_item(i / cols);
+        }
+        cx.notify();
+    }
+
+    /// Enter on the tile or row the cursor is on.
+    pub(super) fn mac_activate(&mut self, tab: MacTab, i: usize, how: How, cx: &mut Context<Self>) {
+        match tab {
+            MacTab::Apps => {
+                let app = self.mac_shown().nth(i).cloned();
+                if let Some(app) = app {
+                    self.activate_app(app, how, cx);
+                }
+            }
+            _ => {
+                if let Some(a) = ACTIONS.get(i) {
+                    self.run_quick_action(a.0, cx);
+                }
+            }
+        }
+    }
+
+    pub(super) fn render_mac_apps(&mut self, pal: Palette, theme: ThemePalette, cx: &mut Context<Self>) -> AnyElement {
         let dark = pal.mix < 0.5;
         let mac_blue: Hsla = rgb(0x0A84FF).into();
         let text = pal.text().hsla();
@@ -229,18 +271,15 @@ impl StartView {
                     .on_mouse_down(MouseButton::Left, cx.listener(move |me, _, _, cx| {
                         cx.stop_propagation();
                         me.mac_cat = cat;
+                        me.mac_hi = None;
+                        me.mac_scroll = ScrollHandle::new();
                         cx.notify();
                     }))
                     .child(cat.label()),
             );
         }
 
-        let filtered: Vec<AppEntry> = self
-            .apps
-            .iter()
-            .filter(|a| self.mac_cat == AppCategory::All || classify_app(&a.name) == self.mac_cat)
-            .cloned()
-            .collect();
+        let filtered: Vec<AppEntry> = self.mac_shown().cloned().collect();
 
         let mut grid = v_flex()
             .id("mac-apps-grid")
@@ -249,6 +288,7 @@ impl StartView {
             .min_h_0()
             .overflow_hidden()
             .overflow_y_scroll()
+            .track_scroll(&self.mac_scroll)
             .pt(px(2.0))
             .pb(px(8.0))
             .gap(px(2.0));
@@ -283,6 +323,7 @@ impl StartView {
                             .rounded(px(14.0))
                             .cursor_pointer()
                             .hover(move |s| s.bg(hover_bg))
+                            .when(self.mac_hi == Some(idx), |d| d.bg(theme.selection))
                             .child(icon)
                             .child(
                                 div()
@@ -322,7 +363,7 @@ impl StartView {
 
     /// Authentic macOS Spotlight Quick Actions list: crisp full-width grouped rows with colored
     /// rounded-square app-style icon badges, subtle hairline dividers, and trailing chevrons.
-    pub(super) fn render_mac_actions(&mut self, pal: Palette, _theme: ThemePalette, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_mac_actions(&mut self, pal: Palette, theme: ThemePalette, cx: &mut Context<Self>) -> AnyElement {
         let dark = pal.mix < 0.5;
         let text = pal.text().hsla();
         let secondary = pal.text_secondary().hsla();
@@ -331,31 +372,21 @@ impl StartView {
         let group_bg: Hsla = if dark { rgba(0xFFFFFF08).into() } else { rgba(0x00000005).into() };
         let group_border: Hsla = if dark { rgba(0xFFFFFF12).into() } else { rgba(0x0000000E).into() };
 
-        let actions: [(QuickAction, L, u32, &'static str, &'static str); 12] = [
-            (QuickAction::Snip, L::Scissors, 0x0A84FF, "Capture Screen Region", "EasySnip · Screenshot, OCR & color picker"),
-            (QuickAction::Pocket, L::FolderOpen, 0x30D158, "Open EasyPocket Shelf", "Stage files for copy-only drag & drop"),
-            (QuickAction::Note, L::StickyNote, 0xFFD60A, "New Quick Note", "EasyNote · Checkboxes & color tags"),
-            (QuickAction::Clipboard, L::Copy, 0x5E5CE6, "Clipboard History", "Browse recent copied text & images (Win+V)"),
-            (QuickAction::ControlCentre, L::SlidersHorizontal, 0x64D2FF, "Control Center", "Wi-Fi, Bluetooth, audio & brightness"),
-            (QuickAction::DarkMode, L::Moon, 0xBF5AF2, "Switch Appearance", "Toggle Windows Light & Dark mode"),
-            (QuickAction::ShowDesktop, L::Monitor, 0x32ADE6, "Show Desktop", "Reveal desktop files instantly"),
-            (QuickAction::TaskView, L::LayoutGrid, 0x0A84FF, "Mission Control / Spaces", "Switch and manage virtual desktops"),
-            (QuickAction::Lock, L::Lock, 0xFF453A, "Lock Screen", "Lock Windows workstation immediately"),
-            (QuickAction::SleepDisplay, L::MoonStar, 0xFF375F, "Sleep Display", "Turn off connected monitors now"),
-            (QuickAction::Settings, L::Settings, 0x8E8E93, "System Settings", "Open Windows Settings"),
-            (QuickAction::Hub, L::Sparkles, 0xD4AF37, "EasyShell Hub", "Customize bar, dock, widgets & themes"),
-        ];
 
         let mut group = v_flex()
+            .id("mac-actions-list")
             .w_full()
+            .max_h_full()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.mac_scroll)
             .rounded(px(14.0))
             .bg(group_bg)
             .border_1()
-            .border_color(group_border)
-            .overflow_hidden();
+            .border_color(group_border);
 
-        let total = actions.len();
-        for (idx, (act, icon, tint_hex, title, sub)) in actions.into_iter().enumerate() {
+        let total = ACTIONS.len();
+        for (idx, (act, icon, tint_hex, title, sub)) in ACTIONS.into_iter().enumerate() {
             let tint: Hsla = rgb(tint_hex).into();
             let fg_on_badge: Hsla = if tint_hex == 0xFFD60A { rgb(0x1C1C1E).into() } else { gpui_kit::white() };
             group = group.child(
@@ -368,7 +399,9 @@ impl StartView {
                     .items_center()
                     .cursor_pointer()
                     .when(idx + 1 < total, |d| d.border_b_1().border_color(sep))
+                    .flex_shrink_0()
                     .hover(move |s| s.bg(row_hover))
+                    .when(self.mac_hi == Some(idx), |d| d.bg(theme.selection))
                     .on_mouse_down(MouseButton::Left, cx.listener(move |me, _, _, cx| {
                         cx.stop_propagation();
                         me.run_quick_action(act, cx);
@@ -397,12 +430,10 @@ impl StartView {
         }
 
         v_flex()
-            .id("mac-actions-list")
             .w_full()
             .flex_1()
             .min_h_0()
             .overflow_hidden()
-            .overflow_y_scroll()
             .pb(px(8.0))
             .child(group)
             .into_any_element()
@@ -444,9 +475,42 @@ impl StartView {
     }
 }
 
+/// The "Actions" tab's rows.
+const ACTIONS: [(QuickAction, L, u32, &str, &str); 12] = [
+    (QuickAction::Snip, L::Scissors, 0x0A84FF, "Capture Screen Region", "EasySnip · Screenshot, OCR & color picker"),
+    (QuickAction::Pocket, L::FolderOpen, 0x30D158, "Open EasyPocket Shelf", "Stage files for copy-only drag & drop"),
+    (QuickAction::Note, L::StickyNote, 0xFFD60A, "New Quick Note", "EasyNote · Checkboxes & color tags"),
+    (QuickAction::Clipboard, L::Copy, 0x5E5CE6, "Clipboard History", "Browse recent copied text & images (Win+V)"),
+    (QuickAction::ControlCentre, L::SlidersHorizontal, 0x64D2FF, "Control Center", "Wi-Fi, Bluetooth, audio & brightness"),
+    (QuickAction::DarkMode, L::Moon, 0xBF5AF2, "Switch Appearance", "Toggle Windows Light & Dark mode"),
+    (QuickAction::ShowDesktop, L::Monitor, 0x32ADE6, "Show Desktop", "Reveal desktop files instantly"),
+    (QuickAction::TaskView, L::LayoutGrid, 0x0A84FF, "Mission Control / Spaces", "Switch and manage virtual desktops"),
+    (QuickAction::Lock, L::Lock, 0xFF453A, "Lock Screen", "Lock Windows workstation immediately"),
+    (QuickAction::SleepDisplay, L::MoonStar, 0xFF375F, "Sleep Display", "Turn off connected monitors now"),
+    (QuickAction::Settings, L::Settings, 0x8E8E93, "System Settings", "Open Windows Settings"),
+    (QuickAction::Hub, L::Sparkles, 0xD4AF37, "EasyShell Hub", "Customize bar, dock, widgets & themes"),
+];
+
+/// Where an arrow takes the cursor among `n` tiles, `cols` to a row. From the field (`None`) Up and Down go to the first; Up from
+/// the first row goes back to the field.
+fn grid_step(cur: Option<usize>, key: &str, n: usize, cols: usize) -> Option<usize> {
+    if n == 0 {
+        return None;
+    }
+    let Some(i) = cur.filter(|&i| i < n) else { return matches!(key, "up" | "down").then_some(0) };
+    match key {
+        "left" => Some(i.saturating_sub(1)),
+        "right" => Some((i + 1).min(n - 1)),
+        "up" => i.checked_sub(cols),
+        // (a shorter last row is reached from any column above it)
+        _ if i / cols < (n - 1) / cols => Some((i + cols).min(n - 1)),
+        _ => Some(i),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{AppCategory, classify_app};
+    use super::{AppCategory, classify_app, grid_step};
 
     #[test]
     fn classifies_common_windows_apps() {
@@ -457,5 +521,18 @@ mod tests {
         assert_eq!(classify_app("Microsoft Excel"), AppCategory::Productivity);
         assert_eq!(classify_app("Task Manager"), AppCategory::System);
         assert_eq!(classify_app("Calculator"), AppCategory::Utilities);
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_arrows_stay_on_what_is_drawn() {
+        assert_eq!(grid_step(None, "down", 8, 6), Some(0));
+        assert_eq!(grid_step(None, "left", 8, 6), None);
+        assert_eq!(grid_step(Some(0), "up", 8, 6), None, "above the first row is the field");
+        assert_eq!(grid_step(Some(4), "down", 8, 6), Some(7), "a shorter last row");
+        assert_eq!(grid_step(Some(7), "down", 8, 6), Some(7));
+        assert_eq!(grid_step(Some(7), "right", 8, 6), Some(7));
+        assert_eq!(grid_step(Some(6), "up", 8, 6), Some(0));
+        assert_eq!(grid_step(Some(20), "down", 8, 6), Some(0), "a cursor past the end starts again");
+        assert_eq!(grid_step(None, "down", 0, 6), None);
     }
 }

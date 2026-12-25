@@ -3250,4 +3250,7 @@ pub const EN: &[(&str, &str)] = &[
     ("{n} dk", "{n} min"),
     ("Wi-Fi bağlantısı kurulamadı", "Could not connect to Wi-Fi"),
     ("Wi-Fi bağlantısı kesilemedi", "Could not disconnect from Wi-Fi"),
+    ("Kopyalamak için Enter", "Press Enter to copy"),
+    ("Uygulama, ayar ya da web'de ara", "Search apps, settings or the web"),
+    ("Uygulama listesi okunamadı.", "The list of apps could not be read."),
 ];

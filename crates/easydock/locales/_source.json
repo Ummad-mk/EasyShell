@@ -19584,5 +19584,23 @@
   "key": "Wi-Fi bağlantısı kesilemedi",
   "tr": "Wi-Fi bağlantısı kesilemedi",
   "en": "Could not disconnect from Wi-Fi"
+ },
+ {
+  "id": "367a0563",
+  "key": "Kopyalamak için Enter",
+  "tr": "Kopyalamak için Enter",
+  "en": "Press Enter to copy"
+ },
+ {
+  "id": "f6f5654c",
+  "key": "Uygulama, ayar ya da web'de ara",
+  "tr": "Uygulama, ayar ya da web'de ara",
+  "en": "Search apps, settings or the web"
+ },
+ {
+  "id": "aa7b36c0",
+  "key": "Uygulama listesi okunamadı.",
+  "tr": "Uygulama listesi okunamadı.",
+  "en": "The list of apps could not be read."
  }
 ]

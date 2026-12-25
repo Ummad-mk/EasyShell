@@ -241,6 +241,9 @@ pub struct StartView {
     pane_cursor: Option<usize>,
     mac_tab: mac::MacTab,
     mac_cat: mac::AppCategory,
+    /// The keyboard's place on the mac-style "Applications" or "Actions" tab.
+    mac_hi: Option<usize>,
+    mac_scroll: ScrollHandle,
 }
 
 use std::cell::RefCell;
@@ -462,6 +465,8 @@ impl StartView {
             pane_cursor: None,
             mac_tab: mac::MacTab::Launchpad,
             mac_cat: mac::AppCategory::All,
+            mac_hi: None,
+            mac_scroll: ScrollHandle::new(),
         };
         // (the list of apps, the pins and the user's name are read when the panel opens, `on_open`: the view is made by the first click
         // on the Start button, so there is nothing to warm up before it, and a timer started here would only read it all a second time)
@@ -607,6 +612,7 @@ impl StartView {
     }
 
     fn reset_query(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.mac_hi = None;
         self.query.clear();
         self.generation += 1;
         self.local.clear();
@@ -1050,6 +1056,10 @@ impl StartView {
             return;
         }
         if self.query.trim().is_empty() {
+            if self.page == Page::Home && let (Some(tab), Some(i)) = (self.mac_list(cx), self.mac_hi) {
+                self.mac_activate(tab, i, how, cx);
+                return;
+            }
             let app = match (self.page, self.spot, self.cursor) {
                 (Page::Home, Some(Spot::Pin(i)), _) if self.folder_at(i).is_some() => {
                     self.open_folder(i, cx);
@@ -1109,7 +1119,6 @@ impl StartView {
                         });
                         self.finish(cx);
                     }
-                    // (the quick search's alone: the Start panel's results have no calculations)
                     (Target::Calc { result }, _) => {
                         cx.write_to_clipboard(ClipboardItem::new_string(result.clone()));
                         self.finish(cx);
@@ -1379,6 +1388,10 @@ impl StartView {
                     self.open_menu(app, at, cx);
                 }
             }
+            "up" | "down" | "left" | "right" if !searching && self.page == Page::Home && self.mac_list(cx).is_some() && (matches!(key, "up" | "down") || self.mac_hi.is_some()) => {
+                cx.stop_propagation();
+                self.mac_move(key, cx);
+            }
             "down" | "up" => {
                 cx.stop_propagation();
                 if searching {
@@ -1446,6 +1459,7 @@ impl StartView {
             return;
         }
         self.page = to;
+        self.mac_hi = None;
         self.spot = None;
         self.cursor = None;
         self.app_menu = None;
@@ -1619,7 +1633,7 @@ fn field_at(cx: &App) -> FieldAt {
 /// the panel closed, and the sentence is wider than the pill's room for text).
 fn placeholder_for(field: FieldAt) -> &'static str {
     match field {
-        FieldAt::Top => t!("Uygulama, dosya ya da web'de ara"),
+        FieldAt::Top => t!("Uygulama, ayar ya da web'de ara"),
         FieldAt::Bottom => t!("Ara"),
     }
 }
@@ -2042,11 +2056,11 @@ mod tests {
     #[test]
     fn the_field_in_the_islands_row_has_the_islands_word_and_the_one_at_the_top_its_sentence() {
         assert_eq!(placeholder_for(FieldAt::Bottom), t!("Ara"));
-        assert_eq!(placeholder_for(FieldAt::Top), t!("Uygulama, dosya ya da web'de ara"));
+        assert_eq!(placeholder_for(FieldAt::Top), t!("Uygulama, ayar ya da web'de ara"));
         // the word fits the room the pill leaves for text at the widest letters the font has (14 units each), the sentence does not
         let room = crate::dock::plan::SEARCH_TEXT_ROOM;
         assert!(placeholder_for(FieldAt::Bottom).chars().count() as f32 * 14.0 <= room);
-        assert!(t!("Uygulama, dosya ya da web'de ara").chars().count() as f32 * 7.0 > room, "the sentence needs more than the room even at 7 units a letter");
+        assert!(t!("Uygulama, ayar ya da web'de ara").chars().count() as f32 * 7.0 > room, "the sentence needs more than the room even at 7 units a letter");
     }
 
     #[test]

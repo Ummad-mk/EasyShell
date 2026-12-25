@@ -1,6 +1,7 @@
 //! The dock's search: builds the ranked result list from local apps, Windows settings, bookmarks, and web search (`quick_search`).
 
-use crate::quick_search::{Item, merge};
+use crate::quick_search::{Item, Section, Target, merge};
+use crate::t;
 
 /// A row of the result list.
 #[derive(Clone, Debug, PartialEq)]
@@ -19,7 +20,13 @@ impl Entry {
 
 /// The rows for the answers so far to the typed `query`: best match first if picks know one, then apps, settings, bookmarks, web.
 pub fn entries(query: &str, local: &[Item]) -> Vec<Entry> {
-    merge(query, local.to_vec(), Vec::new()).into_iter().map(Entry::Item).collect()
+    let mut local = local.to_vec();
+    // a sum, a unit conversion or a colour code is answered above everything else (Enter copies the answer)
+    if let Some(result) = crate::calc::answer(query) {
+        let detail = t!("Kopyalamak için Enter").to_string();
+        local.push(Item { target: Target::Calc { result: result.clone() }, title: result, detail, section: Section::Calc, score: 0 });
+    }
+    merge(query, local, Vec::new()).into_iter().map(Entry::Item).collect()
 }
 
 /// Where the selection is: on the first row until the user moves it, then on the row they chose.
@@ -97,5 +104,14 @@ mod tests {
         assert!(!has_query(""));
         assert!(!has_query("   "));
         assert!(has_query(" a"));
+    }
+
+    #[test]
+    fn a_sum_is_answered_first() {
+        let first = entries("2+2*3", &[]).into_iter().next().map(|e| match e {
+            Entry::Item(i) => (i.title, i.section),
+        });
+        assert_eq!(first, Some(("8".to_string(), Section::Calc)));
+        assert!(entries("notepad", &[]).is_empty());
     }
 }
