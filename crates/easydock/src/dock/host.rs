@@ -4535,11 +4535,11 @@ mod tests {
         let handle = Rect::new(1916, 200, 1920, 880);
         let panel = Rect::new(1820, 340, 1892, 740);
         // Resting at top of handle (above expanded panel) must stay hot when open -> no shivering!
-        assert!(super::edge_panel_hot(1919, 210, mon, handle, panel, false, true));
+        assert!(super::edge_panel_hot(1919, 210, mon, handle, panel, false, true, None));
         // Resting at physical right screen edge (behind floating panel gap) must stay hot when open.
-        assert!(super::edge_panel_hot(1919, 500, mon, handle, panel, false, true));
+        assert!(super::edge_panel_hot(1919, 500, mon, handle, panel, false, true, None));
         // Moving well away from both handle and panel closes it.
-        assert!(!super::edge_panel_hot(1500, 500, mon, handle, panel, false, true));
+        assert!(!super::edge_panel_hot(1500, 500, mon, handle, panel, false, true, None));
     }
 
     #[test]

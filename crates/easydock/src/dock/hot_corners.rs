@@ -180,7 +180,7 @@ pub(super) fn stop(cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{WhichCorner, detect_corner};
 
     #[test]
     fn detects_all_four_corners_only_inside_threshold() {

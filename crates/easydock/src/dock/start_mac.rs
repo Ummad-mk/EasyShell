@@ -446,7 +446,7 @@ impl StartView {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{AppCategory, classify_app};
 
     #[test]
     fn classifies_common_windows_apps() {
