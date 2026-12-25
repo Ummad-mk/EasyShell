@@ -96,6 +96,14 @@ fn run_action(action: HotCornerAction, cx: &mut App) {
         HotCornerAction::EasySnip => super::snip::launch(cx),
         HotCornerAction::EasyPocket => super::drop_pocket::toggle(mon, cx),
         HotCornerAction::EasyNote => super::quick_note::toggle(mon, cx),
+        HotCornerAction::EasyClip => super::clipboard::toggle(mon, cx),
+        HotCornerAction::Notifications => {
+            rf_win::dock::triggers::notification_center();
+        }
+        HotCornerAction::QuickSettings => {
+            rf_win::dock::triggers::quick_settings();
+        }
+        HotCornerAction::TaskManager => super::panel_parts::open_uri("taskmgr.exe"),
         HotCornerAction::LockScreen => {
             #[cfg(windows)]
             lock_screen();
@@ -185,7 +193,10 @@ fn sync(cx: &mut App) {
                         if now.duration_since(started) >= Duration::from_millis(cfg.dwell_ms.into()) {
                             last_fire = Some(now);
                             active = None;
-                            cx.update(|cx| run_action(action, cx));
+                            // a game or a video that fills the screen keeps its corners (asked only when about to act)
+                            if !rf_win::dock::fullscreen::on_monitor(screen) {
+                                cx.update(|cx| run_action(action, cx));
+                            }
                         }
                     }
                     _ => {

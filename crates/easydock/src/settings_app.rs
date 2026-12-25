@@ -1526,6 +1526,10 @@ fn build_category(
                         (crate::settings::HotCornerAction::EasyNote, "EasyNote".into()),
                         (crate::settings::HotCornerAction::LockScreen, "Lock Screen".into()),
                         (crate::settings::HotCornerAction::SleepDisplay, "Sleep Display".into()),
+                        (crate::settings::HotCornerAction::EasyClip, "EasyClip".into()),
+                        (crate::settings::HotCornerAction::Notifications, "Notifications".into()),
+                        (crate::settings::HotCornerAction::QuickSettings, "Quick Settings".into()),
+                        (crate::settings::HotCornerAction::TaskManager, "Task Manager".into()),
                     ]
                 };
                 out.extend(bento_pairs(vec![
@@ -1539,6 +1543,12 @@ fn build_category(
                         (crate::settings::HotCornerModifier::Ctrl, "Ctrl".into()),
                         (crate::settings::HotCornerModifier::Alt, "Alt".into()),
                     ], |st, v| st.dock_hot_corners.modifier = v)),
+                    card(p, L::Timer, "Hot Corner Delay", Some("How long the pointer rests in a corner. Full-screen apps are left alone."), dropdown("sa-hc-delay", p, s.dock_hot_corners.dwell_ms, vec![
+                        (100u32, "Short (0.1 s)".into()),
+                        (250, "Normal (0.25 s)".into()),
+                        (500, "Long (0.5 s)".into()),
+                        (1000, "1 second".into()),
+                    ], |st, v| st.dock_hot_corners.dwell_ms = v)),
                     card(p, L::ArrowUpLeft, "Top-Left Corner", None, dropdown("sa-hc-tl", p, s.dock_hot_corners.top_left, hc_opts(), |st, v| st.dock_hot_corners.top_left = v)),
                     card(p, L::ArrowUpRight, "Top-Right Corner", None, dropdown("sa-hc-tr", p, s.dock_hot_corners.top_right, hc_opts(), |st, v| st.dock_hot_corners.top_right = v)),
                     card(p, L::ArrowDownLeft, "Bottom-Left Corner", None, dropdown("sa-hc-bl", p, s.dock_hot_corners.bottom_left, hc_opts(), |st, v| st.dock_hot_corners.bottom_left = v)),

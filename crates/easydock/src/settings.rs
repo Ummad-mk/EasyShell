@@ -940,6 +940,10 @@ pub enum HotCornerAction {
     EasyNote,
     LockScreen,
     SleepDisplay,
+    EasyClip,
+    Notifications,
+    QuickSettings,
+    TaskManager,
 }
 
 /// Optional modifier key required to trigger a Hot Corner (prevents accidental triggers).
