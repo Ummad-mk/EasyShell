@@ -251,8 +251,9 @@ fn sync(cx: &mut App) {
                     window.on_window_should_close(cx, |_, _| false);
                     let hwnd = crate::look::window::hwnd_of(window);
                     cx.new(|cx| {
-                        cx.observe_global::<super::weather_state::WeatherState>(|_, cx| cx.notify()).detach();
-                        cx.observe_global::<super::sysstate::SysState>(|_, cx| cx.notify()).detach();
+                        if id == MacWidgetId::Weather {
+                            cx.observe_global::<super::weather_state::WeatherState>(|_, cx| cx.notify()).detach();
+                        }
                         WidgetView::new(id, hwnd, sz)
                     })
                 }) {
@@ -346,33 +347,32 @@ fn sync(cx: &mut App) {
                         .await;
                     cx.update(|cx| {
                         let next = assemble_feed(dark, bg, cx);
-                        let handles: Vec<WindowHandle<WidgetView>> = cx
-                            .try_global::<WidgetsHost>()
-                            .map(|h| h.slots.iter().map(|s| s.handle).collect())
-                            .unwrap_or_default();
-                        if cx.has_global::<WidgetsHost>() {
-                            cx.update_global::<WidgetsHost, _>(|h, _| h.feed = Some(next));
+                        if !cx.has_global::<WidgetsHost>() {
+                            return;
                         }
-                        for h in handles {
-                            let _ = h.update(cx, |_, _, cx| cx.notify());
-                        }
+                        let old = cx.update_global::<WidgetsHost, _>(|h, _| h.feed.replace(next.clone()));
+                        // the digital clock every time; another widget only when its own data changed
+                        redraw(cx, |id| id == MacWidgetId::DigitalClock || old.as_ref().is_none_or(|old| next.differs_for(old, id)));
                     });
                 } else {
-                    cx.update(|cx| {
-                        let handles: Vec<WindowHandle<WidgetView>> = cx
-                            .try_global::<WidgetsHost>()
-                            .map(|h| h.slots.iter().map(|s| s.handle).collect())
-                            .unwrap_or_default();
-                        for h in handles {
-                            let _ = h.update(cx, |_, _, cx| cx.notify());
-                        }
-                    });
+                    cx.update(|cx| redraw(cx, |id| id == MacWidgetId::DigitalClock));
                 }
                 tick = tick.wrapping_add(1);
                 cx.background_executor().timer(Duration::from_secs(step_s)).await;
             }
         });
         cx.update_global::<WidgetsHost, _>(|h, _| h.feed_task = Some(feed_task));
+    }
+}
+
+/// Draws again the widgets `wants` picks.
+fn redraw(cx: &mut App, wants: impl Fn(MacWidgetId) -> bool) {
+    let handles: Vec<WindowHandle<WidgetView>> = cx
+        .try_global::<WidgetsHost>()
+        .map(|h| h.slots.iter().filter(|s| wants(s.id)).map(|s| s.handle).collect())
+        .unwrap_or_default();
+    for h in handles {
+        let _ = h.update(cx, |_, _, cx| cx.notify());
     }
 }
 
