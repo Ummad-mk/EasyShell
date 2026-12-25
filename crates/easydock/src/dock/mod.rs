@@ -114,6 +114,7 @@ mod weather_state;
 mod weather_text;
 mod widgets;
 mod mac_widgets;
+mod more_widgets;
 
 use futures::channel::mpsc::UnboundedReceiver;
 use gpui_kit::App;

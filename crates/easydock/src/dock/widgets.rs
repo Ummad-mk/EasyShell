@@ -14,6 +14,7 @@ use rf_win::dock::panel as geo;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_MENU};
 
 use super::host;
+use super::more_widgets;
 use super::mac_widgets::{MacWidgetFeed, NeedBgFeeds, assemble_feed, cached_fallback_feed, read_bg_snapshot_for, render_widget};
 use super::plan;
 use crate::fluent_menu::{Item, Menu, MenuIcon};
@@ -198,6 +199,19 @@ fn clicked(id: MacWidgetId, cx: &mut App) {
             let large = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_widgets.size_of(id) == WidgetSize::Large);
             set_size(id, if large { WidgetSize::Medium } else { WidgetSize::Large }, cx);
         }
+        _ => more_widgets::clicked(id, cx),
+    }
+}
+
+/// Reads the feed again at once: one of the cards' own buttons changed what they show.
+pub(super) fn poke(cx: &mut App) {
+    if cx.has_global::<WidgetsHost>() {
+        cx.defer(|cx| {
+            if cx.has_global::<WidgetsHost>() {
+                cx.update_global::<WidgetsHost, _>(|h, _| h.feed_task = None);
+                sync(cx);
+            }
+        });
     }
 }
 
@@ -298,6 +312,10 @@ fn sync(cx: &mut App) {
                         if id == MacWidgetId::Weather {
                             cx.observe_global::<super::weather_state::WeatherState>(|_, cx| cx.notify()).detach();
                         }
+                        // (the track changes by itself: the card follows the dock's own reading)
+                        if id == MacWidgetId::NowPlaying {
+                            cx.observe_global::<super::sysstate::SysState>(|_, cx| cx.notify()).detach();
+                        }
                         WidgetView::new(id, hwnd, sz)
                     })
                 }) {
@@ -363,12 +381,19 @@ fn sync(cx: &mut App) {
                     let emp_dark = host::effective_panel_emperor(cx).1;
                     let s = cx.try_global::<crate::settings::Settings>();
                     let w = s.map(|st| st.dock_widgets).unwrap_or_default();
-                    let need_sec = w.on_desktop(crate::settings::MacWidgetId::DigitalClock)
-                        || w.on_desktop(crate::settings::MacWidgetId::WorldClock);
-                    let need = NeedBgFeeds::for_desktop(&w);
-                    Some((h.dragging.is_some(), emp_dark, w.world_cities, need_sec, need))
+                    // (every second: a clock, a running timer, the moving line of a track that plays)
+                    let playing = w.on_desktop(MacWidgetId::NowPlaying)
+                        && cx.try_global::<super::sysstate::SysState>().and_then(|s| s.media.as_ref()).and_then(|m| m.session.as_ref()).is_some_and(|m| m.playing);
+                    let need_sec = w.on_desktop(MacWidgetId::DigitalClock)
+                        || w.on_desktop(MacWidgetId::WorldClock)
+                        || playing
+                        || (w.on_desktop(MacWidgetId::FocusTimer) && super::cal_view::focus_state().2);
+                    let need = NeedBgFeeds::for_desktop(&w, s.map_or("", |st| st.dock_widget_photo.as_str()));
+                    // (the meters move: these are read every few seconds too)
+                    let fast = need_sec || need.more.system || need.more.net;
+                    Some((h.dragging.is_some(), emp_dark, w.world_cities, need_sec, fast, need))
                 });
-                let Some((dragging, emp_dark, city_idxs, need_sec, need)) = req else {
+                let Some((dragging, emp_dark, city_idxs, need_sec, fast, need)) = req else {
                     break;
                 };
                 if rf_win::power_lifecycle::is_suspended() {
@@ -381,7 +406,13 @@ fn sync(cx: &mut App) {
                     cx.background_executor().timer(Duration::from_secs(1)).await;
                     continue;
                 }
-                let step_s: u64 = if need_sec { 1 } else { 15 };
+                let step_s: u64 = if need_sec {
+                    1
+                } else if fast {
+                    3
+                } else {
+                    15
+                };
                 if (!need_sec || tick % 3 == 0) && !rf_win::power_lifecycle::in_wake_window(2_500) {
                     let (dark, bg) = cx
                         .background_executor()
@@ -392,7 +423,8 @@ fn sync(cx: &mut App) {
                         })
                         .await;
                     cx.update(|cx| {
-                        let next = assemble_feed(dark, bg, cx);
+                        let mut next = assemble_feed(dark, bg, cx);
+                        more_widgets::live(&mut next.more, cx);
                         if !cx.has_global::<WidgetsHost>() {
                             return;
                         }
@@ -401,7 +433,8 @@ fn sync(cx: &mut App) {
                         redraw(cx, |id| id == MacWidgetId::DigitalClock || old.as_ref().is_none_or(|old| next.differs_for(old, id)));
                     });
                 } else {
-                    cx.update(|cx| redraw(cx, |id| id == MacWidgetId::DigitalClock));
+                    // (between two readings: the clock, the timer and the track's line still move)
+                    cx.update(|cx| redraw(cx, |id| matches!(id, MacWidgetId::DigitalClock | MacWidgetId::FocusTimer | MacWidgetId::NowPlaying)));
                 }
                 tick = tick.wrapping_add(1);
                 cx.background_executor().timer(Duration::from_secs(step_s)).await;
@@ -472,6 +505,22 @@ impl WidgetView {
                 items.push(Item::action(label, MenuIcon::None, move |_, cx| set_size(id, size, cx)).checked(cfg.size_of(id) == size));
             }
             items.push(Item::Separator);
+        }
+        if id == MacWidgetId::FocusTimer {
+            items.push(Item::action(t!("Sıfırla"), MenuIcon::Lucide(L::RotateCcw), |_, cx| {
+                super::cal_view::focus_reset();
+                poke(cx);
+            }));
+            for mins in [15u64, 25, 50] {
+                items.push(Item::action(t!("{n} dakika").replace("{n}", &mins.to_string()), MenuIcon::None, move |_, cx| {
+                    super::cal_view::focus_set_mins(mins);
+                    poke(cx);
+                }));
+            }
+            items.push(Item::Separator);
+        }
+        if id == MacWidgetId::Photo {
+            items.push(Item::action(t!("Fotoğraf seç"), MenuIcon::Lucide(L::ImagePlus), |_, cx| cx.defer(more_widgets::choose_photo)));
         }
         items.push(Item::action(t!("Widget ayarları"), MenuIcon::Lucide(L::Settings), |_, cx| cx.defer(super::actions::open_widget_settings)));
         items.push(Item::action(t!("Widget'ı kaldır"), MenuIcon::Lucide(L::Trash), move |_, cx| {
@@ -588,6 +637,7 @@ impl Render for WidgetView {
             .unwrap_or_else(|| cached_fallback_feed(dark, cx));
         feed.local = rf_win::dock::clock::local_time();
         feed.dark = dark;
+        more_widgets::live(&mut feed.more, cx);
 
         let id = self.id;
         let active_drag = self.drag.is_some();

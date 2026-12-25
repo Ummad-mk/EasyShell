@@ -407,6 +407,15 @@ pub enum MacWidgetId {
     WorldClock = 3,
     ScreenTime = 4,
     Weather = 5,
+    NowPlaying = 6,
+    UpNext = 7,
+    System = 8,
+    ToDo = 9,
+    QuickControls = 10,
+    FocusTimer = 11,
+    Network = 12,
+    Storage = 13,
+    Photo = 14,
 }
 
 /// A widget's size. Each kind offers some of these (`MacWidgetId::sizes`).
@@ -489,6 +498,15 @@ impl MacWidgetId {
             MacWidgetId::WorldClock => "world_clock",
             MacWidgetId::ScreenTime => "screen_time",
             MacWidgetId::Weather => "weather",
+            MacWidgetId::NowPlaying => "now_playing",
+            MacWidgetId::UpNext => "up_next",
+            MacWidgetId::System => "system",
+            MacWidgetId::ToDo => "to_do",
+            MacWidgetId::QuickControls => "quick_controls",
+            MacWidgetId::FocusTimer => "focus_timer",
+            MacWidgetId::Network => "network",
+            MacWidgetId::Storage => "storage",
+            MacWidgetId::Photo => "photo",
         }
     }
 
@@ -497,21 +515,31 @@ impl MacWidgetId {
         (self as usize) < 6
     }
 
-    pub const ALL: [MacWidgetId; 6] = [
+    pub const ALL: [MacWidgetId; 15] = [
         MacWidgetId::DigitalClock,
         MacWidgetId::MonthCalendar,
         MacWidgetId::Batteries,
         MacWidgetId::WorldClock,
         MacWidgetId::ScreenTime,
         MacWidgetId::Weather,
+        MacWidgetId::NowPlaying,
+        MacWidgetId::UpNext,
+        MacWidgetId::System,
+        MacWidgetId::ToDo,
+        MacWidgetId::QuickControls,
+        MacWidgetId::FocusTimer,
+        MacWidgetId::Network,
+        MacWidgetId::Storage,
+        MacWidgetId::Photo,
     ];
 
     pub const fn index(self) -> usize {
         self as usize
     }
 
+    /// Its bit in the old masks; a later widget has none.
     pub const fn bit(self) -> u8 {
-        1u8 << (self as u8)
+        if self.old() { 1u8 << (self as u8) } else { 0 }
     }
 
     pub const fn title(self) -> &'static str {
@@ -522,6 +550,15 @@ impl MacWidgetId {
             MacWidgetId::WorldClock => "World Clock",
             MacWidgetId::ScreenTime => "Screen Time",
             MacWidgetId::Weather => "Weather",
+            MacWidgetId::NowPlaying => "Now Playing",
+            MacWidgetId::UpNext => "Up Next",
+            MacWidgetId::System => "System",
+            MacWidgetId::ToDo => "To Do",
+            MacWidgetId::QuickControls => "Quick Controls",
+            MacWidgetId::FocusTimer => "Focus Timer",
+            MacWidgetId::Network => "Network",
+            MacWidgetId::Storage => "Storage",
+            MacWidgetId::Photo => "Photo",
         }
     }
 
@@ -533,6 +570,15 @@ impl MacWidgetId {
             MacWidgetId::WorldClock => "4 analog city dials with day/night faces",
             MacWidgetId::ScreenTime => "Daily screen hours, 24h histogram & top apps",
             MacWidgetId::Weather => "Current condition & 6-hour forecast strip",
+            MacWidgetId::NowPlaying => "Cover, title and playback buttons",
+            MacWidgetId::UpNext => "The next events of your calendar",
+            MacWidgetId::System => "CPU, memory and GPU load",
+            MacWidgetId::ToDo => "The tasks of EasyNote, ticked from here",
+            MacWidgetId::QuickControls => "Wi-Fi, Bluetooth, Do Not Disturb, power mode",
+            MacWidgetId::FocusTimer => "A focus timer that rings when done",
+            MacWidgetId::Network => "Download and upload speed",
+            MacWidgetId::Storage => "Free space on each drive",
+            MacWidgetId::Photo => "A picture of your own",
         }
     }
 
@@ -542,6 +588,11 @@ impl MacWidgetId {
             MacWidgetId::DigitalClock | MacWidgetId::MonthCalendar => &[WidgetSize::Small],
             MacWidgetId::Batteries | MacWidgetId::WorldClock | MacWidgetId::ScreenTime => &[WidgetSize::Medium],
             MacWidgetId::Weather => &[WidgetSize::Medium, WidgetSize::Large],
+            MacWidgetId::NowPlaying | MacWidgetId::System | MacWidgetId::Network | MacWidgetId::Storage => &[WidgetSize::Small, WidgetSize::Medium],
+            MacWidgetId::UpNext | MacWidgetId::ToDo => &[WidgetSize::Medium, WidgetSize::Large],
+            MacWidgetId::QuickControls => &[WidgetSize::Medium],
+            MacWidgetId::FocusTimer => &[WidgetSize::Small],
+            MacWidgetId::Photo => &[WidgetSize::Small, WidgetSize::Medium, WidgetSize::Large],
         }
     }
 
@@ -553,6 +604,15 @@ impl MacWidgetId {
             MacWidgetId::WorldClock => [48, 416],
             MacWidgetId::ScreenTime => [48, 592],
             MacWidgetId::Weather => [400, 64],
+            MacWidgetId::NowPlaying => [400, 416],
+            MacWidgetId::UpNext => [400, 592],
+            MacWidgetId::ToDo => [756, 64],
+            MacWidgetId::QuickControls => [756, 240],
+            MacWidgetId::System => [756, 416],
+            MacWidgetId::Network => [932, 416],
+            MacWidgetId::Storage => [756, 592],
+            MacWidgetId::FocusTimer => [932, 592],
+            MacWidgetId::Photo => [1108, 64],
         }
     }
 }
@@ -664,7 +724,9 @@ impl EasyWidgetsSettings {
             let p = self.mac_positions[id.index()];
             (p[0], p[1])
         } else {
-            (self.record(id).x, self.record(id).y)
+            let r = self.record(id);
+            // (both zero: never moved, so the kind's own place)
+            if (r.x, r.y) == (0, 0) { (id.default_pos()[0], id.default_pos()[1]) } else { (r.x, r.y) }
         }
     }
 
@@ -2246,6 +2308,9 @@ pub struct Settings {
     /// its events are shown in the Dock's calendar, read-only (empty: none, and nothing is fetched). A secret: never logged.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub dock_calendar_url: String,
+    /// The picture of the Photo widget.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub dock_widget_photo: String,
     /// The dock's islands on a solid fill instead of the glass (off; issue 113).
     pub dock_opaque: bool,
     /// The glass's tone follows what is behind it (on): light glass with dark text over a bright page. Off: the theme alone decides,
@@ -2848,6 +2913,7 @@ impl Default for Settings {
             dock_all_monitors: true,
             dock_apps_where: DockAppsWhere::All,
             dock_dnd: false,
+            dock_widget_photo: String::new(),
             dock_mixer_mute: true,
             dock_sysmon_gpu_fan: true,
             dock_sysmon_all_drives: true,

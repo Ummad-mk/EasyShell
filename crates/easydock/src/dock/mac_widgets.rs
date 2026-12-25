@@ -15,6 +15,7 @@ use rf_win::sysstatus::screentime::ScreenTimeSnapshot;
 use rf_win::sysstatus::world_clock::WorldCityTime;
 use rf_win::weather::{HourlyWeather, Observation};
 
+use super::more_widgets::{self, MoreBg, MoreFeed, MoreNeed};
 use super::plan::{WeatherPicture, weather_picture};
 use crate::settings::{MacWidgetId, ThemePref, WidgetSize};
 use crate::t;
@@ -43,6 +44,8 @@ pub struct MacWidgetFeed {
     pub opacity: f32,
     /// The first day of the week, 0 Monday .. 6 Sunday.
     pub first_dow: u8,
+    /// What the later widgets show (`more_widgets.rs`).
+    pub more: MoreFeed,
 }
 
 impl MacWidgetFeed {
@@ -67,23 +70,24 @@ impl MacWidgetFeed {
                     || (self.feels_like_c, self.humidity_pct, self.wind_kph) != (old.feels_like_c, old.humidity_pct, old.wind_kph)
                     || (self.precip_prob, self.uv_index, self.high_c, self.low_c) != (old.precip_prob, old.uv_index, old.high_c, old.low_c)
             }
+            _ => more_widgets::differs(&self.more, &old.more, id),
         }
     }
 }
 
 #[derive(Clone, Copy)]
-struct WidgetSurface {
-    bg: Hsla,
-    border: Hsla,
-    fg: Hsla,
-    muted: Hsla,
+pub(super) struct WidgetSurface {
+    pub bg: Hsla,
+    pub border: Hsla,
+    pub fg: Hsla,
+    pub muted: Hsla,
     /// Tracks behind rings and meters, empty bars, the seconds still to come.
-    faint: Hsla,
-    accent: Hsla,
-    accent_fg: Hsla,
+    pub faint: Hsla,
+    pub accent: Hsla,
+    pub accent_fg: Hsla,
 }
 
-fn widget_surface(feed: &MacWidgetFeed) -> WidgetSurface {
+pub(super) fn widget_surface(feed: &MacWidgetFeed) -> WidgetSurface {
     let solid = |v: u32| -> Hsla { rgb(v).into() };
     let thin = |v: u32| -> Hsla { rgba(v).into() };
     let gold = solid(super::look::EMPEROR_GOLD);
@@ -170,17 +174,18 @@ pub fn render_widget(id: MacWidgetId, size: WidgetSize, feed: &MacWidgetFeed) ->
         MacWidgetId::WorldClock => render_world_clock(feed),
         MacWidgetId::ScreenTime => render_screen_time(feed),
         MacWidgetId::Weather => render_weather(feed, size),
+        _ => more_widgets::render(id, size, feed),
     };
     mac_card_themed(id, feed, w, h, body)
 }
 
 // ------------------------------------------------------------------ the shared pieces: 11 px captions, 13 px names, one big number
 
-fn caption(s: &WidgetSurface, text: impl Into<SharedString>) -> Div {
+pub(super) fn caption(s: &WidgetSurface, text: impl Into<SharedString>) -> Div {
     div().max_w_full().truncate().text_size(px(11.0)).line_height(px(14.0)).text_color(s.muted).child(text.into())
 }
 
-fn name(text: impl Into<SharedString>) -> Div {
+pub(super) fn name(text: impl Into<SharedString>) -> Div {
     div().max_w_full().truncate().text_size(px(13.0)).line_height(px(18.0)).font_weight(FontWeight::SEMIBOLD).child(text.into())
 }
 
@@ -197,7 +202,7 @@ fn stroke(window: &mut Window, from: Point<Pixels>, to: Point<Pixels>, width: f3
     }
 }
 
-fn center(bounds: Bounds<Pixels>) -> (f32, f32) {
+pub(super) fn center(bounds: Bounds<Pixels>) -> (f32, f32) {
     (f32::from(bounds.origin.x + bounds.size.width / 2.0), f32::from(bounds.origin.y + bounds.size.height / 2.0))
 }
 
@@ -680,31 +685,34 @@ pub struct BgWidgetSnapshot {
     pub batteries: Vec<rf_win::sysstatus::bt_battery::DeviceBattery>,
     pub world: Vec<rf_win::sysstatus::world_clock::WorldCityTime>,
     pub screen_time: rf_win::sysstatus::screentime::ScreenTimeSnapshot,
+    pub more: MoreBg,
 }
 
 /// Selective background widget feeds so unused widgets (e.g. Batteries Bluetooth sweep, ScreenTime tracker)
 /// never poll when not enabled.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NeedBgFeeds {
     pub batteries: bool,
     pub world: bool,
     pub screen_time: bool,
+    pub more: MoreNeed,
 }
 
 impl NeedBgFeeds {
-    pub fn for_desktop(w: &crate::settings::EasyWidgetsSettings) -> Self {
-        Self {
-            batteries: w.on_desktop(MacWidgetId::Batteries),
-            world: w.on_desktop(MacWidgetId::WorldClock),
-            screen_time: w.on_desktop(MacWidgetId::ScreenTime),
-        }
+    pub fn for_desktop(w: &crate::settings::EasyWidgetsSettings, photo: &str) -> Self {
+        Self::of(|id| w.on_desktop(id), photo, w.size_of(MacWidgetId::Photo))
     }
 
-    pub fn for_drawer(w: &crate::settings::EasyWidgetsSettings) -> Self {
+    pub fn for_drawer(w: &crate::settings::EasyWidgetsSettings, photo: &str) -> Self {
+        Self::of(|id| w.in_drawer(id), photo, w.size_of(MacWidgetId::Photo))
+    }
+
+    fn of(shown: impl Fn(MacWidgetId) -> bool, photo: &str, photo_size: WidgetSize) -> Self {
         Self {
-            batteries: w.in_drawer(MacWidgetId::Batteries),
-            world: w.in_drawer(MacWidgetId::WorldClock),
-            screen_time: w.in_drawer(MacWidgetId::ScreenTime),
+            batteries: shown(MacWidgetId::Batteries),
+            world: shown(MacWidgetId::WorldClock),
+            screen_time: shown(MacWidgetId::ScreenTime),
+            more: MoreNeed::of(shown, photo, photo_size),
         }
     }
 }
@@ -751,13 +759,13 @@ pub fn read_bg_snapshot_for(city_idxs: [u8; 4], need: NeedBgFeeds) -> BgWidgetSn
     } else {
         Default::default()
     };
-    BgWidgetSnapshot { batteries, world, screen_time }
+    BgWidgetSnapshot { batteries, world, screen_time, more: more_widgets::read_bg(&need.more) }
 }
 
 /// Reads all heavy widget feeds off the UI thread.
 #[allow(dead_code)]
 pub fn read_bg_snapshot(city_idxs: [u8; 4]) -> BgWidgetSnapshot {
-    read_bg_snapshot_for(city_idxs, NeedBgFeeds { batteries: true, world: true, screen_time: true })
+    read_bg_snapshot_for(city_idxs, NeedBgFeeds { batteries: true, world: true, screen_time: true, more: MoreNeed::default() })
 }
 
 /// Pure UI-thread assembly from a [`BgWidgetSnapshot`] plus in-memory `WeatherState` and `Settings`.
@@ -794,6 +802,7 @@ pub fn assemble_feed(dark: bool, bg: BgWidgetSnapshot, cx: &App) -> MacWidgetFee
         theme: super::host::effective_panel_theme(cx),
         opacity: super::host::effective_panel_opacity(cx),
         first_dow: calendar::first_day_of_week(),
+        more: MoreFeed { bg: bg.more, ..MoreFeed::default() },
     }
 }
 
@@ -816,9 +825,10 @@ mod tests {
     use super::MacWidgetId;
 
     #[test]
-    fn all_six_mac_widgets_have_distinct_indices_and_valid_sizes() {
+    fn the_first_six_widgets_keep_their_bits_and_every_size_fits_a_card() {
         let mut bits = 0u8;
-        for id in MacWidgetId::ALL {
+        // (the old masks hold the first six; a later widget has no bit)
+        for id in MacWidgetId::ALL.into_iter().filter(|id| id.bit() != 0) {
             assert_eq!(bits & id.bit(), 0);
             bits |= id.bit();
             for size in id.sizes() {
@@ -859,6 +869,7 @@ mod redraw_tests {
             opacity: 0.5,
             h24: true,
             first_dow: 0,
+            more: Default::default(),
         }
     }
 
