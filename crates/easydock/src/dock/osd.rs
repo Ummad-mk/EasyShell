@@ -30,6 +30,7 @@ pub enum OsdKind {
     Brightness(u8),
     Toggle(L, &'static str, bool),
     LockKey(&'static str, bool),
+    Info(L, String),
 }
 
 impl OsdKind {
@@ -41,7 +42,7 @@ impl OsdKind {
             OsdKind::PowerMode(m) if m.contains("Balanced") => L::Gauge,
             OsdKind::PowerMode(_) => L::Zap,
             OsdKind::Brightness(_) => L::Sun,
-            OsdKind::Toggle(ic, ..) => *ic,
+            OsdKind::Toggle(ic, ..) | OsdKind::Info(ic, ..) => *ic,
             OsdKind::LockKey(..) => L::Lock,
         }
     }
@@ -54,6 +55,7 @@ impl OsdKind {
             OsdKind::Brightness(p) => format!("Brightness {p}%"),
             OsdKind::Toggle(_, name, on) => format!("{name} {}", if *on { "On" } else { "Off" }),
             OsdKind::LockKey(name, on) => format!("{name} {}", if *on { "ON" } else { "OFF" }),
+            OsdKind::Info(_, text) => text.clone(),
         }
     }
 

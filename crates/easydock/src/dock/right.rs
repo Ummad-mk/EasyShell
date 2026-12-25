@@ -720,7 +720,29 @@ impl RightIsland {
                     _ => super::status_card::name(s).to_string(),
                 },
             ),
-            OwnTip::Clock => (clock_ix, rf_win::dock::clock::long_date().unwrap_or_else(|| self.lines.date.clone())),
+            OwnTip::Clock => {
+                let base = rf_win::dock::clock::long_date().unwrap_or_else(|| self.lines.date.clone());
+                let details = cx
+                    .try_global::<crate::settings::Settings>()
+                    .is_none_or(|st| st.dock_top_pill.bar_show_clock_details);
+                let text = if details {
+                    use chrono::Datelike as _;
+                    let wk = chrono::Local::now().iso_week().week();
+                    let up = cx
+                        .try_global::<super::sysstate::SysState>()
+                        .and_then(|s| s.stats)
+                        .map(|st| st.uptime_secs)
+                        .unwrap_or(0);
+                    if up > 0 {
+                        format!("{base}  ·  W{wk}  ·  Up {}", format_uptime_short(up))
+                    } else {
+                        format!("{base}  ·  W{wk}")
+                    }
+                } else {
+                    base
+                };
+                (clock_ix, text)
+            }
             OwnTip::Bell => (clock_ix + 1, crate::t!("Bildirimler").to_string()),
             OwnTip::ShowDesktop => (clock_ix + 2, crate::t!("Masaüstünü göster").to_string()),
         };
@@ -750,6 +772,35 @@ impl RightIsland {
     pub fn focus_handle(&self) -> Option<FocusHandle> {
         self.focus.clone()
     }
+}
+
+fn format_uptime_short(secs: u64) -> String {
+    let days = secs / 86_400;
+    let hours = (secs % 86_400) / 3_600;
+    let mins = (secs % 3_600) / 60;
+    if days > 0 {
+        format!("{days}d {hours}h {mins}m")
+    } else if hours > 0 {
+        format!("{hours}h {mins}m")
+    } else {
+        format!("{mins}m")
+    }
+}
+
+fn show_clock_details_osd(cx: &mut App) {
+    use chrono::Datelike as _;
+    let wk = chrono::Local::now().iso_week().week();
+    let up = cx
+        .try_global::<super::sysstate::SysState>()
+        .and_then(|s| s.stats)
+        .map(|st| st.uptime_secs)
+        .unwrap_or(0);
+    let label = if up > 0 {
+        format!("Week {wk} · Up {}", format_uptime_short(up))
+    } else {
+        format!("Week {wk}")
+    };
+    super::osd::show(super::osd::OsdKind::Info(L::Clock, label));
 }
 
 /// What a click on one of the island's own buttons does: safe removal opens our own panel with the drives, Windows Security opens
@@ -1543,6 +1594,10 @@ impl Render for RightIsland {
                 )
                 .on_hover(cx.listener(|me, on: &bool, _, cx| me.own_hover(OwnTip::Clock, *on, cx)))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| super::tray_tip::press(cx))
+                .on_mouse_down(MouseButton::Middle, |_, _, cx| {
+                    cx.stop_propagation();
+                    show_clock_details_osd(cx);
+                })
                 .on_click(move |_, _, cx| open_calendar(mon, cx))
                 .into_any_element()
         } else {
@@ -1568,6 +1623,10 @@ impl Render for RightIsland {
                 .child(div().text_size(px(12. * k)).line_height(px(15. * k)).text_color(pal.text_secondary().hsla()).child(self.lines.date.clone()))
                 .on_hover(cx.listener(|me, on: &bool, _, cx| me.own_hover(OwnTip::Clock, *on, cx)))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| super::tray_tip::press(cx))
+                .on_mouse_down(MouseButton::Middle, |_, _, cx| {
+                    cx.stop_propagation();
+                    show_clock_details_osd(cx);
+                })
                 .on_click(move |_, _, cx| open_calendar(mon, cx))
                 .into_any_element()
         };
