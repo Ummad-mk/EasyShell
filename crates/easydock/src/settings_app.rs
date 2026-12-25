@@ -1192,6 +1192,7 @@ pub fn run_settings_app() {
 
         cx.set_quit_mode(gpui_kit::QuitMode::LastWindowClosed);
     });
+    settings::flush_saves();
 }
 
 fn build_category(

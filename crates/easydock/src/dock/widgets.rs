@@ -512,8 +512,7 @@ impl WidgetView {
                                     }
                                 });
                             }
-                            let snapshot = cx.global::<crate::settings::Settings>().clone();
-                            std::thread::spawn(move || snapshot.save());
+                            crate::settings::save_later(cx.global::<crate::settings::Settings>().clone(), false);
                         }
                         return false;
                     }
