@@ -348,7 +348,7 @@ impl Monitor {
     pub(super) unsafe fn set_pace(&mut self, pace: Pace, power: Power) -> bool {
         match self {
             Monitor::Session(m) => m.set_pace(pace, power),
-            Monitor::Dup(m) => m.set_pace(pace),
+            Monitor::Dup(m) => m.set_pace(pace, power),
         }
     }
 
@@ -444,6 +444,16 @@ pub(super) fn gap_left(last: Option<Instant>, gap: Duration, now: Instant) -> Op
     (since < gap).then(|| gap - since)
 }
 
+/// The gap Desktop Duplication leaves between two frames. In front it is the cap a session has (60 a second, 30 on battery): without
+/// one it copied the whole monitor at the display's full refresh rate.
+fn dup_gap(pace: Pace, power: Power) -> Duration {
+    let full = if power == Power::Battery { super::wgc::FRAMES_PER_SECOND_ON_BATTERY } else { super::wgc::FRAMES_PER_SECOND };
+    match pace {
+        Pace::Full => super::rest::gap_for(full),
+        Pace::Slow => super::rest::gap_for(super::rest::behind_fps_for(power)),
+    }
+}
+
 impl DupMonitor {
     /// Checks that the monitor can be mirrored on the glass device (`luid`): same adapter. The duplication itself is made
     /// on the first `pump`, and again whenever it was lost.
@@ -468,16 +478,13 @@ impl DupMonitor {
             retry_at: Instant::now(),
             backoff: BACKOFF_FIRST,
             last_error: String::new(),
-            gap: Duration::ZERO,
+            gap: dup_gap(Pace::Full, Power::Mains),
             last_taken: None,
         })
     }
 
-    fn set_pace(&mut self, pace: Pace) -> bool {
-        let gap = match pace {
-            Pace::Full => Duration::ZERO,
-            Pace::Slow => super::rest::gap_for(super::rest::behind_fps()),
-        };
+    fn set_pace(&mut self, pace: Pace, power: Power) -> bool {
+        let gap = dup_gap(pace, power);
         let changed = gap != self.gap;
         self.gap = gap;
         changed
