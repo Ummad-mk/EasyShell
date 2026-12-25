@@ -113,10 +113,11 @@ struct PocketView {
     store: PocketStore,
     press: Option<PocketPress>,
     dragging: bool,
+    focus: FocusHandle,
 }
 
 impl PocketView {
-    fn new(hwnd: isize, island: Rc<RefCell<IslandGlass>>) -> Self {
+    fn new(hwnd: isize, island: Rc<RefCell<IslandGlass>>, cx: &mut Context<Self>) -> Self {
         Self {
             hwnd,
             island,
@@ -126,6 +127,7 @@ impl PocketView {
             store: PocketStore::default(),
             press: None,
             dragging: false,
+            focus: cx.focus_handle(),
         }
     }
 
@@ -256,6 +258,12 @@ impl Render for PocketView {
 
         v_flex()
             .id("drop-pocket-card")
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|_, ev: &KeyDownEvent, _, cx| {
+                if ev.keystroke.key == "escape" {
+                    dismiss(cx);
+                }
+            }))
             .w(px(CARD_W))
             .h(px(CARD_H))
             .p(px(14.0))
@@ -557,7 +565,7 @@ pub fn toggle(mon: MonId, cx: &mut App) {
             r,
             scale,
             dismiss,
-            move |window, _| PocketView::new(crate::look::window::hwnd_of(window), island),
+            move |window, cx| PocketView::new(crate::look::window::hwnd_of(window), island, cx),
             cx,
         ) else {
             return;
@@ -565,7 +573,10 @@ pub fn toggle(mon: MonId, cx: &mut App) {
         cx.set_global(PocketHost { handle, shown: false });
     }
     let handle = cx.global::<PocketHost>().handle;
-    let _ = handle.update(cx, |v, _, cx| v.open(dark, cx));
+    let _ = handle.update(cx, |v, window, cx| {
+        v.open(dark, cx);
+        window.focus(&v.focus, cx);
+    });
     cx.global_mut::<PocketHost>().shown = true;
     cx.refresh_windows();
     let hwnd = handle.update(cx, |_, window, _| crate::look::window::hwnd_of(window)).unwrap_or(0);
