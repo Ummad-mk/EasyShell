@@ -45,6 +45,8 @@ pub(super) fn format_temp(temp_c: f32, fahrenheit: bool, with_unit: bool) -> Str
 const HEAT_RESUME_C: f32 = 38.0;
 const CLICK_WATCH_EVERY: Duration = Duration::from_millis(45);
 const REFRESH_EVERY: Duration = Duration::from_secs(1);
+/// How long a first click on a process's X waits for the second one that ends it.
+const END_CONFIRM: Duration = Duration::from_secs(4);
 
 // Signature iStat Menus & EasyBattery accent palette
 pub(super) const CYAN_RGB: u32 = 0x22D3EE;
@@ -511,6 +513,13 @@ pub(super) struct SysMonView {
     top_up_force: bool,
     status_note: Option<String>,
     open_spring: AnimSpring,
+    /// The process whose X was clicked once, and when.
+    end_armed: Option<(u32, Instant)>,
+}
+
+/// Whether a click on `pid`'s X at `now` ends it: it was clicked before, lately, and not so lately that it was a double click.
+fn confirms_end(armed: Option<(u32, Instant)>, pid: u32, now: Instant) -> bool {
+    armed.is_some_and(|(p, at)| p == pid && (Duration::from_millis(400)..END_CONFIRM).contains(&now.saturating_duration_since(at)))
 }
 
 impl SysMonView {
@@ -539,6 +548,7 @@ impl SysMonView {
             top_up_force,
             status_note: None,
             open_spring: AnimSpring::new(220.0, 0.0),
+            end_armed: None,
         }
     }
 
@@ -1086,7 +1096,8 @@ fn compact_core_rings(cores: &[u8]) -> Vec<u8> {
 
 // ---------------------------------------------------------------- Tab Views
 
-fn render_cpu_tab(s: &Snapshot, hist: &VecDeque<(u8, u8)>, fahrenheit: bool, allow_end: bool, fg: Hsla, track: Hsla, sep: Hsla) -> AnyElement {
+#[allow(clippy::too_many_arguments)]
+fn render_cpu_tab(s: &Snapshot, hist: &VecDeque<(u8, u8)>, fahrenheit: bool, allow_end: bool, fg: Hsla, track: Hsla, sep: Hsla, armed: Option<(u32, Instant)>, cx: &mut Context<SysMonView>) -> AnyElement {
     let cpu_right = match (s.cpu_ghz, s.cpu_temp_c) {
         (Some(g), Some(t)) => format!("{g:.2} GHz, {}", format_temp(t, fahrenheit, false)),
         (Some(g), None) => format!("{g:.2} GHz"),
@@ -1174,6 +1185,7 @@ fn render_cpu_tab(s: &Snapshot, hist: &VecDeque<(u8, u8)>, fahrenheit: bool, all
                 .child(div().text_size(px(9.5)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.62, ..fg }).child("PROCESSES"))
                 .children(s.top_cpu_procs.iter().take(5).enumerate().map(|(ix, p)| {
                     let pid = p.pid;
+                    let asking = armed.is_some_and(|(a, at)| a == pid && at.elapsed() < END_CONFIRM);
                     h_flex()
                         .w_full()
                         .gap(px(4.0))
@@ -1185,7 +1197,7 @@ fn render_cpu_tab(s: &Snapshot, hist: &VecDeque<(u8, u8)>, fahrenheit: bool, all
                             d.child(
                                 div()
                                     .id(("sysmon-end-cpu", ix))
-                                    .w(px(16.0))
+                                    .min_w(px(16.0))
                                     .h(px(16.0))
                                     .rounded(px(4.0))
                                     .flex()
@@ -1193,11 +1205,23 @@ fn render_cpu_tab(s: &Snapshot, hist: &VecDeque<(u8, u8)>, fahrenheit: bool, all
                                     .justify_center()
                                     .cursor_pointer()
                                     .hover(|st| st.bg(rgba(0xEF444433)))
-                                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                    .on_mouse_down(MouseButton::Left, cx.listener(move |me, _, _, cx| {
                                         cx.stop_propagation();
-                                        rf_win::dock::winops::end_pid(pid);
-                                    })
-                                    .child(Icon::new(L::X).size(px(10.0)).text_color(Hsla { a: 0.65, ..fg })),
+                                        if confirms_end(me.end_armed, pid, Instant::now()) {
+                                            me.end_armed = None;
+                                            rf_win::dock::winops::end_pid(pid);
+                                        } else {
+                                            me.end_armed = Some((pid, Instant::now()));
+                                        }
+                                        cx.notify();
+                                    }))
+                                    .map(|d| {
+                                        if asking {
+                                            d.px(px(4.0)).text_size(px(10.0)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(RED_RGB)).child("End?")
+                                        } else {
+                                            d.child(Icon::new(L::X).size(px(10.0)).text_color(Hsla { a: 0.65, ..fg }))
+                                        }
+                                    }),
                             )
                         })
                 })),
@@ -1508,7 +1532,7 @@ impl Render for SysMonView {
 
         let body = match self.tab {
             Tab::Combined => render_combined_tab(s, &self.cpu_history, fahrenheit, show_net, show_fans, fg, track, sep),
-            Tab::Cpu => render_cpu_tab(s, &self.cpu_history, fahrenheit, allow_end, fg, track, sep),
+            Tab::Cpu => render_cpu_tab(s, &self.cpu_history, fahrenheit, allow_end, fg, track, sep, self.end_armed, cx),
             Tab::Memory => render_memory_tab(s, fg, track, sep),
             Tab::Sensors => render_sensors_tab(s, fahrenheit, show_fans, fg, track, sep),
             Tab::EasyBattery => super::easybattery_view::render(
@@ -1686,5 +1710,21 @@ mod heat_tests {
         assert_eq!(heat_step(Some(45.0), true, true, true, true), HeatStep::Resume);
         assert_eq!(heat_step(None, true, false, true, true), HeatStep::Resume);
         assert_eq!(heat_step(Some(45.0), false, false, false, false), HeatStep::Keep);
+    }
+}
+
+#[cfg(test)]
+mod end_confirm_tests {
+    use super::{Duration, Instant, confirms_end};
+
+    #[test]
+    fn a_program_is_ended_only_on_a_second_click_that_is_not_a_double_click() {
+        let at = Instant::now();
+        let later = |ms| at + Duration::from_millis(ms);
+        assert!(!confirms_end(None, 100, at));
+        assert!(!confirms_end(Some((100, at)), 100, later(150)));
+        assert!(confirms_end(Some((100, at)), 100, later(1000)));
+        assert!(!confirms_end(Some((100, at)), 200, later(1000)));
+        assert!(!confirms_end(Some((100, at)), 100, later(5000)));
     }
 }
