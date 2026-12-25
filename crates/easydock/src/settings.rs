@@ -3333,7 +3333,13 @@ pub fn save_later(settings: Settings, switched_off: bool) {
 
 fn note_saved(saved: crate::settings_merge::Saved) {
     use crate::settings_merge::Saved;
-    SAVE_FAILED.store(matches!(saved, Saved::Failed | Saved::Unreadable), Ordering::Relaxed);
+    let failed = matches!(saved, Saved::Failed | Saved::Unreadable);
+    // (said once, when it starts to fail: the Hub shows it for as long as it lasts)
+    if failed && !SAVE_FAILED.load(Ordering::Relaxed) {
+        let why = if matches!(saved, Saved::Unreadable) { "settings.toml cannot be read" } else { "settings.toml cannot be written" };
+        crate::dock::osd::failed(crate::t!("Ayarlar kaydedilemedi"), why);
+    }
+    SAVE_FAILED.store(failed, Ordering::Relaxed);
 }
 
 /// The last save did not reach the file (it is tried again with the next change).

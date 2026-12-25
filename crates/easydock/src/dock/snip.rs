@@ -1,6 +1,7 @@
 //! Instant Region Snip, Offline Windows OCR & Pixel Eyedropper overlay triggered from EasyBar (`easybar-snip-btn`).
 //! Captures the primary display desktop into memory immediately so selection works cleanly over menus/hover states.
 
+use crate::t;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -313,7 +314,7 @@ impl Render for SnipView {
                                                 }
                                                 Err(e) => {
                                                     log::warn!("easysnip ocr failed: {e}");
-                                                    super::osd::show(super::osd::OsdKind::Done(L::FileText, "OCR Failed", false));
+                                                    super::osd::failed(t!("Metin okunamadı"), e);
                                                 }
                                             }
                                             close(cx);
@@ -333,7 +334,7 @@ impl Render for SnipView {
                                         Ok(()) => super::osd::show(super::osd::OsdKind::Done(L::Download, "EasySnip Saved", true)),
                                         Err(e) => {
                                             log::warn!("easysnip save failed: {e}");
-                                            super::osd::show(super::osd::OsdKind::Done(L::Download, "Save Failed", false));
+                                            super::osd::failed(t!("Görüntü kaydedilemedi"), e);
                                         }
                                     }
                                 })
