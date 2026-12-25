@@ -1,5 +1,5 @@
 //! macOS-style Hot Corners watcher (`hot_corners.rs`): detects when the cursor enters one of
-//! the four corners of the primary monitor (optionally holding Shift / Ctrl / Alt to prevent
+//! the four corners of a monitor (optionally holding Shift / Ctrl / Alt to prevent
 //! accidental triggers) and runs the configured action after a short dwell delay.
 
 use std::time::{Duration, Instant};
@@ -155,8 +155,9 @@ fn sync(cx: &mut App) {
             #[cfg(windows)]
             {
                 let Some((x, y)) = cursor_pos() else { continue };
-                let Some((_, work)) = cx.update(|cx| super::host::monitor_work(cx)) else { continue };
-                let corner = detect_corner(x, y, work.left, work.top, work.right, work.bottom);
+                // the real corners of the screen the pointer is on (not of the work area, which ends above a taskbar or the dock)
+                let Some(screen) = rf_win::switcher::source::monitor_at_cursor().map(|m| m.rect) else { continue };
+                let corner = detect_corner(x, y, screen.left, screen.top, screen.right, screen.bottom);
                 let Some(c) = corner else {
                     active = None;
                     continue;
