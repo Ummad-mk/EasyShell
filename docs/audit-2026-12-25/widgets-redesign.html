@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>EasyWidgets redesign mockup</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--desk:#2b3a42;--card:#16181f;--edge:#ffffff1f;--fg:#fff;--mut:#ffffffa8;--faint:#ffffff2b;--acc:#4cc2ff;--on:#06131b;--page:#fff}
+body[data-t=light]{--desk:#c9d3d6;--card:#f8f9fb;--edge:#0000001c;--fg:#12161c;--mut:#12161cb0;--faint:#12161c24;--acc:#005fb8;--on:#fff;--page:#12161c}
+body[data-t=black]{--desk:#10161a;--card:#000;--edge:#ffffff2a;--faint:#ffffff30}
+body[data-t=emperor]{--desk:#d9d2c1;--card:#fff;--edge:#c59b27;--fg:#1a1a1a;--mut:#6e5d38;--faint:#d4af3740;--acc:#94700f;--on:#fff;--page:#1a1a1a}
+body[data-t=emperordark]{--desk:#23201a;--card:#09090b;--edge:#d4af37;--mut:#d4c59a;--faint:#d4af3740;--acc:#d4af37;--on:#09090b}
+*{box-sizing:border-box}
+body{margin:0;background:var(--desk);color:var(--page);font:13px/18px "Segoe UI Variable Text","Segoe UI",sans-serif;padding:32px}
+main{max-width:1180px;margin:auto}
+h1{font-size:24px;line-height:32px;font-weight:600;margin:0 0 4px}h2{font-size:17px;line-height:24px;font-weight:600;margin:32px 0 12px}
+.bar{display:flex;gap:8px;flex-wrap:wrap;margin:16px 0 0}
+.bar button{font:inherit;color:inherit;background:none;border:1px solid currentColor;border-radius:6px;padding:6px 12px;cursor:pointer}
+.bar button[aria-pressed=true]{background:var(--page);color:var(--desk)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,164px);gap:16px}
+.w{background:var(--card);color:var(--fg);border:1px solid var(--edge);border-radius:20px;padding:16px;height:164px;overflow:hidden;position:relative;font-variant-numeric:tabular-nums}
+.m{grid-column:span 2}.l{grid-column:span 2;height:344px}
+@media(max-width:420px){body{padding:16px}.grid{grid-template-columns:repeat(2,minmax(0,164px))}}
+.cap{font-size:11px;line-height:14px;color:var(--mut)}.b{font-size:13px;line-height:18px;font-weight:600}
+.big{font-family:"Segoe UI Variable Display","Segoe UI",sans-serif;font-size:44px;line-height:48px;font-weight:400;letter-spacing:-.02em}
+.row{display:flex;justify-content:space-between}
+svg{display:block}
+.old{border-radius:20px;background:var(--card);color:var(--fg);border:1px solid var(--edge);overflow:hidden;position:relative}
+.cal{display:grid;grid-template-columns:repeat(7,1fr);text-align:center;font-size:11px;line-height:17px;margin:4px -6px 0}
+.cal b{background:var(--acc);color:var(--on);border-radius:9px;font-weight:600}.cal i{font-style:normal;color:var(--mut)}
+.four{display:grid;grid-template-columns:repeat(4,1fr);text-align:center;height:100%;align-content:center;gap:8px 0}
+.four svg{margin:auto}
+.hrs{display:grid;grid-template-columns:repeat(6,1fr);text-align:center;margin-top:12px}
+.hrs svg{margin:3px auto}
+.app{display:grid;grid-template-columns:1fr auto;gap:0 8px;margin-top:7px}.app u{grid-column:1/3;height:3px;background:var(--faint);border-radius:2px;margin-top:3px}.app u s{display:block;height:3px;border-radius:2px;background:var(--acc)}
+.note{max-width:70ch;margin:0 0 12px}
+</style></head><body data-t="dark"><main>
+<h1>EasyWidgets redesign</h1>
+<div class="note">Mockup with sample data: the six current widgets redrawn, then the new ones. Smallest text goes from 8.5 px to 11 px.</div>
+<div class="bar" id="bar"></div>
+<h2>Proposed: small and medium</h2><div class="grid" id="new"></div>
+<h2>Proposed: large weather, for the details that do not fit</h2><div class="grid" id="large"></div>
+<h2>New widgets</h2><div class="note">Each one uses data EasyShell already reads. Now Playing has its own mockup in now-playing-redesign.html.</div><div class="grid" id="more"></div>
+<h2>Today, redrawn from the code at the same scale</h2>
+<div class="note">Heights are 162, 162, 136, 146, 154 and 148 px, so the cards never line up.</div>
+<div style="display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start" id="old"></div>
+</main><script>
+const $=id=>document.getElementById(id),T={dark:'Dark',light:'Light',black:'Black',emperor:'Emperor',emperordark:'Emperor Dark'};
+for(const k in T){const b=document.createElement('button');b.textContent=T[k];b.onclick=()=>{document.body.dataset.t=k;[...$('bar').children].forEach(x=>x.setAttribute('aria-pressed',x===b))};b.setAttribute('aria-pressed',k==='dark');$('bar').append(b)}
+const ico=(d,s=16,c='currentColor',w=1.6)=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="${c}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const I={lap:'<rect x="4" y="5" width="16" height="11" rx="2"/><path d="M2 20h20"/>',ear:'<path d="M3 14v-2a9 9 0 0 1 18 0v2"/><rect x="3" y="14" width="4" height="6" rx="2"/><rect x="17" y="14" width="4" height="6" rx="2"/>',mou:'<rect x="6" y="2" width="12" height="20" rx="6"/><path d="M12 6v4"/>',key:'<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>',
+sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.4 1.4M17.6 17.6 19 19M5 19l1.4-1.4M17.6 6.4 19 5"/>',cloud:'<path d="M17.5 19H8a6 6 0 1 1 5.7-8h3.8a4 4 0 1 1 0 8Z"/>',moon:'<path d="M20 14A8.5 8.5 0 1 1 10 4a7 7 0 0 0 10 10Z"/>',rain:'<path d="M17 15H8a5.5 5.5 0 1 1 5.2-7.4H17a3.7 3.7 0 1 1 0 7.4ZM8 19v2M12 18v3M16 19v2"/>'};
+function ticks(w,h,m){let s='';for(let t=0;t<60;t++){const a=-Math.PI/2+Math.PI*2*t/60,c=Math.cos(a),n=Math.sin(a),k=(Math.abs(c)**4+Math.abs(n)**4)**-.25,l=t%15?5:8,rx=w/2-9,ry=h/2-9,p=q=>`${w/2+c*k*(rx-q)} ${h/2+n*k*(ry-q)}`;s+=`<path d="M${p(0)}L${p(l)}" stroke="${t===m?'var(--acc)':t<m?'var(--mut)':'var(--faint)'}" stroke-width="${t===m?2.5:1.5}" stroke-linecap="round"/>`}return `<svg width="${w}" height="${h}" style="position:absolute;inset:0">${s}</svg>`}
+const ring=(p,r,c,ic,w=5)=>{const C=2*Math.PI*r,z=r*2+w+1;return `<div style="position:relative;width:${z}px;margin:auto"><svg width="${z}" height="${z}" style="transform:rotate(-90deg)"><circle cx="${z/2}" cy="${z/2}" r="${r}" fill="none" stroke="var(--faint)" stroke-width="${w}"/><circle cx="${z/2}" cy="${z/2}" r="${r}" fill="none" stroke="${c}" stroke-width="${w}" stroke-linecap="round" stroke-dasharray="${C*p/100} ${C}"/></svg><div style="position:absolute;inset:0;display:grid;place-items:center">${ico(I[ic],20)}</div></div>`};
+const dial=(h,m,r,day)=>{const ha=(h%12+m/60)*30,ma=m*6,bg=day?'#f2f4f7':'#23262f',fg=day?'#12161c':'#fff';let k='';for(let i=0;i<12;i++)k+=`<path d="M${r} 4v${i%3?2:4}" transform="rotate(${i*30} ${r} ${r})" stroke="${fg}" stroke-opacity="${i%3?.35:.8}" stroke-width="1.4"/>`;return `<svg width="${r*2}" height="${r*2}"><circle cx="${r}" cy="${r}" r="${r-.75}" fill="${bg}" stroke="var(--edge)"/>${k}<path d="M${r} ${r}V${r*.52}" transform="rotate(${ha} ${r} ${r})" stroke="${fg}" stroke-width="3" stroke-linecap="round"/><path d="M${r} ${r}V${r*.27}" transform="rotate(${ma} ${r} ${r})" stroke="${fg}" stroke-width="2" stroke-linecap="round"/><circle cx="${r}" cy="${r}" r="2" fill="var(--acc)"/></svg>`};
+const cal=(()=>{let s='MTWTFSS'.split('').map(x=>`<i>${x}</i>`).join('')+'<span></span>';for(let d=1;d<=31;d++)s+=d===25?`<b>${d}</b>`:(d%7===5||d%7===6)?`<i>${d}</i>`:`<span>${d}</span>`;return s})();
+const usage=[0,0,0,0,0,0,0,4,22,38,41,30,12,26,44,37,29,18,33,47,40,21,0,0];
+const bars=(w,h,g)=>`<svg width="${w}" height="${h}">${usage.map((u,i)=>`<rect x="${i*w/24}" y="${h-Math.max(2,u/47*h)}" width="${w/24-g}" height="${Math.max(2,u/47*h)}" rx="1.5" fill="${u?'var(--acc)':'var(--faint)'}"/>`).join('')}</svg>`;
+const hrs=[['Now','sun',19],['4 PM','sun',19],['5 PM','cloud',17],['6 PM','cloud',15],['7 PM','moon',13],['8 PM','moon',12]];
+const strip=`<div class="hrs">${hrs.map(([a,b,c])=>`<div><div class="cap">${a}</div>${ico(I[b],18)}<div class="b">${c}°</div></div>`).join('')}</div>`;
+const apps=[['Visual Studio Code','2h 40m',100],['Chrome','1h 55m',72],['WhatsApp','38m',24]];
+$('new').innerHTML=`
+<div class="w" style="display:grid;place-content:center;text-align:center">${ticks(162,162,24)}<div class="big" style="font-size:42px">3:24</div><div class="cap">Fri 25 December</div></div>
+<div class="w"><div class="b">December</div><div class="cal">${cal}</div></div>
+<div class="w m"><div class="row" style="align-items:flex-start"><div><div class="b">Lahore</div><div class="big">19°</div></div><div style="text-align:right"><div class="b">Mostly sunny</div><div class="cap">High 21° · Low 9°</div><div class="cap">Rain 10%</div></div></div>${strip.replace('margin-top','x').replace('class="hrs"','class="hrs" style="margin-top:4px"')}</div>
+<div class="w m"><div class="four">${[[84,'var(--acc)','lap','Laptop'],[62,'var(--acc)','ear','Buds Pro'],[9,'#e5484d','mou','MX Master'],[47,'var(--acc)','key','Keyboard']].map(([p,c,i,n])=>`<div>${ring(p,25,c,i)}<div class="b" style="font-size:17px;line-height:22px;margin-top:8px">${p}%</div><div class="cap">${n}</div></div>`).join('')}</div></div>
+<div class="w m"><div class="four">${[['London',10,24,1,'5h behind'],['New York',5,24,0,'10h behind'],['Dubai',14,24,1,'1h behind'],['Tokyo',19,24,0,'4h ahead']].map(([n,h,m,d,o])=>`<div>${dial(h,m,31,d)}<div class="b" style="margin-top:8px">${n}</div><div class="cap" style="color:var(--fg)">${h%12||12}:${m} ${h<12?'AM':'PM'}</div><div class="cap">${o}</div></div>`).join('')}</div></div>
+<div class="w m" style="display:grid;grid-template-columns:148px 1fr;gap:20px"><div><div class="cap">Screen time today</div><div class="big" style="font-size:28px;line-height:36px">7h 22m</div><div class="cap" style="margin-bottom:9px">18 min less by this time</div>${bars(148,38,2)}<div class="cap" style="margin-top:3px;display:grid;grid-template-columns:1fr 1fr"><span>12 AM</span><span>12 PM</span></div></div><div style="margin-top:-3px">${apps.map(([n,t,p])=>`<div class="app"><span style="overflow:hidden;white-space:nowrap;text-overflow:ellipsis">${n}</span><span class="cap" style="line-height:18px">${t}</span><u><s style="width:${p}%"></s></u></div>`).join('')}</div></div>`;
+$('large').innerHTML=`<div class="w l"><div class="row" style="align-items:flex-start"><div><div class="b">Lahore</div><div class="big">19°</div></div><div style="text-align:right"><div class="b">Mostly sunny</div><div class="cap">High 21° · Low 9°</div><div class="cap">Feels like 18°</div></div></div>${strip}<div style="border-top:1px solid var(--faint);margin-top:24px;padding-top:20px;display:grid;grid-template-columns:1fr 1fr;gap:24px 16px">${[['Humidity','48%'],['Wind','11 km/h'],['Chance of rain','10%'],['UV index','3, moderate']].map(([a,b])=>`<div><div class="cap">${a}</div><div style="font-size:17px;line-height:24px">${b}</div></div>`).join('')}</div></div>`;
+const line=(v,c,h=34,w=132)=>`<svg width="${w}" height="${h}"><path d="M${v.map((y,i)=>`${i*w/(v.length-1)} ${h-2-y*(h-4)/100}`).join('L')}" fill="none" stroke="${c}" stroke-width="1.75" stroke-linejoin="round"/></svg>`;
+const meter=(n,v,p,hot)=>`<div style="margin-top:8px"><div class="row"><span>${n}</span><span class="b">${v}</span></div><div style="height:4px;border-radius:2px;background:var(--faint);margin-top:4px"><div style="height:4px;border-radius:2px;width:${p}%;background:${hot?'#e5484d':'var(--acc)'}"></div></div></div>`;
+const ev=(t,n,w,on)=>`<div style="display:grid;grid-template-columns:58px 1fr;gap:10px;margin-top:9px"><span class="cap" style="line-height:18px;${on?'color:var(--acc);font-weight:600':''}">${t}</span><div style="border-left:2px solid ${on?'var(--acc)':'var(--faint)'};padding-left:10px"><div class="b" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${n}</div><div class="cap">${w}</div></div></div>`;
+const todo=(n,d)=>`<div style="display:flex;gap:9px;align-items:center;margin-top:8px;${d?'color:var(--mut);text-decoration:line-through':''}"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="${d?'var(--mut)':'currentColor'}" stroke-width="1.4"><rect x="1.700" y="1.700" width="12.600" height="12.600" rx="3.500"/>${d?'<path d="m4.500 8 2.500 2.500 4.500-5"/>':''}</svg>${n}</div>`;
+const act=(ic,n,v,on)=>`<div style="border-radius:10px;padding:9px 10px;background:${on?'var(--acc)':'var(--faint)'};color:${on?'var(--on)':'inherit'};display:flex;gap:9px;align-items:center">${ico(ic,18)}<div><div class="b" style="line-height:16px">${n}</div><div style="font-size:11px;line-height:14px;opacity:.85">${v}</div></div></div>`;
+$('more').innerHTML=`
+<div class="w m"><div class="b">Up next</div>${ev('In 12 min','Design review','3:30 to 4:00 PM',1)}${ev('5:00 PM','Call with Sana','30 min')}</div>
+<div class="w"><div class="b">To do</div>${todo('Send invoice',1)}${todo('Book train')}${todo('Reply to Ali')}<div class="cap" style="margin-top:9px">1 of 3 done</div></div>
+<div class="w"><div class="b">System</div>${meter('CPU','23%',23)}${meter('Memory','61%',61)}${meter('GPU','8%',8)}</div>
+<div class="w"><div class="b">Network</div><div style="margin-top:6px;font-size:22px;line-height:28px">18.4 <span class="cap">Mbit/s down</span></div>${line([10,14,12,30,64,58,72,40,46,80,62,70],'var(--acc)')}<div class="cap" style="margin-top:7px">1.2 up · Home Wi-Fi</div></div>
+<div class="w" style="display:grid;place-items:center;text-align:center"><div style="position:relative">${`<svg width="112" height="112" style="transform:rotate(-90deg)"><circle cx="56" cy="56" r="51" fill="none" stroke="var(--faint)" stroke-width="5"/><circle cx="56" cy="56" r="51" fill="none" stroke="var(--acc)" stroke-width="5" stroke-linecap="round" stroke-dasharray="${2*Math.PI*51*.68} 999"/></svg>`}<div style="position:absolute;inset:0;display:grid;place-content:center"><div style="font-size:26px;line-height:32px">17:04</div><div class="cap">Focus</div></div></div></div>
+<div class="w m"><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;height:100%;align-content:center">${act('<path d="M2 9a15 15 0 0 1 20 0M5.500 12.500a10 10 0 0 1 13 0M9 16a5 5 0 0 1 6 0M12 19.500h.01"/>','Wi-Fi','Home',1)}${act('<path d="m7 7 10 10-5 4V3l5 4L7 17"/>','Bluetooth','Buds Pro',1)}${act(I.moon,'Do not disturb','Off')}${act('<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>','Power mode','Balanced')}</div></div>
+<div class="w"><div class="b">Storage</div><div style="font-size:22px;line-height:28px;margin-top:6px">202 GB <span class="cap">free</span></div>${meter('C:','41 GB free',82)}${meter('D:','161 GB free',66)}</div>`;
+const o=(w,h,x)=>`<div class="old" style="width:${w}px;height:${h}px">${x}</div>`,t=(s,x,e='')=>`<div style="font-size:${s}px;line-height:1.2;${e}">${x}</div>`;
+$('old').innerHTML=
+o(166,162,ticks(166,162,42)+`<div style="position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:2px">${t(8.5,'PM','color:var(--acc);font-weight:700')}${t(40,'3:24','font-weight:700')}${t(9.5,'FRI · DEC 25','color:var(--mut);font-weight:600')}</div>`)+
+o(166,162,`<div style="padding:11px 14px"><div class="row">${t(10,'DECEMBER 2026','color:var(--acc);font-weight:700')}${t(8.5,'25','color:var(--mut)')}</div><div class="cal" style="font-size:9.5px;margin:4px 0 0">${cal}</div></div>`)+
+o(340,136,`<div class="four">${[84,62,9].map((p,i)=>`<div>${ring(p,23,p<=10?'#ef4444':'#30d158',['lap','ear','mou'][i])}${t(13,p+'%','font-weight:700')}${t(9,['Laptop','Buds Pro','MX Master'][i],'color:var(--mut)')}</div>`).join('')}<div style="opacity:.45">${ring(0,23,'none','key')}${t(12,'--')}${t(9,'Empty')}</div></div>`)+
+o(340,146,`<div class="four">${[['London',10,1,'10:24','Today · -5h'],['New York',5,0,'05:24','Today · -10h'],['Dubai',14,1,'14:24','Today · -1h'],['Tokyo',19,0,'19:24','Today · +4h']].map(([n,h,d,z,f])=>`<div>${dial(h,24,29,d)}${t(11,n,'font-weight:700;margin-top:4px')}${t(10,z,'color:var(--acc);font-weight:600')}${t(8.5,f,'color:var(--mut)')}</div>`).join('')}</div>`)+
+o(340,154,`<div style="padding:11px 14px;display:grid;grid-template-columns:1fr 120px;gap:14px"><div><div class="row">${t(18.5,'7h 22m','font-weight:700')}${t(8.5,'↓4%','color:#22c55e;font-weight:700')}</div>${bars(178,62,2)}<div class="row" style="font-size:8.5px;color:var(--mut)"><span>12 AM</span><span>6 AM</span><span>12 PM</span><span>6 PM</span></div></div><div>${t(8.5,'TOP APPS','color:var(--mut);font-weight:700')}${apps.map(a=>`<div class="row" style="margin-top:8px">${t(10,a[0].slice(0,12))}${t(9.5,a[1],'color:var(--mut)')}</div>`).join('')}</div></div>`)+
+o(340,148,`<div style="padding:11px 14px"><div class="row"><div>${t(12.5,'Lahore','font-weight:600')}<span style="font-size:30px;font-weight:300">19°</span> <span style="font-size:9.5px;color:var(--mut)">Feels 18°</span></div><div style="text-align:right">${t(11,'PartlyCloudy','font-weight:600')}${t(9.5,'H:21°  L:9°','color:var(--mut)')}${t(9,'48% RH 11 km/h <span style="color:#38bdf8">10% rain</span> UV 3','color:var(--mut)')}</div></div><div class="hrs" style="margin-top:6px;font-size:9px">${hrs.map(h=>`<div>${h[0]}${ico(I[h[1]],14)}${h[2]}°</div>`).join('')}</div></div>`);
+</script></body></html>
