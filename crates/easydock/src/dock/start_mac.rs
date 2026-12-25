@@ -1,6 +1,6 @@
-//! macOS Launchpad + Tahoe Spotlight Start Menu (`start_mac.rs`): a child module of `start.rs`
-//! rendering the segmented mode switcher (`Launchpad` / `Apps` / `Actions`), smart app category
-//! pills with a 6-column Launchpad icon grid, and 1-click Spotlight Actions.
+//! Exceptional macOS 26 Liquid Glass Start Menu (`start_mac.rs`): a child module of `start.rs`
+//! featuring an elevated glass segmented switcher (`Launchpad` / `Apps` / `Actions`), smart app
+//! category pills with plinth-hover 6-column Launchpad grid, and semantic Bento Spotlight Actions.
 
 use super::*;
 
@@ -16,13 +16,13 @@ pub(super) enum MacTab {
 pub(super) enum AppCategory {
     #[default]
     All,
-    Productivity,
-    Dev,
-    Media,
     Browser,
-    System,
-    Utilities,
+    Dev,
+    Productivity,
+    Media,
     Social,
+    Utilities,
+    System,
 }
 
 impl AppCategory {
@@ -49,6 +49,19 @@ impl AppCategory {
             AppCategory::System => "System",
         }
     }
+
+    pub fn full_title(self) -> &'static str {
+        match self {
+            AppCategory::All => "All Applications",
+            AppCategory::Browser => "Web & Browsers",
+            AppCategory::Dev => "Developer Tools",
+            AppCategory::Productivity => "Productivity & Work",
+            AppCategory::Media => "Media & Creative",
+            AppCategory::Social => "Social & Comms",
+            AppCategory::Utilities => "Utilities & Tools",
+            AppCategory::System => "System & Admin",
+        }
+    }
 }
 
 /// Lightweight keyword classifier grouping installed Windows apps into macOS-style categories.
@@ -72,7 +85,7 @@ pub(super) fn classify_app(name: &str) -> AppCategory {
     } else if has(&[
         "spotify", "vlc", "music", "media", "video", "youtube", "netflix", "plex", "obs", "audacity",
         "photoshop", "illustrator", "premiere", "after effects", "blender", "gimp", "inkscape", "krita",
-        "figma", "canva", "da vinci", "davinci", "photos", "movies", "netflix", "twitch", "apple music",
+        "figma", "canva", "da vinci", "davinci", "photos", "movies", "twitch", "apple music",
     ]) {
         AppCategory::Media
     } else if has(&[
@@ -109,39 +122,48 @@ enum QuickAction {
 }
 
 impl StartView {
-    /// Segmented macOS Tahoe pill header (`Launchpad` · `Apps` · `Actions`).
+    /// Elevated Liquid Glass segmented pill header with live counts (`Launchpad` · `Apps` · `Actions`).
     pub(super) fn render_mac_tabs(&self, pal: Palette, theme: ThemePalette, cx: &mut Context<Self>) -> AnyElement {
-        let track_bg: Hsla = if pal.mix < 0.5 { rgba(0xFFFFFF12).into() } else { rgba(0x0000000C).into() };
-        let active_bg: Hsla = if pal.mix < 0.5 { rgba(0xFFFFFF24).into() } else { rgba(0xFFFFFFCC).into() };
+        let dark = pal.mix < 0.5;
+        let track_bg: Hsla = if dark { rgba(0xFFFFFF10).into() } else { rgba(0x0000000A).into() };
+        let track_border: Hsla = if dark { rgba(0xFFFFFF18).into() } else { rgba(0x00000010).into() };
+        let active_bg: Hsla = if dark { rgba(0xFFFFFF24).into() } else { rgba(0xFFFFFFE6).into() };
+        let active_border: Hsla = if dark { rgba(0xFFFFFF30).into() } else { rgba(0x00000012).into() };
+        let divider: Hsla = if dark { rgba(0xFFFFFF12).into() } else { rgba(0x0000000C).into() };
         let text = pal.text().hsla();
         let secondary = pal.text_secondary().hsla();
         let accent = theme.accent;
+        let app_count = self.apps.len();
 
-        let tabs = [
-            (MacTab::Launchpad, L::LayoutGrid, "Launchpad"),
-            (MacTab::Apps, L::Grid2x2, "Apps"),
-            (MacTab::Actions, L::Sparkles, "Actions"),
+        let tabs: [(MacTab, L, &'static str, Option<String>); 3] = [
+            (MacTab::Launchpad, L::LayoutGrid, "Launchpad", None),
+            (MacTab::Apps, L::Grid2x2, "Apps", (app_count > 0).then(|| app_count.to_string())),
+            (MacTab::Actions, L::Sparkles, "Actions", Some("12".to_string())),
         ];
 
         let mut bar = h_flex()
             .id("mac-start-tabs")
-            .p(px(3.0))
-            .gap(px(2.0))
-            .rounded(px(10.0))
+            .p(px(3.5))
+            .gap(px(3.0))
+            .rounded(px(12.0))
             .bg(track_bg)
+            .border_1()
+            .border_color(track_border)
             .items_center();
 
-        for (tab, icon, label) in tabs {
+        for (tab, icon, label, badge) in tabs {
             let on = self.mac_tab == tab;
             bar = bar.child(
                 h_flex()
                     .id(("mac-tab", tab as usize))
-                    .px(px(10.0))
-                    .h(px(24.0))
-                    .gap(px(5.0))
-                    .rounded(px(7.0))
+                    .px(px(12.0))
+                    .h(px(27.0))
+                    .gap(px(6.0))
+                    .rounded(px(8.5))
                     .items_center()
                     .cursor_pointer()
+                    .border_1()
+                    .border_color(if on { active_border } else { transparent_black() })
                     .when(on, |d| d.bg(active_bg).shadow_xs())
                     .on_mouse_down(MouseButton::Left, cx.listener(move |me, _, _, cx| {
                         cx.stop_propagation();
@@ -149,40 +171,59 @@ impl StartView {
                         me.spot = None;
                         cx.notify();
                     }))
-                    .child(Icon::new(icon).size(px(12.0)).text_color(if on { accent } else { secondary }))
+                    .child(Icon::new(icon).size(px(12.5)).text_color(if on { accent } else { secondary }))
                     .child(
                         div()
-                            .text_size(px(11.5))
+                            .text_size(px(12.0))
                             .font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
                             .text_color(if on { text } else { secondary })
                             .child(label),
-                    ),
+                    )
+                    .children(badge.map(|b| {
+                        div()
+                            .px(px(5.0))
+                            .h(px(15.0))
+                            .rounded_full()
+                            .bg(if on { Hsla { a: 0.20, ..accent } } else { if dark { rgba(0xFFFFFF12).into() } else { rgba(0x0000000A).into() } })
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(px(9.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(if on { accent } else { secondary })
+                            .child(b)
+                    })),
             );
         }
 
-        h_flex()
+        v_flex()
             .w_full()
-            .h(px(38.0))
             .flex_shrink_0()
+            .pb(px(10.0))
+            .mb(px(8.0))
+            .border_b_1()
+            .border_color(divider)
             .items_center()
-            .justify_center()
             .child(bar)
             .into_any_element()
     }
 
-    /// Categorized 6-column macOS Applications grid.
+    /// Categorized 6-column macOS Applications grid with frosted category pills & glass plinth hover.
     pub(super) fn render_mac_apps(&mut self, pal: Palette, theme: ThemePalette, cx: &mut Context<Self>) -> AnyElement {
+        let dark = pal.mix < 0.5;
         let text = pal.text().hsla();
         let secondary = pal.text_secondary().hsla();
-        let hover = pal.hover_fill().hsla();
-        let pill_bg: Hsla = if pal.mix < 0.5 { rgba(0xFFFFFF10).into() } else { rgba(0x0000000A).into() };
+        let tile_hover_bg: Hsla = if dark { rgba(0xFFFFFF14).into() } else { rgba(0x0000000C).into() };
+        let tile_hover_border: Hsla = if dark { rgba(0xFFFFFF24).into() } else { rgba(0x00000014).into() };
+        let pill_bg: Hsla = if dark { rgba(0xFFFFFF0D).into() } else { rgba(0x00000008).into() };
+        let pill_border: Hsla = if dark { rgba(0xFFFFFF16).into() } else { rgba(0x0000000E).into() };
         let accent = theme.accent;
 
         let mut cat_row = h_flex()
             .id("mac-cat-pills")
             .w_full()
             .flex_shrink_0()
-            .gap(px(4.0))
+            .gap(px(5.0))
             .pb(px(8.0))
             .items_center()
             .justify_center();
@@ -192,9 +233,11 @@ impl StartView {
             cat_row = cat_row.child(
                 div()
                     .id(("mac-cat", cat as usize))
-                    .px(px(9.0))
-                    .h(px(22.0))
+                    .px(px(10.0))
+                    .h(px(23.0))
                     .rounded_full()
+                    .border_1()
+                    .border_color(if on { accent } else { pill_border })
                     .flex()
                     .items_center()
                     .justify_center()
@@ -219,6 +262,27 @@ impl StartView {
             .cloned()
             .collect();
 
+        let subheader = h_flex()
+            .w_full()
+            .flex_shrink_0()
+            .px(px(6.0))
+            .pb(px(6.0))
+            .items_center()
+            .justify_between()
+            .child(
+                div()
+                    .text_size(px(11.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(secondary)
+                    .child(self.mac_cat.full_title()),
+            )
+            .child(
+                div()
+                    .text_size(px(10.0))
+                    .text_color(secondary)
+                    .child(format!("{} apps", filtered.len())),
+            );
+
         let mut grid = v_flex()
             .id("mac-apps-grid")
             .flex_1()
@@ -230,11 +294,11 @@ impl StartView {
             grid = grid.child(
                 div()
                     .w_full()
-                    .py(px(36.0))
+                    .py(px(44.0))
                     .text_center()
                     .text_size(px(12.0))
                     .text_color(secondary)
-                    .child("No apps in this category."),
+                    .child("No apps found in this category."),
             );
         } else {
             for (ri, chunk) in filtered.chunks(page::COLS).enumerate() {
@@ -251,19 +315,21 @@ impl StartView {
                             .h(px(page::TILE_H))
                             .flex_shrink_0()
                             .items_center()
-                            .pt(px(12.0))
+                            .pt(px(11.0))
                             .gap(px(6.0))
-                            .rounded(px(10.0))
+                            .rounded(px(12.0))
+                            .border_1()
+                            .border_color(transparent_black())
                             .cursor_pointer()
-                            .hover(move |s| s.bg(hover))
+                            .hover(move |s| s.bg(tile_hover_bg).border_color(tile_hover_border))
                             .child(icon)
                             .child(
                                 div()
                                     .w_full()
                                     .h(px(30.0))
-                                    .px(px(6.0))
-                                    .text_size(px(11.5))
-                                    .line_height(px(14.5))
+                                    .px(px(5.0))
+                                    .text_size(px(11.2))
+                                    .line_height(px(14.0))
                                     .text_center()
                                     .text_color(text)
                                     .line_clamp(2)
@@ -283,70 +349,86 @@ impl StartView {
             }
         }
 
-        v_flex().size_full().child(cat_row).child(grid).into_any_element()
+        v_flex().size_full().child(cat_row).child(subheader).child(grid).into_any_element()
     }
 
-    /// macOS 26 Tahoe-inspired Spotlight Actions grid (1-click system & EasyShell actions).
-    pub(super) fn render_mac_actions(&mut self, pal: Palette, theme: ThemePalette, cx: &mut Context<Self>) -> AnyElement {
+    /// Exceptional 2-column Bento Spotlight Actions grid with semantic tinted icon squircles.
+    pub(super) fn render_mac_actions(&mut self, pal: Palette, _theme: ThemePalette, cx: &mut Context<Self>) -> AnyElement {
+        let dark = pal.mix < 0.5;
         let text = pal.text().hsla();
         let secondary = pal.text_secondary().hsla();
-        let card_bg: Hsla = if pal.mix < 0.5 { rgba(0xFFFFFF10).into() } else { rgba(0x00000008).into() };
-        let card_hover = pal.hover_fill().hsla();
-        let accent = theme.accent;
+        let card_bg: Hsla = if dark { rgba(0xFFFFFF0E).into() } else { rgba(0x00000007).into() };
+        let card_border: Hsla = if dark { rgba(0xFFFFFF16).into() } else { rgba(0x0000000E).into() };
+        let card_hover_bg: Hsla = if dark { rgba(0xFFFFFF1A).into() } else { rgba(0x00000010).into() };
+        let card_hover_border: Hsla = if dark { rgba(0xFFFFFF2E).into() } else { rgba(0x0000001A).into() };
 
-        let actions: [(QuickAction, L, &'static str, &'static str); 12] = [
-            (QuickAction::Snip, L::Scissors, "EasySnip", "Capture, OCR & color picker"),
-            (QuickAction::Pocket, L::FolderOpen, "EasyPocket", "Drag & drop staging shelf"),
-            (QuickAction::Note, L::StickyNote, "EasyNote", "Floating quick scratchpad"),
-            (QuickAction::Clipboard, L::Copy, "Clipboard", "Open Windows Win+V history"),
-            (QuickAction::ControlCentre, L::SlidersHorizontal, "Control Centre", "Wi-Fi, audio & brightness"),
-            (QuickAction::DarkMode, L::Moon, "Toggle Theme", "Switch Windows Light/Dark"),
-            (QuickAction::ShowDesktop, L::Monitor, "Show Desktop", "Toggle minimized desktop"),
-            (QuickAction::TaskView, L::LayoutGrid, "Spaces / Task View", "Manage virtual desktops"),
-            (QuickAction::Lock, L::Lock, "Lock Screen", "Lock Windows workstation"),
-            (QuickAction::SleepDisplay, L::MoonStar, "Sleep Display", "Turn off monitors now"),
-            (QuickAction::Settings, L::Settings, "Windows Settings", "Open system preferences"),
-            (QuickAction::Hub, L::Sparkles, "EasyDock Hub", "Customize bar, dock & style"),
+        let actions: [(QuickAction, L, u32, &'static str, &'static str); 12] = [
+            (QuickAction::Snip, L::Scissors, 0x06B6D4, "EasySnip", "Capture, OCR & color picker"),
+            (QuickAction::Pocket, L::FolderOpen, 0x3B82F6, "EasyPocket", "Copy-only drag & drop shelf"),
+            (QuickAction::Note, L::StickyNote, 0xF59E0B, "EasyNote", "Floating quick scratchpad"),
+            (QuickAction::Clipboard, L::Copy, 0x6366F1, "Clipboard", "Open Windows Win+V history"),
+            (QuickAction::ControlCentre, L::SlidersHorizontal, 0x10B981, "Control Centre", "Wi-Fi, audio & brightness"),
+            (QuickAction::DarkMode, L::Moon, 0x8B5CF6, "Toggle Theme", "Switch Windows Light / Dark"),
+            (QuickAction::ShowDesktop, L::Monitor, 0x0EA5E9, "Show Desktop", "Reveal your desktop instantly"),
+            (QuickAction::TaskView, L::LayoutGrid, 0x2563EB, "Spaces / Task View", "Manage virtual desktops"),
+            (QuickAction::Lock, L::Lock, 0xF43F5E, "Lock Screen", "Lock Windows workstation"),
+            (QuickAction::SleepDisplay, L::MoonStar, 0xEC4899, "Sleep Display", "Turn off monitors now"),
+            (QuickAction::Settings, L::Settings, 0x64748B, "Windows Settings", "Open system preferences"),
+            (QuickAction::Hub, L::Sparkles, 0xD4AF37, "EasyDock Hub", "Customize bar, dock & style"),
         ];
 
-        let mut list = v_flex().id("mac-actions-list").w_full().flex_1().overflow_y_scroll().gap(px(8.0)).pt(px(4.0));
+        let mut list = v_flex()
+            .id("mac-actions-list")
+            .w_full()
+            .flex_1()
+            .overflow_y_scroll()
+            .gap(px(8.0))
+            .pt(px(2.0));
+
         for (ri, pair) in actions.chunks(2).enumerate() {
             let mut line = h_flex().w_full().gap(px(8.0));
-            for (ci, (act, icon, title, sub)) in pair.iter().copied().enumerate() {
+            for (ci, (act, icon, tint_hex, title, sub)) in pair.iter().copied().enumerate() {
                 let id = ri * 2 + ci;
+                let tint: Hsla = rgb(tint_hex).into();
+                let tint_bg = Hsla { a: if dark { 0.20 } else { 0.14 }, ..tint };
+                let tint_border = Hsla { a: if dark { 0.34 } else { 0.24 }, ..tint };
                 line = line.child(
                     h_flex()
                         .id(("mac-act", id))
                         .flex_1()
                         .min_w_0()
-                        .h(px(58.0))
+                        .h(px(62.0))
                         .px(px(12.0))
-                        .gap(px(10.0))
+                        .gap(px(11.0))
                         .items_center()
-                        .rounded(px(12.0))
+                        .rounded(px(14.0))
                         .bg(card_bg)
+                        .border_1()
+                        .border_color(card_border)
                         .cursor_pointer()
-                        .hover(move |s| s.bg(card_hover))
+                        .hover(move |s| s.bg(card_hover_bg).border_color(card_hover_border))
                         .on_mouse_down(MouseButton::Left, cx.listener(move |me, _, _, cx| {
                             cx.stop_propagation();
                             me.run_quick_action(act, cx);
                         }))
                         .child(
                             div()
-                                .size(px(34.0))
-                                .rounded(px(9.0))
-                                .bg(Hsla { a: 0.16, ..accent })
+                                .size(px(38.0))
+                                .rounded(px(11.0))
+                                .bg(tint_bg)
+                                .border_1()
+                                .border_color(tint_border)
                                 .flex()
                                 .items_center()
                                 .justify_center()
                                 .flex_shrink_0()
-                                .child(Icon::new(icon).size(px(16.0)).text_color(accent)),
+                                .child(Icon::new(icon).size(px(17.5)).text_color(tint)),
                         )
                         .child(
                             v_flex()
                                 .flex_1()
                                 .min_w_0()
-                                .gap(px(1.0))
+                                .gap(px(2.0))
                                 .child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(text).truncate().child(title))
                                 .child(div().text_size(px(10.5)).text_color(secondary).truncate().child(sub)),
                         ),
