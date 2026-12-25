@@ -678,7 +678,8 @@ impl Render for PreviewView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .when(!live, |d| d.bg(icon_tile).when_some(self.icon.clone(), |d, img| d.child(gpui_kit::img(img).size(px(48.)))));
+                .when(!live, |d| d.bg(icon_tile).flex_col().gap(px(4.)).when_some(self.icon.clone(), |d, img| d.child(gpui_kit::img(img).size(px(48.)))))
+                .when(card.minimized, |d| d.child(div().text_size(px(11.)).text_color(secondary).child(crate::t!("Küçültülmüş"))));
             // the title row, above the picture: the small icon, the title, and the x at the card's top right corner, on every card and
             // all the time (not over the picture: DWM's picture is drawn over everything of ours that lies on it)
             let row = div()
@@ -735,7 +736,12 @@ impl Render for PreviewView {
                     .child(row),
             );
         }
-        root.into_any_element()
+        let hidden = self.layout.grid().hidden;
+        root.when(hidden > 0, |d| {
+            let more = crate::t!("+{n} pencere daha").replace("{n}", &hidden.to_string());
+            d.child(div().absolute().left_0().right_0().bottom(px(2.)).h(px(preview::MORE_H)).flex().items_center().justify_center().text_color(secondary).child(more))
+        })
+        .into_any_element()
     }
 }
 

@@ -316,6 +316,8 @@ pub const UNKNOWN_PIC_RATIO: f32 = 0.625;
 /// Most cards in a row, and most rows (more windows than that are not shown).
 pub const MAX_COLS: usize = 6;
 pub const MAX_ROWS: usize = 3;
+/// The line under the cards that says how many windows have none.
+pub const MORE_H: f32 = 18.0;
 /// The close button on a card (it sits at the right end of the title row, above the picture, and not on the picture: DWM's picture
 /// is drawn over anything of ours that lies on it): its side.
 pub const CLOSE_SIZE: f32 = 22.0;
@@ -391,10 +393,11 @@ pub fn layout(sources: &[Option<(i32, i32)>], room_w: f32) -> Layout {
 /// left taller than the room (the caller's placement then shortens it).
 pub fn layout_in(sources: &[Option<(i32, i32)>], room_w: f32, room_h: f32) -> Layout {
     let mut l = layout_unbounded(sources, room_w);
+    let footer = if l.grid.hidden > 0 { MORE_H } else { 0.0 };
     if l.size().1 > room_h {
         let floor = (pic_w() * MIN_PIC_RATIO).round();
         let mut cap = l.pic_h.iter().copied().fold(floor, f32::max);
-        while cap > floor && window_height(l.pic_h.iter().map(|h| h.min(cap))) > room_h {
+        while cap > floor && window_height(l.pic_h.iter().map(|h| h.min(cap))) + footer > room_h {
             cap -= 1.0;
         }
         for h in &mut l.pic_h {
@@ -435,7 +438,8 @@ impl Layout {
     pub fn size(&self) -> (f32, f32) {
         let g = &self.grid;
         let w = 2.0 * OUTER_PAD + g.cols as f32 * card_w() + (g.cols.saturating_sub(1)) as f32 * CARD_GAP;
-        (w, window_height((0..g.rows).map(|r| self.row_pic_height(r))))
+        let footer = if g.hidden > 0 { MORE_H } else { 0.0 };
+        (w, window_height((0..g.rows).map(|r| self.row_pic_height(r))) + footer)
     }
 
     /// Card `i`'s rectangles. Cards fill the rows left to right; the last row is centred.

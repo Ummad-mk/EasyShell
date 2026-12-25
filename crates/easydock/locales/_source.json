@@ -19602,5 +19602,17 @@
   "key": "Uygulama listesi okunamadı.",
   "tr": "Uygulama listesi okunamadı.",
   "en": "The list of apps could not be read."
+ },
+ {
+  "id": "88a3000f",
+  "key": "Küçültülmüş",
+  "tr": "Küçültülmüş",
+  "en": "Minimised"
+ },
+ {
+  "id": "04f937bc",
+  "key": "+{n} pencere daha",
+  "tr": "+{n} pencere daha",
+  "en": "+{n} more"
  }
 ]

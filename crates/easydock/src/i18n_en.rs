@@ -3253,4 +3253,6 @@ pub const EN: &[(&str, &str)] = &[
     ("Kopyalamak için Enter", "Press Enter to copy"),
     ("Uygulama, ayar ya da web'de ara", "Search apps, settings or the web"),
     ("Uygulama listesi okunamadı.", "The list of apps could not be read."),
+    ("Küçültülmüş", "Minimised"),
+    ("+{n} pencere daha", "+{n} more"),
 ];
