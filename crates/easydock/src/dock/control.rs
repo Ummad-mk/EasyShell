@@ -139,11 +139,19 @@ pub fn launch_or_restart_dock() {
     std::thread::spawn(|| {
         if is_running() {
             let _ = rf_win::single_instance::send_to(APP, "stop");
-            for _ in 0..40 {
+            // Ending takes a few seconds on a busy PC (the taskbar is given back first). A dock started before that finds the old
+            // one still there and ends at once, which left no dock at all.
+            let mut gone = false;
+            for _ in 0..300 {
                 std::thread::sleep(Duration::from_millis(50));
                 if !is_running() && !rf_win::single_instance::is_announced(APP) {
+                    gone = true;
                     break;
                 }
+            }
+            if !gone {
+                log::warn!("dock: the running dock did not end in 15 s; no new one is started");
+                return;
             }
         }
         if let Err(e) = start_process() {
