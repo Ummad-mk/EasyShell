@@ -1,5 +1,7 @@
 //! What the Now Playing card works out without drawing anything.
 
+use std::time::{Duration, Instant};
+
 /// A colour as red, green and blue, each 0 to 1.
 pub type Rgb = [f32; 3];
 
@@ -105,9 +107,65 @@ impl Heard {
     }
 }
 
+/// A number on its way from one value to another, fast first and slowing at the end.
+#[derive(Clone, Copy)]
+pub struct Tween {
+    from: f32,
+    to: f32,
+    start: Instant,
+    ms: u32,
+}
+
+impl Tween {
+    pub fn still(value: f32) -> Self {
+        Tween { from: value, to: value, start: Instant::now(), ms: 0 }
+    }
+
+    /// Heads for `to` from wherever it is, over `ms` (0: there at once). Heading there already, it carries on.
+    pub fn go(&mut self, to: f32, ms: u32, now: Instant) {
+        if to != self.to {
+            self.run(self.at(now), to, ms, now);
+        }
+    }
+
+    /// Starts over, from `from`.
+    pub fn run(&mut self, from: f32, to: f32, ms: u32, now: Instant) {
+        *self = Tween { from, to, start: now, ms };
+    }
+
+    pub fn at(&self, now: Instant) -> f32 {
+        if !self.running(now) {
+            return self.to;
+        }
+        let t = now.saturating_duration_since(self.start).as_secs_f32() * 1000.0 / self.ms as f32;
+        self.from + (self.to - self.from) * (1.0 - (1.0 - t).powi(3))
+    }
+
+    pub fn running(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.start) < Duration::from_millis(self.ms.into())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tween_eases_out_turns_round_from_where_it_is_and_snaps_when_off() {
+        let t0 = Instant::now();
+        let ms = Duration::from_millis;
+        let mut t = Tween::still(1.0);
+        t.go(0.0, 200, t0);
+        assert_eq!(t.at(t0), 1.0);
+        assert!(t.at(t0 + ms(100)) < 0.2, "most of the way at half time");
+        assert_eq!(t.at(t0 + ms(200)), 0.0);
+        assert!(t.running(t0 + ms(199)) && !t.running(t0 + ms(200)));
+        let mid = t.at(t0 + ms(100));
+        t.go(1.0, 200, t0 + ms(100));
+        assert!((t.at(t0 + ms(100)) - mid).abs() < 1e-6);
+        t.go(0.5, 0, t0);
+        assert_eq!((t.at(t0), t.running(t0)), (0.5, false));
+    }
 
     #[test]
     fn the_line_keeps_what_was_heard_until_the_track_changes() {

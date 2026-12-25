@@ -296,6 +296,18 @@ struct NpView {
     scrub: Option<f32>,
     hover: Option<f32>,
     sought: Option<(f32, Instant)>,
+    /// The movements: the cover settling on a pause, the next cover and title coming in, the colour changing over.
+    settle: np_model::Tween,
+    slide: np_model::Tween,
+    text_in: np_model::Tween,
+    fade: np_model::Tween,
+    tint_was: Option<np_model::Rgb>,
+    leaving: Option<(u64, Arc<RenderImage>)>,
+    /// Which way the last skip on the card went (1: next, -1: previous), and when.
+    skip: Option<(f32, Instant)>,
+    track: String,
+    /// Just opened: what is there is drawn as it is, with nothing coming in.
+    fresh: bool,
     /// The sound and the track as the card last heard of them (see [`NpView::heard`]).
     seen: Option<(Option<media::MediaSnapshot>, Option<rf_win::sysstatus::audio::AudioSnapshot>)>,
 }
@@ -322,6 +334,15 @@ impl NpView {
             scrub: None,
             hover: None,
             sought: None,
+            settle: np_model::Tween::still(1.0),
+            slide: np_model::Tween::still(1.0),
+            text_in: np_model::Tween::still(1.0),
+            fade: np_model::Tween::still(1.0),
+            tint_was: None,
+            leaving: None,
+            skip: None,
+            track: String::new(),
+            fresh: true,
             seen: None,
         }
     }
@@ -358,6 +379,7 @@ impl NpView {
 
     fn open(&mut self, dark: bool, cx: &mut Context<Self>) {
         self.open = true;
+        self.fresh = true;
         if self.spectrum.is_none() {
             self.spectrum = Some(SpectrumTap::start());
         }
@@ -640,15 +662,23 @@ impl Render for NpView {
         let sound = sys.and_then(|s| s.audio.clone());
         let playing = session.as_ref().is_some_and(|s| s.playing);
 
+        let clock = Instant::now();
+        let ms = |ms: u32| if crate::settings::animations() && !self.fresh { ms } else { 0 };
+        let way = self.skip.filter(|(_, when)| when.elapsed() < Duration::from_secs(3)).map_or(1.0, |(way, _)| way);
         if let Some(a) = session.as_ref().and_then(|s| s.artwork.as_ref()) {
             if self.art.as_ref().map(|(id, _)| *id) != Some(a.id) {
                 let new = art_image(a).map(|img| (a.id, img));
-                release_art(std::mem::replace(&mut self.art, new), cx);
-                self.tint = np_model::cover_tint(&a.bgra);
+                release_art(std::mem::replace(&mut self.leaving, std::mem::replace(&mut self.art, new)), cx);
+                self.slide.run(0.0, 1.0, ms(280), clock);
+                self.tint_was = std::mem::replace(&mut self.tint, np_model::cover_tint(&a.bgra));
+                self.fade.run(0.0, 1.0, ms(400), clock);
             }
         } else {
             release_art(self.art.take(), cx);
-            self.tint = None;
+            (self.tint, self.tint_was) = (None, None);
+        }
+        if !self.slide.running(clock) {
+            release_art(self.leaving.take(), cx);
         }
 
         let elapsed = timeline.map(|tl| tl.position_at(Instant::now(), playing));
@@ -690,29 +720,47 @@ impl Render for NpView {
             .unwrap_or("Output Audio")
             .to_string();
 
-        // the cover's own colour, except where the theme is gold
-        let tint = (!emperor).then_some(self.tint).flatten().map(|t| {
-            let card = if dark { [22.0, 24.0, 31.0] } else { [248.0, 249.0, 251.0] }.map(|v| v / 255.0);
-            np_model::readable(t, card)
-        });
+        // the cover's own colour, except where the theme is gold; from one cover to the next it changes over
         let hsla = |c: np_model::Rgb| Hsla::from(Rgba { r: c[0], g: c[1], b: c[2], a: 1.0 });
-        let accent = tint.map_or(accent, hsla);
-        let accent_fg = tint.map_or(accent_fg, |c| hsla(np_model::on(c)));
+        let (accent, accent_fg) = if emperor || (self.tint.is_none() && self.tint_was.is_none()) {
+            (accent, accent_fg)
+        } else {
+            let card = if dark { [22.0, 24.0, 31.0] } else { [248.0, 249.0, 251.0] }.map(|v| v / 255.0);
+            let themed = Rgba::from(accent);
+            let of = |tint: Option<np_model::Rgb>| tint.map_or([themed.r, themed.g, themed.b], |t| np_model::readable(t, card));
+            let (from, to, k) = (of(self.tint_was), of(self.tint), self.fade.at(clock));
+            let now = [0, 1, 2].map(|i| from[i] + (to[i] - from[i]) * k);
+            (hsla(now), hsla(np_model::on(now)))
+        };
 
         let cover = div()
             .size(px(COVER))
             .flex_shrink_0()
             .rounded(px(8.0))
             .overflow_hidden()
-            .bg(field_surface)
             .flex()
             .items_center()
             .justify_center()
-            .when_some(art.clone(), |d, img| d.child(gpui_kit::img(img).size(px(COVER))))
-            .when(art.is_none(), |d| d.child(Icon::new(L::Music).size(px(40.0)).text_color(accent)));
+            .when(art.is_none(), |d| d.bg(field_surface).child(Icon::new(L::Music).size(px(40.0)).text_color(accent)));
+        // paused, the picture sits a little smaller; a new one pushes the old one out, the way the skip went
+        self.settle.go(if playing { COVER } else { COVER * 0.94 }, ms(300), clock);
+        let (side, p) = (self.settle.at(clock), self.slide.at(clock));
+        let picture = move |img: Arc<RenderImage>, off: f32| {
+            let inset = (COVER - side) / 2.0;
+            gpui_kit::img(img).absolute().left(px(inset + off)).top(px(inset)).size(px(side)).rounded(px(8.0))
+        };
+        let cover = cover
+            .relative()
+            .when_some(self.leaving.as_ref().filter(|_| p < 1.0), |d, (_, old)| d.child(picture(old.clone(), -way * p * COVER)))
+            .when_some(art.clone(), |d, img| d.child(picture(img, way * (1.0 - p) * COVER)));
 
         let (bands, live) = self.spectrum.as_ref().map_or(([0.0; spectrum::NUM_BANDS], false), |tap| tap.latest());
-        self.heard.track(format!("{title}\n{artist}\n{}", total.unwrap_or(0)));
+        let track = format!("{title}\n{artist}\n{}", total.unwrap_or(0));
+        if self.track != track {
+            self.text_in.run(0.0, 1.0, ms(240), clock);
+            self.track.clone_from(&track);
+        }
+        self.heard.track(track);
         if playing && live && total.is_some() {
             self.heard.hear(frac, np_model::loudness(&bands));
         }
@@ -730,13 +778,16 @@ impl Render for NpView {
         let track_inner_w = CARD_W - CARD_PAD * 2.0;
         let cur_pos = elapsed.unwrap_or(0);
         let dur_ms_val = total.unwrap_or(0);
-        let slide_y = (1.0 - t) * -6.0;
+        let slide_y = (1.0 - t) * -16.0;
 
         let line = |size: f32, height: f32| div().w_full().truncate().text_size(px(size)).line_height(px(height));
+        let coming = self.text_in.at(clock);
         let meta = v_flex()
             .flex_1()
             .min_w_0()
             .h(px(COVER))
+            .ml(px(way * 18.0 * (1.0 - coming)))
+            .opacity(coming)
             .child(line(20.0, 26.0).font_weight(FontWeight::SEMIBOLD).text_color(text).child(title))
             .child(line(14.0, 20.0).text_color(text).child(artist_line))
             .child(line(12.0, 18.0).text_color(secondary).child(album))
@@ -779,6 +830,12 @@ impl Render for NpView {
                 .when(!enabled, |d| d.opacity(0.35))
                 .when(enabled, |d| d.cursor_pointer().hover(move |s| s.bg(hover)))
         };
+        let me = cx.entity().downgrade();
+        let skip_to = move |way: f32, t: Transport, cx: &mut App| {
+            let _ = me.update(cx, |v, _| v.skip = Some((way, Instant::now())));
+            super::sysstate::media_transport(t, cx);
+        };
+        let (back, on) = (skip_to.clone(), skip_to);
         let controls = h_flex()
             .w_full()
             .mt(px(8.0))
@@ -804,8 +861,8 @@ impl Render for NpView {
                     super::sysstate::media_seek(cur_pos.saturating_sub(15_000), cx)
                 }))
             })
-            .child(control_btn("np-prev", L::SkipBack, 40.0, 18.0, if can_prev { text } else { secondary }, Hsla::transparent_black(), hover, None, can_prev, |cx| {
-                super::sysstate::media_transport(Transport::Previous, cx)
+            .child(control_btn("np-prev", L::SkipBack, 40.0, 18.0, if can_prev { text } else { secondary }, Hsla::transparent_black(), hover, None, can_prev, move |cx| {
+                back(-1.0, Transport::Previous, cx)
             }))
             .child(control_btn(
                 "np-play",
@@ -819,8 +876,8 @@ impl Render for NpView {
                 has_track,
                 |cx| super::sysstate::media_transport(Transport::PlayPause, cx),
             ))
-            .child(control_btn("np-next", L::SkipForward, 40.0, 18.0, if can_next { text } else { secondary }, Hsla::transparent_black(), hover, None, can_next, |cx| {
-                super::sysstate::media_transport(Transport::Next, cx)
+            .child(control_btn("np-next", L::SkipForward, 40.0, 18.0, if can_next { text } else { secondary }, Hsla::transparent_black(), hover, None, can_next, move |cx| {
+                on(1.0, Transport::Next, cx)
             }))
             .when(scrub_on, |d| {
                 d.child(skip_step_btn("np-ff15", "+15s", if can_seek && has_track { text } else { secondary }, hover, can_seek && has_track, move |cx| {
@@ -990,6 +1047,11 @@ impl Render for NpView {
                     ),
             )
             .child(div().w(px(VOL_PCT_W)).flex().justify_end().text_size(px(11.0)).text_color(secondary).child(format!("{vol_pct}%")));
+
+        self.fresh = false;
+        if [self.settle, self.slide, self.text_in, self.fade].iter().any(|m| m.running(clock)) {
+            window.request_animation_frame();
+        }
 
         let border_col = if emperor {
             gold
