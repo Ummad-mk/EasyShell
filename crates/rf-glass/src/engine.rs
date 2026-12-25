@@ -2275,6 +2275,21 @@ impl Engine {
 
     /// Lets go of the captures and the device. The next device made chooses the backend anew.
     fn release_gfx(&mut self) {
+        // what the windows hold belongs to the device that is going: their next draw makes it again
+        let keys: Vec<isize> = self.wins.keys().copied().collect();
+        if let Some(gfx) = &self.gfx {
+            for w in self.wins.values() {
+                if let Some(t) = &w.target {
+                    unsafe { t.remove(gfx) };
+                }
+            }
+        }
+        for w in self.wins.values_mut() {
+            w.target = None;
+            w.region = None;
+            w.presented = None;
+            w.had_picture = false;
+        }
         self.mons.clear();
         self.parked = Parking::default();
         self.reopen = Reopen::default();
@@ -2287,7 +2302,11 @@ impl Engine {
         self.access_job = None;
         self.mode = CaptureMode::Off;
         set_mode(CaptureMode::Off);
+        // (the windows that stay attached stay left out of the capture that comes next)
         self.excl = Exclusion::default();
+        for k in keys {
+            self.excl.attach(k);
+        }
         self.foreign = Foreign::default();
         self.foreign_seen = false;
         super::set_not_front(BTreeSet::new());
