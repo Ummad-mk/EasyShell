@@ -114,6 +114,7 @@ struct PocketView {
     press: Option<PocketPress>,
     dragging: bool,
     focus: FocusHandle,
+    _esc_task: Option<Task<()>>,
 }
 
 impl PocketView {
@@ -128,6 +129,7 @@ impl PocketView {
             press: None,
             dragging: false,
             focus: cx.focus_handle(),
+            _esc_task: None,
         }
     }
 
@@ -137,6 +139,23 @@ impl PocketView {
             self.popup = Some(PopupGlass::start_dock_panel(self.hwnd, dark));
             self._watch = Some(glass_watch::watch(cx, |this: &mut Self| this.popup.as_mut()));
         }
+        // Poll VK_ESCAPE while open because popup_win uses focus: false (non-activating window).
+        self._esc_task = Some(cx.spawn(async move |_, cx| {
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_millis(40)).await;
+                #[cfg(windows)]
+                {
+                    let esc = unsafe {
+                        use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE};
+                        (GetAsyncKeyState(VK_ESCAPE.0 as i32) as u16 & 0x8000) != 0
+                    };
+                    if esc {
+                        let _ = cx.update(dismiss);
+                        break;
+                    }
+                }
+            }
+        }));
         cx.notify();
     }
 
@@ -144,6 +163,7 @@ impl PocketView {
         self.open = false;
         self.press = None;
         self.dragging = false;
+        self._esc_task = None;
         self._watch = None;
         self.popup = None;
         cx.notify();

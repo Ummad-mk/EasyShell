@@ -159,13 +159,28 @@ impl NoteView {
     fn start_blink(&mut self, cx: &mut Context<Self>) {
         self.caret_on = true;
         self._blink = Some(cx.spawn(async move |this, cx| {
+            let mut ticks = 0u32;
             loop {
-                cx.background_executor().timer(Duration::from_millis(530)).await;
-                if this.update(cx, |me, cx| {
-                    me.caret_on = !me.caret_on;
-                    cx.notify();
-                }).is_err() {
-                    break;
+                cx.background_executor().timer(Duration::from_millis(45)).await;
+                #[cfg(windows)]
+                {
+                    let esc = unsafe {
+                        use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE};
+                        (GetAsyncKeyState(VK_ESCAPE.0 as i32) as u16 & 0x8000) != 0
+                    };
+                    if esc {
+                        let _ = cx.update(dismiss);
+                        break;
+                    }
+                }
+                ticks = ticks.wrapping_add(1);
+                if ticks.is_multiple_of(12) {
+                    if this.update(cx, |me, cx| {
+                        me.caret_on = !me.caret_on;
+                        cx.notify();
+                    }).is_err() {
+                        break;
+                    }
                 }
             }
         }));
@@ -487,23 +502,6 @@ impl Render for NoteView {
                                         cx.notify();
                                     }))
                                     .child(Icon::new(L::Trash).size(px(12.0)).text_color(secondary)),
-                            )
-                            .child(
-                                div()
-                                    .id("quick-note-close")
-                                    .w(px(22.0))
-                                    .h(px(22.0))
-                                    .rounded(px(6.0))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .cursor_pointer()
-                                    .hover(move |s| s.bg(btn_hover))
-                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                        cx.stop_propagation();
-                                        dismiss(cx);
-                                    })
-                                    .child(Icon::new(L::X).size(px(12.0)).text_color(secondary)),
                             ),
                     ),
             )
