@@ -2597,6 +2597,7 @@ impl Render for RightIsland {
                                     })
                                     .child(label)
                             };
+                            let pinned_top = rf_win::dock::winops::is_always_on_top(hwnd);
                             d.child(
                                 h_flex()
                                     .flex_shrink_0()
@@ -2604,7 +2605,41 @@ impl Render for RightIsland {
                                     .items_center()
                                     .child(snap_btn("menubar-snap-l", "◧", rf_win::dock::winops::SnapSide::Left))
                                     .child(snap_btn("menubar-snap-r", "◨", rf_win::dock::winops::SnapSide::Right))
-                                    .child(snap_btn("menubar-snap-m", "□", rf_win::dock::winops::SnapSide::Maximize)),
+                                    .child(snap_btn("menubar-snap-t", "⬒", rf_win::dock::winops::SnapSide::TopHalf))
+                                    .child(snap_btn("menubar-snap-b", "⬓", rf_win::dock::winops::SnapSide::BottomHalf))
+                                    .child(snap_btn("menubar-snap-c", "◈", rf_win::dock::winops::SnapSide::Center))
+                                    .child(snap_btn("menubar-snap-m", "□", rf_win::dock::winops::SnapSide::Maximize))
+                                    .child(
+                                        hbind
+                                            .wire(
+                                                div()
+                                                    .id("menubar-snap-pin")
+                                                    .px(px(4.0))
+                                                    .h(px(18.0))
+                                                    .rounded(px(4.0))
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .cursor_pointer(),
+                                                super::hover_anim::key("menubar-snap-pin"),
+                                                pinned_top.then_some(hover),
+                                                hover,
+                                            )
+                                            .text_size(px(9.5))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(if pinned_top {
+                                                if bar_emperor { rgb(super::look::EMPEROR_GOLD).into() } else { rgb(0x38BDF8).into() }
+                                            } else {
+                                                Hsla { a: 0.72, ..brand_fg }
+                                            })
+                                            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                                cx.stop_propagation();
+                                                let now_top = rf_win::dock::winops::toggle_always_on_top(hwnd);
+                                                super::osd::show(super::osd::OsdKind::Toggle(L::Pin, "Always on Top", now_top));
+                                                cx.refresh_windows();
+                                            })
+                                            .child(Icon::new(L::Pin).size(px(10.5))),
+                                    ),
                             )
                         },
                     )
