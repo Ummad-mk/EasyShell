@@ -154,6 +154,28 @@ struct PanelHost {
     anchor_x: Option<i32>,
 }
 
+fn place_start_or_icon(
+    id: PanelId,
+    glass: Rect,
+    anchor_x: Option<i32>,
+    size: (f32, f32),
+    scale: f32,
+    side: Side,
+    work: Rect,
+    edge: rf_win::dock::layout::DockEdge,
+    mac_center: bool,
+) -> Rect {
+    let base = place_for_icon(glass, anchor_x, size, scale, side, work, edge);
+    if id == PanelId::Start && mac_center {
+        let w = base.width();
+        let h = base.height();
+        let left = work.left + (work.width() - w) / 2;
+        let top = work.top + (work.height() - h) / 2;
+        return Rect::from_xywh(left.max(work.left), top.max(work.top), w, h);
+    }
+    base
+}
+
 fn place_for_icon(
     glass: Rect,
     anchor_x: Option<i32>,
@@ -596,10 +618,12 @@ fn open_panel(id: PanelId, cx: &mut App) {
     };
     // A panel that grows out of its island (with the setting on) has a window as big as the grown glass; see grow_host.rs.
     let size = hooks.size(cx);
-    let panel_rect = place_for_icon(glass, anchor_x, size, scale, side, work, edge);
+    let mac_center = id == PanelId::Start
+        && cx.try_global::<crate::settings::Settings>().is_none_or(|s| s.dock_start_style == crate::settings::StartStyle::MacOS);
+    let panel_rect = place_start_or_icon(id, glass, anchor_x, size, scale, side, work, edge, mac_center);
     // (not where the grown glass would lie under another island: that screen opens the panel the ordinary way, see `grow_host::fits`)
     let grow_cfg = grow_host::config(id, kind, cx)
-        .filter(|_| !host::vertical(cx) && edge != rf_win::dock::layout::DockEdge::Top)
+        .filter(|_| !mac_center && !host::vertical(cx) && edge != rf_win::dock::layout::DockEdge::Top)
         .filter(|cfg| grow_host::fits(*cfg, glass, panel_rect, scale, cx));
     // (a panel that grows gives up its own bottom row, the island's row is its bottom row: placed with the smaller height)
     let panel_rect = grow_cfg.map_or(panel_rect, |cfg| place_for_icon(glass, anchor_x, grow_host::panel_size(cfg, size), scale, side, work, edge));
@@ -654,7 +678,7 @@ fn open_panel(id: PanelId, cx: &mut App) {
     }
     // the rectangle again: opening may have changed what the panel wants to show (its height)
     let size = hooks.size(cx);
-    let panel_rect = place_for_icon(glass, anchor_x, grow_cfg.map_or(size, |cfg| grow_host::panel_size(cfg, size)), scale, side, work, edge);
+    let panel_rect = place_start_or_icon(id, glass, anchor_x, grow_cfg.map_or(size, |cfg| grow_host::panel_size(cfg, size)), scale, side, work, edge, mac_center);
     let grown = grow_cfg.and_then(|cfg| grow_host::prepare(grow_host::Prep { id, cfg, side, island_glass: glass, panel: panel_rect, hwnd, island: island.clone(), dark, scale }, cx));
     let rect = grown.unwrap_or(panel_rect);
     {
@@ -760,7 +784,9 @@ fn refit(id: PanelId, size: Option<(f32, f32)>, cx: &mut App) {
         cx.defer(|cx| close(CloseCause::LayoutChanged, cx));
         return;
     }
-    let panel_rect = place_for_icon(glass, anchor_x, grow_cfg.map_or(size, |cfg| grow_host::panel_size(cfg, size)), scale, side, work, edge);
+    let mac_center = id == PanelId::Start
+        && cx.try_global::<crate::settings::Settings>().is_none_or(|s| s.dock_start_style == crate::settings::StartStyle::MacOS);
+    let panel_rect = place_start_or_icon(id, glass, anchor_x, grow_cfg.map_or(size, |cfg| grow_host::panel_size(cfg, size)), scale, side, work, edge, mac_center);
     let grown = grow_cfg.and_then(|cfg| {
         let dark = dark_now(&island);
         grow_host::prepare(grow_host::Prep { id, cfg, side, island_glass: glass, panel: panel_rect, hwnd, island, dark, scale }, cx)

@@ -18,8 +18,8 @@ use super::startlist::Move;
 
 /// The panel's width.
 pub const PANEL_W: f32 = 642.0;
-/// The panel's height when the screen has the room for it.
-pub const PANEL_MAX_H: f32 = 720.0;
+/// The panel's height when the screen has the room for it (0.65x compact macOS Spotlight height).
+pub const PANEL_MAX_H: f32 = 468.0;
 /// Space left and right of everything.
 pub const SIDE_PAD: f32 = 28.0;
 /// Space above the search field.
