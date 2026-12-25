@@ -69,9 +69,61 @@ pub fn readable(tint: Rgb, card: Rgb) -> Rgb {
         .unwrap_or(towards)
 }
 
+/// How many bars the track line has.
+pub const BARS: usize = 78;
+
+/// How loud it is now, 0 to 1, from the spectrum's bands.
+pub fn loudness(bands: &[f32]) -> f32 {
+    (bands.iter().sum::<f32>() / bands.len().max(1) as f32 * 1.8).clamp(0.0, 1.0)
+}
+
+/// The loudness heard at each stretch of the track, so that the line draws the song as far as it has been heard.
+#[derive(Default)]
+pub struct Heard {
+    track: String,
+    bars: Vec<f32>,
+}
+
+impl Heard {
+    /// Which track is playing: another one starts with an empty line.
+    pub fn track(&mut self, track: String) {
+        if self.track != track || self.bars.len() != BARS {
+            self.track = track;
+            self.bars = vec![0.0; BARS];
+        }
+    }
+
+    /// Notes the loudness at the place `at` (0 to 1) of the track.
+    pub fn hear(&mut self, at: f32, level: f32) {
+        if let Some(bar) = self.bars.get_mut(((at * BARS as f32) as usize).min(BARS - 1)) {
+            *bar = bar.max(level);
+        }
+    }
+
+    pub fn bars(&self) -> &[f32] {
+        &self.bars
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_line_keeps_what_was_heard_until_the_track_changes() {
+        let mut h = Heard::default();
+        h.track("one".into());
+        h.hear(0.0, 0.3);
+        h.hear(0.0, 0.2);
+        h.hear(1.0, 0.9);
+        assert_eq!((h.bars()[0], h.bars()[1], h.bars()[BARS - 1]), (0.3, 0.0, 0.9));
+        h.track("one".into());
+        assert_eq!(h.bars()[0], 0.3);
+        h.track("two".into());
+        assert!(h.bars().iter().all(|&v| v == 0.0));
+        assert_eq!(loudness(&[0.0; 8]), 0.0);
+        assert_eq!(loudness(&[1.0; 8]), 1.0);
+    }
 
     fn cover(rgb: [u8; 3]) -> Vec<u8> {
         [rgb[2], rgb[1], rgb[0], 255].repeat(64 * 64)

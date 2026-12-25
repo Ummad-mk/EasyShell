@@ -290,6 +290,12 @@ struct NpView {
     repeat_ui: RepeatMode,
     tick: Option<Task<()>>,
     spectrum: Option<SpectrumTap>,
+    /// The track line: what of the song has been heard, the place a drag is at, the place under the pointer, and the place just
+    /// sought (shown until the player says it is there).
+    heard: np_model::Heard,
+    scrub: Option<f32>,
+    hover: Option<f32>,
+    sought: Option<(f32, Instant)>,
     /// The sound and the track as the card last heard of them (see [`NpView::heard`]).
     seen: Option<(Option<media::MediaSnapshot>, Option<rf_win::sysstatus::audio::AudioSnapshot>)>,
 }
@@ -312,6 +318,10 @@ impl NpView {
             repeat_ui: RepeatMode::Off,
             tick: None,
             spectrum: None,
+            heard: Default::default(),
+            scrub: None,
+            hover: None,
+            sought: None,
             seen: None,
         }
     }
@@ -330,6 +340,14 @@ impl NpView {
             self.seen = seen;
             cx.notify();
         }
+    }
+
+    /// The button came up after a drag on the track line: seek there.
+    fn let_go(&mut self, total_ms: u64, cx: &mut Context<Self>) {
+        let Some(to) = self.scrub.take() else { return };
+        super::sysstate::media_seek((to as f64 * total_ms as f64) as u64, cx);
+        self.sought = Some((to, Instant::now()));
+        cx.notify();
     }
 
     fn release_glass(&mut self) {
@@ -378,6 +396,7 @@ impl NpView {
 
     fn close(&mut self, cx: &mut Context<Self>) {
         self.open = false;
+        (self.scrub, self.hover, self.sought) = (None, None, None);
         self.tick = None;
         self.spectrum = None;
         let now = self.now_ms();
@@ -692,37 +711,16 @@ impl Render for NpView {
             .when_some(art.clone(), |d, img| d.child(gpui_kit::img(img).size(px(COVER))))
             .when(art.is_none(), |d| d.child(Icon::new(L::Music).size(px(40.0)).text_color(accent)));
 
-        // Borderless, organic 30-bar spectrum from the real sound
-        let (fft_bands, fft_live) = self.spectrum.as_ref().map_or(([0.0; spectrum::NUM_BANDS], false), |tap| tap.latest());
-        let spectrum = div().w_full().h(px(22.0)).mt(px(4.0)).child(
-            canvas(
-                |_, _, _| {},
-                move |bounds, _, window, _| {
-                    let ox = f32::from(bounds.origin.x);
-                    let oy = f32::from(bounds.origin.y);
-                    let w = f32::from(bounds.size.width);
-                    let h = f32::from(bounds.size.height);
-                    let bars = 30usize;
-                    let step = w / bars as f32;
-                    let bw = (step * 0.48).clamp(2.0, 3.2);
-                    for i in 0..bars {
-                        let u = i as f32 / (bars - 1) as f32;
-                        let bell = (u * std::f32::consts::PI).sin().powf(0.45);
-                        let band_idx = ((u * (spectrum::NUM_BANDS - 1) as f32).round() as usize).min(spectrum::NUM_BANDS - 1);
-                        // only the real sound moves them: without it they lie flat
-                        let lvl = if fft_live { (fft_bands[band_idx] * 0.85 + 0.12) * bell } else { 0.0 };
-                        let bh = (lvl.clamp(0.0, 1.0) * (h - 3.0)).clamp(3.0, h - 1.0);
-                        let bx = ox + i as f32 * step + (step - bw) * 0.5;
-                        let by = oy + (h - bh);
-                        let alpha = (0.28 + 0.64 * lvl.clamp(0.0, 1.0)) * (0.55 + 0.45 * bell);
-                        let col = Hsla { a: alpha, ..accent };
-                        window.paint_quad(fill(Bounds::new(point(px(bx), px(by)), size(px(bw), px(bh))), col).corner_radii(Corners::all(px(bw * 0.5))));
-                    }
-                },
-            )
-            .size_full(),
-        );
-
+        let (bands, live) = self.spectrum.as_ref().map_or(([0.0; spectrum::NUM_BANDS], false), |tap| tap.latest());
+        self.heard.track(format!("{title}\n{artist}\n{}", total.unwrap_or(0)));
+        if playing && live && total.is_some() {
+            self.heard.hear(frac, np_model::loudness(&bands));
+        }
+        if self.sought.is_some_and(|(to, when)| (frac - to).abs() < 0.02 || when.elapsed() > Duration::from_millis(1500)) {
+            self.sought = None;
+        }
+        let shown = self.scrub.or(self.sought.map(|(to, _)| to)).unwrap_or(frac);
+        let elapsed = total.map(|d| (shown as f64 * d as f64) as u64).or(elapsed);
         let remaining = match (elapsed, total) {
             (Some(e), Some(tot)) if tot >= e => format!("-{}", media::clock(tot - e)),
             _ => String::from("-:--"),
@@ -742,7 +740,6 @@ impl Render for NpView {
             .child(line(20.0, 26.0).font_weight(FontWeight::SEMIBOLD).text_color(text).child(title))
             .child(line(14.0, 20.0).text_color(text).child(artist_line))
             .child(line(12.0, 18.0).text_color(secondary).child(album))
-            .child(spectrum)
             .child(
                 h_flex()
                     .mt_auto()
@@ -846,6 +843,32 @@ impl Render for NpView {
                     .child(repeat_vector(if repeat_mode != RepeatMode::Off { accent } else { secondary }, repeat_mode == RepeatMode::Track)),
             );
 
+        let can_drag = scrub_on && can_seek && dur_ms_val > 0;
+        let at_x = move |x: Pixels| ((f32::from(x) - CARD_PAD) / track_inner_w).clamp(0.0, 1.0);
+        let bars = self.heard.bars().to_vec();
+        let (ahead, unheard) = (Hsla { a: 0.55, ..secondary }, field_surface);
+        let head = if has_track { Some(shown) } else { None };
+        let line_of_sound = canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                let (ox, oy) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
+                let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+                let step = w / bars.len().max(1) as f32;
+                let width = (step - 2.0).max(2.0);
+                for (i, &level) in bars.iter().enumerate() {
+                    let played = head.is_some_and(|p| (i as f32) < p * bars.len() as f32);
+                    let color = if played { accent } else if level > 0.0 { ahead } else { unheard };
+                    let tall = (level * (h - 4.0)).max(3.0);
+                    let at = Bounds::new(point(px(ox + i as f32 * step), px(oy + (h - tall) / 2.0)), size(px(width), px(tall)));
+                    window.paint_quad(fill(at, color).corner_radii(Corners::all(px(1.0))));
+                }
+                if let Some(p) = head {
+                    let at = Bounds::new(point(px(ox + (p * w).min(w - 2.0)), px(oy + 2.0)), size(px(2.0), px(h - 4.0)));
+                    window.paint_quad(fill(at, text));
+                }
+            },
+        )
+        .size_full();
         let seek = v_flex()
             .mt(px(14.0))
             .gap(px(2.0))
@@ -854,9 +877,7 @@ impl Render for NpView {
                     .id("np-seek-bar")
                     .relative()
                     .w_full()
-                    .h(px(20.0))
-                    .flex()
-                    .items_center()
+                    .h(px(44.0))
                     .when(can_seek && dur_ms_val > 0, |d| {
                         d.on_scroll_wheel(move |ev: &ScrollWheelEvent, _, cx| {
                             cx.stop_propagation();
@@ -866,25 +887,42 @@ impl Render for NpView {
                             }
                         })
                     })
-                    .when(scrub_on && can_seek && dur_ms_val > 0, |d| {
-                        d.cursor_pointer().on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, _, cx| {
-                            cx.stop_propagation();
-                            let f = ((f32::from(ev.position.x) - CARD_PAD) / track_inner_w).clamp(0.0, 1.0);
-                            super::sysstate::media_seek((f * dur_ms_val as f32).round() as u64, cx);
-                        })
+                    .when(can_drag, |d| {
+                        d.cursor_pointer()
+                            .on_mouse_down(MouseButton::Left, cx.listener(move |me, ev: &MouseDownEvent, _, cx| {
+                                cx.stop_propagation();
+                                me.scrub = Some(at_x(ev.position.x));
+                                cx.notify();
+                            }))
+                            .on_mouse_move(cx.listener(move |me, ev: &MouseMoveEvent, _, cx| {
+                                me.hover = Some(at_x(ev.position.x));
+                                cx.notify();
+                            }))
+                            .on_hover(cx.listener(|me, over: &bool, _, cx| {
+                                if !*over {
+                                    me.hover = None;
+                                    cx.notify();
+                                }
+                            }))
                     })
-                    .child(
-                        div()
-                            .relative()
-                            .w_full()
-                            .h(px(4.5))
-                            .rounded_full()
-                            .bg(field_surface)
-                            .child(div().h_full().w(relative(frac)).rounded_full().bg(accent))
-                            .when(has_track, |d| {
-                                d.child(div().absolute().top(px(-2.25)).left(relative(frac)).ml(px(-4.5)).size(px(9.0)).rounded_full().bg(accent))
-                            }),
-                    ),
+                    .child(line_of_sound)
+                    .when_some(self.scrub.or(self.hover).filter(|_| can_drag), |d, p| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .top(px(-12.0))
+                                .left(relative(p.clamp(0.04, 0.96)))
+                                .ml(px(-24.0))
+                                .w(px(48.0))
+                                .flex()
+                                .justify_center()
+                                .rounded(px(4.0))
+                                .bg(text)
+                                .text_color(if dark { rgb(0x16181F) } else { rgb(0xF8F9FB) })
+                                .text_size(px(12.0))
+                                .child(media::clock((p as f64 * dur_ms_val as f64) as u64)),
+                        )
+                    }),
             )
             .child(
                 h_flex()
@@ -963,6 +1001,14 @@ impl Render for NpView {
         div()
             .id("now-playing-dialog-card")
             .track_focus(&self.focus)
+            .on_mouse_move(cx.listener(move |me, ev: &MouseMoveEvent, _, cx| {
+                if me.scrub.is_some() && ev.pressed_button == Some(MouseButton::Left) {
+                    me.scrub = Some(at_x(ev.position.x));
+                    cx.notify();
+                }
+            }))
+            .on_mouse_up(MouseButton::Left, cx.listener(move |me, _: &MouseUpEvent, _, cx| me.let_go(dur_ms_val, cx)))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(move |me, _: &MouseUpEvent, _, cx| me.let_go(dur_ms_val, cx)))
             .on_key_down(move |ev: &KeyDownEvent, _, cx| {
                 let Some(action) = card_key(ev.keystroke.key.as_str()) else { return };
                 cx.stop_propagation();
