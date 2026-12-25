@@ -3612,6 +3612,7 @@ pub fn shutdown(cx: &mut App) {
         return;
     }
     super::corners::stop(cx);
+    super::hot_corners::stop(cx);
     super::gaps::stop(cx);
     super::bin_feed::stop(cx);
     super::band_backdrop::stop(cx);
@@ -3851,6 +3852,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
     sync_autohide(cx);
     // the screen's bottom corners: Start and Show desktop
     super::corners::start(cx);
+    super::hot_corners::start(cx);
     // the room between the islands as a right-click target (nothing runs while the setting is off)
     super::gaps::on_settings(cx);
     // the Recycle Bin's icon follows the bin (nothing runs while the bin is hidden)

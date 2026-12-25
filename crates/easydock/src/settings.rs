@@ -688,6 +688,60 @@ fn default_true() -> bool {
     true
 }
 
+/// Action triggered when the cursor lingers in a screen corner (macOS Hot Corners).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum HotCornerAction {
+    #[default]
+    None,
+    ShowDesktop,
+    EasySwitcher,
+    EasyStart,
+    EasySnip,
+    EasyPocket,
+    EasyNote,
+    LockScreen,
+    SleepDisplay,
+}
+
+/// Optional modifier key required to trigger a Hot Corner (prevents accidental triggers).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum HotCornerModifier {
+    #[default]
+    None,
+    Shift,
+    Ctrl,
+    Alt,
+}
+
+/// macOS-style Hot Corners configuration for EasyDock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HotCornerSettings {
+    pub enabled: bool,
+    pub top_left: HotCornerAction,
+    pub top_right: HotCornerAction,
+    pub bottom_left: HotCornerAction,
+    pub bottom_right: HotCornerAction,
+    pub modifier: HotCornerModifier,
+    pub dwell_ms: u32,
+}
+
+impl Default for HotCornerSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            top_left: HotCornerAction::None,
+            top_right: HotCornerAction::None,
+            bottom_left: HotCornerAction::None,
+            bottom_right: HotCornerAction::None,
+            modifier: HotCornerModifier::None,
+            dwell_ms: 250,
+        }
+    }
+}
+
 /// User-tunable Apple HIG spring motion parameters for the dock, Edge Panel, and Top Pill.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -2125,6 +2179,9 @@ pub struct Settings {
     // shows no switch for: a part runs when `dock_enabled` is on AND its own value is not false (`dock/parts.rs` is the rule). Their
     // default is true. Files written before the one switch hold `false` here (the old default was written into every saved file):
     // a false is read as "held off", the Dock page says so in one line and "Hepsini aç" clears it.
+    /// macOS-style Hot Corners (trigger actions by moving cursor to screen corners).
+    #[serde(default)]
+    pub dock_hot_corners: HotCornerSettings,
     /// Our desktop (the wallpaper, the icons) is drawn over Explorer's, one window per monitor, while the shell host runs. Explorer's
     /// desktop stays underneath and is visible again when the host stops.
     pub shell_desktop_cover: bool,
@@ -2523,6 +2580,7 @@ impl Default for Settings {
             dock_edge_panel: EdgePanelSettings::default(),
             dock_top_pill: TopPillSettings::default(),
             dock_motion: MotionSettings::default(),
+            dock_hot_corners: HotCornerSettings::default(),
             dock_theme: ThemePref::System,
             translucent_opacity: default_translucent_opacity(),
             dock_weather_city: String::new(),
