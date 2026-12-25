@@ -19,6 +19,7 @@ use rf_win::sysstatus::spectrum::{self, SpectrumTap};
 
 use super::backdrop::IslandGlass;
 use super::host::{self, Kind, MonId};
+use super::np_model;
 use super::popup_win;
 use super::split_motion::SpringTrack;
 use crate::glass_watch::{self, PopupGlass};
@@ -27,9 +28,9 @@ use crate::glass_watch::{self, PopupGlass};
 pub const PILL_W: f32 = 248.0;
 pub const PILL_H: f32 = 22.0;
 const CARD_W: f32 = 420.0;
-const CARD_H: f32 = 280.0;
+const CARD_H: f32 = 352.0;
 const CARD_PAD: f32 = 16.0;
-const FOOTER_PAD_X: f32 = 10.0;
+const COVER: f32 = 132.0;
 const VOL_BAR_W: f32 = 96.0;
 const VOL_PCT_W: f32 = 30.0;
 const WATCH_EVERY: Duration = Duration::from_millis(45);
@@ -283,6 +284,8 @@ struct NpView {
     t0: Instant,
     open: bool,
     art: Option<(u64, Arc<RenderImage>)>,
+    /// The colour of that cover, when it has one (see [`np_model::cover_tint`]).
+    tint: Option<np_model::Rgb>,
     shuffle_ui: bool,
     repeat_ui: RepeatMode,
     tick: Option<Task<()>>,
@@ -304,6 +307,7 @@ impl NpView {
             t0: Instant::now(),
             open: false,
             art: None,
+            tint: None,
             shuffle_ui: false,
             repeat_ui: RepeatMode::Off,
             tick: None,
@@ -519,8 +523,8 @@ fn skip_step_btn(
 ) -> impl IntoElement {
     div()
         .id(id)
-        .h(px(28.0))
-        .px(px(8.0))
+        .h(px(40.0))
+        .px(px(6.0))
         .rounded_full()
         .bg(Hsla::transparent_black())
         .flex()
@@ -594,13 +598,6 @@ impl Render for NpView {
         let hover = pal.hover_fill().hsla();
         let field_surface = pal.field_fill().hsla();
         let card_surface: Hsla = if dark { rgba(0xFFFFFF0B).into() } else { rgba(0x00000008).into() };
-        let hero_surface: Hsla = if emperor {
-            Hsla { a: 0.05, ..gold }
-        } else if dark {
-            rgba(0xFFFFFF0E).into()
-        } else {
-            rgba(0x00000008).into()
-        };
         let sep = if emperor {
             Hsla { a: 0.45, ..gold }
         } else if theme_pref == crate::settings::ThemePref::Black {
@@ -623,15 +620,16 @@ impl Render for NpView {
         let source_idx = media_snap.source;
         let sound = sys.and_then(|s| s.audio.clone());
         let playing = session.as_ref().is_some_and(|s| s.playing);
-        let elapsed_s = self.t0.elapsed().as_secs_f32();
 
         if let Some(a) = session.as_ref().and_then(|s| s.artwork.as_ref()) {
             if self.art.as_ref().map(|(id, _)| *id) != Some(a.id) {
                 let new = art_image(a).map(|img| (a.id, img));
                 release_art(std::mem::replace(&mut self.art, new), cx);
+                self.tint = np_model::cover_tint(&a.bgra);
             }
         } else {
             release_art(self.art.take(), cx);
+            self.tint = None;
         }
 
         let elapsed = timeline.map(|tl| tl.position_at(Instant::now(), playing));
@@ -673,110 +671,287 @@ impl Render for NpView {
             .unwrap_or("Output Audio")
             .to_string();
 
-        // Crisp square-rounded artwork frame with subtle accent halo + live corner EQ badge when playing
-        let glow_alpha = if playing { 0.42 + 0.16 * (elapsed_s * 2.8).sin().abs() } else { 0.18 };
-        let cover_stage = div()
-            .relative()
-            .size(px(76.0))
+        // the cover's own colour, except where the theme is gold
+        let tint = (!emperor).then_some(self.tint).flatten().map(|t| {
+            let card = if dark { [22.0, 24.0, 31.0] } else { [248.0, 249.0, 251.0] }.map(|v| v / 255.0);
+            np_model::readable(t, card)
+        });
+        let hsla = |c: np_model::Rgb| Hsla::from(Rgba { r: c[0], g: c[1], b: c[2], a: 1.0 });
+        let accent = tint.map_or(accent, hsla);
+        let accent_fg = tint.map_or(accent_fg, |c| hsla(np_model::on(c)));
+
+        let cover = div()
+            .size(px(COVER))
             .flex_shrink_0()
-            .child(
-                div()
-                    .absolute()
-                    .inset(px(-2.0))
-                    .rounded(px(14.0))
-                    .bg(Hsla { a: if playing { 0.14 } else { 0.04 }, ..accent }),
-            )
-            .child(
-                div()
-                    .relative()
-                    .size(px(76.0))
-                    .rounded(px(12.0))
-                    .overflow_hidden()
-                    .bg(field_surface)
-                    .border_1()
-                    .border_color(Hsla { a: glow_alpha, ..accent })
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .when_some(art.clone(), |d, img| d.child(gpui_kit::img(img).size(px(76.0))))
-                    .when(art.is_none(), |d| {
-                        d.child(Icon::new(L::Music).size(px(26.0)).text_color(if emperor { gold } else { accent }))
-                    })
-                    .when(has_track && playing, |d| {
-                        d.child(
-                            h_flex()
-                                .absolute()
-                                .right(px(5.0))
-                                .bottom(px(5.0))
-                                .px(px(5.0))
-                                .py(px(3.5))
-                                .gap(px(2.0))
-                                .rounded(px(6.0))
-                                .bg(rgba(0x09090D99))
-                                .items_end()
-                                .child(div().w(px(2.0)).h(px(4.0 + 5.0 * (elapsed_s * 6.4).sin().abs())).rounded_full().bg(accent))
-                                .child(div().w(px(2.0)).h(px(5.0 + 6.0 * (elapsed_s * 7.8 + 1.1).sin().abs())).rounded_full().bg(accent))
-                                .child(div().w(px(2.0)).h(px(4.0 + 4.5 * (elapsed_s * 5.6 + 2.2).sin().abs())).rounded_full().bg(accent)),
-                        )
-                    }),
-            );
+            .rounded(px(8.0))
+            .overflow_hidden()
+            .bg(field_surface)
+            .flex()
+            .items_center()
+            .justify_center()
+            .when_some(art.clone(), |d, img| d.child(gpui_kit::img(img).size(px(COVER))))
+            .when(art.is_none(), |d| d.child(Icon::new(L::Music).size(px(40.0)).text_color(accent)));
 
-        // Borderless, organic 30-bar harmonic spectrum equalizer integrated cleanly into the hero track card
+        // Borderless, organic 30-bar spectrum from the real sound
         let (fft_bands, fft_live) = self.spectrum.as_ref().map_or(([0.0; spectrum::NUM_BANDS], false), |tap| tap.latest());
-        let spectrum = div()
-            .w_full()
-            .h(px(22.0))
-            .child(
-                canvas(
-                    |_, _, _| {},
-                    move |bounds, _, window, _| {
-                        let ox = f32::from(bounds.origin.x);
-                        let oy = f32::from(bounds.origin.y);
-                        let w = f32::from(bounds.size.width);
-                        let h = f32::from(bounds.size.height);
-                        let bars = 30usize;
-                        let step = w / bars as f32;
-                        let bw = (step * 0.48).clamp(2.0, 3.2);
-                        for i in 0..bars {
-                            let u = i as f32 / (bars - 1) as f32;
-                            let bell = (u * std::f32::consts::PI).sin().powf(0.45);
-                            let band_idx = ((u * (spectrum::NUM_BANDS - 1) as f32).round() as usize).min(spectrum::NUM_BANDS - 1);
-                            // only the real sound moves them: without it they lie flat
-                            let lvl = if fft_live { (fft_bands[band_idx] * 0.85 + 0.12) * bell } else { 0.0 };
-                            let bh = (lvl.clamp(0.0, 1.0) * (h - 3.0)).clamp(3.0, h - 1.0);
-                            let bx = ox + i as f32 * step + (step - bw) * 0.5;
-                            let by = oy + (h - bh);
-                            let alpha = (0.28 + 0.64 * lvl.clamp(0.0, 1.0)) * (0.55 + 0.45 * bell);
-                            let col = Hsla { a: alpha, ..accent };
-                            window.paint_quad(
-                                fill(Bounds::new(point(px(bx), px(by)), size(px(bw), px(bh))), col)
-                                    .corner_radii(Corners::all(px(bw * 0.5))),
-                            );
-                        }
-                    },
-                )
-                .size_full(),
-            );
+        let spectrum = div().w_full().h(px(22.0)).mt(px(4.0)).child(
+            canvas(
+                |_, _, _| {},
+                move |bounds, _, window, _| {
+                    let ox = f32::from(bounds.origin.x);
+                    let oy = f32::from(bounds.origin.y);
+                    let w = f32::from(bounds.size.width);
+                    let h = f32::from(bounds.size.height);
+                    let bars = 30usize;
+                    let step = w / bars as f32;
+                    let bw = (step * 0.48).clamp(2.0, 3.2);
+                    for i in 0..bars {
+                        let u = i as f32 / (bars - 1) as f32;
+                        let bell = (u * std::f32::consts::PI).sin().powf(0.45);
+                        let band_idx = ((u * (spectrum::NUM_BANDS - 1) as f32).round() as usize).min(spectrum::NUM_BANDS - 1);
+                        // only the real sound moves them: without it they lie flat
+                        let lvl = if fft_live { (fft_bands[band_idx] * 0.85 + 0.12) * bell } else { 0.0 };
+                        let bh = (lvl.clamp(0.0, 1.0) * (h - 3.0)).clamp(3.0, h - 1.0);
+                        let bx = ox + i as f32 * step + (step - bw) * 0.5;
+                        let by = oy + (h - bh);
+                        let alpha = (0.28 + 0.64 * lvl.clamp(0.0, 1.0)) * (0.55 + 0.45 * bell);
+                        let col = Hsla { a: alpha, ..accent };
+                        window.paint_quad(fill(Bounds::new(point(px(bx), px(by)), size(px(bw), px(bh))), col).corner_radii(Corners::all(px(bw * 0.5))));
+                    }
+                },
+            )
+            .size_full(),
+        );
 
-        let artist_album = match (artist.trim().is_empty(), album.trim().is_empty()) {
-            (false, false) => format!("{artist}  ·  {album}"),
-            (false, true) => artist.clone(),
-            (true, false) => album.clone(),
-            (true, true) => app.clone(),
-        };
         let remaining = match (elapsed, total) {
             (Some(e), Some(tot)) if tot >= e => format!("-{}", media::clock(tot - e)),
             _ => String::from("-:--"),
         };
-        let source_label = if sources > 1 {
-            format!("{}  {}/{}", app.to_uppercase(), source_idx + 1, sources)
-        } else {
-            app.to_uppercase()
-        };
+        let source_label = if sources > 1 { format!("{app}  {}/{}", source_idx + 1, sources) } else { app.clone() };
+        let artist_line = if artist.trim().is_empty() && album.trim().is_empty() { app.clone() } else { artist.clone() };
         let track_inner_w = CARD_W - CARD_PAD * 2.0;
         let cur_pos = elapsed.unwrap_or(0);
         let dur_ms_val = total.unwrap_or(0);
         let slide_y = (1.0 - t) * -6.0;
+
+        let line = |size: f32, height: f32| div().w_full().truncate().text_size(px(size)).line_height(px(height));
+        let meta = v_flex()
+            .flex_1()
+            .min_w_0()
+            .h(px(COVER))
+            .child(line(20.0, 26.0).font_weight(FontWeight::SEMIBOLD).text_color(text).child(title))
+            .child(line(14.0, 20.0).text_color(text).child(artist_line))
+            .child(line(12.0, 18.0).text_color(secondary).child(album))
+            .child(spectrum)
+            .child(
+                h_flex()
+                    .mt_auto()
+                    .justify_between()
+                    .items_center()
+                    .child(
+                        div()
+                            .id("np-source-btn")
+                            .ml(px(-8.0))
+                            .px(px(8.0))
+                            .py(px(4.0))
+                            .rounded(px(6.0))
+                            .text_size(px(12.0))
+                            .text_color(secondary)
+                            .when(sources > 1, |d| {
+                                d.cursor_pointer().hover(move |s| s.bg(hover)).on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                    cx.stop_propagation();
+                                    super::sysstate::media_next_source(cx);
+                                })
+                            })
+                            .child(source_label),
+                    )
+                    .when_some(rate.filter(|r| (*r - 1.0).abs() > 0.05), |d, r| {
+                        d.child(div().text_size(px(12.0)).text_color(secondary).child(format!("{r:.2}x")))
+                    }),
+            );
+
+        let toggle = |id: &'static str, on: bool, enabled: bool| {
+            div()
+                .id(id)
+                .size(px(40.0))
+                .rounded_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(if on { Hsla { a: 0.18, ..accent } } else { Hsla::transparent_black() })
+                .when(!enabled, |d| d.opacity(0.35))
+                .when(enabled, |d| d.cursor_pointer().hover(move |s| s.bg(hover)))
+        };
+        let controls = h_flex()
+            .w_full()
+            .mt(px(8.0))
+            .gap(px(8.0))
+            .justify_center()
+            .items_center()
+            .child(
+                toggle("np-shuffle", shuffle_on, can_shuffle)
+                    .on_mouse_down(MouseButton::Left, cx.listener(move |me, _, _, cx| {
+                        cx.stop_propagation();
+                        if !can_shuffle {
+                            return;
+                        }
+                        let next = !shuffle_on;
+                        me.shuffle_ui = next;
+                        super::sysstate::media_shuffle(next, cx);
+                        cx.notify();
+                    }))
+                    .child(shuffle_vector(if shuffle_on { accent } else { secondary })),
+            )
+            .when(scrub_on, |d| {
+                d.child(skip_step_btn("np-rw15", "-15s", if can_seek && has_track { text } else { secondary }, hover, can_seek && has_track, move |cx| {
+                    super::sysstate::media_seek(cur_pos.saturating_sub(15_000), cx)
+                }))
+            })
+            .child(control_btn("np-prev", L::SkipBack, 40.0, 18.0, if can_prev { text } else { secondary }, Hsla::transparent_black(), hover, None, can_prev, |cx| {
+                super::sysstate::media_transport(Transport::Previous, cx)
+            }))
+            .child(control_btn(
+                "np-play",
+                if playing { L::Pause } else { L::Play },
+                52.0,
+                22.0,
+                if has_track { accent_fg } else { text },
+                if has_track { accent } else { card_surface },
+                if has_track { Hsla { a: 0.88, ..accent } } else { hover },
+                (!has_track).then_some(sep),
+                has_track,
+                |cx| super::sysstate::media_transport(Transport::PlayPause, cx),
+            ))
+            .child(control_btn("np-next", L::SkipForward, 40.0, 18.0, if can_next { text } else { secondary }, Hsla::transparent_black(), hover, None, can_next, |cx| {
+                super::sysstate::media_transport(Transport::Next, cx)
+            }))
+            .when(scrub_on, |d| {
+                d.child(skip_step_btn("np-ff15", "+15s", if can_seek && has_track { text } else { secondary }, hover, can_seek && has_track, move |cx| {
+                    let limit = if dur_ms_val > 0 { dur_ms_val } else { cur_pos + 15_000 };
+                    super::sysstate::media_seek((cur_pos + 15_000).min(limit), cx);
+                }))
+            })
+            .child(
+                toggle("np-repeat", repeat_mode != RepeatMode::Off, can_repeat)
+                    .on_mouse_down(MouseButton::Left, cx.listener(move |me, _, _, cx| {
+                        cx.stop_propagation();
+                        if !can_repeat {
+                            return;
+                        }
+                        let next = repeat_mode.next();
+                        me.repeat_ui = next;
+                        super::sysstate::media_repeat(next, cx);
+                        cx.notify();
+                    }))
+                    .child(repeat_vector(if repeat_mode != RepeatMode::Off { accent } else { secondary }, repeat_mode == RepeatMode::Track)),
+            );
+
+        let seek = v_flex()
+            .mt(px(14.0))
+            .gap(px(2.0))
+            .child(
+                div()
+                    .id("np-seek-bar")
+                    .relative()
+                    .w_full()
+                    .h(px(20.0))
+                    .flex()
+                    .items_center()
+                    .when(can_seek && dur_ms_val > 0, |d| {
+                        d.on_scroll_wheel(move |ev: &ScrollWheelEvent, _, cx| {
+                            cx.stop_propagation();
+                            let up = f32::from(ev.delta.pixel_delta(px(20.0)).y);
+                            if up != 0.0 {
+                                super::sysstate::media_seek(seek_to(cur_pos, if up > 0.0 { SEEK_STEP } else { -SEEK_STEP }, dur_ms_val), cx);
+                            }
+                        })
+                    })
+                    .when(scrub_on && can_seek && dur_ms_val > 0, |d| {
+                        d.cursor_pointer().on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            let f = ((f32::from(ev.position.x) - CARD_PAD) / track_inner_w).clamp(0.0, 1.0);
+                            super::sysstate::media_seek((f * dur_ms_val as f32).round() as u64, cx);
+                        })
+                    })
+                    .child(
+                        div()
+                            .relative()
+                            .w_full()
+                            .h(px(4.5))
+                            .rounded_full()
+                            .bg(field_surface)
+                            .child(div().h_full().w(relative(frac)).rounded_full().bg(accent))
+                            .when(has_track, |d| {
+                                d.child(div().absolute().top(px(-2.25)).left(relative(frac)).ml(px(-4.5)).size(px(9.0)).rounded_full().bg(accent))
+                            }),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .justify_between()
+                    .text_size(px(12.0))
+                    .text_color(secondary)
+                    .child(div().child(elapsed.map_or(String::from("0:00"), media::clock)))
+                    .child(div().child(remaining)),
+            );
+
+        let footer = h_flex()
+            .mt_auto()
+            .w_full()
+            .pt(px(12.0))
+            .border_t_1()
+            .border_color(sep_soft)
+            .items_center()
+            .gap(px(8.0))
+            .child(Icon::new(L::Headphones).size(px(14.0)).text_color(secondary))
+            .child(div().flex_1().min_w_0().truncate().text_size(px(12.0)).text_color(secondary).child(out_dev))
+            .child(
+                div()
+                    .id("np-mute")
+                    .size(px(28.0))
+                    .rounded(px(6.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                        cx.stop_propagation();
+                        audio::set_muted(!is_muted);
+                    })
+                    .child(Icon::new(if is_muted { L::VolumeX } else { L::Volume2 }).size(px(15.0)).text_color(if is_muted { accent } else { text })),
+            )
+            .child(
+                div()
+                    .id("np-vol-bar")
+                    .relative()
+                    .w(px(VOL_BAR_W))
+                    .h(px(20.0))
+                    .flex()
+                    .items_center()
+                    .cursor_pointer()
+                    .on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        let bar_right = f32::from(window.viewport_size().width) - CARD_PAD - VOL_PCT_W - 8.0;
+                        let level = ((f32::from(ev.position.x) - (bar_right - VOL_BAR_W)) / VOL_BAR_W).clamp(0.0, 1.0);
+                        if is_muted && level > 0.01 {
+                            audio::set_muted(false);
+                        }
+                        audio::set_volume(level);
+                    })
+                    .child(
+                        div()
+                            .relative()
+                            .w_full()
+                            .h(px(4.0))
+                            .rounded_full()
+                            .bg(field_surface)
+                            .child(div().h_full().w(relative(vol_frac)).rounded_full().bg(accent))
+                            .child(div().absolute().top(px(-3.0)).left(relative(vol_frac)).ml(px(-5.0)).size(px(10.0)).rounded_full().bg(accent)),
+                    ),
+            )
+            .child(div().w(px(VOL_PCT_W)).flex().justify_end().text_size(px(11.0)).text_color(secondary).child(format!("{vol_pct}%")));
 
         let border_col = if emperor {
             gold
@@ -803,432 +978,17 @@ impl Render for NpView {
             .bg(card_bg)
             .border_1()
             .border_color(border_col)
-            .rounded(crate::theme::RADIUS)
+            .rounded(px(14.0))
             .child(
                 v_flex()
                     .size_full()
                     .p(px(CARD_PAD))
-                    .gap(px(9.0))
                     .opacity(t)
                     .mt(px(slide_y))
-                    // Hero stage: rounded inner card with Art + Metadata + Borderless Harmonic Spectrum
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .p(px(10.0))
-                            .gap(px(12.0))
-                            .rounded(px(13.0))
-                            .bg(hero_surface)
-                            .border_1()
-                            .border_color(sep_soft)
-                            .items_center()
-                            .child(cover_stage)
-                            .child(
-                                v_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .gap(px(3.5))
-                                    .child(
-                                        h_flex()
-                                            .w_full()
-                                            .justify_between()
-                                            .items_center()
-                                            .gap(px(6.0))
-                                            .child(
-                                                h_flex()
-                                                    .id("np-source-btn")
-                                                    .px(px(6.5))
-                                                    .py(px(1.5))
-                                                    .gap(px(4.5))
-                                                    .rounded_full()
-                                                    .bg(card_surface)
-                                                    .border_1()
-                                                    .border_color(sep_soft)
-                                                    .items_center()
-                                                    .when(sources > 1, |d| {
-                                                        d.cursor_pointer().hover(|s| s.bg(hover)).on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                                            cx.stop_propagation();
-                                                            super::sysstate::media_next_source(cx);
-                                                        })
-                                                    })
-                                                    .child(
-                                                        div()
-                                                            .size(px(5.5))
-                                                            .rounded_full()
-                                                            .bg(if playing { accent } else { secondary }),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .text_size(px(11.0))
-                                                            .font_weight(FontWeight::SEMIBOLD)
-                                                            .text_color(if emperor { gold } else { secondary })
-                                                            .child(source_label),
-                                                    ),
-                                            )
-                                            .child(
-                                                h_flex()
-                                                    .gap(px(4.0))
-                                                    .items_center()
-                                                    .when_some(rate.filter(|r| (*r - 1.0).abs() > 0.05), |d, r| {
-                                                        d.child(
-                                                            div()
-                                                                .px(px(5.0))
-                                                                .py(px(1.5))
-                                                                .rounded(px(5.0))
-                                                                .bg(field_surface)
-                                                                .text_size(px(11.0))
-                                                                .font_weight(FontWeight::SEMIBOLD)
-                                                                .text_color(secondary)
-                                                                .child(format!("{r:.2}x")),
-                                                        )
-                                                    })
-                                                    .when(has_track && !playing, |d| {
-                                                        d.child(
-                                                            div()
-                                                                .px(px(5.5))
-                                                                .py(px(1.5))
-                                                                .rounded(px(5.0))
-                                                                .bg(card_surface)
-                                                                .text_size(px(11.0))
-                                                                .font_weight(FontWeight::BOLD)
-                                                                .text_color(secondary)
-                                                                .child("PAUSED"),
-                                                        )
-                                                    }),
-                                            ),
-                                    )
-                                    .child(
-                                        div()
-                                            .w_full()
-                                            .overflow_hidden()
-                                            .whitespace_nowrap()
-                                            .text_ellipsis()
-                                            .text_size(px(14.5))
-                                            .font_weight(FontWeight::BOLD)
-                                            .text_color(text)
-                                            .child(title),
-                                    )
-                                    .child(
-                                        div()
-                                            .w_full()
-                                            .overflow_hidden()
-                                            .whitespace_nowrap()
-                                            .text_ellipsis()
-                                            .text_size(px(11.5))
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(secondary)
-                                            .child(artist_album),
-                                    )
-                                    .child(spectrum),
-                            ),
-                    )
-                    // Precision interactive timeline scrubber
-                    .child(
-                        v_flex()
-                            .gap(px(3.0))
-                            .child(
-                                div()
-                                    .id("np-seek-bar")
-                                    .relative()
-                                    .w_full()
-                                    .h(px(14.0))
-                                    .flex()
-                                    .items_center()
-                                    .when(can_seek && dur_ms_val > 0, |d| {
-                                        d.on_scroll_wheel(move |ev: &ScrollWheelEvent, _, cx| {
-                                            cx.stop_propagation();
-                                            let up = f32::from(ev.delta.pixel_delta(px(20.0)).y);
-                                            if up != 0.0 {
-                                                super::sysstate::media_seek(seek_to(cur_pos, if up > 0.0 { SEEK_STEP } else { -SEEK_STEP }, dur_ms_val), cx);
-                                            }
-                                        })
-                                    })
-                                    .when(scrub_on && can_seek && dur_ms_val > 0, |d| {
-                                        d.cursor_pointer().on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, _, cx| {
-                                            cx.stop_propagation();
-                                            let f = ((f32::from(ev.position.x) - CARD_PAD) / track_inner_w).clamp(0.0, 1.0);
-                                            let target = (f * dur_ms_val as f32).round() as u64;
-                                            super::sysstate::media_seek(target, cx);
-                                        })
-                                    })
-                                    .child(
-                                        div()
-                                            .relative()
-                                            .w_full()
-                                            .h(px(4.5))
-                                            .rounded_full()
-                                            .bg(field_surface)
-                                            .child(div().h_full().w(relative(frac)).rounded_full().bg(accent))
-                                            .when(has_track, |d| {
-                                                d.child(
-                                                    div()
-                                                        .absolute()
-                                                        .top(px(-5.25))
-                                                        .left(relative(frac))
-                                                        .ml(px(-7.5))
-                                                        .size(px(15.0))
-                                                        .rounded_full()
-                                                        .bg(Hsla { a: 0.20, ..accent })
-                                                        .flex()
-                                                        .items_center()
-                                                        .justify_center()
-                                                        .child(
-                                                            div()
-                                                                .size(px(9.0))
-                                                                .rounded_full()
-                                                                .bg(rgb(0xFFFFFF))
-                                                                .border_2()
-                                                                .border_color(accent),
-                                                        ),
-                                                )
-                                            }),
-                                    ),
-                            )
-                            .child(
-                                h_flex()
-                                    .w_full()
-                                    .justify_between()
-                                    .text_size(px(11.0))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child(div().text_color(Hsla { a: 0.80, ..text }).child(elapsed.map_or(String::from("0:00"), media::clock)))
-                                    .child(
-                                        h_flex()
-                                            .gap(px(5.0))
-                                            .child(div().text_color(secondary).child(if has_track { total.map_or(String::from("0:00"), media::clock) } else { String::from("-:--") }))
-                                            .when(has_track, |d| d.child(div().text_color(Hsla { a: 0.62, ..secondary }).child(format!("({remaining})")))),
-                                    ),
-                            ),
-                    )
-                    // Balanced hierarchy transport dock (borderless ghost controls + luminous hero Play/Pause)
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .px(px(6.0))
-                            .justify_between()
-                            .items_center()
-                            .child(
-                                div()
-                                    .id("np-shuffle")
-                                    .when(!can_shuffle, |d| d.opacity(0.35))
-                                    .size(px(28.0))
-                                    .rounded_full()
-                                    .bg(if shuffle_on { Hsla { a: 0.18, ..accent } } else { Hsla::transparent_black() })
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .cursor_pointer()
-                                    .hover(|s| s.bg(hover))
-                                    .on_mouse_down(MouseButton::Left, cx.listener(move |me, _, _, cx| {
-                                        cx.stop_propagation();
-                                        if !can_shuffle {
-                                            return;
-                                        }
-                                        let next = !shuffle_on;
-                                        me.shuffle_ui = next;
-                                        super::sysstate::media_shuffle(next, cx);
-                                        cx.notify();
-                                    }))
-                                    .child(shuffle_vector(if shuffle_on { accent } else { secondary })),
-                            )
-                            .when(scrub_on, |d| {
-                                d.child(skip_step_btn(
-                                    "np-rw15",
-                                    "-15s",
-                                    if can_seek && has_track { text } else { secondary },
-                                    hover,
-                                    can_seek && has_track,
-                                    move |cx| super::sysstate::media_seek(cur_pos.saturating_sub(15_000), cx),
-                                ))
-                            })
-                            .child(control_btn(
-                                "np-prev",
-                                L::SkipBack,
-                                34.0,
-                                16.0,
-                                if can_prev { text } else { secondary },
-                                Hsla::transparent_black(),
-                                hover,
-                                None,
-                                can_prev,
-                                |cx| super::sysstate::media_transport(Transport::Previous, cx),
-                            ))
-                            .child(control_btn(
-                                "np-play",
-                                if playing { L::Pause } else { L::Play },
-                                44.0,
-                                19.0,
-                                if has_track { accent_fg } else { text },
-                                if has_track { accent } else { card_surface },
-                                if has_track { Hsla { a: 0.88, ..accent } } else { hover },
-                                if has_track {
-                                    Some(if emperor { gold } else { Hsla { a: 0.28, ..gpui_kit::rgb(0xFFFFFF).into() } })
-                                } else {
-                                    Some(sep)
-                                },
-                                has_track,
-                                |cx| super::sysstate::media_transport(Transport::PlayPause, cx),
-                            ))
-                            .child(control_btn(
-                                "np-next",
-                                L::SkipForward,
-                                34.0,
-                                16.0,
-                                if can_next { text } else { secondary },
-                                Hsla::transparent_black(),
-                                hover,
-                                None,
-                                can_next,
-                                |cx| super::sysstate::media_transport(Transport::Next, cx),
-                            ))
-                            .when(scrub_on, |d| {
-                                d.child(skip_step_btn(
-                                    "np-ff15",
-                                    "+15s",
-                                    if can_seek && has_track { text } else { secondary },
-                                    hover,
-                                    can_seek && has_track,
-                                    move |cx| {
-                                        let limit = if dur_ms_val > 0 { dur_ms_val } else { cur_pos + 15_000 };
-                                        super::sysstate::media_seek((cur_pos + 15_000).min(limit), cx);
-                                    },
-                                ))
-                            })
-                            .child(
-                                div()
-                                    .id("np-repeat")
-                                    .when(!can_repeat, |d| d.opacity(0.35))
-                                    .size(px(28.0))
-                                    .rounded_full()
-                                    .bg(if repeat_mode != RepeatMode::Off { Hsla { a: 0.18, ..accent } } else { Hsla::transparent_black() })
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .cursor_pointer()
-                                    .hover(|s| s.bg(hover))
-                                    .on_mouse_down(MouseButton::Left, cx.listener(move |me, _, _, cx| {
-                                        cx.stop_propagation();
-                                        if !can_repeat {
-                                            return;
-                                        }
-                                        let next = repeat_mode.next();
-                                        me.repeat_ui = next;
-                                        super::sysstate::media_repeat(next, cx);
-                                        cx.notify();
-                                    }))
-                                    .child(repeat_vector(
-                                        if repeat_mode != RepeatMode::Off { accent } else { secondary },
-                                        repeat_mode == RepeatMode::Track,
-                                    )),
-                            ),
-                    )
-                    // Sleek encapsulated Output Device & Master Volume pill bar
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .px(px(FOOTER_PAD_X))
-                            .py(px(6.0))
-                            .rounded(px(11.0))
-                            .bg(card_surface)
-                            .border_1()
-                            .border_color(sep_soft)
-                            .items_center()
-                            .justify_between()
-                            .gap(px(8.0))
-                            .child(
-                                h_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .gap(px(6.0))
-                                    .items_center()
-                                    .child(Icon::new(L::Headphones).size(px(12.5)).text_color(accent))
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .overflow_hidden()
-                                            .whitespace_nowrap()
-                                            .text_ellipsis()
-                                            .text_size(px(11.0))
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(secondary)
-                                            .child(out_dev),
-                                    ),
-                            )
-                            .child(
-                                h_flex()
-                                    .flex_shrink_0()
-                                    .gap(px(6.0))
-                                    .items_center()
-                                    .child(
-                                        div()
-                                            .id("np-mute")
-                                            .size(px(22.0))
-                                            .rounded(px(5.0))
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .cursor_pointer()
-                                            .hover(|s| s.bg(hover))
-                                            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                                                cx.stop_propagation();
-                                                audio::set_muted(!is_muted);
-                                            })
-                                            .child(Icon::new(if is_muted { L::VolumeX } else { L::Volume2 }).size(px(13.0)).text_color(if is_muted { accent } else { text })),
-                                    )
-                                    .child(
-                                        div()
-                                            .id("np-vol-bar")
-                                            .relative()
-                                            .w(px(VOL_BAR_W))
-                                            .h(px(14.0))
-                                            .flex()
-                                            .items_center()
-                                            .cursor_pointer()
-                                            .on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, window, cx| {
-                                                cx.stop_propagation();
-                                                let width_px = f32::from(window.viewport_size().width);
-                                                let bar_right = width_px - CARD_PAD - FOOTER_PAD_X - VOL_PCT_W - 6.0;
-                                                let bar_left = bar_right - VOL_BAR_W;
-                                                let frac = ((f32::from(ev.position.x) - bar_left) / VOL_BAR_W).clamp(0.0, 1.0);
-                                                if is_muted && frac > 0.01 {
-                                                    audio::set_muted(false);
-                                                }
-                                                audio::set_volume(frac);
-                                            })
-                                            .child(
-                                                div()
-                                                    .relative()
-                                                    .w_full()
-                                                    .h(px(4.0))
-                                                    .rounded_full()
-                                                    .bg(field_surface)
-                                                    .child(div().h_full().w(relative(vol_frac)).rounded_full().bg(accent))
-                                                    .child(
-                                                        div()
-                                                            .absolute()
-                                                            .top(px(-2.75))
-                                                            .left(relative(vol_frac))
-                                                            .ml(px(-4.75))
-                                                            .size(px(9.5))
-                                                            .rounded_full()
-                                                            .bg(rgb(0xFFFFFF))
-                                                            .border_1()
-                                                            .border_color(accent),
-                                                    ),
-                                            ),
-                                    )
-                                    .child(
-                                        div()
-                                            .w(px(VOL_PCT_W))
-                                            .flex()
-                                            .justify_end()
-                                            .text_size(px(11.0))
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(secondary)
-                                            .child(format!("{vol_pct}%")),
-                                    ),
-                            ),
-                    ),
+                    .child(h_flex().w_full().gap(px(16.0)).child(cover).child(meta))
+                    .child(seek)
+                    .child(controls)
+                    .child(footer),
             )
             .into_any_element()
     }
