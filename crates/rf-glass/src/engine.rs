@@ -1217,7 +1217,8 @@ impl Engine {
                 self.suspended = false;
                 self.instant_flushes = 0;
                 self.reopen = Reopen::default();
-                self.session_retry = None;
+                // Wait briefly after OS wake so DWM & the GPU driver finish settling before opening fresh WGC/DXGI captures.
+                self.session_retry = Some(Instant::now() + Duration::from_millis(900));
                 self.input_desktop = None;
                 self.throttle = None;
                 self.cover_due = true;

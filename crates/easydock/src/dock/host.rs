@@ -2230,9 +2230,9 @@ fn on_system_event(ev: SystemEvent, cx: &mut App) {
             static RESUME_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
             let resume_seq = RESUME_GEN.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
             log::info!("dock: OS wake received — scheduling staggered recovery");
-            // Stage 1 (300 ms): light monitor/work-area/clock resync after display driver wakes.
+            // Stage 1 (800 ms): light monitor/work-area/clock resync after display driver finishes waking.
             cx.spawn(async move |cx| {
-                cx.background_executor().timer(Duration::from_millis(300)).await;
+                cx.background_executor().timer(Duration::from_millis(800)).await;
                 if RESUME_GEN.load(std::sync::atomic::Ordering::Acquire) != resume_seq || rf_win::power_lifecycle::is_suspended() {
                     return;
                 }
@@ -2245,8 +2245,8 @@ fn on_system_event(ev: SystemEvent, cx: &mut App) {
                     }
                     crate::shell::cover::layout_changed(cx);
                 });
-                // Stage 2 (700 ms): reattach any failed/detached island glass bypassing [5s, 30s, 120s] retry stall.
-                cx.background_executor().timer(Duration::from_millis(400)).await;
+                // Stage 2 (1800 ms total): gently reattach glass after Explorer/DWM post-wake spike has cleared.
+                cx.background_executor().timer(Duration::from_millis(1000)).await;
                 if RESUME_GEN.load(std::sync::atomic::Ordering::Acquire) != resume_seq || rf_win::power_lifecycle::is_suspended() {
                     return;
                 }
