@@ -2282,7 +2282,7 @@ impl Render for RightIsland {
                     )
                     .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                         cx.stop_propagation();
-                        super::actions::open_dock_settings_app(cx);
+                        super::weather_view::toggle(mon, cx);
                     })
                     .child(Icon::new(icon).size(px(13.5)).text_color(bar_icon_col))
                     .child(div().text_size(px(11.0)).font_weight(FontWeight::MEDIUM).text_color(bar_icon_col).child(format!("{t:.0}°")))

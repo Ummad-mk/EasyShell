@@ -44,6 +44,7 @@ mod band_backdrop;
 pub mod osd;
 pub mod clipboard;
 pub mod drop_pocket;
+pub mod weather_view;
 pub mod snip;
 mod snow_strip;
 mod split_motion;
