@@ -3089,7 +3089,7 @@ fn split_hover_step(cx: &mut App) -> Option<Duration> {
     for (id, target) in compact_vis {
         animate_top_compact(id, target, cx);
     }
-    Some(if needs_fast_poll { SPLIT_HOVER_EVERY } else { SPLIT_HOVER_IDLE })
+    Some(if needs_fast_poll { SPLIT_HOVER_EVERY } else { idle_split_wait })
 }
 
 fn wake_glass_poll(cx: &mut App) {
