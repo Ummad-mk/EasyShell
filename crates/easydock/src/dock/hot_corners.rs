@@ -107,7 +107,31 @@ fn run_action(action: HotCornerAction, cx: &mut App) {
     }
 }
 
+/// The switch being followed (see [`sync`]).
+struct HotCornersFollow {
+    _settings: Subscription,
+}
+
+impl Global for HotCornersFollow {}
+
+/// Watches the corners while the feature is on. Off (as it is by default) there is no loop at all.
 pub(super) fn start(cx: &mut App) {
+    if !cx.has_global::<HotCornersFollow>() {
+        let settings = cx.observe_global::<crate::settings::Settings>(sync);
+        cx.set_global(HotCornersFollow { _settings: settings });
+    }
+    sync(cx);
+}
+
+/// Starts or ends the loop, as the switch says now.
+fn sync(cx: &mut App) {
+    let on = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_hot_corners.enabled);
+    if !on {
+        if cx.has_global::<HotCornersWatch>() {
+            drop(cx.remove_global::<HotCornersWatch>());
+        }
+        return;
+    }
     if cx.has_global::<HotCornersWatch>() {
         return;
     }
@@ -173,6 +197,9 @@ pub(super) fn start(cx: &mut App) {
 }
 
 pub(super) fn stop(cx: &mut App) {
+    if cx.has_global::<HotCornersFollow>() {
+        drop(cx.remove_global::<HotCornersFollow>());
+    }
     if cx.has_global::<HotCornersWatch>() {
         drop(cx.remove_global::<HotCornersWatch>());
     }
