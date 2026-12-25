@@ -2902,9 +2902,9 @@ fn edge_panel_hot(
 ) -> bool {
     let on_handle = if extreme_edge_only && !edge_open {
         let on_x = if side_left {
-            cx_px >= mon_rect.left && cx_px <= mon_rect.left + 2
+            cx_px <= mon_rect.left
         } else {
-            cx_px >= mon_rect.right - 2 && cx_px <= mon_rect.right
+            cx_px >= mon_rect.right - 1
         };
         on_x && cy_px >= mon_rect.top + 48 && cy_px <= mon_rect.bottom - 48
     } else {
