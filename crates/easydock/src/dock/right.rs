@@ -688,6 +688,9 @@ impl RightIsland {
 
     /// Where one of the island's own controls is on the screen (device px), with its tip's text.
     fn own_anchor(&self, which: OwnTip, cx: &App) -> Option<super::tray_tip::Anchor> {
+        if let OwnTip::Button(id) = which {
+            return button_anchor(self.mon, Kind::Right, id, button_name(id)?.to_string(), cx);
+        }
         let glass = rf_win::dock::layout::edge_axes(super::host::current_glass_rect_on(self.mon, Kind::Right, cx)?, super::host::side_edge(cx));
         let unit = super::host::side_unit_on(self.mon, cx)?;
         let clock_w = if super::host::vertical(cx) { plan::CLOCK_H } else { plan::clock_width(&self.lines) };
@@ -747,6 +750,7 @@ impl RightIsland {
             }
             OwnTip::Bell => (clock_ix + 1, crate::t!("Bildirimler").to_string()),
             OwnTip::ShowDesktop => (clock_ix + 2, crate::t!("Masaüstünü göster").to_string()),
+            OwnTip::Button(_) => return None,
         };
         let b = match (which, controls.get(ix).copied()) {
             (_, Some(b)) => b,
@@ -1219,6 +1223,53 @@ fn show_desktop_strip(pal: Palette, k: f32, vertical: bool, hbind: &super::hover
         .on_click(|_, _, _| crate::shell::keylayer::toggle_show_desktop())
 }
 
+/// The bar's buttons that are named by a tooltip (their hover key's tag, and the name).
+const BUTTON_NAMES: &[(&str, &str)] = &[
+    ("top-pill-start", "Başlat"),
+    ("menubar-start-btn", "Başlat"),
+    ("top-pill-search", "Ara"),
+    ("menubar-search-btn", "Ara"),
+    ("top-pill-sysmon-btn", "EasyStats"),
+    ("top-pill-idle-sysmon", "EasyStats"),
+    ("easybar-privacy-btn", "Mikrofon veya kamera kullanılıyor"),
+    ("easybar-power-btn", "Güç modu"),
+    ("easybar-snip-btn", "Ekran alıntısı (EasySnip)"),
+    ("easybar-clip-btn", "Pano geçmişi"),
+    ("easybar-pocket-btn", "EasyPocket"),
+    ("easybar-space-btn", "Sonraki masaüstü"),
+    ("easybar-note-btn", "EasyNote"),
+    ("easybar-dark-btn", "Açık veya koyu tema"),
+    ("easybar-weather-btn", "Hava durumu"),
+    ("easybar-media-pill", "Şimdi çalınıyor"),
+    ("easybar-media-src", "Oynatıcıyı aç"),
+    ("easybar-media-prev", "Önceki parça"),
+    ("easybar-media-play", "Oynat veya duraklat"),
+    ("easybar-media-next", "Sonraki parça"),
+    ("menubar-brand-btn", "EasyShell ayarları"),
+    ("menubar-fg-app", "Pencereyi küçült veya geri getir"),
+    ("menubar-snap-l", "Sola yasla"),
+    ("menubar-snap-r", "Sağa yasla"),
+    ("menubar-snap-t", "Üst yarıya yasla"),
+    ("menubar-snap-b", "Alt yarıya yasla"),
+    ("menubar-snap-c", "Ortala"),
+    ("menubar-snap-m", "Ekranı kapla"),
+    ("menubar-snap-pin", "Her zaman üstte"),
+    ("dock-awake", "EasyAwake"),
+];
+
+fn button_name(id: u64) -> Option<&'static str> {
+    BUTTON_NAMES.iter().find(|(tag, _)| super::hover_anim::key(tag) == id).map(|(_, name)| crate::i18n::t(name))
+}
+
+/// Where a tip for the button under the pointer stands: at the pointer, clear of the island's glass.
+pub(super) fn button_anchor(mon: MonId, kind: Kind, id: u64, text: String, cx: &App) -> Option<super::tray_tip::Anchor> {
+    use rf_win::dock::layout::Rect;
+    let (x, y) = rf_win::dock::panel::cursor()?;
+    let glass = super::host::current_glass_rect_on(mon, kind, cx)?;
+    let rect = if super::host::vertical(cx) { Rect::from_xywh(glass.left, y - 8, glass.width(), 16) } else { Rect::from_xywh(x - 8, glass.top, 16, glass.height()) };
+    Some(super::tray_tip::Anchor { key: id, text, rect, clear_top: glass.top.min(rect.top) })
+}
+
 /// One of the island's own controls that has a tooltip (`RightIsland::own_hover`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum OwnTip {
@@ -1226,6 +1277,8 @@ enum OwnTip {
     Clock,
     Bell,
     ShowDesktop,
+    /// A button of the bar, by its hover key ([`BUTTON_NAMES`]).
+    Button(u64),
 }
 
 impl OwnTip {
@@ -1236,6 +1289,7 @@ impl OwnTip {
             OwnTip::Clock => 1,
             OwnTip::Bell => 2,
             OwnTip::ShowDesktop => 3,
+            OwnTip::Button(id) => return id,
         };
         u64::MAX - 0x100 - n
     }
@@ -2782,6 +2836,8 @@ impl Render for RightIsland {
             .children(snow)
             .on_mouse_up(MouseButton::Right, cx.listener(|me, ev: &MouseUpEvent, _, cx| me.right_click(ev.position, ev.modifiers.shift, cx)))
             .on_mouse_down(MouseButton::Left, cx.listener(|me, ev: &MouseDownEvent, _, cx| me.left_down(ev.position, ev.click_count, cx)))
+            // (a click closes the tip, on whatever button it lands)
+            .capture_any_mouse_down(|_, _, cx| super::tray_tip::press(cx))
             .when_some(focus, |d, focus| {
                 d.track_focus(&focus).on_key_down(cx.listener(|_, ev: &KeyDownEvent, _, cx| {
                     if super::tray_strip::key_down(ev, cx) {
@@ -2860,6 +2916,9 @@ impl RightIsland {
     fn on_bar_hover(&mut self, id: u64, on: bool, hwnd: isize, cx: &mut Context<Self>) {
         if on && self.hwnd == 0 {
             self.hwnd = hwnd;
+        }
+        if button_name(id).is_some() {
+            self.own_hover(OwnTip::Button(id), on, cx);
         }
         if self.bar_hover.set_hover(id, on, std::time::Instant::now()) {
             self.bar_hover.ensure_loop(

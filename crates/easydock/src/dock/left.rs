@@ -418,6 +418,11 @@ fn picture_icon(p: WeatherPicture) -> L {
 
 /// Follows the pointer over the logo's `bounds` for the frame being painted: every mouse move says whether it is inside, and the
 /// pointer leaving the window says it is not. Mouse capture while a button is down keeps the moves coming from outside the window.
+/// Shows the tip at `anchor`, or closes the one this island showed (`None`).
+fn tip(anchor: Option<super::tray_tip::Anchor>, cx: &mut App) {
+    super::tray_tip::hover(anchor, cx);
+}
+
 fn pointer_probe(me: Entity<LeftIsland>, bounds: Bounds<Pixels>, window: &mut Window) {
     let moved = me.clone();
     window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
@@ -465,8 +470,21 @@ impl Render for LeftIsland {
             move |id, on, cx| {
                 let _ = me.update(cx, |this, cx| {
                     if this.bar_hover.set_hover(id, on, Instant::now()) {
-                        this.bar_hover.ensure_loop(hwnd_me, cx, |v| &mut v.bar_hover, |_, _| {});
+                        this.bar_hover.ensure_loop(hwnd_me, cx, |v| &mut v.bar_hover, |_, cx| tip(None, cx));
                         cx.notify();
+                    }
+                    // (the search button and the pinned launchers have no words of their own)
+                    let name = if id == super::hover_anim::key("dock-search") {
+                        Some(crate::t!("Ara").to_string())
+                    } else {
+                        super::host::middle_island_on(this.mon, cx)
+                            .map(|m| m.read(cx).left_pins(24.0))
+                            .and_then(|pins| pins.into_iter().enumerate().find(|(i, _)| super::hover_anim::key_idx("dock-left-pin", *i) == id))
+                            .map(|(_, (app, _))| app.name.clone())
+                    };
+                    if let Some(name) = name {
+                        let anchor = on.then(|| super::right::button_anchor(this.mon, Kind::Left, id, name, cx)).flatten();
+                        tip(anchor, cx);
                     }
                 });
             }
@@ -512,6 +530,11 @@ impl Render for LeftIsland {
         let vertical = super::host::vertical(cx);
         let logo = div()
             .id("dock-logo")
+            .on_hover(cx.listener(move |me, on: &bool, _, cx| {
+                let anchor = on.then(|| super::right::button_anchor(me.mon, Kind::Left, super::hover_anim::key("dock-logo"), crate::t!("Başlat").to_string(), cx)).flatten();
+                tip(anchor, cx);
+            }))
+            .capture_any_mouse_down(|_, _, cx| super::tray_tip::press(cx))
             .relative()
             .size(px(plan::LOGO * k))
             .flex()

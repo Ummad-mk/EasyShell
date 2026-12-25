@@ -19080,5 +19080,143 @@
   "key": "Cep boşaltıldı",
   "tr": "Cep boşaltıldı",
   "en": "EasyPocket cleared"
+ },
+ {
+  "id": "e1e17978",
+  "key": "EasyShell ayarları",
+  "tr": "EasyShell ayarları",
+  "en": "EasyShell settings"
+ },
+ {
+  "id": "f5fbd587",
+  "key": "Sonraki masaüstü",
+  "tr": "Sonraki masaüstü",
+  "en": "Next desktop"
+ },
+ {
+  "id": "f976a781",
+  "key": "EasyPocket",
+  "tr": "EasyPocket",
+  "en": "EasyPocket"
+ },
+ {
+  "id": "36b4e0f2",
+  "key": "Ekran alıntısı (EasySnip)",
+  "tr": "Ekran alıntısı (EasySnip)",
+  "en": "Screen snip (EasySnip)"
+ },
+ {
+  "id": "4b997314",
+  "key": "Ortala",
+  "tr": "Ortala",
+  "en": "Center the window"
+ },
+ {
+  "id": "4865234e",
+  "key": "EasyAwake",
+  "tr": "EasyAwake",
+  "en": "EasyAwake"
+ },
+ {
+  "id": "987fcca6",
+  "key": "EasyStats",
+  "tr": "EasyStats",
+  "en": "EasyStats"
+ },
+ {
+  "id": "f7c8dd10",
+  "key": "Sola yasla",
+  "tr": "Sola yasla",
+  "en": "Snap left"
+ },
+ {
+  "id": "1ae31cda",
+  "key": "Pano geçmişi",
+  "tr": "Pano geçmişi",
+  "en": "Clipboard history"
+ },
+ {
+  "id": "e8da7766",
+  "key": "Önceki parça",
+  "tr": "Önceki parça",
+  "en": "Previous track"
+ },
+ {
+  "id": "507dc009",
+  "key": "Alt yarıya yasla",
+  "tr": "Alt yarıya yasla",
+  "en": "Snap to the bottom half"
+ },
+ {
+  "id": "5a97bb10",
+  "key": "Şimdi çalınıyor",
+  "tr": "Şimdi çalınıyor",
+  "en": "Now playing"
+ },
+ {
+  "id": "92ffe7bb",
+  "key": "EasyNote",
+  "tr": "EasyNote",
+  "en": "EasyNote"
+ },
+ {
+  "id": "34a6bd56",
+  "key": "Sonraki parça",
+  "tr": "Sonraki parça",
+  "en": "Next track"
+ },
+ {
+  "id": "92865da0",
+  "key": "Oynatıcıyı aç",
+  "tr": "Oynatıcıyı aç",
+  "en": "Open the player"
+ },
+ {
+  "id": "9aa11d69",
+  "key": "Hava durumu",
+  "tr": "Hava durumu",
+  "en": "Weather"
+ },
+ {
+  "id": "c84dc1c8",
+  "key": "Açık veya koyu tema",
+  "tr": "Açık veya koyu tema",
+  "en": "Light or dark theme"
+ },
+ {
+  "id": "22cca340",
+  "key": "Üst yarıya yasla",
+  "tr": "Üst yarıya yasla",
+  "en": "Snap to the top half"
+ },
+ {
+  "id": "9fa44987",
+  "key": "Sağa yasla",
+  "tr": "Sağa yasla",
+  "en": "Snap right"
+ },
+ {
+  "id": "8a712aad",
+  "key": "Oynat veya duraklat",
+  "tr": "Oynat veya duraklat",
+  "en": "Play or pause"
+ },
+ {
+  "id": "7e1a673b",
+  "key": "Mikrofon veya kamera kullanılıyor",
+  "tr": "Mikrofon veya kamera kullanılıyor",
+  "en": "Microphone or camera in use"
+ },
+ {
+  "id": "8f25e5ea",
+  "key": "Ekranı kapla",
+  "tr": "Ekranı kapla",
+  "en": "Maximize"
+ },
+ {
+  "id": "2d9be5df",
+  "key": "Pencereyi küçült veya geri getir",
+  "tr": "Pencereyi küçült veya geri getir",
+  "en": "Minimize or restore the window"
  }
 ]
