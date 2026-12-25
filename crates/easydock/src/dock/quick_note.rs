@@ -9,6 +9,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::assets::IconName as L;
+use gpui_kit::component::input::{InputEvent, Position, TextareaState};
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -169,8 +170,14 @@ struct NoteView {
     popup: Option<PopupGlass>,
     focus: FocusHandle,
     data: NoteData,
-    caret_on: bool,
-    _blink: Option<Task<()>>,
+    /// The text box; made when the note is first opened.
+    editor: Option<Entity<TextareaState>>,
+    _editor_events: Option<Subscription>,
+    /// The cursor is in the text. Off: the checklist, with its boxes to click.
+    editing: bool,
+    /// A button changed the text: the text box takes it at the next frame.
+    stale: bool,
+    _escape: Option<Task<()>>,
     dark: bool,
 }
 
@@ -182,82 +189,118 @@ impl NoteView {
             popup: None,
             focus: cx.focus_handle(),
             data: load_data(),
-            caret_on: true,
-            _blink: None,
+            editor: None,
+            _editor_events: None,
+            editing: false,
+            stale: false,
+            _escape: None,
             dark: true,
         }
     }
 
-    fn start_blink(&mut self, cx: &mut Context<Self>) {
-        self.caret_on = true;
-        self._blink = Some(cx.spawn(async move |this, cx| {
-            let mut ticks = 0u32;
+    /// Escape closes the note also while another window has the keyboard.
+    fn watch_escape(&mut self, cx: &mut Context<Self>) {
+        self._escape = Some(cx.spawn(async move |_, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_millis(45)).await;
-                #[cfg(windows)]
-                {
-                    let esc = unsafe {
-                        use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE};
-                        (GetAsyncKeyState(VK_ESCAPE.0 as i32) as u16 & 0x8000) != 0
-                    };
-                    if esc {
-                        let _ = cx.update(dismiss);
-                        break;
-                    }
-                }
-                ticks = ticks.wrapping_add(1);
-                if ticks.is_multiple_of(12) {
-                    if this.update(cx, |me, cx| {
-                        me.caret_on = !me.caret_on;
-                        cx.notify();
-                    }).is_err() {
-                        break;
-                    }
+                let esc = unsafe {
+                    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE};
+                    (GetAsyncKeyState(VK_ESCAPE.0 as i32) as u16 & 0x8000) != 0
+                };
+                if esc {
+                    cx.update(dismiss);
+                    break;
                 }
             }
         }));
     }
 
-    fn open(&mut self, dark: bool, cx: &mut Context<Self>) {
+    fn open(&mut self, dark: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.dark = dark;
         self.data = load_data();
         if self.hwnd != 0 {
             self.popup = Some(PopupGlass::start(self.hwnd, dark));
         }
-        self.start_blink(cx);
+        if self.editor.is_none() {
+            let editor = cx.new(|cx| TextareaState::new(window, cx).placeholder("Start typing or click + Task…"));
+            self._editor_events = Some(cx.subscribe_in(&editor, window, |me, editor, ev: &InputEvent, window, cx| {
+                if let InputEvent::Change = ev {
+                    me.typed(editor.clone(), window, cx);
+                }
+            }));
+            self.editor = Some(editor);
+        }
+        self.stale = true;
+        // (a note with tasks opens as a checklist, any other with the cursor in its text)
+        if self.data.text.split('\n').any(|l| parse_line(l).0) {
+            self.editing = false;
+            window.focus(&self.focus, cx);
+        } else {
+            self.edit(None, window, cx);
+        }
+        self.watch_escape(cx);
         cx.notify();
     }
 
     fn close(&mut self, cx: &mut Context<Self>) {
         save_data(&self.data);
-        self._blink = None;
+        self._escape = None;
         self.popup = None;
         cx.notify();
     }
 
-    fn insert_task(&mut self, cx: &mut Context<Self>) {
-        if !self.data.text.is_empty() && !self.data.text.ends_with('\n') {
-            self.data.text.push('\n');
+    /// Puts the cursor at the end of `line` (the last one when not said).
+    fn edit(&mut self, line: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(editor) = self.editor.clone() else { return };
+        self.editing = true;
+        self.stale = false;
+        let text = self.data.text.clone();
+        let line = line.unwrap_or_else(|| text.matches('\n').count());
+        editor.update(cx, |s, cx| {
+            if s.value() != text {
+                s.set_value(text, window, cx);
+            }
+            s.set_cursor_position(Position { line: line as u32, character: u32::MAX }, window, cx);
+        });
+        cx.notify();
+    }
+
+    fn typed(&mut self, editor: Entity<TextareaState>, window: &mut Window, cx: &mut Context<Self>) {
+        let value = editor.read(cx).value().to_string();
+        if value == self.data.text {
+            return;
         }
-        self.data.text.push_str("[ ] ");
-        self.caret_on = true;
+        let next_task = starts_a_task_line(&self.data.text, &value, editor.read(cx).cursor());
+        self.data.text = value;
+        if next_task {
+            editor.update(cx, |s, cx| s.insert("[ ] ", window, cx));
+        }
         save_data(&self.data);
         cx.notify();
     }
 
-    fn push_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
+    fn insert_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.data.text.is_empty() && !self.data.text.ends_with('\n') {
+            self.data.text.push('\n');
+            self.data.text.push('\n');
+        }
+        self.data.text.push_str("[ ] ");
+        save_data(&self.data);
+        self.edit(None, window, cx);
+    }
+
+    /// Keys that reach the card itself; while the cursor is in the text, typing, copy and paste are the text box's own.
+    fn push_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let ks = &ev.keystroke;
         if ks.key == "escape" {
             cx.defer(dismiss);
             return;
         }
-        if ks.modifiers.control && ks.key.eq_ignore_ascii_case("v") {
-            if let Some(clip) = cx.read_from_clipboard().and_then(|c| c.text()) {
-                self.data.text.push_str(&clip);
-                self.caret_on = true;
-                save_data(&self.data);
-                cx.notify();
-            }
+        if ks.modifiers.control && ks.key.eq_ignore_ascii_case("t") {
+            self.insert_task(window, cx);
+            return;
+        }
+        if self.editing {
             return;
         }
         if ks.modifiers.control && ks.key.eq_ignore_ascii_case("c") {
@@ -265,55 +308,32 @@ impl NoteView {
             super::osd::show(super::osd::OsdKind::Done(L::Copy, "Copied EasyNote", true));
             return;
         }
-        if ks.modifiers.control && ks.key.eq_ignore_ascii_case("t") {
-            self.insert_task(cx);
-            return;
-        }
-        if ks.key == "backspace" {
-            self.data.text.pop();
-            self.caret_on = true;
+        let added = if ks.modifiers.control && ks.key.eq_ignore_ascii_case("v") {
+            cx.read_from_clipboard().and_then(|c| c.text())
+        } else if ks.modifiers.control || ks.modifiers.alt || ks.modifiers.platform {
+            None
+        } else if ks.key == "enter" {
+            Some("\n".to_string())
+        } else {
+            ks.key_char.clone()
+        };
+        if let Some(added) = added {
+            cx.stop_propagation();
+            self.data.text.push_str(&added);
             save_data(&self.data);
-            cx.notify();
-            return;
-        }
-        if ks.key == "enter" {
-            // Auto-continue checkbox list if the previous line was a task!
-            let prev_is_task = self
-                .data
-                .text
-                .rsplit('\n')
-                .next()
-                .is_some_and(|l| parse_line(l).0);
-            if prev_is_task {
-                self.data.text.push_str("\n[ ] ");
-            } else {
-                self.data.text.push('\n');
-            }
-            self.caret_on = true;
-            save_data(&self.data);
-            cx.notify();
-            return;
-        }
-        if !ks.modifiers.control && !ks.modifiers.alt && !ks.modifiers.platform {
-            if let Some(ch) = &ks.key_char {
-                self.data.text.push_str(ch);
-                self.caret_on = true;
-                save_data(&self.data);
-                cx.notify();
-            } else if ks.key.len() == 1 {
-                let s = if ks.modifiers.shift { ks.key.to_uppercase() } else { ks.key.clone() };
-                self.data.text.push_str(&s);
-                self.caret_on = true;
-                save_data(&self.data);
-                cx.notify();
-            } else if ks.key == "space" {
-                self.data.text.push(' ');
-                self.caret_on = true;
-                save_data(&self.data);
-                cx.notify();
-            }
+            self.edit(None, window, cx);
         }
     }
+}
+
+/// `new` is `old` with an Enter typed at `cursor`, at the end of a task's line: the next line starts as a task too.
+fn starts_a_task_line(old: &str, new: &str, cursor: usize) -> bool {
+    let Some(at) = cursor.checked_sub(1) else { return false };
+    new.len() == old.len() + 1
+        && new.as_bytes().get(at) == Some(&b'\n')
+        && old.as_bytes().get(..at) == new.as_bytes().get(..at)
+        && old.as_bytes().get(at..) == new.as_bytes().get(cursor..)
+        && parse_line(new[..at].rsplit('\n').next().unwrap_or_default()).0
 }
 
 impl Render for NoteView {
@@ -350,11 +370,18 @@ impl Render for NoteView {
         let btn_bg: Hsla = if dark { rgba(0xFFFFFF14).into() } else { rgba(0x0000000B).into() };
         let btn_hover: Hsla = if dark { rgba(0xFFFFFF2A).into() } else { rgba(0x00000018).into() };
         let accent: Hsla = rgb(self.data.tag.hex()).into();
-        let caret_col = if self.caret_on { accent } else { transparent_black() };
+        if std::mem::take(&mut self.stale)
+            && let Some(editor) = self.editor.clone()
+        {
+            let text = self.data.text.clone();
+            editor.update(cx, |s, cx| {
+                if s.value() != text {
+                    s.set_value(text, window, cx);
+                }
+            });
+        }
 
         let lines: Vec<String> = self.data.text.split('\n').map(|s| s.to_string()).collect();
-        let last_idx = lines.len().saturating_sub(1);
-        let empty = self.data.text.is_empty();
         let char_count = self.data.text.chars().count();
         let word_count = self.data.text.split_whitespace().count();
         let mut tasks_total = 0usize;
@@ -392,25 +419,11 @@ impl Render for NoteView {
             );
         }
 
-        // Build editor lines with clickable checkboxes and blinking cursor on the last line
+        // The checklist: the note's lines, its task boxes to click (shown while the cursor is not in the text)
         let mut editor_lines = v_flex().w_full().gap(px(4.0));
-        if empty {
-            editor_lines = editor_lines.child(
-                h_flex()
-                    .items_center()
-                    .gap(px(2.0))
-                    .child(div().w(px(2.0)).h(px(16.0)).rounded_full().bg(caret_col))
-                    .child(
-                        div()
-                            .text_size(px(12.0))
-                            .text_color(secondary)
-                            .child("Start typing or click + Task…"),
-                    ),
-            );
-        } else {
+        if !self.editing {
             for (i, line) in lines.iter().enumerate() {
                 let (is_task, checked, body) = parse_line(line);
-                let is_last = i == last_idx;
                 let body_str = body.to_string();
                 let mut row = h_flex().w_full().items_start().gap(px(7.0)).min_h(px(19.0));
                 if is_task {
@@ -431,6 +444,7 @@ impl Render for NoteView {
                             .on_mouse_down(MouseButton::Left, cx.listener(move |me, _, _, cx| {
                                 cx.stop_propagation();
                                 me.data.text = toggle_task_line(&me.data.text, i);
+                                me.stale = true;
                                 save_data(&me.data);
                                 cx.notify();
                             }))
@@ -441,6 +455,7 @@ impl Render for NoteView {
                 }
                 row = row.child(
                     h_flex()
+                        .id(("note-line", i))
                         .flex_1()
                         .min_w_0()
                         .items_center()
@@ -449,10 +464,12 @@ impl Render for NoteView {
                         .line_height(px(17.5))
                         .text_color(if checked { secondary } else { text_col })
                         .when(checked, |d| d.line_through())
-                        .child(body_str)
-                        .when(is_last, |d| {
-                            d.child(div().ml(px(1.5)).w(px(2.0)).h(px(15.0)).rounded_full().bg(caret_col))
-                        }),
+                        .cursor_text()
+                        .on_mouse_down(MouseButton::Left, cx.listener(move |me, _, window, cx| {
+                            cx.stop_propagation();
+                            me.edit(Some(i), window, cx);
+                        }))
+                        .child(body_str),
                 );
                 editor_lines = editor_lines.child(row);
             }
@@ -467,12 +484,7 @@ impl Render for NoteView {
         v_flex()
             .id("quick-note-card")
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|me, ev: &KeyDownEvent, _, cx| me.push_key(ev, cx)))
-            .on_mouse_down(MouseButton::Left, cx.listener(|me, _, window, cx| {
-                window.focus(&me.focus, cx);
-                me.caret_on = true;
-                cx.notify();
-            }))
+            .on_key_down(cx.listener(|me, ev: &KeyDownEvent, window, cx| me.push_key(ev, window, cx)))
             .w(px(CARD_W))
             .h(px(CARD_H))
             .p(px(14.0))
@@ -534,11 +546,13 @@ impl Render for NoteView {
                                         }
                                         let gone = std::mem::take(&mut me.data.text);
                                         save_data(&me.data);
+                                        (me.stale, me.editing) = (true, true);
                                         let note = cx.weak_entity();
                                         super::osd::offer_undo(cx, L::Trash, t!("Not silindi"), move |cx| {
                                             let _ = note.update(cx, |me, cx| {
                                                 // (what was typed since stays, under the text that comes back)
                                                 me.data.text = if me.data.text.is_empty() { gone } else { format!("{gone}\n{}", me.data.text) };
+                                                me.stale = true;
                                                 save_data(&me.data);
                                                 cx.notify();
                                             });
@@ -567,8 +581,7 @@ impl Render for NoteView {
                             .hover(move |s| s.bg(btn_hover))
                             .on_mouse_down(MouseButton::Left, cx.listener(|me, _, window, cx| {
                                 cx.stop_propagation();
-                                me.insert_task(cx);
-                                window.focus(&me.focus, cx);
+                                me.insert_task(window, cx);
                             }))
                             .child(Icon::new(L::Check).size(px(11.0)).text_color(accent))
                             .child(div().text_size(px(10.5)).font_weight(FontWeight::MEDIUM).child("+ Task")),
@@ -585,14 +598,20 @@ impl Render for NoteView {
                     .id("note-editor-scroll")
                     .flex_1()
                     .w_full()
+                    .min_h_0()
                     .p(px(11.0))
                     .rounded(px(10.0))
                     .bg(field_bg)
                     .border_1()
                     .border_color(sep)
-                    .overflow_y_scroll()
                     .cursor_text()
-                    .child(editor_lines),
+                    .map(|d| match self.editor.as_ref().filter(|_| self.editing) {
+                        Some(editor) => d.child(crate::text_menu::textarea(editor).appearance(false).bordered(false).h(relative(1.0)).text_size(px(12.2)).text_color(text_col)),
+                        None => d
+                            .overflow_y_scroll()
+                            .on_mouse_down(MouseButton::Left, cx.listener(|me, _, window, cx| me.edit(None, window, cx)))
+                            .child(editor_lines),
+                    }),
             )
             .child(
                 h_flex()
@@ -642,10 +661,7 @@ pub fn toggle(mon: MonId, cx: &mut App) {
         cx.set_global(NoteHost { handle, shown: false });
     }
     let handle = cx.global::<NoteHost>().handle;
-    let _ = handle.update(cx, |v, window, cx| {
-        v.open(dark, cx);
-        window.focus(&v.focus, cx);
-    });
+    let _ = handle.update(cx, |v, window, cx| v.open(dark, window, cx));
     cx.global_mut::<NoteHost>().shown = true;
     cx.refresh_windows();
     let hwnd = handle.update(cx, |_, window, _| crate::look::window::hwnd_of(window)).unwrap_or(0);
@@ -653,6 +669,8 @@ pub fn toggle(mon: MonId, cx: &mut App) {
         host::on_message_loop(cx, move || {
             let _ = rf_win::dock::island::place(hwnd, r);
             rf_win::dock::island::set_visible(hwnd, true);
+            // (without the keyboard the cursor in the text takes no typing)
+            rf_win::dock::launch::activate(hwnd);
         });
     }
 }
@@ -674,7 +692,16 @@ pub fn dismiss(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     // (not `super::*`: that brings in gpui's own `test` attribute, which expands into itself and stops the build)
-    use super::{parse_line, toggle_task_line};
+    use super::{parse_line, starts_a_task_line, toggle_task_line};
+
+    #[test]
+    fn enter_at_the_end_of_a_task_starts_the_next_one() {
+        assert!(starts_a_task_line("[ ] a", "[ ] a\n", 6));
+        assert!(starts_a_task_line("[x] a\nplain", "[x] a\n\nplain", 6));
+        assert!(!starts_a_task_line("plain", "plain\n", 6), "no task line");
+        assert!(!starts_a_task_line("[ ] a", "[ ] ab", 6), "not an Enter");
+        assert!(!starts_a_task_line("[ ] a", "x\n[ ] a", 2), "not in a task line");
+    }
 
     #[test]
     fn parses_and_toggles_checkbox_lines() {
