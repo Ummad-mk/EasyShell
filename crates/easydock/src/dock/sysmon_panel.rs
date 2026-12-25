@@ -1,4 +1,4 @@
-﻿//! EasyStats Menus & EasyBattery â€” macOS iStat Menus + AlDente-inspired performance,
+﻿//! EasyStats Menus & EasyBattery — macOS iStat Menus + AlDente-inspired performance,
 //! sensor, memory, Lenovo Conservation/Bypass Charging, 40°C Heat Protection, Top Up
 //! force charging, and EasyAwake dialog anchored below the Top-Center Pill.
 //!
@@ -577,12 +577,12 @@ impl SysMonView {
                 match sysmon::set_conservation(false) {
                     Ok(next) => {
                         self.snap.conservation = next;
-                        self.status_note = Some("Top Up ON â€” Bypass disabled & force charging to 100%".into());
+                        self.status_note = Some("Top Up ON — Bypass disabled & force charging to 100%".into());
                     }
                     Err(err) => self.status_note = Some(err),
                 }
             } else {
-                self.status_note = Some("Top Up ON â€” Force charging to 100% (overrides Heat Guard)".into());
+                self.status_note = Some("Top Up ON — Force charging to 100% (overrides Heat Guard)".into());
             }
         } else {
             // Top Up OFF: re-check Heat Protection immediately
@@ -593,7 +593,7 @@ impl SysMonView {
             };
             self.snap = snap_copy;
             self.heat_tripped = host_mut(cx).heat_tripped;
-            self.status_note = note.or_else(|| Some("Top Up OFF â€” normal charging rules active".into()));
+            self.status_note = note.or_else(|| Some("Top Up OFF — normal charging rules active".into()));
         }
         cx.notify();
     }
@@ -610,7 +610,7 @@ impl SysMonView {
             };
             self.snap = snap_copy;
             self.heat_tripped = host_mut(cx).heat_tripped;
-            self.status_note = note.or_else(|| Some("Heat Protection ON â€” pauses charging at â‰¥ 40°C".into()));
+            self.status_note = note.or_else(|| Some("Heat Protection ON — pauses charging at ≥ 40°C".into()));
         } else {
             self.heat_tripped = false;
             host_mut(cx).heat_tripped = false;
@@ -624,9 +624,9 @@ impl SysMonView {
         toggles::set_awake(next);
         self.awake_on = toggles::is_awake();
         self.status_note = Some(if self.awake_on {
-            "EasyAwake ON â€” display & sleep prevented".into()
+            "EasyAwake ON — display & sleep prevented".into()
         } else {
-            "EasyAwake OFF â€” normal sleep restored".into()
+            "EasyAwake OFF — normal sleep restored".into()
         });
         cx.notify();
     }
