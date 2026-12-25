@@ -19236,5 +19236,155 @@
   "key": "Sıcaklık ve fanlar",
   "tr": "Sıcaklık ve fanlar",
   "en": "Temperature and fans"
+ },
+ {
+  "id": "09bc0448",
+  "key": "Pili olan aygıt yok",
+  "tr": "Pili olan aygıt yok",
+  "en": "No devices with a battery"
+ },
+ {
+  "id": "370b8244",
+  "key": "Bugünkü ekran süresi",
+  "tr": "Bugünkü ekran süresi",
+  "en": "Screen time today"
+ },
+ {
+  "id": "db165a1c",
+  "key": "Dün bu saatle aynı",
+  "tr": "Dün bu saatle aynı",
+  "en": "Same as yesterday by now"
+ },
+ {
+  "id": "2e657a9b",
+  "key": "Bu saate göre %{p} az",
+  "tr": "Bu saate göre %{p} az",
+  "en": "{p}% less by this time"
+ },
+ {
+  "id": "1c404abc",
+  "key": "Bu saate göre %{p} çok",
+  "tr": "Bu saate göre %{p} çok",
+  "en": "{p}% more by this time"
+ },
+ {
+  "id": "3f84914d",
+  "key": "Kullanım verisi toplanıyor",
+  "tr": "Kullanım verisi toplanıyor",
+  "en": "Collecting activity"
+ },
+ {
+  "id": "98efb4e0",
+  "key": "Henüz hava durumu yok",
+  "tr": "Henüz hava durumu yok",
+  "en": "No weather yet"
+ },
+ {
+  "id": "ef5fa8a4",
+  "key": "Yerel hava",
+  "tr": "Yerel hava",
+  "en": "Local weather"
+ },
+ {
+  "id": "ce9a0a1a",
+  "key": "Ayarlardan şehir seçin veya Konum'u açın",
+  "tr": "Ayarlardan şehir seçin veya Konum'u açın",
+  "en": "Set a city in Settings or turn on Location"
+ },
+ {
+  "id": "12ddf5a3",
+  "key": "En yüksek {h} · En düşük {l}",
+  "tr": "En yüksek {h} · En düşük {l}",
+  "en": "High {h} · Low {l}"
+ },
+ {
+  "id": "41666d55",
+  "key": "Hissedilen {t}",
+  "tr": "Hissedilen {t}",
+  "en": "Feels like {t}"
+ },
+ {
+  "id": "d1cbc3a9",
+  "key": "Yağmur %{p}",
+  "tr": "Yağmur %{p}",
+  "en": "Rain {p}%"
+ },
+ {
+  "id": "91243723",
+  "key": "Nem",
+  "tr": "Nem",
+  "en": "Humidity"
+ },
+ {
+  "id": "c5ed043a",
+  "key": "Rüzgar",
+  "tr": "Rüzgar",
+  "en": "Wind"
+ },
+ {
+  "id": "08eb8670",
+  "key": "Yağış olasılığı",
+  "tr": "Yağış olasılığı",
+  "en": "Chance of rain"
+ },
+ {
+  "id": "ebabcf1f",
+  "key": "UV indeksi",
+  "tr": "UV indeksi",
+  "en": "UV index"
+ },
+ {
+  "id": "bbf707d0",
+  "key": "düşük",
+  "tr": "düşük",
+  "en": "low"
+ },
+ {
+  "id": "eb4162a3",
+  "key": "orta",
+  "tr": "orta",
+  "en": "moderate"
+ },
+ {
+  "id": "d91d86dd",
+  "key": "yüksek",
+  "tr": "yüksek",
+  "en": "high"
+ },
+ {
+  "id": "29ba2e77",
+  "key": "çok yüksek",
+  "tr": "çok yüksek",
+  "en": "very high"
+ },
+ {
+  "id": "ff3c2244",
+  "key": "aşırı",
+  "tr": "aşırı",
+  "en": "extreme"
+ },
+ {
+  "id": "058d5349",
+  "key": "Aynı saat",
+  "tr": "Aynı saat",
+  "en": "Same time"
+ },
+ {
+  "id": "ad972dec",
+  "key": "{h} sa geri",
+  "tr": "{h} sa geri",
+  "en": "{h}h behind"
+ },
+ {
+  "id": "78c2c4fe",
+  "key": "{h} sa ileri",
+  "tr": "{h} sa ileri",
+  "en": "{h}h ahead"
+ },
+ {
+  "id": "f3c8d7a2",
+  "key": "Yarın",
+  "tr": "Yarın",
+  "en": "Tomorrow"
  }
 ]
