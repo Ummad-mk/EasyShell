@@ -381,6 +381,10 @@ fn show(mon: MonId, select_tab: Option<Tab>, cx: &mut App) {
         v.heat_protection = heat_on;
         v.heat_tripped = heat_tripped;
         v.top_up_force = top_up_force;
+        // (a message from the last time the panel was open says nothing now)
+        if !was_shown {
+            v.status_note = None;
+        }
         if let Some(n) = heat_note {
             v.status_note = Some(n);
         }
@@ -1688,6 +1692,10 @@ impl Render for SysMonView {
                                 }),
                             )),
                     )
+                    // What the last battery action did, or why it could not
+                    .when_some(self.status_note.clone().filter(|_| self.tab == Tab::EasyBattery), |d, note| {
+                        d.child(div().w_full().flex_shrink_0().text_size(px(10.5)).text_color(Hsla { a: 0.80, ..fg }).child(note))
+                    })
                     // Active Component View
                     .child(div().w_full().flex_1().min_h_0().overflow_hidden().flex().flex_col().child(body)),
             )
