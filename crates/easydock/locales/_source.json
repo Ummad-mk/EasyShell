@@ -19218,5 +19218,23 @@
   "key": "Pencereyi küçült veya geri getir",
   "tr": "Pencereyi küçült veya geri getir",
   "en": "Minimize or restore the window"
+ },
+ {
+  "id": "2e9dee3b",
+  "key": "Ekran kartı",
+  "tr": "Ekran kartı",
+  "en": "Graphics card"
+ },
+ {
+  "id": "82e5bf04",
+  "key": "Bellek",
+  "tr": "Bellek",
+  "en": "Memory"
+ },
+ {
+  "id": "b3638935",
+  "key": "Sıcaklık ve fanlar",
+  "tr": "Sıcaklık ve fanlar",
+  "en": "Temperature and fans"
  }
 ]

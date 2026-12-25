@@ -809,7 +809,7 @@ impl Render for NotifView {
                         .border_1()
                         .border_color(rgba(0xFFFFFF2E))
                         .cursor_pointer()
-                        .text_size(px(9.0))
+                        .text_size(px(11.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(if pinned { look.on_accent } else { rgb(0xFFFFFF).into() })
                         .on_mouse_down(MouseButton::Left, move |_, _, cx| {

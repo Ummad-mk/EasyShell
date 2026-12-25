@@ -125,7 +125,7 @@ impl Render for ClipView {
                             .items_center()
                             .child(Icon::new(L::Copy).size(px(15.0)).text_color(accent))
                             .child(div().text_sm().font_weight(FontWeight::BOLD).child("EasyClip"))
-                            .child(div().text_size(px(10.0)).text_color(secondary).child("Privacy-Safe History")),
+                            .child(div().text_size(px(11.0)).text_color(secondary).child("Privacy-Safe History")),
                     )
                     .child(
                         h_flex()
@@ -137,7 +137,7 @@ impl Render for ClipView {
                                     .py(px(3.0))
                                     .rounded_full()
                                     .bg(if self.filter_pins_only { Hsla { a: 0.22, ..accent } } else { field })
-                                    .text_size(px(10.0))
+                                    .text_size(px(11.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(if self.filter_pins_only { accent } else { secondary })
                                     .cursor_pointer()
@@ -156,7 +156,7 @@ impl Render for ClipView {
                                     .py(px(3.0))
                                     .rounded_full()
                                     .bg(field)
-                                    .text_size(px(10.0))
+                                    .text_size(px(11.0))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(secondary)
                                     .cursor_pointer()
@@ -233,7 +233,7 @@ impl Render for ClipView {
                                             .text_ellipsis()
                                             .child(preview),
                                     )
-                                    .child(div().text_size(px(9.5)).text_color(secondary).child(meta)),
+                                    .child(div().text_size(px(11.0)).text_color(secondary).child(meta)),
                             )
                             .child(
                                 div()

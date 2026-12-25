@@ -501,7 +501,7 @@ fn repeat_vector(color: Hsla, one: bool) -> impl IntoElement {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_size(px(6.5))
+                    .text_size(px(11.0))
                     .font_weight(FontWeight::BOLD)
                     .text_color(rgb(0x09090B))
                     .child("1"),
@@ -527,7 +527,7 @@ fn skip_step_btn(
         .items_center()
         .justify_center()
         .when(!enabled, |d| d.opacity(0.35))
-        .text_size(px(10.5))
+        .text_size(px(11.0))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(fg)
         .when(enabled, |d| {
@@ -859,7 +859,7 @@ impl Render for NpView {
                                                     )
                                                     .child(
                                                         div()
-                                                            .text_size(px(9.0))
+                                                            .text_size(px(11.0))
                                                             .font_weight(FontWeight::SEMIBOLD)
                                                             .text_color(if emperor { gold } else { secondary })
                                                             .child(source_label),
@@ -876,7 +876,7 @@ impl Render for NpView {
                                                                 .py(px(1.5))
                                                                 .rounded(px(5.0))
                                                                 .bg(field_surface)
-                                                                .text_size(px(9.0))
+                                                                .text_size(px(11.0))
                                                                 .font_weight(FontWeight::SEMIBOLD)
                                                                 .text_color(secondary)
                                                                 .child(format!("{r:.2}x")),
@@ -889,7 +889,7 @@ impl Render for NpView {
                                                                 .py(px(1.5))
                                                                 .rounded(px(5.0))
                                                                 .bg(card_surface)
-                                                                .text_size(px(8.5))
+                                                                .text_size(px(11.0))
                                                                 .font_weight(FontWeight::BOLD)
                                                                 .text_color(secondary)
                                                                 .child("PAUSED"),
@@ -988,7 +988,7 @@ impl Render for NpView {
                                 h_flex()
                                     .w_full()
                                     .justify_between()
-                                    .text_size(px(10.0))
+                                    .text_size(px(11.0))
                                     .font_weight(FontWeight::MEDIUM)
                                     .child(div().text_color(Hsla { a: 0.80, ..text }).child(elapsed.map_or(String::from("0:00"), media::clock)))
                                     .child(
@@ -1148,7 +1148,7 @@ impl Render for NpView {
                                             .overflow_hidden()
                                             .whitespace_nowrap()
                                             .text_ellipsis()
-                                            .text_size(px(10.5))
+                                            .text_size(px(11.0))
                                             .font_weight(FontWeight::MEDIUM)
                                             .text_color(secondary)
                                             .child(out_dev),
@@ -1222,7 +1222,7 @@ impl Render for NpView {
                                             .w(px(VOL_PCT_W))
                                             .flex()
                                             .justify_end()
-                                            .text_size(px(10.0))
+                                            .text_size(px(11.0))
                                             .font_weight(FontWeight::MEDIUM)
                                             .text_color(secondary)
                                             .child(format!("{vol_pct}%")),

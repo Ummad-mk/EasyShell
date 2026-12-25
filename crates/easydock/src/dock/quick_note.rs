@@ -584,11 +584,11 @@ impl Render for NoteView {
                                 me.insert_task(window, cx);
                             }))
                             .child(Icon::new(L::Check).size(px(11.0)).text_color(accent))
-                            .child(div().text_size(px(10.5)).font_weight(FontWeight::MEDIUM).child("+ Task")),
+                            .child(div().text_size(px(11.0)).font_weight(FontWeight::MEDIUM).child("+ Task")),
                     )
                     .child(
                         div()
-                            .text_size(px(9.5))
+                            .text_size(px(11.0))
                             .text_color(secondary)
                             .child("Ctrl+T task · Ctrl+V paste · Ctrl+C copy"),
                     ),
@@ -617,7 +617,7 @@ impl Render for NoteView {
                 h_flex()
                     .w_full()
                     .justify_between()
-                    .text_size(px(9.5))
+                    .text_size(px(11.0))
                     .text_color(secondary)
                     .child(footer_left)
                     .child("Auto-saved · Esc"),

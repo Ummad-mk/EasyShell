@@ -485,7 +485,7 @@ impl Render for OsdView {
                     v_flex()
                         .gap(px(1.0))
                         .when_some(kicker, |d, k| {
-                            d.child(div().text_size(px(8.5)).line_height(px(10.0)).font_weight(FontWeight::BOLD).text_color(st.muted).child(k))
+                            d.child(div().text_size(px(11.0)).line_height(px(13.0)).font_weight(FontWeight::BOLD).text_color(st.muted).child(k))
                         })
                         .child(div().text_size(px(13.0)).line_height(px(15.5)).font_weight(FontWeight::SEMIBOLD).text_color(st.fg).whitespace_nowrap().child(title)),
                 )
@@ -497,8 +497,8 @@ impl Render for OsdView {
                         .bg(if b_on { st.badge_on_bg } else { st.badge_off_bg })
                         .border_1()
                         .border_color(if b_on { Hsla { a: 0.35, ..st.badge_on_fg } } else { st.border })
-                        .text_size(px(9.5))
-                        .line_height(px(11.5))
+                        .text_size(px(11.0))
+                        .line_height(px(13.0))
                         .font_weight(FontWeight::BOLD)
                         .text_color(if b_on { st.badge_on_fg } else { st.muted })
                         .child(b_txt),
@@ -528,8 +528,8 @@ impl Render for OsdView {
                                     .py(px(1.0))
                                     .rounded_full()
                                     .bg(Hsla { a: 0.14, ..st.accent })
-                                    .text_size(px(10.5))
-                                    .line_height(px(12.5))
+                                    .text_size(px(11.0))
+                                    .line_height(px(13.0))
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(st.accent)
                                     .child(t),

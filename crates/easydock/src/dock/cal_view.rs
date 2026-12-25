@@ -587,7 +587,7 @@ impl CalView {
                 .py(px(2.5))
                 .rounded_full()
                 .bg(if active { look.accent } else { look.pal.field_fill().hsla() })
-                .text_size(px(10.0))
+                .text_size(px(11.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(if active { look.on_accent } else { sec_col })
                 .cursor_pointer()

@@ -3189,4 +3189,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Mikrofon veya kamera kullanılıyor", "Microphone or camera in use"),
     ("Ekranı kapla", "Maximize"),
     ("Pencereyi küçült veya geri getir", "Minimize or restore the window"),
+    ("Ekran kartı", "Graphics card"),
+    ("Bellek", "Memory"),
+    ("Sıcaklık ve fanlar", "Temperature and fans"),
 ];
