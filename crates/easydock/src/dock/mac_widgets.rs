@@ -491,131 +491,92 @@ fn render_batteries(feed: &MacWidgetFeed) -> AnyElement {
         .py(px(12.0))
         .items_center()
         .justify_between()
-        .children((0..4usize).map(|idx| {
-            if let Some(dev) = feed.batteries.get(idx) {
-                let frac = f32::from(dev.percent) / 100.0;
-                let ring_col = if dev.charging {
-                    green
-                } else if dev.percent <= 10 {
-                    red
-                } else if dev.percent <= 25 {
-                    amber
-                } else if idx == 0 {
-                    green
-                } else {
-                    s.accent
-                };
-                let icon = device_icon(dev.kind);
-                let name = short_device_label(dev);
-                v_flex()
-                    .w(px(74.0))
-                    .items_center()
-                    .gap(px(5.0))
-                    .child(
-                        div()
-                            .relative()
-                            .size(px(58.0))
-                            .child(
-                                canvas(
-                                    move |_, _, _| {},
-                                    move |bounds, _, window, _| {
-                                        let cx_p = f32::from(bounds.origin.x) + f32::from(bounds.size.width) * 0.5;
-                                        let cy_p = f32::from(bounds.origin.y) + f32::from(bounds.size.height) * 0.5;
-                                        let r = f32::from(bounds.size.width) * 0.5 - 4.0;
-                                        paint_battery_arc(window, cx_p, cy_p, r, frac, track, ring_col);
-                                    },
-                                )
-                                .size_full(),
-                            )
-                            .child(
-                                div()
-                                    .absolute()
-                                    .inset_0()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .child(Icon::new(icon).size(px(20.0)).text_color(s.fg)),
-                            )
-                            .when(dev.charging, |d| {
-                                d.child(
-                                    div()
-                                        .absolute()
-                                        .right(px(0.0))
-                                        .bottom(px(0.0))
-                                        .size(px(16.0))
-                                        .rounded_full()
-                                        .bg(green)
-                                        .border_1()
-                                        .border_color(s.bg)
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .child(Icon::new(L::Zap).size(px(9.0)).text_color(rgb(0x09090B))),
-                                )
-                            }),
-                    )
-                    .child(
-                        v_flex()
-                            .w_full()
-                            .items_center()
-                            .gap(px(1.0))
-                            .child(
-                                div()
-                                    .text_size(px(13.0))
-                                    .line_height(px(14.5))
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(s.fg)
-                                    .child(format!("{}%", dev.percent)),
-                            )
-                            .child(
-                                div()
-                                    .max_w(px(72.0))
-                                    .truncate()
-                                    .text_size(px(9.0))
-                                    .line_height(px(10.5))
-                                    .text_color(s.muted)
-                                    .child(name),
-                            ),
-                    )
+        .when(feed.batteries.is_empty(), |d| d.justify_center().text_size(px(12.0)).text_color(s.muted).child("No devices with a battery"))
+        .children(feed.batteries.iter().take(4).enumerate().map(|(idx, dev)| {
+            let frac = f32::from(dev.percent) / 100.0;
+            let ring_col = if dev.charging {
+                green
+            } else if dev.percent <= 10 {
+                red
+            } else if dev.percent <= 25 {
+                amber
+            } else if idx == 0 {
+                green
             } else {
-                v_flex()
-                    .w(px(74.0))
-                    .items_center()
-                    .gap(px(5.0))
-                    .child(
-                        div()
-                            .relative()
-                            .size(px(58.0))
-                            .child(
-                                canvas(
-                                    move |_, _, _| {},
-                                    move |bounds, _, window, _| {
-                                        let cx_p = f32::from(bounds.origin.x) + f32::from(bounds.size.width) * 0.5;
-                                        let cy_p = f32::from(bounds.origin.y) + f32::from(bounds.size.height) * 0.5;
-                                        let r = f32::from(bounds.size.width) * 0.5 - 4.0;
-                                        paint_battery_arc(window, cx_p, cy_p, r, 0.0, track, track);
-                                    },
-                                )
-                                .size_full(),
+                s.accent
+            };
+            let icon = device_icon(dev.kind);
+            let name = short_device_label(dev);
+            v_flex()
+                .w(px(74.0))
+                .items_center()
+                .gap(px(5.0))
+                .child(
+                    div()
+                        .relative()
+                        .size(px(58.0))
+                        .child(
+                            canvas(
+                                move |_, _, _| {},
+                                move |bounds, _, window, _| {
+                                    let cx_p = f32::from(bounds.origin.x) + f32::from(bounds.size.width) * 0.5;
+                                    let cy_p = f32::from(bounds.origin.y) + f32::from(bounds.size.height) * 0.5;
+                                    let r = f32::from(bounds.size.width) * 0.5 - 4.0;
+                                    paint_battery_arc(window, cx_p, cy_p, r, frac, track, ring_col);
+                                },
                             )
-                            .child(
+                            .size_full(),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(Icon::new(icon).size(px(20.0)).text_color(s.fg)),
+                        )
+                        .when(dev.charging, |d| {
+                            d.child(
                                 div()
                                     .absolute()
-                                    .inset_0()
+                                    .right(px(0.0))
+                                    .bottom(px(0.0))
+                                    .size(px(16.0))
+                                    .rounded_full()
+                                    .bg(green)
+                                    .border_1()
+                                    .border_color(s.bg)
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .child(Icon::new(L::Bluetooth).size(px(16.0)).text_color(Hsla { a: 0.28, ..s.muted })),
-                            ),
-                    )
-                    .child(
-                        v_flex()
-                            .items_center()
-                            .gap(px(1.0))
-                            .child(div().text_size(px(12.0)).text_color(Hsla { a: 0.45, ..s.muted }).child("--"))
-                            .child(div().text_size(px(9.0)).text_color(Hsla { a: 0.45, ..s.muted }).child("Empty")),
-                    )
-            }
+                                    .child(Icon::new(L::Zap).size(px(9.0)).text_color(rgb(0x09090B))),
+                            )
+                        }),
+                )
+                .child(
+                    v_flex()
+                        .w_full()
+                        .items_center()
+                        .gap(px(1.0))
+                        .child(
+                            div()
+                                .text_size(px(13.0))
+                                .line_height(px(14.5))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(s.fg)
+                                .child(format!("{}%", dev.percent)),
+                        )
+                        .child(
+                            div()
+                                .max_w(px(72.0))
+                                .truncate()
+                                .text_size(px(9.0))
+                                .line_height(px(10.5))
+                                .text_color(s.muted)
+                                .child(name),
+                        ),
+                )
         }))
         .into_any_element()
 }
