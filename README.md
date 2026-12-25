@@ -200,6 +200,36 @@ Every flyout anchors directly below its trigger icon with matching material, blu
   </tr>
 </table>
 
+<details>
+<summary><strong>High-Resolution PNG Snapshots (Control Centre, Calendar, Notifications &amp; Dock Edge)</strong></summary>
+
+<br />
+
+<table>
+  <tr>
+    <td width="33%" align="center" valign="top">
+      <strong>Control Centre (PNG)</strong><br /><br />
+      <img src="assests/screenshots/Screenshot%202026-12-16%20013803.png" alt="EasyShell Control Centre high-res PNG" />
+    </td>
+    <td width="33%" align="center" valign="top">
+      <strong>Calendar &amp; Pomodoro (PNG)</strong><br /><br />
+      <img src="assests/screenshots/Screenshot%202026-12-16%20013807.png" alt="EasyShell Calendar high-res PNG" />
+    </td>
+    <td width="33%" align="center" valign="top">
+      <strong>Notifications Drawer (PNG)</strong><br /><br />
+      <img src="assests/screenshots/Screenshot%202026-12-16%20013814.png" alt="EasyShell Notifications high-res PNG" />
+    </td>
+  </tr>
+  <tr>
+    <td colspan="3" align="center" valign="top">
+      <strong>EasyPill Collapsed Capsule (PNG)</strong><br /><br />
+      <img src="assests/screenshots/Screenshot%202026-12-17%20223531.png" alt="EasyShell collapsed pill capsule snapshot" width="320" />
+    </td>
+  </tr>
+</table>
+
+</details>
+
 ### 4. EasyStats Menus, EasyBattery & EasyAwake
 Multi-threaded native Win32 telemetry with detailed drilldowns, **AlDente**-style battery conservation, and instant keep-awake.
 
