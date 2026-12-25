@@ -65,14 +65,81 @@ impl NoteTag {
     }
 }
 
+/// A note that is not the one on the card.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+struct Page {
+    text: String,
+    #[serde(default)]
+    tag: NoteTag,
+}
+
+/// The notes. `text` and `tag` are the one on the card (the To do widget reads it, and a file of one note reads as before).
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 struct NoteData {
     text: String,
     #[serde(default)]
     tag: NoteTag,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    before: Vec<Page>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    after: Vec<Page>,
     /// The file could not be read: nothing is written over it.
     #[serde(skip)]
     read_only: bool,
+}
+
+impl NoteData {
+    fn count(&self) -> usize {
+        self.before.len() + 1 + self.after.len()
+    }
+
+    fn pages(&self) -> Vec<Page> {
+        let here = Page { text: self.text.clone(), tag: self.tag };
+        self.before.iter().cloned().chain(std::iter::once(here)).chain(self.after.iter().cloned()).collect()
+    }
+
+    /// Puts note `at` of `pages` on the card. `pages` is not empty.
+    fn show(&mut self, mut pages: Vec<Page>, at: usize) {
+        let at = at.min(pages.len() - 1);
+        self.after = pages.split_off(at + 1);
+        let here = pages.pop().unwrap_or_default();
+        (self.text, self.tag) = (here.text, here.tag);
+        self.before = pages;
+    }
+
+    /// To the note before (`-1`) or after (`1`); they go round.
+    fn turn(&mut self, step: i32) {
+        let n = self.count() as i32;
+        let at = (self.before.len() as i32 + step).rem_euclid(n) as usize;
+        let pages = self.pages();
+        self.show(pages, at);
+    }
+
+    /// A new empty note after the last one. An empty last note is that already.
+    fn add(&mut self) {
+        let mut pages = self.pages();
+        if !pages.last().is_some_and(|p| p.text.is_empty()) {
+            pages.push(Page { text: String::new(), tag: self.tag });
+        }
+        let at = pages.len() - 1;
+        self.show(pages, at);
+    }
+
+    /// Takes the note on the card out (there must be another) and says where it was.
+    fn remove(&mut self) -> (usize, Page) {
+        let mut pages = self.pages();
+        let at = self.before.len();
+        let gone = pages.remove(at);
+        self.show(pages, at);
+        (at, gone)
+    }
+
+    fn restore(&mut self, at: usize, page: Page) {
+        let mut pages = self.pages();
+        let at = at.min(pages.len());
+        pages.insert(at, page);
+        self.show(pages, at);
+    }
 }
 
 struct NoteHost {
@@ -116,11 +183,11 @@ fn load_from(path: &std::path::Path, legacy: Option<&std::path::Path>) -> NoteDa
         }
         Err(e) => {
             log::warn!("note: the file cannot be read now: {e}");
-            return NoteData { text: String::new(), tag: NoteTag::Amber, read_only: true };
+            return NoteData { read_only: true, ..Default::default() };
         }
     }
     let text = legacy.and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
-    NoteData { text, tag: NoteTag::Amber, read_only: false }
+    NoteData { text, ..Default::default() }
 }
 
 fn save_data(data: &NoteData) {
@@ -248,24 +315,39 @@ impl NoteView {
             self.popup = Some(PopupGlass::start(self.hwnd, dark));
         }
         if self.editor.is_none() {
-            let editor = cx.new(|cx| TextareaState::new(window, cx).placeholder("Start typing or click + Task…"));
-            self._editor_events = Some(cx.subscribe_in(&editor, window, |me, editor, ev: &InputEvent, window, cx| {
-                if let InputEvent::Change = ev {
-                    me.typed(editor.clone(), window, cx);
-                }
-            }));
-            self.editor = Some(editor);
+            self.make_editor(window, cx);
         }
+        self.show_note(window, cx);
+        self.watch_escape(cx);
+    }
+
+    fn make_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let editor = cx.new(|cx| TextareaState::new(window, cx).placeholder("Start typing or click + Task…"));
+        self._editor_events = Some(cx.subscribe_in(&editor, window, |me, editor, ev: &InputEvent, window, cx| {
+            if let InputEvent::Change = ev {
+                me.typed(editor.clone(), window, cx);
+            }
+        }));
+        self.editor = Some(editor);
+    }
+
+    /// The note on the card: a note with tasks opens as a checklist, any other with the cursor in its text.
+    fn show_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.stale = true;
-        // (a note with tasks opens as a checklist, any other with the cursor in its text)
         if self.data.text.split('\n').any(|l| parse_line(l).0) {
             self.editing = false;
             window.focus(&self.focus, cx);
         } else {
             self.edit(None, window, cx);
         }
-        self.watch_escape(cx);
         cx.notify();
+    }
+
+    /// Another note is now on the card: it gets a text box of its own, so that Ctrl+Z cannot bring the other note's text into it.
+    fn turned(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        save_data(&self.data);
+        self.make_editor(window, cx);
+        self.show_note(window, cx);
     }
 
     fn close(&mut self, cx: &mut Context<Self>) {
@@ -324,6 +406,16 @@ impl NoteView {
         }
         if ks.modifiers.control && ks.key.eq_ignore_ascii_case("t") {
             self.insert_task(window, cx);
+            return;
+        }
+        if ks.modifiers.control && ks.key.eq_ignore_ascii_case("n") {
+            self.data.add();
+            self.turned(window, cx);
+            return;
+        }
+        if ks.modifiers.control && matches!(ks.key.as_str(), "pageup" | "pagedown") {
+            self.data.turn(if ks.key == "pageup" { -1 } else { 1 });
+            self.turned(window, cx);
             return;
         }
         if self.editing {
@@ -566,7 +658,26 @@ impl Render for NoteView {
                                     .justify_center()
                                     .cursor_pointer()
                                     .hover(move |s| s.bg(btn_hover))
-                                    .on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| {
+                                    .on_mouse_down(MouseButton::Left, cx.listener(|me, _, window, cx| {
+                                        // one of several notes goes as a whole
+                                        if me.data.count() > 1 {
+                                            let empty = me.data.text.is_empty();
+                                            let (at, gone) = me.data.remove();
+                                            me.turned(window, cx);
+                                            if !empty {
+                                                let note = cx.entity().downgrade();
+                                                let window = window.window_handle();
+                                                super::osd::offer_undo(cx, L::Trash, t!("Not silindi"), move |cx| {
+                                                    let _ = window.update(cx, |_, window, cx| {
+                                                        let _ = note.update(cx, |me, cx| {
+                                                            me.data.restore(at, gone);
+                                                            me.turned(window, cx);
+                                                        });
+                                                    });
+                                                });
+                                            }
+                                            return;
+                                        }
                                         if me.data.text.is_empty() {
                                             return;
                                         }
@@ -612,12 +723,44 @@ impl Render for NoteView {
                             .child(Icon::new(L::Check).size(px(11.0)).text_color(accent))
                             .child(div().text_size(px(11.0)).font_weight(FontWeight::MEDIUM).child("+ Task")),
                     )
-                    .child(
-                        div()
-                            .text_size(px(11.0))
-                            .text_color(secondary)
-                            .child("Ctrl+T task · Ctrl+V paste · Ctrl+C copy"),
-                    ),
+                    .child(div().flex_1())
+                    .child({
+                        let turner = |id: &'static str, icon: L, tip: &'static str| {
+                            div()
+                                .id(id)
+                                .size(px(22.0))
+                                .rounded(px(6.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(btn_hover))
+                                .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip).build(w, cx))
+                                .child(Icon::new(icon).size(px(12.0)).text_color(secondary))
+                        };
+                        let many = self.data.count() > 1;
+                        h_flex()
+                            .gap(px(2.0))
+                            .items_center()
+                            .when(many, |d| {
+                                d.child(turner("note-prev", L::ChevronLeft, "Previous note (Ctrl+PgUp)").on_mouse_down(MouseButton::Left, cx.listener(|me, _, window, cx| {
+                                    cx.stop_propagation();
+                                    me.data.turn(-1);
+                                    me.turned(window, cx);
+                                })))
+                                .child(div().text_size(px(11.0)).text_color(secondary).child(format!("{}/{}", self.data.before.len() + 1, self.data.count())))
+                                .child(turner("note-next", L::ChevronRight, "Next note (Ctrl+PgDn)").on_mouse_down(MouseButton::Left, cx.listener(|me, _, window, cx| {
+                                    cx.stop_propagation();
+                                    me.data.turn(1);
+                                    me.turned(window, cx);
+                                })))
+                            })
+                            .child(turner("note-new", L::Plus, "New note (Ctrl+N)").on_mouse_down(MouseButton::Left, cx.listener(|me, _, window, cx| {
+                                cx.stop_propagation();
+                                me.data.add();
+                                me.turned(window, cx);
+                            })))
+                    }),
             )
             .child(
                 div()
@@ -747,7 +890,29 @@ mod tests {
 
 #[cfg(test)]
 mod storage_tests {
-    use super::{NoteData, NoteTag, load_from, save_to};
+    use super::{NoteData, NoteTag, Page, load_from, save_to};
+
+    #[test]
+    fn notes_are_added_turned_removed_and_brought_back() {
+        let mut d = NoteData { text: "one".into(), ..Default::default() };
+        d.add();
+        assert_eq!((d.text.as_str(), d.count()), ("", 2));
+        d.add();
+        assert_eq!(d.count(), 2, "an empty last note is the new one already");
+        d.text = "two".into();
+        d.add();
+        d.text = "three".into();
+        d.turn(1);
+        assert_eq!(d.text, "one", "round to the first");
+        d.turn(1);
+        let (at, gone) = d.remove();
+        assert_eq!((at, gone.text.as_str(), d.text.as_str(), d.count()), (1, "two", "three", 2));
+        d.restore(at, gone);
+        assert_eq!(d.pages(), ["one", "two", "three"].map(|t| Page { text: t.into(), tag: NoteTag::Amber }));
+        assert_eq!(d.text, "two");
+        let file = serde_json::to_string(&d).unwrap();
+        assert_eq!(serde_json::from_str::<NoteData>(&file).unwrap().pages(), d.pages());
+    }
 
     #[test]
     fn a_broken_note_is_kept_aside_and_not_written_over() {
@@ -758,11 +923,11 @@ mod storage_tests {
         std::fs::write(&path, "{ half a no").unwrap();
         let note = load_from(&path, None);
         assert!(note.text.is_empty() && !note.read_only);
-        save_to(&path, &NoteData { text: "new".into(), tag: NoteTag::Amber, read_only: false });
+        save_to(&path, &NoteData { text: "new".into(), ..Default::default() });
         let kept: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         assert!(kept.iter().any(|n| n.starts_with("quick_notes.json.bozuk-")), "{kept:?}");
         assert_eq!(load_from(&path, None).text, "new");
-        save_to(&path, &NoteData { text: "lost".into(), tag: NoteTag::Amber, read_only: true });
+        save_to(&path, &NoteData { text: "lost".into(), read_only: true, ..Default::default() });
         assert_eq!(load_from(&path, None).text, "new");
         let _ = std::fs::remove_dir_all(&dir);
     }
