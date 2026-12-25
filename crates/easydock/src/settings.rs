@@ -3301,6 +3301,7 @@ struct SaveJob {
 
 /// Saves handed over and not yet done.
 static UNSAVED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static SAVE_FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Saves and tells the dock on one thread, in the order the changes were made. A thread for each change could write an older copy
 /// after a newer one, which then put the newer change back.
@@ -3316,7 +3317,7 @@ pub fn save_later(settings: Settings, switched_off: bool) {
                     job = SaveJob { switched_off: job.switched_off || next.switched_off, ..next };
                     taken += 1;
                 }
-                job.settings.save();
+                note_saved(job.settings.save());
                 crate::dock::control::sync_process(&job.settings, job.switched_off);
                 UNSAVED.fetch_sub(taken, Ordering::SeqCst);
             }
@@ -3328,6 +3329,16 @@ pub fn save_later(settings: Settings, switched_off: bool) {
         UNSAVED.fetch_sub(1, Ordering::SeqCst);
         log::warn!("settings: the save thread is gone");
     }
+}
+
+fn note_saved(saved: crate::settings_merge::Saved) {
+    use crate::settings_merge::Saved;
+    SAVE_FAILED.store(matches!(saved, Saved::Failed | Saved::Unreadable), Ordering::Relaxed);
+}
+
+/// The last save did not reach the file (it is tried again with the next change).
+pub fn save_failed() -> bool {
+    SAVE_FAILED.load(Ordering::Relaxed)
 }
 
 /// Before the process ends: waits, a few seconds at most, for the saves still to be done.

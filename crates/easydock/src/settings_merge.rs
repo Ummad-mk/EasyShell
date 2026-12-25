@@ -205,11 +205,15 @@ pub fn save_with(path: &Path, baseline: &Table, mine: &Table) -> Saved {
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let tmp = path.with_extension(format!("toml.{}.{}.tmp", std::process::id(), n));
-    if std::fs::write(&tmp, text).is_ok() && std::fs::rename(&tmp, path).is_ok() {
-        if replaced { Saved::ReplacedBroken } else { Saved::Wrote }
-    } else {
-        let _ = std::fs::remove_file(&tmp);
-        Saved::Failed
+    match std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, path)) {
+        Ok(()) => {
+            if replaced { Saved::ReplacedBroken } else { Saved::Wrote }
+        }
+        Err(e) => {
+            log::warn!("settings: could not be saved: {e}");
+            let _ = std::fs::remove_file(&tmp);
+            Saved::Failed
+        }
     }
 }
 

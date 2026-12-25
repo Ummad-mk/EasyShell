@@ -1197,15 +1197,20 @@ pub fn run_settings_app() {
 }
 
 /// The dock writes the settings too (a widget removed on the desktop, a tray icon moved): the Hub reads the file again when its
-/// date changes, so that it shows what is true and never writes an old value back.
+/// date changes, so that it shows what is true and never writes an old value back. It also shows when a save failed.
 fn follow_the_file(cx: &mut App) {
     fn stamp() -> Option<std::time::SystemTime> {
         std::fs::metadata(settings::path()?).ok()?.modified().ok()
     }
     cx.spawn(async move |cx| {
         let mut seen = stamp();
+        let mut failed = false;
         loop {
             cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
+            if settings::save_failed() != failed {
+                failed = !failed;
+                cx.update(|cx| cx.refresh_windows());
+            }
             let now = cx.background_executor().spawn(async { stamp() }).await;
             if now == seen {
                 continue;
@@ -1964,6 +1969,19 @@ impl Render for SettingsAppView {
                         .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("EasyShell Hub")),
                 ),
             )
+            .when(settings::save_failed(), |d| {
+                d.child(
+                    div()
+                        .id("sa-save-failed")
+                        .w_full()
+                        .px_4()
+                        .py_2()
+                        .bg(rgb(0xB3271A))
+                        .text_color(gpui_kit::white())
+                        .text_xs()
+                        .child("The last change could not be saved. Check that the EasyDock folder in AppData is not read-only; it is tried again with your next change."),
+                )
+            })
             .child(
                 h_flex()
                     .flex_1()
