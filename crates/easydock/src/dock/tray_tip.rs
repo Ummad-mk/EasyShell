@@ -264,6 +264,9 @@ fn show_now(key: IconKey, started: Instant, cx: &mut App) {
         let center_x = (anchor.rect.left + anchor.rect.right) / 2;
         let left = (center_x - pw / 2).clamp(work.left, (work.right - pw).max(work.left));
         Rect::from_xywh(left, top, pw, ph)
+    } else if host::middle_vertical(cx) && let Some(glass) = host::current_glass_rect_on(host::MonId::HOME, host::Kind::Middle, cx).filter(|g| g.covers(&anchor.rect)) {
+        // (an app of an upright dock: beside its icon, as its menu is)
+        super::app_menu::place_app_menu((anchor.rect.top + anchor.rect.bottom) / 2, glass, size, scale, host::side_size_on(host::MonId::HOME, cx), work, host::middle_edge(cx))
     } else if host::vertical(cx) && let Some(glass) = host::current_glass_rect_on(host::MonId::HOME, host::Kind::Right, cx).filter(|g| g.covers(&anchor.rect)) {
         rf_win::dock::preview::beside_icon((anchor.rect.top + anchor.rect.bottom) / 2, glass.left, size, scale, host::side_size_on(host::MonId::HOME, cx), work)
     } else {

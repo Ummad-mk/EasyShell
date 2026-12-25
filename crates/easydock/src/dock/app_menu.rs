@@ -148,7 +148,7 @@ fn ensure_window(island: &Rc<RefCell<IslandGlass>>, cx: &mut App) -> Option<(Win
     Some((handle, hwnd, true))
 }
 
-fn place_app_menu(anchor: i32, glass: Rect, size: (f32, f32), scale: f32, dock_size: f32, work: Rect, edge: rf_win::dock::layout::DockEdge) -> Rect {
+pub(super) fn place_app_menu(anchor: i32, glass: Rect, size: (f32, f32), scale: f32, dock_size: f32, work: Rect, edge: rf_win::dock::layout::DockEdge) -> Rect {
     match edge {
         rf_win::dock::layout::DockEdge::Left => {
             let gap = rf_win::dock::layout::px(rf_win::dock::panel::GAP, scale);

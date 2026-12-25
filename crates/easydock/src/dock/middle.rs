@@ -814,6 +814,24 @@ impl MiddleIsland {
         Some(screen_center_x(if host::middle_vertical(cx) { glass.top } else { glass.left }, x, w, host::env_on(self.mon, cx).unit()))
     }
 
+    /// The tooltip with the name of item `ix`, when it is an app that is not running.
+    fn idle_name(&self, ix: usize, cx: &mut Context<Self>) -> Option<super::tray_tip::Anchor> {
+        let Some(DockItem::App(a)) = self.items.get(ix) else { return None };
+        if a.running() || a.name.trim().is_empty() || !host::claim_active(self.mon, cx) || super::panel::is_open(cx) {
+            return None;
+        }
+        let center = self.icon_anchor_x(ix, cx)?.round() as i32;
+        let glass = host::visible_glass_rect_on(self.mon, Kind::Middle, cx)?;
+        // (an icon's width to each side: magnification moves the icon a little, and the tip must not close while the pointer is on it)
+        let half = (self.rest_items.get(ix)?.1 * host::env_on(self.mon, cx).unit()).round() as i32;
+        let rect = if host::middle_vertical(cx) {
+            rf_win::dock::layout::Rect::from_xywh(glass.left, center - half, glass.width(), half * 2)
+        } else {
+            rf_win::dock::layout::Rect::from_xywh(center - half, glass.top, half * 2, glass.height())
+        };
+        Some(super::tray_tip::Anchor { key: super::hover_anim::key(&format!("idle:{}", a.key)), text: a.name.clone(), rect, clear_top: glass.top })
+    }
+
     /// The wheel was turned over item `ix`: a running app's own sound level goes a step up or down for each notch (issue 21: "control
     /// volume level per app by scrolling over app icon"), and the icon shows the level for a moment. The level is the app's own, the one
     /// Windows' volume mixer shows; the system's level is not touched. An app that has played nothing has no level: the icon says so and
@@ -886,10 +904,14 @@ impl MiddleIsland {
             // (nor while a panel is open: the pointer did not come to the icon, the layout moved it there; issue 570)
             let info = info.filter(|_| !super::panel::is_open(cx));
             hover_preview::icon_hover(info, cx);
+            // an app that is not running has no preview: its name is shown instead
+            let tip = self.idle_name(ix, cx);
+            super::tray_tip::hover(tip, cx);
         } else if self.hover_ix == Some(ix) {
             // (a leave that arrives after the next icon's enter is not news)
             self.hover_ix = None;
             hover_preview::icon_hover(None, cx);
+            super::tray_tip::hover(None, cx);
         }
     }
 
@@ -934,6 +956,7 @@ impl MiddleIsland {
             super::panel::close(rf_win::dock::panel::CloseCause::ClickOutside, cx);
             host::force_active(self.mon, cx);
         }
+        super::tray_tip::press(cx);
         app_menu::open(app_menu::MenuRequest { app: app.clone(), icon: self.icon_for(ix, 18.0, cx), anchor_x, glass: self.glass.clone() }, cx);
     }
 
@@ -1096,6 +1119,7 @@ impl MiddleIsland {
         }
         // (a click answers the question a preview asks: it goes)
         hover_preview::clicked(cx);
+        super::tray_tip::press(cx);
         match self.items.get(ix).cloned() {
             Some(DockItem::App(app)) => self.click_app(ix, app, cx),
             Some(DockItem::Place(p)) => super::actions::open_place(p),
@@ -1217,6 +1241,7 @@ impl MiddleIsland {
         // (no preview, and none to come)
         self.hover_ix = None;
         hover_preview::icon_hover(None, cx);
+        super::tray_tip::hover(None, cx);
         self.watch_drag(cx);
         cx.notify();
     }
