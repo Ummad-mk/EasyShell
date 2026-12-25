@@ -34,6 +34,20 @@ pub struct BarStatsSummary {
     pub uptime_secs: u64,
 }
 
+impl BarStatsSummary {
+    /// What the bar draws of these numbers, as coarse as it draws them: two readings with the same value look the same.
+    fn shown(self) -> impl PartialEq {
+        let bar = |bps: u64, full: f32| (((bps as f32) / full).sqrt().clamp(0.08, 1.0) * 32.0).round() as u8;
+        (
+            (self.cpu_pct, self.ram_pct, self.gpu_pct, self.disk_pct, self.fps),
+            (bar(self.net_up_bps, 512.0 * 1024.0), bar(self.net_down_bps, 2.0 * 1024.0 * 1024.0)),
+            self.disk_read_bps + self.disk_write_bps > 2 * 1024 * 1024,
+            (self.temp_c.map(|t| t.round() as i32), self.power_w.map(|w| w.abs().round() as i32)),
+            self.uptime_secs / 60,
+        )
+    }
+}
+
 pub struct SysState {
     pub audio: Option<AudioSnapshot>,
     pub network: Option<NetworkSnapshot>,
@@ -174,7 +188,7 @@ pub fn start(right: Entity<RightIsland>, cx: &mut App) {
                 let _ = cx.update(|cx| {
                     let pending_pw = rf_win::sysstatus::toggles::is_power_pending();
                     let changed = cx.try_global::<SysState>().is_some_and(|s| {
-                        s.stats != next_stats
+                        s.stats.map(BarStatsSummary::shown) != next_stats.map(BarStatsSummary::shown)
                             || (!pending_pw && next_pwr.is_some_and(|pw| s.power_mode != pw.mode || s.energy_saver != pw.energy_saver))
                     });
                     if changed {
@@ -357,4 +371,18 @@ pub fn toggle_power_mode(cx: &mut App) {
         });
     })
     .detach();
+}
+
+#[cfg(test)]
+mod shown_tests {
+    use super::BarStatsSummary;
+
+    #[test]
+    fn numbers_that_look_the_same_do_not_redraw_the_bar() {
+        let a = BarStatsSummary { cpu_pct: 5, ram_pct: 40, gpu_pct: 0, disk_pct: 60, net_up_bps: 100, net_down_bps: 100, disk_read_bps: 0, disk_write_bps: 0, fps: None, temp_c: Some(50.2), power_w: Some(7.1), uptime_secs: 61 };
+        let b = BarStatsSummary { net_up_bps: 120, temp_c: Some(49.8), power_w: Some(6.9), uptime_secs: 119, ..a };
+        assert!(a.shown() == b.shown());
+        assert!(a.shown() != BarStatsSummary { cpu_pct: 6, ..a }.shown());
+        assert!(a.shown() != BarStatsSummary { uptime_secs: 120, ..a }.shown());
+    }
 }
