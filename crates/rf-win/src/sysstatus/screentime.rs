@@ -69,11 +69,18 @@ fn store_path() -> Option<PathBuf> {
 }
 
 fn load_store() -> StoreData {
-    let Some(path) = store_path() else { return StoreData::default() };
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|s| serde_json::from_str::<StoreData>(&s).ok())
-        .unwrap_or_default()
+    store_path().map_or_else(StoreData::default, |p| load_from(&p))
+}
+
+/// The history in `path`. A file that cannot be understood is kept aside: the next save would otherwise replace the whole history
+/// with an empty one.
+fn load_from(path: &std::path::Path) -> StoreData {
+    let Ok(text) = std::fs::read_to_string(path) else { return StoreData::default() };
+    serde_json::from_str::<StoreData>(&text).unwrap_or_else(|e| {
+        log::warn!("screen time: the history cannot be understood, it is kept aside: {e}");
+        rf_core::backup_corrupt(path);
+        StoreData::default()
+    })
 }
 
 fn save_store(data: &StoreData) {
@@ -82,7 +89,7 @@ fn save_store(data: &StoreData) {
         let _ = std::fs::create_dir_all(dir);
     }
     if let Ok(json) = serde_json::to_string(data) {
-        let _ = std::fs::write(path, json);
+        let _ = rf_core::write_atomic(&path, json.as_bytes());
     }
 }
 
