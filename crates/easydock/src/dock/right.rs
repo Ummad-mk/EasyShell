@@ -94,7 +94,7 @@ const STATUS_GLYPH: f32 = 18.0;
 /// its digits are.
 const BELL_BADGE_H: f32 = 14.0;
 const BELL_BADGE_PAD: f32 = 3.5;
-const BELL_BADGE_TEXT: f32 = 10.0;
+const BELL_BADGE_TEXT: f32 = 11.0;
 const BELL_BADGE_TOP: f32 = 0.0;
 const BELL_BADGE_RIGHT: f32 = 0.0;
 /// From this many notifications the badge reads "99+": a fourth digit would not fit inside the button.
@@ -890,7 +890,7 @@ fn awake_button(pal: Palette, emperor: bool, show_timer: bool, k: f32, vertical:
         )
         .child(Icon::new(L::Coffee).size(px(STATUS_GLYPH * k)).text_color(icon))
         .when_some(rem_min, |d, mins| {
-            d.child(div().text_size(px(10.5 * k)).font_weight(FontWeight::SEMIBOLD).text_color(icon).child(SharedString::from(format!("{mins}m"))))
+            d.child(div().text_size(px(11.0 * k)).font_weight(FontWeight::SEMIBOLD).text_color(icon).child(SharedString::from(format!("{mins}m"))))
         })
         .on_mouse_down(MouseButton::Left, cx.listener(move |_, _: &MouseDownEvent, _, cx| {
             cx.stop_propagation();
@@ -1225,6 +1225,13 @@ fn show_desktop_strip(pal: Palette, k: f32, vertical: bool, hbind: &super::hover
 
 /// The bar's buttons that are named by a tooltip (their hover key's tag, and the name).
 const BUTTON_NAMES: &[(&str, &str)] = &[
+    ("easybar-net-btn", "Ağ"),
+    ("easybar-ssd-btn", "Disk"),
+    ("easybar-mem-btn", "Bellek"),
+    ("easybar-cpu-btn", "İşlemci"),
+    ("easybar-gpu-btn", "Ekran kartı"),
+    ("easybar-sens-btn", "Sıcaklık ve fanlar"),
+    ("easybar-bat-btn", "Pil"),
     ("top-pill-start", "Başlat"),
     ("menubar-start-btn", "Başlat"),
     ("top-pill-search", "Ara"),
@@ -1870,23 +1877,12 @@ impl Render for RightIsland {
         let bat_snap = cx.try_global::<super::sysstate::SysState>().map(|s| s.battery);
         let easybar_stats_btns = menu_bar.then(|| {
             let meter_track = Hsla { a: 0.22, ..bar_icon_col };
-            let v_chars = |letters: &'static str, frac: f32, bar_col: Hsla| {
+            let v_chars = |picture: L, frac: f32, bar_col: Hsla| {
                 let f = frac.clamp(0.05, 1.0);
                 h_flex()
                     .gap(px(2.5))
                     .items_center()
-                    .child(
-                        v_flex()
-                            .items_center()
-                            .children(letters.chars().map(|ch| {
-                                div()
-                                    .text_size(px(6.5))
-                                    .line_height(px(6.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(Hsla { a: 0.85, ..bar_icon_col })
-                                    .child(ch.to_string())
-                            })),
-                    )
+                    .child(Icon::new(picture).size(px(12.0)).text_color(Hsla { a: 0.85, ..bar_icon_col }))
                     .child(
                         div()
                             .w(px(5.0))
@@ -1931,11 +1927,7 @@ impl Render for RightIsland {
                 let net_body = h_flex()
                     .gap(px(2.5))
                     .items_center()
-                    .child(
-                        v_flex().items_center().children("NET".chars().map(|ch| {
-                            div().text_size(px(6.5)).line_height(px(6.0)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.85, ..bar_icon_col }).child(ch.to_string())
-                        })),
-                    )
+                    .child(Icon::new(L::Network).size(px(12.0)).text_color(Hsla { a: 0.85, ..bar_icon_col }))
                     .child(
                         v_flex()
                             .w(px(5.5))
@@ -1958,7 +1950,7 @@ impl Render for RightIsland {
             let ssd_meter = tp_cfg.bar_show_stats_mem.then(|| {
                 let io_hot = bar_stats.is_some_and(|s| s.disk_read_bps + s.disk_write_bps > 2 * 1024 * 1024);
                 let col = if io_hot { rgb(0xF59E0B).into() } else { bar_icon_col };
-                meter_btn("easybar-ssd-btn", super::sysmon_panel::Tab::Combined, v_chars("SSD", disk_frac, col).into_any_element())
+                meter_btn("easybar-ssd-btn", super::sysmon_panel::Tab::Combined, v_chars(L::HardDrive, disk_frac, col).into_any_element())
             });
             let mem_pct = bar_stats.map_or(0, |s| s.ram_pct);
             let mem_meter = tp_cfg.bar_show_stats_mem.then(|| {
@@ -1969,9 +1961,9 @@ impl Render for RightIsland {
                     h_flex()
                         .gap(px(3.0))
                         .items_center()
-                        .child(v_chars("MEM", f32::from(mem_pct) / 100.0, col))
+                        .child(v_chars(L::MemoryStick, f32::from(mem_pct) / 100.0, col))
                         .when(tp_cfg.bar_show_stats_numbers, |d| {
-                            d.child(div().text_size(px(10.0)).font_weight(FontWeight::MEDIUM).text_color(bar_icon_col).child(format!("{mem_pct}%")))
+                            d.child(div().text_size(px(11.0)).font_weight(FontWeight::MEDIUM).text_color(bar_icon_col).child(format!("{mem_pct}%")))
                         })
                         .into_any_element(),
                 )
@@ -1985,16 +1977,16 @@ impl Render for RightIsland {
                     h_flex()
                         .gap(px(3.0))
                         .items_center()
-                        .child(v_chars("CPU", f32::from(cpu_pct) / 100.0, col))
+                        .child(v_chars(L::Cpu, f32::from(cpu_pct) / 100.0, col))
                         .when(tp_cfg.bar_show_stats_numbers, |d| {
-                            d.child(div().text_size(px(10.0)).font_weight(FontWeight::MEDIUM).text_color(bar_icon_col).child(format!("{cpu_pct}%")))
+                            d.child(div().text_size(px(11.0)).font_weight(FontWeight::MEDIUM).text_color(bar_icon_col).child(format!("{cpu_pct}%")))
                         })
                         .into_any_element(),
                 )
             });
             let gpu_pct = bar_stats.map_or(0, |s| s.gpu_pct);
             let gpu_meter = tp_cfg.bar_show_stats_cpu.then(|| {
-                meter_btn("easybar-gpu-btn", super::sysmon_panel::Tab::Combined, v_chars("GPU", f32::from(gpu_pct) / 100.0, bar_icon_col).into_any_element())
+                meter_btn("easybar-gpu-btn", super::sysmon_panel::Tab::Combined, v_chars(L::Gpu, f32::from(gpu_pct) / 100.0, bar_icon_col).into_any_element())
             });
             let sens_lbl = bar_stats
                 .and_then(|st| st.temp_c)
@@ -2070,8 +2062,8 @@ impl Render for RightIsland {
                     .gap(px(4.5))
                     .items_center()
                     .child(battery_glyph(&b, bat_col, 0.92))
-                    .child(div().text_size(px(10.5)).line_height(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(bat_col).child(pct_line))
-                    .child(div().text_size(px(9.5)).line_height(px(10.0)).font_weight(FontWeight::MEDIUM).text_color(Hsla { a: 0.78, ..bat_col }).child(status_line))
+                    .child(div().text_size(px(11.0)).line_height(px(13.0)).font_weight(FontWeight::SEMIBOLD).text_color(bat_col).child(pct_line))
+                    .child(div().text_size(px(11.0)).line_height(px(13.0)).font_weight(FontWeight::MEDIUM).text_color(Hsla { a: 0.78, ..bat_col }).child(status_line))
                     .into_any_element();
                 meter_btn("easybar-bat-btn", super::sysmon_panel::Tab::EasyBattery, body)
             });
@@ -2168,7 +2160,7 @@ impl Render for RightIsland {
                             super::panel_parts::open_uri("ms-settings:powersleep");
                         })
                         .child(Icon::new(pwr_icon).size(px(13.0)).text_color(pwr_col))
-                        .child(div().text_size(px(10.5)).font_weight(FontWeight::SEMIBOLD).text_color(pwr_col).child(pwr_tag))
+                        .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(pwr_col).child(pwr_tag))
                         .when(saver_on, |d| d.child(div().size(px(5.0)).rounded_full().bg(rgb(0x3fb950)))),
                 );
             }
@@ -2286,7 +2278,7 @@ impl Render for RightIsland {
                                 cx.stop_propagation();
                                 rf_win::dock::spaces::open_task_view();
                             })
-                            .child(div().text_size(px(10.0)).font_weight(FontWeight::SEMIBOLD).text_color(bar_icon_col).child(space.name)),
+                            .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(bar_icon_col).child(space.name)),
                     );
                 }
             }
@@ -2469,7 +2461,7 @@ impl Render for RightIsland {
                                                     .px(px(4.0))
                                                     .py(px(1.0))
                                                     .rounded(px(3.5))
-                                                    .text_size(px(9.0))
+                                                    .text_size(px(11.0))
                                                     .font_weight(FontWeight::SEMIBOLD)
                                                     .text_color(pill_accent),
                                                 super::hover_anim::key("easybar-media-src"),
@@ -2685,7 +2677,7 @@ impl Render for RightIsland {
                                         None,
                                         hover,
                                     )
-                                    .text_size(px(9.5))
+                                    .text_size(px(11.0))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(Hsla { a: 0.72, ..brand_fg })
                                     .on_mouse_down(MouseButton::Left, move |_, _, cx| {
@@ -2722,7 +2714,7 @@ impl Render for RightIsland {
                                                 pinned_top.then_some(hover),
                                                 hover,
                                             )
-                                            .text_size(px(9.5))
+                                            .text_size(px(11.0))
                                             .font_weight(FontWeight::MEDIUM)
                                             .text_color(if pinned_top {
                                                 if bar_emperor { rgb(super::look::EMPEROR_GOLD).into() } else { rgb(0x38BDF8).into() }

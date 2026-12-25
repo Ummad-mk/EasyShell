@@ -679,6 +679,8 @@ pub(super) fn ring_gauge(
     top_size: f32,
     sub_size: f32,
 ) -> impl IntoElement {
+    // (nothing below 11 px, however small the ring)
+    let (top_size, sub_size) = (top_size.max(11.0), sub_size.max(11.0));
     div()
         .relative()
         .w(px(size))
@@ -881,7 +883,7 @@ fn render_combined_tab(s: &Snapshot, hist: &VecDeque<(u8, u8)>, fahrenheit: bool
                 .w_full()
                 .items_center()
                 .justify_between()
-                .child(div().text_size(px(10.5)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.72, ..fg }).child("CPU"))
+                .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.72, ..fg }).child("CPU"))
                 .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(cpu_right)),
         )
         .child(cpu_history_chart(cpu_points, track))
@@ -895,16 +897,16 @@ fn render_combined_tab(s: &Snapshot, hist: &VecDeque<(u8, u8)>, fahrenheit: bool
                         .gap(px(5.0))
                         .items_center()
                         .child(div().w(px(7.0)).h(px(7.0)).rounded_full().bg(rgb(CYAN_RGB)))
-                        .child(div().text_size(px(10.5)).text_color(Hsla { a: 0.80, ..fg }).child("User"))
-                        .child(div().text_size(px(10.5)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(format!("{}%", s.cpu_user_pct))),
+                        .child(div().text_size(px(11.0)).text_color(Hsla { a: 0.80, ..fg }).child("User"))
+                        .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(format!("{}%", s.cpu_user_pct))),
                 )
                 .child(
                     h_flex()
                         .gap(px(5.0))
                         .items_center()
                         .child(div().w(px(7.0)).h(px(7.0)).rounded_full().bg(rgb(RED_RGB)))
-                        .child(div().text_size(px(10.5)).text_color(Hsla { a: 0.80, ..fg }).child("System"))
-                        .child(div().text_size(px(10.5)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(format!("{}%", s.cpu_system_pct))),
+                        .child(div().text_size(px(11.0)).text_color(Hsla { a: 0.80, ..fg }).child("System"))
+                        .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(format!("{}%", s.cpu_system_pct))),
                 ),
         )
         .child(section_divider(sep))
@@ -929,14 +931,14 @@ fn render_combined_tab(s: &Snapshot, hist: &VecDeque<(u8, u8)>, fahrenheit: bool
                     v_flex()
                         .flex_1()
                         .child(div().text_size(px(11.0)).font_weight(FontWeight::MEDIUM).text_color(fg).child("System Drive (C:)"))
-                        .child(div().text_size(px(10.0)).text_color(Hsla { a: 0.72, ..fg }).child(format!("{:.1} GB available", s.disk_free_gb))),
+                        .child(div().text_size(px(11.0)).text_color(Hsla { a: 0.72, ..fg }).child(format!("{:.1} GB available", s.disk_free_gb))),
                 )
                 .child(
                     v_flex()
                         .items_end()
                         .gap(px(2.0))
-                        .child(h_flex().gap(px(4.0)).items_center().child(div().text_size(px(9.5)).text_color(Hsla { a: 0.65, ..fg }).child(format_rate(s.disk_write_bps))).child(div().w(px(6.5)).h(px(6.5)).rounded_full().bg(rgb(RED_RGB))))
-                        .child(h_flex().gap(px(4.0)).items_center().child(div().text_size(px(9.5)).text_color(Hsla { a: 0.65, ..fg }).child(format_rate(s.disk_read_bps))).child(div().w(px(6.5)).h(px(6.5)).rounded_full().bg(rgb(CYAN_RGB)))),
+                        .child(h_flex().gap(px(4.0)).items_center().child(div().text_size(px(11.0)).text_color(Hsla { a: 0.65, ..fg }).child(format_rate(s.disk_write_bps))).child(div().w(px(6.5)).h(px(6.5)).rounded_full().bg(rgb(RED_RGB))))
+                        .child(h_flex().gap(px(4.0)).items_center().child(div().text_size(px(11.0)).text_color(Hsla { a: 0.65, ..fg }).child(format_rate(s.disk_read_bps))).child(div().w(px(6.5)).h(px(6.5)).rounded_full().bg(rgb(CYAN_RGB)))),
                 ),
         )
         .when(show_net, |d| {
@@ -952,13 +954,13 @@ fn render_combined_tab(s: &Snapshot, hist: &VecDeque<(u8, u8)>, fahrenheit: bool
                                 v_flex()
                                     .items_center()
                                     .child(div().text_size(px(12.0)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(format_rate(s.net_up_bps)))
-                                    .child(h_flex().gap(px(4.0)).items_center().child(div().w(px(6.5)).h(px(6.5)).rounded_full().bg(rgb(RED_RGB))).child(div().text_size(px(9.5)).text_color(Hsla { a: 0.75, ..fg }).child("Upload"))),
+                                    .child(h_flex().gap(px(4.0)).items_center().child(div().w(px(6.5)).h(px(6.5)).rounded_full().bg(rgb(RED_RGB))).child(div().text_size(px(11.0)).text_color(Hsla { a: 0.75, ..fg }).child("Upload"))),
                             )
                             .child(
                                 v_flex()
                                     .items_center()
                                     .child(div().text_size(px(12.0)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(format_rate(s.net_down_bps)))
-                                    .child(h_flex().gap(px(4.0)).items_center().child(div().w(px(6.5)).h(px(6.5)).rounded_full().bg(rgb(CYAN_RGB))).child(div().text_size(px(9.5)).text_color(Hsla { a: 0.75, ..fg }).child("Download"))),
+                                    .child(h_flex().gap(px(4.0)).items_center().child(div().w(px(6.5)).h(px(6.5)).rounded_full().bg(rgb(CYAN_RGB))).child(div().text_size(px(11.0)).text_color(Hsla { a: 0.75, ..fg }).child("Download"))),
                             ),
                     )
                     .child(net_history_chart(s.net_up_hist.clone(), s.net_down_hist.clone(), track)),
@@ -983,8 +985,8 @@ fn render_combined_tab(s: &Snapshot, hist: &VecDeque<(u8, u8)>, fahrenheit: bool
                         .w_full()
                         .items_center()
                         .justify_between()
-                        .child(div().text_size(px(9.5)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.68, ..fg }).child("BATTERY"))
-                        .child(div().text_size(px(10.5)).font_weight(FontWeight::MEDIUM).text_color(fg).child(bat_right)),
+                        .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.68, ..fg }).child("BATTERY"))
+                        .child(div().text_size(px(11.0)).font_weight(FontWeight::MEDIUM).text_color(fg).child(bat_right)),
                 )
                 .child(
                     div()
@@ -1137,7 +1139,7 @@ fn render_cpu_tab(s: &Snapshot, hist: &VecDeque<(u8, u8)>, fahrenheit: bool, all
                 .w_full()
                 .items_center()
                 .justify_between()
-                .child(div().text_size(px(10.5)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.72, ..fg }).child("CPU"))
+                .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.72, ..fg }).child("CPU"))
                 .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(cpu_right)),
         )
         .child(cpu_history_chart(hist.iter().copied().collect(), track))
@@ -1186,7 +1188,7 @@ fn render_cpu_tab(s: &Snapshot, hist: &VecDeque<(u8, u8)>, fahrenheit: bool, all
             v_flex()
                 .w_full()
                 .gap(px(3.0))
-                .child(div().text_size(px(9.5)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.62, ..fg }).child("PROCESSES"))
+                .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.62, ..fg }).child("PROCESSES"))
                 .children(s.top_cpu_procs.iter().take(5).enumerate().map(|(ix, p)| {
                     let pid = p.pid;
                     let asking = armed.is_some_and(|(a, at)| a == pid && at.elapsed() < END_CONFIRM);
@@ -1221,7 +1223,7 @@ fn render_cpu_tab(s: &Snapshot, hist: &VecDeque<(u8, u8)>, fahrenheit: bool, all
                                     }))
                                     .map(|d| {
                                         if asking {
-                                            d.px(px(4.0)).text_size(px(10.0)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(RED_RGB)).child("End?")
+                                            d.px(px(4.0)).text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(RED_RGB)).child("End?")
                                         } else {
                                             d.child(Icon::new(L::X).size(px(10.0)).text_color(Hsla { a: 0.65, ..fg }))
                                         }
@@ -1240,10 +1242,10 @@ fn render_cpu_tab(s: &Snapshot, hist: &VecDeque<(u8, u8)>, fahrenheit: bool, all
                         .w_full()
                         .items_center()
                         .justify_between()
-                        .child(div().text_size(px(9.5)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.62, ..fg }).child("GPU"))
+                        .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.62, ..fg }).child("GPU"))
                         .child(
                             div()
-                                .text_size(px(10.0))
+                                .text_size(px(11.0))
                                 .text_color(Hsla { a: 0.72, ..fg })
                                 .child(if s.gpu_name.is_empty() { "Integrated".into() } else { s.gpu_name.chars().take(26).collect::<String>() }),
                         ),
@@ -1325,7 +1327,7 @@ fn render_memory_tab(s: &Snapshot, fg: Hsla, track: Hsla, sep: Hsla) -> AnyEleme
             v_flex()
                 .w_full()
                 .gap(px(4.5))
-                .child(div().text_size(px(9.5)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.62, ..fg }).child("PROCESSES"))
+                .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.62, ..fg }).child("PROCESSES"))
                 .children(s.top_mem_procs.iter().take(5).map(|p| {
                     h_flex()
                         .w_full()
@@ -1384,7 +1386,7 @@ fn render_sensors_tab(s: &Snapshot, fahrenheit: bool, show_gpu_fan: bool, fg: Hs
                     v_flex()
                         .w_full()
                         .gap(px(3.5))
-                        .child(div().text_size(px(9.5)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.62, ..fg }).child("TEMPERATURE"))
+                        .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.62, ..fg }).child("TEMPERATURE"))
                         .when(s.sensors.is_empty(), |d| {
                             d.child(div().text_size(px(11.0)).text_color(Hsla { a: 0.60, ..fg }).child("No ACPI thermal zones exposed"))
                         })
@@ -1411,7 +1413,7 @@ fn render_sensors_tab(s: &Snapshot, fahrenheit: bool, show_gpu_fan: bool, fg: Hs
                         .w_full()
                         .gap(px(3.0))
                         .when(!fans.is_empty(), |d| {
-                            d.child(div().text_size(px(9.5)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.62, ..fg }).child("FANS")).children(fans.iter().map(|f| {
+                            d.child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.62, ..fg }).child("FANS")).children(fans.iter().map(|f| {
                                 h_flex()
                                     .w_full()
                                     .justify_between()
@@ -1419,7 +1421,7 @@ fn render_sensors_tab(s: &Snapshot, fahrenheit: bool, show_gpu_fan: bool, fg: Hs
                                     .child(div().text_size(px(11.0)).font_weight(FontWeight::MEDIUM).text_color(fg).child(format!("{:.0} {}", f.value, f.unit)))
                             }))
                         })
-                        .child(div().text_size(px(9.5)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.62, ..fg }).child("AMPERAGE"))
+                        .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.62, ..fg }).child("AMPERAGE"))
                         .child(kv_row("Battery", if b.present { format!("{:+.0} mA", b.current_a * 1000.0) } else { "--".into() }, fg)),
                 )
                 .child(section_divider(sep))
@@ -1427,7 +1429,7 @@ fn render_sensors_tab(s: &Snapshot, fahrenheit: bool, show_gpu_fan: bool, fg: Hs
                     v_flex()
                         .w_full()
                         .gap(px(3.0))
-                        .child(div().text_size(px(9.5)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.62, ..fg }).child("POWER"))
+                        .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.62, ..fg }).child("POWER"))
                         .when(s.power_rails.is_empty(), |d| d.child(kv_row("System", "--", fg)))
                         .children(s.power_rails.iter().map(|r| kv_row(r.name.clone(), format!("{:.1} {}", r.value, r.unit), fg))),
                 )
@@ -1436,7 +1438,7 @@ fn render_sensors_tab(s: &Snapshot, fahrenheit: bool, show_gpu_fan: bool, fg: Hs
                     v_flex()
                         .w_full()
                         .gap(px(3.0))
-                        .child(div().text_size(px(9.5)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.62, ..fg }).child("VOLTAGE"))
+                        .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.62, ..fg }).child("VOLTAGE"))
                         .when(s.voltage_rails.is_empty(), |d| d.child(kv_row("Battery", "--", fg)))
                         .children(s.voltage_rails.iter().map(|r| kv_row(r.name.clone(), format!("{:.2} {}", r.value, r.unit), fg))),
                 )
@@ -1445,7 +1447,7 @@ fn render_sensors_tab(s: &Snapshot, fahrenheit: bool, show_gpu_fan: bool, fg: Hs
                     v_flex()
                         .w_full()
                         .gap(px(3.0))
-                        .child(div().text_size(px(9.5)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.62, ..fg }).child("FREQUENCY"))
+                        .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.62, ..fg }).child("FREQUENCY"))
                         .child(kv_row("CPU Active", s.cpu_ghz.map_or_else(|| "--".into(), |g| format!("{g:.2} GHz")), fg))
                         .child(kv_row("CPU Max", s.cpu_max_ghz.map_or_else(|| "--".into(), |g| format!("{g:.2} GHz")), fg))
                         .when_some(s.gpu_ghz, |d, g| d.child(kv_row("Graphics", format!("{g:.2} GHz"), fg))),
@@ -1491,7 +1493,7 @@ fn tab_btn(
         .child(Icon::new(icon).size(px(12.5)).text_color(icon_col))
         .child(
             div()
-                .text_size(px(10.0))
+                .text_size(px(11.0))
                 .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
                 .text_color(icon_col)
                 .child(label),
@@ -1618,7 +1620,7 @@ impl Render for SysMonView {
                                     .child(Icon::new(L::Activity).size(px(10.5)).text_color(badge_fg))
                                     .child(
                                         div()
-                                            .text_size(px(10.0))
+                                            .text_size(px(11.0))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(badge_fg)
                                             .child(badge_label),
@@ -1704,7 +1706,7 @@ impl Render for SysMonView {
                     )
                     // What the last battery action did, or why it could not
                     .when_some(self.status_note.clone().filter(|_| self.tab == Tab::EasyBattery), |d, note| {
-                        d.child(div().w_full().flex_shrink_0().text_size(px(10.5)).text_color(Hsla { a: 0.80, ..fg }).child(note))
+                        d.child(div().w_full().flex_shrink_0().text_size(px(11.0)).text_color(Hsla { a: 0.80, ..fg }).child(note))
                     })
                     // Active Component View
                     .child(div().w_full().flex_1().min_h_0().overflow_hidden().flex().flex_col().child(body)),

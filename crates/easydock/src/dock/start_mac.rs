@@ -223,7 +223,7 @@ impl StartView {
                     .cursor_pointer()
                     .bg(if on { mac_blue } else { transparent_black() })
                     .when(!on, |d| d.hover(move |s| s.bg(chip_hover)))
-                    .text_size(px(10.8))
+                    .text_size(px(11.0))
                     .font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
                     .text_color(if on { gpui_kit::white() } else { secondary })
                     .on_mouse_down(MouseButton::Left, cx.listener(move |me, _, _, cx| {
@@ -390,7 +390,7 @@ impl StartView {
                             .min_w_0()
                             .gap(px(0.5))
                             .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(text).truncate().child(title))
-                            .child(div().text_size(px(10.2)).text_color(secondary).truncate().child(sub)),
+                            .child(div().text_size(px(11.0)).text_color(secondary).truncate().child(sub)),
                     )
                     .child(Icon::new(L::ChevronRight).size(px(13.0)).text_color(Hsla { a: 0.55, ..secondary })),
             );

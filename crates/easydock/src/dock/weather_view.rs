@@ -206,7 +206,7 @@ impl Render for WeatherView {
                     .bg(pill_bg)
                     .items_center()
                     .gap(px(1.0))
-                    .child(div().text_size(px(9.5)).text_color(secondary).child(k))
+                    .child(div().text_size(px(11.0)).text_color(secondary).child(k))
                     .child(div().text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).text_color(text).child(v))
             }))
         });
@@ -225,9 +225,9 @@ impl Render for WeatherView {
                         .py(px(4.0))
                         .items_center()
                         .gap(px(3.0))
-                        .child(div().text_size(px(9.5)).text_color(secondary).child(h.hour_label.clone()))
+                        .child(div().text_size(px(11.0)).text_color(secondary).child(h.hour_label.clone()))
                         .child(Icon::new(weather_icon(h.code, h.is_day)).size(px(14.0)).text_color(accent))
-                        .child(div().text_size(px(10.5)).font_weight(FontWeight::MEDIUM).text_color(text).child(fmt_temp(h.temp_c, temp_f)))
+                        .child(div().text_size(px(11.0)).font_weight(FontWeight::MEDIUM).text_color(text).child(fmt_temp(h.temp_c, temp_f)))
                 }))
         });
 
@@ -261,7 +261,7 @@ impl Render for WeatherView {
             .border_color(sep)
             .justify_between()
             .items_center()
-            .child(div().text_size(px(9.5)).text_color(secondary).child("Open-Meteo"))
+            .child(div().text_size(px(11.0)).text_color(secondary).child("Open-Meteo"))
             .child(
                 div()
                     .id("weather-pop-settings")
@@ -269,7 +269,7 @@ impl Render for WeatherView {
                     .py(px(3.0))
                     .rounded(px(6.0))
                     .bg(btn_bg)
-                    .text_size(px(10.5))
+                    .text_size(px(11.0))
                     .text_color(text)
                     .cursor_pointer()
                     .hover(move |s| s.bg(btn_hover))

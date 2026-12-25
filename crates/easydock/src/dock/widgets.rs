@@ -650,7 +650,7 @@ impl Render for WidgetView {
                         .child(Icon::new(L::LayoutGrid).size(px(10.0)).text_color(rgb(0xFFFFFF)))
                         .child(
                             div()
-                                .text_size(px(10.0))
+                                .text_size(px(11.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(rgb(0xFFFFFF))
                                 .child(if active_drag { "Moving · Hold Alt for free" } else { "Drag to move" }),

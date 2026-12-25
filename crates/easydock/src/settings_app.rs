@@ -639,7 +639,7 @@ fn interactive_mini_desktop_preview(p: &Palette, s: &Settings, view: WeakEntity<
                                 }
                             })
                             .child(div().text_size(px(9.)).font_weight(FontWeight::BOLD).text_color(rgb(0xFFFFFF)).child(format!("{pinned_count} Pinned")))
-                            .child(div().text_size(px(8.5)).text_color(rgba(0xFFFFFFAA)).child("EasyWidgets")),
+                            .child(div().text_size(px(11.0)).text_color(rgba(0xFFFFFFAA)).child("EasyWidgets")),
                     ),
             )
             .child(
@@ -883,7 +883,7 @@ fn accordion_toggle_card(
                     v_flex()
                         .gap(px(1.))
                         .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(p.text).child(title))
-                        .child(div().text_size(px(10.5)).text_color(p.text_secondary).child(summary)),
+                        .child(div().text_size(px(11.0)).text_color(p.text_secondary).child(summary)),
                 ),
         )
         .child(
@@ -1870,7 +1870,7 @@ impl Render for SettingsAppView {
                         .pt(px(if nav_elements.is_empty() { 2.0 } else { 10.0 }))
                         .pb(px(4.0))
                         .px_2p5()
-                        .text_size(px(10.0))
+                        .text_size(px(11.0))
                         .font_weight(FontWeight::BOLD)
                         .text_color(p.text_tertiary)
                         .child(grp)
@@ -2053,7 +2053,7 @@ impl Render for SettingsAppView {
                                                     .gap_1p5()
                                                     .items_center()
                                                     .child(div().size(px(6.5)).rounded_full().bg(if dock_on { rgb(0x22C55E) } else { rgb(0x64748B) }))
-                                                    .child(div().text_size(px(10.5)).text_color(p.text_secondary).child(format!("{} · v{}", if dock_on { "Active" } else { "Paused" }, env!("CARGO_PKG_VERSION")))),
+                                                    .child(div().text_size(px(11.0)).text_color(p.text_secondary).child(format!("{} · v{}", if dock_on { "Active" } else { "Paused" }, env!("CARGO_PKG_VERSION")))),
                                             ),
                                     ),
                             )
