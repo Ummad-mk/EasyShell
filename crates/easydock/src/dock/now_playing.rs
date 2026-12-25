@@ -130,7 +130,7 @@ pub fn hide(cx: &mut App) {
 
 fn show(mon: MonId, cx: &mut App) {
     let Some(glass) = host::visible_glass_rect_on(mon, Kind::Right, cx) else { return };
-    let Some((scale, work)) = host::home_work(cx) else { return };
+    let Some((scale, work)) = host::work_on(mon, cx) else { return };
     let island_glass = host::island_glass(Kind::Right, cx).unwrap_or_else(|| Rc::new(RefCell::new(IslandGlass::new())));
 
     let (cw, ch) = ((CARD_W * scale).round() as i32, (CARD_H * scale).round() as i32);

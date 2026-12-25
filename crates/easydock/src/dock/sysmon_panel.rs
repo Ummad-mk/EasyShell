@@ -309,7 +309,7 @@ pub fn hide(cx: &mut App) {
 
 fn show(mon: MonId, select_tab: Option<Tab>, cx: &mut App) {
     let Some(glass_rect) = host::visible_glass_rect_on(mon, Kind::Right, cx) else { return };
-    let Some((scale, work)) = host::home_work(cx) else { return };
+    let Some((scale, work)) = host::work_on(mon, cx) else { return };
     let island_glass = host::island_glass(Kind::Right, cx).unwrap_or_else(|| Rc::new(RefCell::new(IslandGlass::new())));
 
     let (snap, history, heat_on, heat_tripped, top_up_force, heat_note, sampler_arc) = {
