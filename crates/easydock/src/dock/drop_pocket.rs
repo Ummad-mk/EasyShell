@@ -281,7 +281,7 @@ impl Render for PocketView {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|_, ev: &KeyDownEvent, _, cx| {
                 if ev.keystroke.key == "escape" {
-                    dismiss(cx);
+                    cx.defer(dismiss);
                 }
             }))
             .w(px(CARD_W))
