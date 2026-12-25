@@ -15,7 +15,7 @@ use rf_win::sysstatus::world_clock::WorldCityTime;
 use rf_win::weather::{HourlyWeather, Observation};
 
 use super::plan::{WeatherPicture, weather_picture};
-use crate::settings::{MacWidgetId, ThemePref};
+use crate::settings::{MacWidgetId, ThemePref, WidgetSize};
 
 #[derive(Clone)]
 pub struct MacWidgetFeed {
@@ -192,8 +192,8 @@ pub fn mac_card_themed(id: MacWidgetId, feed: &MacWidgetFeed, width: f32, height
         .into_any_element()
 }
 
-pub fn render_widget(id: MacWidgetId, feed: &MacWidgetFeed) -> AnyElement {
-    let (w, h) = id.size();
+pub fn render_widget(id: MacWidgetId, size: WidgetSize, feed: &MacWidgetFeed) -> AnyElement {
+    let (w, h) = size.px();
     let body = match id {
         MacWidgetId::DigitalClock => render_digital_clock(feed),
         MacWidgetId::MonthCalendar => render_month_calendar(feed),
@@ -1147,8 +1147,10 @@ mod tests {
         for id in MacWidgetId::ALL {
             assert_eq!(bits & id.bit(), 0);
             bits |= id.bit();
-            let (w, h) = id.size();
-            assert!(w >= 160.0 && h >= 130.0);
+            for size in id.sizes() {
+                let (w, h) = size.px();
+                assert!(w >= 164.0 && h >= 164.0);
+            }
         }
         assert_eq!(bits, 0b0011_1111);
     }
