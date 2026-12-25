@@ -183,6 +183,10 @@ fn sync(cx: &mut App) {
             }
             keep
         });
+        // (a widget removed in the middle of its drag: its drag loop ends without clearing this, and the others would stay frozen)
+        if h.dragging.is_some_and(|d| !h.slots.iter().any(|s| s.id == d)) {
+            h.dragging = None;
+        }
     });
     for handle in removed {
         let _ = handle.update(cx, |_, window, _| window.remove_window());
@@ -617,11 +621,13 @@ impl Render for WidgetView {
                         .items_center()
                         .justify_center()
                         .cursor_pointer()
-                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                             cx.stop_propagation();
-                            window.remove_window();
-                            crate::settings::update(cx, |st| st.dock_widgets.set_desktop(id, false));
-                            cx.defer(|cx| super::widgets::on_settings(cx));
+                            // (after the click has finished: `sync` closes this very window)
+                            cx.defer(move |cx| {
+                                crate::settings::update(cx, |st| st.dock_widgets.set_desktop(id, false));
+                                super::widgets::on_settings(cx);
+                            });
                         })
                         .child(Icon::new(L::X).size(px(11.0)).text_color(rgb(0xFFFFFF))),
                 )
