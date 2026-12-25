@@ -111,7 +111,7 @@ enum QuickAction {
 impl StartView {
     /// Segmented macOS Tahoe pill header (`Launchpad` · `Apps` · `Actions`).
     pub(super) fn render_mac_tabs(&self, pal: Palette, theme: ThemePalette, cx: &mut Context<Self>) -> AnyElement {
-        let track_bg = if pal.mix < 0.5 { rgba(0xFFFFFF12).into() } else { rgba(0x0000000C).into() };
+        let track_bg: Hsla = if pal.mix < 0.5 { rgba(0xFFFFFF12).into() } else { rgba(0x0000000C).into() };
         let active_bg: Hsla = if pal.mix < 0.5 { rgba(0xFFFFFF24).into() } else { rgba(0xFFFFFFCC).into() };
         let text = pal.text().hsla();
         let secondary = pal.text_secondary().hsla();
@@ -175,7 +175,7 @@ impl StartView {
         let text = pal.text().hsla();
         let secondary = pal.text_secondary().hsla();
         let hover = pal.hover_fill().hsla();
-        let pill_bg = if pal.mix < 0.5 { rgba(0xFFFFFF10).into() } else { rgba(0x0000000A).into() };
+        let pill_bg: Hsla = if pal.mix < 0.5 { rgba(0xFFFFFF10).into() } else { rgba(0x0000000A).into() };
         let accent = theme.accent;
 
         let mut cat_row = h_flex()
@@ -290,7 +290,7 @@ impl StartView {
     pub(super) fn render_mac_actions(&mut self, pal: Palette, theme: ThemePalette, cx: &mut Context<Self>) -> AnyElement {
         let text = pal.text().hsla();
         let secondary = pal.text_secondary().hsla();
-        let card_bg = if pal.mix < 0.5 { rgba(0xFFFFFF10).into() } else { rgba(0x00000008).into() };
+        let card_bg: Hsla = if pal.mix < 0.5 { rgba(0xFFFFFF10).into() } else { rgba(0x00000008).into() };
         let card_hover = pal.hover_fill().hsla();
         let accent = theme.accent;
 
