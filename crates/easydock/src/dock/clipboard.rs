@@ -215,7 +215,7 @@ impl Render for ClipView {
                             .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                                 cx.stop_propagation();
                                 if clipboard::copy_entry_id(id).is_some() {
-                                    super::osd::show(super::osd::OsdKind::Toggle(L::Copy, "Copied from History", true));
+                                    super::osd::show(super::osd::OsdKind::Done(L::Copy, "Copied from History", true));
                                     cx.defer(dismiss);
                                 }
                             })

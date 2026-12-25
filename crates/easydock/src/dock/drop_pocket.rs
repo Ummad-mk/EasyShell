@@ -175,7 +175,7 @@ impl PocketView {
         }
         let existing: Vec<PathBuf> = files.into_iter().filter(|p| p.exists()).collect();
         if existing.is_empty() {
-            super::osd::show(super::osd::OsdKind::Toggle(L::Copy, "File Not Found", false));
+            super::osd::show(super::osd::OsdKind::Done(L::Copy, "File Not Found", false));
             return;
         }
         self.dragging = true;
@@ -203,11 +203,11 @@ impl PocketView {
                         } else {
                             "Copied Files from EasyPocket"
                         };
-                        super::osd::show(super::osd::OsdKind::Toggle(L::Copy, msg, true));
+                        super::osd::show(super::osd::OsdKind::Done(L::Copy, msg, true));
                     }
                 } else if let Ok(Err(e)) = res {
                     log::warn!("easypocket copy drag failed: {e}");
-                    super::osd::show(super::osd::OsdKind::Toggle(L::Copy, "Copy Drag Failed", false));
+                    super::osd::show(super::osd::OsdKind::Done(L::Copy, "Copy Drag Failed", false));
                 }
                 cx.notify();
             });
@@ -321,7 +321,7 @@ impl Render for PocketView {
                                 super::actions::open_in_explorer(first, true);
                             } else if let Some(txt) = p.fallback_text {
                                 rf_win::sysstatus::clipboard::copy_text_to_clipboard(&txt);
-                                super::osd::show(super::osd::OsdKind::Toggle(L::Copy, "Copied from EasyPocket", true));
+                                super::osd::show(super::osd::OsdKind::Done(L::Copy, "Copied from EasyPocket", true));
                             }
                         }
                     }

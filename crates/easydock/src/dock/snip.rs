@@ -174,9 +174,9 @@ impl Render for SnipView {
                         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                             cx.stop_propagation();
                             if rf_win::sysstatus::clipboard::copy_text_to_clipboard(&picked.0) {
-                                super::osd::show(super::osd::OsdKind::Toggle(L::Sparkles, "EasySnip Color Copied", true));
+                                super::osd::show(super::osd::OsdKind::Done(L::Sparkles, "EasySnip Color Copied", true));
                             } else {
-                                super::osd::show(super::osd::OsdKind::Toggle(L::Sparkles, "Copy Failed", false));
+                                super::osd::show(super::osd::OsdKind::Done(L::Sparkles, "Copy Failed", false));
                             }
                             dismiss(window, cx);
                         })
@@ -279,9 +279,9 @@ impl Render for SnipView {
                             .child(act_btn("snip-act-copy", L::Copy, "Copy", true).on_mouse_down(MouseButton::Left, move |_, window, cx| {
                                 cx.stop_propagation();
                                 if cap_copy.copy_crop_to_clipboard(sx, sy, sw, sh) {
-                                    super::osd::show(super::osd::OsdKind::Toggle(L::Scissors, "EasySnip Copied", true));
+                                    super::osd::show(super::osd::OsdKind::Done(L::Scissors, "EasySnip Copied", true));
                                 } else {
-                                    super::osd::show(super::osd::OsdKind::Toggle(L::Scissors, "Copy Failed", false));
+                                    super::osd::show(super::osd::OsdKind::Done(L::Scissors, "Copy Failed", false));
                                 }
                                 dismiss(window, cx);
                             }))
@@ -306,14 +306,14 @@ impl Render for SnipView {
                                             match res {
                                                 Ok(txt) if !txt.is_empty() => {
                                                     rf_win::sysstatus::clipboard::copy_text_to_clipboard(&txt);
-                                                    super::osd::show(super::osd::OsdKind::Toggle(L::FileText, "EasySnip OCR Copied", true));
+                                                    super::osd::show(super::osd::OsdKind::Done(L::FileText, "EasySnip OCR Copied", true));
                                                 }
                                                 Ok(_) => {
-                                                    super::osd::show(super::osd::OsdKind::Toggle(L::FileText, "No Text Detected", false));
+                                                    super::osd::show(super::osd::OsdKind::Done(L::FileText, "No Text Detected", false));
                                                 }
                                                 Err(e) => {
                                                     log::warn!("easysnip ocr failed: {e}");
-                                                    super::osd::show(super::osd::OsdKind::Toggle(L::FileText, "OCR Failed", false));
+                                                    super::osd::show(super::osd::OsdKind::Done(L::FileText, "OCR Failed", false));
                                                 }
                                             }
                                             close(cx);
@@ -330,10 +330,10 @@ impl Render for SnipView {
                                 cx.spawn(async move |cx| {
                                     let res = cx.background_executor().spawn(async move { cap.save_crop_png(sx, sy, sw, sh, &out) }).await;
                                     match res {
-                                        Ok(()) => super::osd::show(super::osd::OsdKind::Toggle(L::Download, "EasySnip Saved", true)),
+                                        Ok(()) => super::osd::show(super::osd::OsdKind::Done(L::Download, "EasySnip Saved", true)),
                                         Err(e) => {
                                             log::warn!("easysnip save failed: {e}");
-                                            super::osd::show(super::osd::OsdKind::Toggle(L::Download, "Save Failed", false));
+                                            super::osd::show(super::osd::OsdKind::Done(L::Download, "Save Failed", false));
                                         }
                                     }
                                 })
