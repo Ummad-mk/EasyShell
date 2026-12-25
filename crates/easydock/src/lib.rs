@@ -107,6 +107,15 @@ pub(crate) fn log_drive_holders(letter: char) {
 }
 
 pub fn run_dock() {
+    if std::env::args().nth(1).as_deref() == Some(shell::restart::NOTICE_ARG) {
+        shell::restart::notice();
+        return;
+    }
+    if std::env::args().nth(1).as_deref() == Some(shell::restart::AFTER_CRASH_ARG) {
+        // the one that panicked is still ending: taken for a running dock, it would make this one leave
+        let _ = rf_win::single_instance::wait_until_gone(dock::control::APP);
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
     if std::env::args().nth(1).as_deref() == Some(rf_win::inputlang::SETTINGS_ARG) {
         let rest: Vec<String> = std::env::args().skip(2).collect();
         std::process::exit(rf_win::inputlang::settings_helper_main(&rest));
@@ -141,6 +150,7 @@ pub fn run_dock() {
     std::panic::set_hook(Box::new(move |info| {
         shell::exits::on_panic(info);
         prev_hook(info);
+        shell::restart::after_panic();
     }));
     rf_win::window::set_app_id("com.easydock.app");
     rf_win::shell::suppress_critical_error_dialogs();
