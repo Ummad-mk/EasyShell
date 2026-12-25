@@ -3273,4 +3273,6 @@ pub const EN: &[(&str, &str)] = &[
     ("Daha az", "Show less"),
     ("Daha fazla", "Show more"),
     ("Bu programın bildirimlerini kaldır", "Clear this app's notifications"),
+    ("Pencere menüsü", "Window menu"),
+    ("Simge durumuna küçült", "Minimise"),
 ];

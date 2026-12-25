@@ -34,6 +34,7 @@ use rf_win::dock::status_order::{self, Status};
 use rf_win::dock::tray_strip::{self as ts, PointerButton, Press, Step};
 
 use super::backdrop::IslandGlass;
+use crate::t;
 use super::host::{Kind, MonId};
 use super::look::Palette;
 use super::plan;
@@ -1253,7 +1254,7 @@ const BUTTON_NAMES: &[(&str, &str)] = &[
     ("easybar-media-play", "Oynat veya duraklat"),
     ("easybar-media-next", "Sonraki parça"),
     ("menubar-brand-btn", "EasyShell ayarları"),
-    ("menubar-fg-app", "Pencereyi küçült veya geri getir"),
+    ("menubar-fg-app", "Pencere menüsü"),
     ("menubar-snap-l", "Sola yasla"),
     ("menubar-snap-r", "Sağa yasla"),
     ("menubar-snap-t", "Üst yarıya yasla"),
@@ -1263,6 +1264,33 @@ const BUTTON_NAMES: &[(&str, &str)] = &[
     ("menubar-snap-pin", "Her zaman üstte"),
     ("dock-awake", "EasyAwake"),
 ];
+
+/// The menu of the program named on the bar: what can be done with the window in front.
+fn window_menu(hwnd: isize, at: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    use crate::fluent_menu::{Item, Menu, MenuIcon};
+    use rf_win::dock::winops::{self, SnapSide};
+    let snap = |label: &'static str, icon: L, side: SnapSide| Item::action(label, MenuIcon::Lucide(icon), move |_, _| winops::snap_window(hwnd, side));
+    let items = vec![
+        Item::action(t!("Simge durumuna küçült"), MenuIcon::Lucide(L::Minus), move |_, _| winops::toggle_minimize_hwnd(hwnd)),
+        snap(t!("Ekranı kapla"), L::Maximize2, SnapSide::Maximize),
+        snap(t!("Sola yasla"), L::PanelLeft, SnapSide::Left),
+        snap(t!("Sağa yasla"), L::PanelRight, SnapSide::Right),
+        snap(t!("Ortala"), L::Square, SnapSide::Center),
+        Item::action(t!("Her zaman üstte"), MenuIcon::Lucide(L::Pin), move |_, cx| {
+            let on = winops::toggle_always_on_top(hwnd);
+            super::osd::show(super::osd::OsdKind::Toggle(L::Pin, "Always on Top", on));
+            cx.refresh_windows();
+        })
+        .checked(winops::is_always_on_top(hwnd)),
+        Item::Separator,
+        Item::action(t!("Kapat"), MenuIcon::Lucide(L::X), move |_, _| {
+            if let Some(w) = winops::WinRef::of(hwnd) {
+                winops::close_window(w);
+            }
+        }),
+    ];
+    crate::fluent_menu::show(Menu { quick: Vec::new(), items }, at, window, cx);
+}
 
 fn button_name(id: u64) -> Option<&'static str> {
     BUTTON_NAMES.iter().find(|(tag, _)| super::hover_anim::key(tag) == id).map(|(_, name)| crate::i18n::t(name))
@@ -2658,9 +2686,9 @@ impl Render for RightIsland {
                             .text_size(px(11.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(brand_fg)
-                            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                            .on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, window, cx| {
                                 cx.stop_propagation();
-                                rf_win::dock::winops::toggle_minimize_hwnd(hwnd);
+                                window_menu(hwnd, ev.position, window, cx);
                             })
                             .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(title)),
                     )

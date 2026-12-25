@@ -19722,5 +19722,17 @@
   "key": "Bu programın bildirimlerini kaldır",
   "tr": "Bu programın bildirimlerini kaldır",
   "en": "Clear this app's notifications"
+ },
+ {
+  "id": "6e13d67c",
+  "key": "Pencere menüsü",
+  "tr": "Pencere menüsü",
+  "en": "Window menu"
+ },
+ {
+  "id": "1b9751ca",
+  "key": "Simge durumuna küçült",
+  "tr": "Simge durumuna küçült",
+  "en": "Minimise"
  }
 ]
