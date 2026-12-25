@@ -2848,9 +2848,8 @@ pub(crate) fn select_active_media_pill(
     grace: Option<&(std::time::Instant, rf_win::sysstatus::media::MediaSnapshot)>,
     now: std::time::Instant,
 ) -> Option<rf_win::sysstatus::media::MediaSnapshot> {
-    let is_active = |m: &rf_win::sysstatus::media::MediaSnapshot| {
-        m.session.as_ref().is_some_and(|s| s.playing && !s.title.trim().is_empty())
-    };
+    // paused counts too: the button is how the music is resumed
+    let is_active = |m: &rf_win::sysstatus::media::MediaSnapshot| m.session.as_ref().is_some_and(|s| !s.title.trim().is_empty());
     if let Some(m) = live.filter(|m| is_active(m)) {
         return Some(m.clone());
     }
@@ -2879,7 +2878,7 @@ impl RightIsland {
 
     fn on_sysstate_changed(&mut self, cx: &mut Context<Self>) {
         let live = cx.try_global::<super::sysstate::SysState>().and_then(|s| s.media.clone());
-        let active = live.as_ref().filter(|m| m.session.as_ref().is_some_and(|s| s.playing && !s.title.trim().is_empty()));
+        let active = live.as_ref().filter(|m| m.session.as_ref().is_some_and(|s| !s.title.trim().is_empty()));
         if let Some(m) = active {
             self.media_last_playing = Some(m.clone());
             self.media_grace = None;
@@ -2997,14 +2996,14 @@ mod tests {
         };
         assert!(super::select_active_media_pill(None, None, now).is_none());
         let paused = make("Track", false);
-        assert!(super::select_active_media_pill(Some(&paused), None, now).is_none(), "paused without grace must hide");
+        assert!(super::select_active_media_pill(Some(&paused), None, now).is_some(), "a paused track keeps the button");
         let empty = make("   ", true);
         assert!(super::select_active_media_pill(Some(&empty), None, now).is_none(), "blank title must hide");
         let playing = make("Song", true);
         assert!(super::select_active_media_pill(Some(&playing), None, now).is_some());
         let grace = (now + std::time::Duration::from_millis(800), make("Song", false));
-        assert!(super::select_active_media_pill(Some(&paused), Some(&grace), now).is_some(), "grace holds pill briefly across track switches");
+        assert!(super::select_active_media_pill(Some(&empty), Some(&grace), now).is_some(), "grace holds pill briefly across track switches");
         let expired = (now - std::time::Duration::from_millis(10), make("Song", false));
-        assert!(super::select_active_media_pill(Some(&paused), Some(&expired), now).is_none(), "expired grace must hide");
+        assert!(super::select_active_media_pill(None, Some(&expired), now).is_none(), "expired grace must hide");
     }
 }

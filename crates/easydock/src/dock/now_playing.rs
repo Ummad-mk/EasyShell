@@ -85,10 +85,10 @@ pub fn has_active_media(cx: &App) -> bool {
     cx.try_global::<super::sysstate::SysState>()
         .and_then(|s| s.media.as_ref())
         .and_then(|m| m.session.as_ref())
-        .is_some_and(|s| s.playing && !s.title.trim().is_empty())
+        .is_some_and(|s| !s.title.trim().is_empty())
 }
 
-/// Dismisses the popup automatically if playback stopped past the pause grace window.
+/// Dismisses the popup when there is no track any more (the player was closed).
 pub fn dismiss_if_idle(cx: &mut App) {
     if is_open(cx) && !has_active_media(cx) {
         hide(cx);
