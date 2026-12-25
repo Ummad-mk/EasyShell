@@ -3,6 +3,7 @@
 //! file (or all staged files at once) back out to any folder to **COPY** (`DROPEFFECT_COPY` only —
 //! never cut/move). Originals remain safely staged in EasyPocket.
 
+use crate::t;
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -70,8 +71,14 @@ impl PocketStore {
         self.items.retain(|i| i.id != id);
     }
 
-    pub fn clear(&mut self) {
-        self.items.clear();
+    pub fn clear(&mut self) -> Vec<StagedItem> {
+        std::mem::take(&mut self.items)
+    }
+
+    /// Puts cleared items back, after what was dropped in since.
+    pub fn restore(&mut self, gone: Vec<StagedItem>) {
+        self.items.extend(gone);
+        self.items.truncate(24);
     }
 
     pub fn items(&self) -> &[StagedItem] {
@@ -403,7 +410,14 @@ impl Render for PocketView {
                                         .hover(move |s| s.bg(btn_hover).border_color(sep).text_color(text))
                                         .on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| {
                                             cx.stop_propagation();
-                                            me.store.clear();
+                                            let gone = me.store.clear();
+                                            let pocket = cx.weak_entity();
+                                            super::osd::offer_undo(cx, L::Trash, t!("Cep boşaltıldı"), move |cx| {
+                                                let _ = pocket.update(cx, |me, cx| {
+                                                    me.store.restore(gone);
+                                                    cx.notify();
+                                                });
+                                            });
                                             cx.notify();
                                         }))
                                         .child("Clear"),

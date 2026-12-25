@@ -2,6 +2,7 @@
 //! typing cursor, interactive checkboxes (`[ ]` / `[x]`), color tags, word/task counter, and JSON
 //! auto-save (`%APPDATA%\rustyfiles\quick_notes.json`).
 
+use crate::t;
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -135,6 +136,7 @@ fn save_to(path: &std::path::Path, data: &NoteData) {
         && let Err(e) = rf_core::write_atomic(path, raw.as_bytes())
     {
         log::warn!("note: could not be saved: {e}");
+        super::osd::failed(t!("Not kaydedilemedi"), e);
     }
 }
 
@@ -527,8 +529,20 @@ impl Render for NoteView {
                                     .cursor_pointer()
                                     .hover(move |s| s.bg(btn_hover))
                                     .on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| {
-                                        me.data.text.clear();
+                                        if me.data.text.is_empty() {
+                                            return;
+                                        }
+                                        let gone = std::mem::take(&mut me.data.text);
                                         save_data(&me.data);
+                                        let note = cx.weak_entity();
+                                        super::osd::offer_undo(cx, L::Trash, t!("Not silindi"), move |cx| {
+                                            let _ = note.update(cx, |me, cx| {
+                                                // (what was typed since stays, under the text that comes back)
+                                                me.data.text = if me.data.text.is_empty() { gone } else { format!("{gone}\n{}", me.data.text) };
+                                                save_data(&me.data);
+                                                cx.notify();
+                                            });
+                                        });
                                         cx.notify();
                                     }))
                                     .child(Icon::new(L::Trash).size(px(12.0)).text_color(secondary)),

@@ -65,6 +65,17 @@ pub fn open_dock_settings_app(cx: &mut gpui_kit::App) {
     crate::settings_app::open_window(cx);
 }
 
+/// What became of opening `what` through the shell: a failure, or no answer in time (`None`), is shown with its reason.
+pub(super) fn report_open<T>(done: Option<anyhow::Result<T>>, what: &str) {
+    let why = match done {
+        Some(Ok(_)) => return,
+        Some(Err(e)) => e.root_cause().to_string(),
+        None => t!("Windows yanıt vermedi").to_string(),
+    };
+    log::warn!("dock: cannot open {what}: {why}");
+    super::osd::failed(t!("Açılamadı"), why);
+}
+
 pub fn open_place(place: Place) {
     std::thread::spawn(move || {
         let arg = match place {
