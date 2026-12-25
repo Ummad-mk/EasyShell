@@ -85,6 +85,7 @@ mod notif_model;
 mod notif_state;
 mod notif_view;
 mod now_playing;
+mod np_model;
 mod own_pins;
 pub(crate) mod parts;
 pub(crate) mod parts_status;
