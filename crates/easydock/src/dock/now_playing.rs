@@ -157,7 +157,7 @@ fn show(mon: MonId, cx: &mut App) {
                     let hwnd = crate::look::window::hwnd_of(window);
                     let _ = island::make_popup(hwnd);
                     cx.observe_global::<super::sysstate::SysState>(NpView::heard).detach();
-                    NpView::new(hwnd, ig)
+                    NpView::new(hwnd, ig, cx.focus_handle())
                 },
                 cx,
             ) else {
@@ -186,6 +186,7 @@ fn show(mon: MonId, cx: &mut App) {
         v.island = island_glass;
         let dark = if emp { emp_dark } else { v.island.borrow().dark() };
         v.open(dark, cx);
+        window.focus(&v.focus, cx);
         window.refresh();
     });
     if hwnd != 0 {
@@ -240,7 +241,39 @@ fn art_image(a: &media::Artwork) -> Option<Arc<RenderImage>> {
     Some(Arc::new(RenderImage::new(vec![image::Frame::new(buf)])))
 }
 
+/// How far an arrow key or one notch of the wheel moves the track, ms.
+const SEEK_STEP: i64 = 5_000;
+
+/// What a key does on the card.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum CardKey {
+    PlayPause,
+    /// Move the track by this many ms.
+    Seek(i64),
+    /// Move the volume slider by this much (the slider runs from 0 to 1).
+    Volume(f32),
+    Close,
+}
+
+fn card_key(key: &str) -> Option<CardKey> {
+    match key {
+        "space" => Some(CardKey::PlayPause),
+        "left" => Some(CardKey::Seek(-SEEK_STEP)),
+        "right" => Some(CardKey::Seek(SEEK_STEP)),
+        "up" => Some(CardKey::Volume(0.05)),
+        "down" => Some(CardKey::Volume(-0.05)),
+        "escape" => Some(CardKey::Close),
+        _ => None,
+    }
+}
+
+/// The place `by` ms from `from`, inside a track of `total` ms.
+fn seek_to(from: u64, by: i64, total: u64) -> u64 {
+    from.saturating_add_signed(by).min(total)
+}
+
 struct NpView {
+    focus: FocusHandle,
     hwnd: isize,
     island: Rc<RefCell<IslandGlass>>,
     popup: Option<PopupGlass>,
@@ -259,8 +292,9 @@ struct NpView {
 }
 
 impl NpView {
-    fn new(hwnd: isize, island: Rc<RefCell<IslandGlass>>) -> Self {
+    fn new(hwnd: isize, island: Rc<RefCell<IslandGlass>>, focus: FocusHandle) -> Self {
         NpView {
+            focus,
             hwnd,
             island,
             popup: None,
@@ -753,6 +787,18 @@ impl Render for NpView {
         };
         div()
             .id("now-playing-dialog-card")
+            .track_focus(&self.focus)
+            .on_key_down(move |ev: &KeyDownEvent, _, cx| {
+                let Some(action) = card_key(ev.keystroke.key.as_str()) else { return };
+                cx.stop_propagation();
+                match action {
+                    CardKey::PlayPause => super::sysstate::media_transport(Transport::PlayPause, cx),
+                    CardKey::Seek(by) if can_seek && dur_ms_val > 0 => super::sysstate::media_seek(seek_to(cur_pos, by, dur_ms_val), cx),
+                    CardKey::Seek(_) => {}
+                    CardKey::Volume(by) => audio::set_volume((vol_frac + by).clamp(0.0, 1.0)),
+                    CardKey::Close => cx.defer(hide),
+                }
+            })
             .size_full()
             .bg(card_bg)
             .border_1()
@@ -888,6 +934,15 @@ impl Render for NpView {
                                     .h(px(14.0))
                                     .flex()
                                     .items_center()
+                                    .when(can_seek && dur_ms_val > 0, |d| {
+                                        d.on_scroll_wheel(move |ev: &ScrollWheelEvent, _, cx| {
+                                            cx.stop_propagation();
+                                            let up = f32::from(ev.delta.pixel_delta(px(20.0)).y);
+                                            if up != 0.0 {
+                                                super::sysstate::media_seek(seek_to(cur_pos, if up > 0.0 { SEEK_STEP } else { -SEEK_STEP }, dur_ms_val), cx);
+                                            }
+                                        })
+                                    })
                                     .when(scrub_on && can_seek && dur_ms_val > 0, |d| {
                                         d.cursor_pointer().on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, _, cx| {
                                             cx.stop_propagation();
@@ -1176,5 +1231,19 @@ impl Render for NpView {
                     ),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod key_tests {
+    use super::{CardKey, card_key, seek_to};
+
+    #[test]
+    fn keys_control_the_track_and_seeking_stays_inside_it() {
+        assert_eq!(card_key("space"), Some(CardKey::PlayPause));
+        assert_eq!(card_key("left"), Some(CardKey::Seek(-5_000)));
+        assert_eq!(card_key("a"), None);
+        assert_eq!(seek_to(2_000, -5_000, 60_000), 0);
+        assert_eq!(seek_to(58_000, 5_000, 60_000), 60_000);
     }
 }
