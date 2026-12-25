@@ -68,6 +68,9 @@ struct NoteData {
     text: String,
     #[serde(default)]
     tag: NoteTag,
+    /// The file could not be read: nothing is written over it.
+    #[serde(skip)]
+    read_only: bool,
 }
 
 struct NoteHost {
@@ -88,23 +91,50 @@ fn legacy_path() -> Option<PathBuf> {
 }
 
 fn load_data() -> NoteData {
-    if let Some(p) = data_path()
-        && let Ok(raw) = std::fs::read_to_string(&p)
-        && let Ok(d) = serde_json::from_str::<NoteData>(&raw)
-    {
-        return d;
+    let Some(path) = data_path() else { return NoteData::default() };
+    let legacy = legacy_path();
+    load_from(&path, legacy.as_deref())
+}
+
+/// The note in `path`, else the old plain text note. A file that cannot be understood is moved aside before anything can be saved
+/// over it; one that cannot be read now (locked) gives a note that is not saved (`read_only`), so the file stays as it is.
+fn load_from(path: &std::path::Path, legacy: Option<&std::path::Path>) -> NoteData {
+    match rf_core::read_config(path) {
+        Ok(raw) => match serde_json::from_str::<NoteData>(&raw) {
+            Ok(d) => return d,
+            Err(e) => {
+                log::warn!("note: the file cannot be understood, it is kept aside: {e}");
+                rf_core::backup_corrupt(path);
+            }
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+            log::warn!("note: the file is not text, it is kept aside: {e}");
+            rf_core::backup_corrupt(path);
+        }
+        Err(e) => {
+            log::warn!("note: the file cannot be read now: {e}");
+            return NoteData { text: String::new(), tag: NoteTag::Amber, read_only: true };
+        }
     }
-    let text = legacy_path()
-        .and_then(|p| std::fs::read_to_string(p).ok())
-        .unwrap_or_default();
-    NoteData { text, tag: NoteTag::Amber }
+    let text = legacy.and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+    NoteData { text, tag: NoteTag::Amber, read_only: false }
 }
 
 fn save_data(data: &NoteData) {
-    if let Some(p) = data_path()
-        && let Ok(raw) = serde_json::to_string_pretty(data)
+    if let Some(p) = data_path() {
+        save_to(&p, data);
+    }
+}
+
+fn save_to(path: &std::path::Path, data: &NoteData) {
+    if data.read_only {
+        return;
+    }
+    if let Ok(raw) = serde_json::to_string_pretty(data)
+        && let Err(e) = rf_core::write_atomic(path, raw.as_bytes())
     {
-        let _ = std::fs::write(p, raw);
+        log::warn!("note: could not be saved: {e}");
     }
 }
 
@@ -639,5 +669,28 @@ mod tests {
         assert_eq!(parse_line("plain note"), (false, false, "plain note"));
         assert_eq!(toggle_task_line("[ ] a\n[x] b", 0), "[x] a\n[x] b");
         assert_eq!(toggle_task_line("[ ] a\n[x] b", 1), "[ ] a\n[ ] b");
+    }
+}
+
+#[cfg(test)]
+mod storage_tests {
+    use super::{NoteData, NoteTag, load_from, save_to};
+
+    #[test]
+    fn a_broken_note_is_kept_aside_and_not_written_over() {
+        let dir = std::env::temp_dir().join(format!("easyshell-note-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("quick_notes.json");
+        std::fs::write(&path, "{ half a no").unwrap();
+        let note = load_from(&path, None);
+        assert!(note.text.is_empty() && !note.read_only);
+        save_to(&path, &NoteData { text: "new".into(), tag: NoteTag::Amber, read_only: false });
+        let kept: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        assert!(kept.iter().any(|n| n.starts_with("quick_notes.json.bozuk-")), "{kept:?}");
+        assert_eq!(load_from(&path, None).text, "new");
+        save_to(&path, &NoteData { text: "lost".into(), tag: NoteTag::Amber, read_only: true });
+        assert_eq!(load_from(&path, None).text, "new");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
