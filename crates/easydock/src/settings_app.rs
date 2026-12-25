@@ -1128,7 +1128,12 @@ pub fn open_window(cx: &mut App) {
 
 pub fn run_settings_app() {
     crate::background::DOCK_PROCESS.store(false, Ordering::Relaxed);
-    let _ = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).try_init();
+    crate::logfile::init(crate::logfile::HUB_LOG);
+    let prev_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        log::error!("hub panic: {info}");
+        prev_hook(info);
+    }));
     rf_win::window::set_app_id("com.easydock.app");
 
     let (guard, mut rx) = match rf_win::single_instance::acquire_app(SETTINGS_APP, "focus") {
