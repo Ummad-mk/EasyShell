@@ -159,7 +159,12 @@ pub fn run_dock() {
 
         cx.set_global({
             let mut s = settings::Settings::load();
-            s.dock_enabled = true;
+            // A dock that runs has the switch on, and the file must say so: the Hub reads the file, and a Hub that read "off" told
+            // the dock to stop with the next change of anything. (Saved before `hold_on_as_shell`, whose changes are not for the file.)
+            if !s.dock_enabled {
+                s.dock_enabled = true;
+                s.save();
+            }
             dock::parts::hold_on_as_shell(&mut s);
             s
         });
