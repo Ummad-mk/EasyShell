@@ -139,7 +139,8 @@ impl Render for WeatherView {
                     .hover(move |s| s.bg(btn_hover))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| {
                         cx.stop_propagation();
-                        dismiss(cx);
+                        // (after the click: a window cannot be hidden from inside its own event)
+                        cx.defer(dismiss);
                     })
                     .child(Icon::new(L::X).size(px(12.0)).text_color(secondary)),
             );
@@ -274,7 +275,7 @@ impl Render for WeatherView {
                     .hover(move |s| s.bg(btn_hover))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| {
                         cx.stop_propagation();
-                        dismiss(cx);
+                        cx.defer(dismiss);
                         super::actions::open_dock_settings_app(cx);
                     })
                     .child("Weather Settings"),

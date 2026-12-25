@@ -246,7 +246,7 @@ impl NoteView {
     fn push_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
         let ks = &ev.keystroke;
         if ks.key == "escape" {
-            dismiss(cx);
+            cx.defer(dismiss);
             return;
         }
         if ks.modifiers.control && ks.key.eq_ignore_ascii_case("v") {
