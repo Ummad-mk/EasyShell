@@ -6,6 +6,7 @@ pub mod glass_watch;
 pub mod i18n;
 pub mod i18n_en;
 pub mod liquid;
+pub mod logfile;
 pub mod look {
     pub mod window;
 }
@@ -135,7 +136,7 @@ pub fn run_dock() {
         return;
     }
 
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    logfile::init(logfile::DOCK_LOG);
     let prev_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         shell::exits::on_panic(info);
