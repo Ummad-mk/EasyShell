@@ -185,7 +185,8 @@ pub fn record_sample(data: &mut StoreData, today: &str, hour: u8, exe_name: &str
     }
 }
 
-pub fn snapshot_for_day(data: &StoreData, today: &str, yesterday: Option<&str>) -> ScreenTimeSnapshot {
+/// `now` is the hour and minute it is: today so far is compared with yesterday up to the same time, not with all of yesterday.
+pub fn snapshot_for_day(data: &StoreData, today: &str, yesterday: Option<&str>, now: (u8, u8)) -> ScreenTimeSnapshot {
     let user_label = std::env::var("USERNAME").unwrap_or_else(|_| "User".into());
     let Some(day) = data.days.get(today) else {
         return ScreenTimeSnapshot { user_label, ..Default::default() };
@@ -209,11 +210,13 @@ pub fn snapshot_for_day(data: &StoreData, today: &str, yesterday: Option<&str>) 
         .collect();
 
     let delta_vs_yesterday_pct = yesterday.and_then(|yk| data.days.get(yk)).and_then(|yd| {
-        if yd.total_secs < 300 {
+        let hour = usize::from(now.0.min(23));
+        let by_now = yd.hourly_secs[..hour].iter().sum::<u32>() + yd.hourly_secs[hour] * u32::from(now.1.min(59)) / 60;
+        if by_now < 300 {
             return None;
         }
-        let diff = day.total_secs as f32 - yd.total_secs as f32;
-        Some(((diff / yd.total_secs as f32) * 100.0).round() as i16)
+        let diff = day.total_secs as f32 - by_now as f32;
+        Some(((diff / by_now as f32) * 100.0).round() as i16)
     });
 
     ScreenTimeSnapshot {
@@ -274,13 +277,27 @@ pub fn ensure_started() {
 pub fn snapshot() -> ScreenTimeSnapshot {
     ensure_started();
     let (today, yest) = day_keys();
+    let now = chrono::Local::now();
+    let now = (chrono::Timelike::hour(&now) as u8, chrono::Timelike::minute(&now) as u8);
     let st = state_lock().lock().unwrap_or_else(|p| p.into_inner());
-    snapshot_for_day(&st.data, &today, Some(&yest))
+    snapshot_for_day(&st.data, &today, Some(&yest), now)
 }
 
 #[cfg(test)]
 mod tests {
     use super::{StoreData, record_sample, snapshot_for_day};
+
+    #[test]
+    fn today_is_compared_with_yesterday_up_to_the_same_time() {
+        let mut store = StoreData::default();
+        record_sample(&mut store, "2026-12-21", 8, "code.exe", 1200, false);
+        record_sample(&mut store, "2026-12-21", 9, "code.exe", 1200, false);
+        record_sample(&mut store, "2026-12-21", 20, "code.exe", 3600, false);
+        record_sample(&mut store, "2026-12-22", 8, "code.exe", 1800, false);
+        // at 9:30 yesterday stood at 20 minutes of 8 o'clock and half of the 20 of 9 o'clock: 30 minutes, as today
+        let snap = snapshot_for_day(&store, "2026-12-22", Some("2026-12-21"), (9, 30));
+        assert_eq!(snap.delta_vs_yesterday_pct, Some(0));
+    }
 
     #[test]
     fn screen_time_accumulates_hourly_buckets_ignores_idle_and_ranks_top_apps() {
@@ -294,7 +311,7 @@ mod tests {
         // AFK sample must be ignored completely
         record_sample(&mut store, "2026-12-22", 11, "chrome.exe", 600, true);
 
-        let snap = snapshot_for_day(&store, "2026-12-22", None);
+        let snap = snapshot_for_day(&store, "2026-12-22", None, (12, 0));
         assert_eq!(snap.total_minutes, 3);
         assert_eq!(snap.hourly_minutes[10], 3);
         assert_eq!(snap.hourly_minutes[11], 0);

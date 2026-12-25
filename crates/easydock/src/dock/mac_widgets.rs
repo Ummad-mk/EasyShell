@@ -838,7 +838,8 @@ fn render_screen_time(feed: &MacWidgetFeed) -> AnyElement {
                         .child("12 AM")
                         .child("6 AM")
                         .child("12 PM")
-                        .child("6 PM"),
+                        .child("6 PM")
+                        .child("12 AM"),
                 ),
         )
         .child(
