@@ -111,6 +111,8 @@ pub trait Actions {
     fn show_input_panel(&mut self, view: View);
     /// Win+1 .. Win+9: the dock's n-th app (0-based), as a click on its icon.
     fn dock_app(&mut self, n: u8);
+    /// The keyboard goes to the tray's icons. False: there is no strip to walk.
+    fn focus_tray(&mut self) -> bool;
     /// An effect of the chord, for the open switcher.
     fn apply(&mut self, effect: Effect);
     /// Closes the switcher if one is open and says whether there was one.
@@ -194,6 +196,15 @@ pub fn handle(p: Posted, log_only: bool, shared: &Shared, a: &mut dyn Actions) {
             } else {
                 a.dock_app(n);
                 a.log(&format!("win+{}: the dock's app", n + 1));
+            }
+        }
+        Posted::WinCombo(Combo::Tray) => {
+            if log_only {
+                a.log("win+b: would move the keyboard to the tray (log only)");
+            } else if a.focus_tray() {
+                a.log("win+b: the tray has the keyboard");
+            } else {
+                a.log("win+b: there is no tray to move to");
             }
         }
         Posted::WinCombo(Combo::Snip) => {
@@ -306,6 +317,10 @@ impl Actions for GpuiActions<'_> {
 
     fn dock_app(&mut self, n: u8) {
         crate::dock::open_app_number(usize::from(n), self.cx);
+    }
+
+    fn focus_tray(&mut self) -> bool {
+        crate::dock::focus_tray_strip(self.cx)
     }
 
     fn apply(&mut self, effect: Effect) {
@@ -553,6 +568,9 @@ mod tests {
         }
         fn open_quick_search(&mut self) {
             self.quick_searches += 1;
+        }
+        fn focus_tray(&mut self) -> bool {
+            true
         }
         fn dock_app(&mut self, n: u8) {
             self.apps.push(n);

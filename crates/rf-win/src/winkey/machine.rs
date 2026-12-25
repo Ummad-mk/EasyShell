@@ -39,10 +39,13 @@ pub enum Combo {
     InputPanel(View),
     /// Win+1 .. Win+9: the dock's first .. ninth app (0 .. 8), as on Windows' taskbar (issue 91).
     App(u8),
+    /// Win+B: the keyboard goes to the tray's icons, as on Windows' taskbar.
+    Tray,
 }
 
 pub const VK_E: u32 = 0x45;
 pub const VK_D: u32 = 0x44;
+pub const VK_B: u32 = 0x42;
 pub const VK_R: u32 = 0x52;
 pub const VK_S: u32 = 0x53;
 pub const VK_V: u32 = 0x56;
@@ -62,6 +65,7 @@ const fn combo_of(vk: u32, input_panels: bool) -> Option<Combo> {
     match vk {
         VK_E => Some(Combo::Explorer),
         VK_D => Some(Combo::Desktop),
+        VK_B => Some(Combo::Tray),
         VK_R => Some(Combo::Run),
         VK_OEM_PERIOD if input_panels => Some(Combo::InputPanel(View::Emoji)),
         VK_V if input_panels => Some(Combo::InputPanel(View::Clipboard)),
