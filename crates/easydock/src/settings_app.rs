@@ -99,6 +99,47 @@ pub fn apply_shell_theme(st: &mut Settings, v: ThemePref) {
     };
 }
 
+/// Everything about looks and layout, taken from `from`: the defaults for "Reset", the copy made just before it for "Undo".
+/// What the user typed in (the city, the calendar link) and the pins stay as they are.
+fn copy_looks(to: &mut Settings, from: &Settings) {
+    to.theme = from.theme;
+    to.backdrop = from.backdrop;
+    to.animations = from.animations;
+    to.translucent_opacity = from.translucent_opacity;
+    to.dock_theme = from.dock_theme;
+    to.dock_opaque = from.dock_opaque;
+    to.dock_adaptive_tone = from.dock_adaptive_tone;
+    to.dock_corner_radius = from.dock_corner_radius;
+    to.dock_magnify = from.dock_magnify;
+    to.dock_layout_mode = from.dock_layout_mode;
+    to.dock_position = from.dock_position;
+    to.dock_edge_panel = from.dock_edge_panel;
+    to.dock_top_pill = from.dock_top_pill;
+    to.dock_motion = from.dock_motion;
+    to.dock_widgets = from.dock_widgets;
+    to.dock_hot_corners = from.dock_hot_corners;
+}
+
+/// The settings as they were before the last reset, kept on disk so that it can be undone after the Hub was closed.
+fn before_reset_path() -> Option<std::path::PathBuf> {
+    crate::settings::app_dir().map(|d| d.join("before-reset.json"))
+}
+
+fn reset_looks(cx: &mut App) {
+    let kept = before_reset_path().zip(serde_json::to_string(cx.global::<Settings>()).ok()).map(|(path, json)| std::fs::write(path, json));
+    if let Some(Err(e)) = kept {
+        log::warn!("settings: the copy to undo the reset with could not be written: {e}");
+    }
+    settings::update(cx, |st| copy_looks(st, &Settings::default()));
+}
+
+fn undo_reset(cx: &mut App) {
+    let Some(path) = before_reset_path() else { return };
+    let Some(before) = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str::<Settings>(&t).ok()) else { return };
+    settings::update(cx, |st| copy_looks(st, &before));
+    let _ = std::fs::remove_file(path);
+}
+
 pub fn apply_preset(st: &mut Settings, preset: HubPreset) {
     match preset {
         HubPreset::MacSequoia => {
@@ -1063,6 +1104,8 @@ pub struct SettingsAppView {
     run_at_startup: bool,
     conservation: rf_win::dock::sysmon::ConservationState,
     saved_snapshot: Option<Settings>,
+    /// "Reset Defaults" was clicked once and asks for a second click.
+    reset_armed: bool,
     active_preset: Option<HubPreset>,
     advanced_open: HashSet<AdvKey>,
 }
@@ -1094,6 +1137,7 @@ impl SettingsAppView {
             run_at_startup: rf_win::startup::autostart::is_enabled(),
             conservation: rf_win::dock::sysmon::ConservationState::default(),
             saved_snapshot: None,
+            reset_armed: false,
             active_preset: None,
             advanced_open: HashSet::new(),
         }
@@ -1690,7 +1734,7 @@ fn build_category(
                 adv_open,
                 "Apple HIG Spring Physics, Motion Mode & Factory Reset",
                 "Tune transition durations, hover speed, or restore EasyShell defaults.",
-                view,
+                view.clone(),
             ));
             if adv_open {
                 out.push(card(p, L::Zap, "Motion Mode", Some("Control hover and spring animations globally."), dropdown("sa-anim", p, s.animations, vec![(AnimPref::System, "System".into()), (AnimPref::On, "On".into()), (AnimPref::Off, "Off".into())], |st, v| st.animations = v)));
@@ -1698,23 +1742,28 @@ fn build_category(
                 out.push(live_slider_row(p, 19, L::Zap, "Collapse Spring Speed", "Critically damped closing spring speed.", format!("{} ms", mot.collapse_ms.clamp(140, 500)), col_pos, 18, 5, Rc::new(|cx| ((cx.global::<Settings>().dock_motion.collapse_ms.clamp(140, 500) - 140) / 20) as u8), Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_motion.collapse_ms = u32::from(pos) * 20 + 140)), cx));
                 out.push(live_slider_row(p, 20, L::Activity, "Spring Bounce", "0% = crisp critically damped motion; 10–25% = organic overshoot.", if mot.spring_bounce_pct == 0 { "Smooth (0%)".into() } else { format!("{}%", mot.spring_bounce_pct.min(25)) }, bnc_pos, 5, 1, Rc::new(|cx| (cx.global::<Settings>().dock_motion.spring_bounce_pct.min(25) / 5) as u8), Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_motion.spring_bounce_pct = (pos * 5).min(25))), cx));
                 out.push(live_slider_row(p, 21, L::SlidersHorizontal, "Icon Hover Speed", "Smooth bar hover & icon zoom interpolation speed.", format!("{} ms", mot.hover_ms.clamp(80, 360)), hov_pos, 14, 3, Rc::new(|cx| ((cx.global::<Settings>().dock_motion.hover_ms.clamp(80, 360) - 80) / 20) as u8), Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_motion.hover_ms = u32::from(pos) * 20 + 80)), cx));
+                let asking = view.upgrade().is_some_and(|e| e.read(cx).reset_armed);
+                let v = view.clone();
+                let reset = button("sa-reset-defaults", p, if asking { "Click again to reset" } else { "Reset Defaults" }, move |_, cx| {
+                    let Some(hub) = v.upgrade() else { return };
+                    let confirmed = hub.update(cx, |me, cx| {
+                        cx.notify();
+                        me.reset_armed = !me.reset_armed;
+                        !me.reset_armed
+                    });
+                    if confirmed {
+                        reset_looks(cx);
+                    }
+                });
+                let undo = before_reset_path().is_some_and(|path| path.exists()).then(|| button("sa-reset-undo", p, "Undo Last Reset", |_, cx| undo_reset(cx)));
                 out.push(
                     shell(p)
                         .child(card_body(
                             p,
                             L::RotateCcw,
                             "Reset EasyShell Settings".into(),
-                            Some("Restore layout mode, Edge Panel dimensions, EasyBar theme/opacity, motion, and surface opacity to defaults.".into()),
-                            Some(button("sa-reset-defaults", p, "Reset Defaults", |_, cx| {
-                                settings::update(cx, |st| {
-                                    st.dock_layout_mode = DockLayoutMode::default();
-                                    st.dock_position = DockPosition::default();
-                                    st.dock_edge_panel = Default::default();
-                                    st.dock_top_pill = Default::default();
-                                    st.dock_motion = Default::default();
-                                    st.translucent_opacity = 0.38;
-                                });
-                            })),
+                            Some("Put theme, layout, widgets, hot corners and motion back to defaults. Weather city, calendar link and pins stay.".into()),
+                            Some(h_flex().gap_2().child(reset).children(undo).into_any_element()),
                         ))
                         .into_any_element(),
                 );
@@ -2260,5 +2309,22 @@ mod tests {
         assert_eq!((s.dock_theme, s.theme, s.dock_opaque, s.dock_top_pill.menu_bar_theme), (ThemePref::Light, ThemePref::Light, false, None));
         apply_shell_theme(&mut s, ThemePref::Black);
         assert_eq!((s.dock_theme, s.theme, s.dock_opaque, s.backdrop), (ThemePref::Black, ThemePref::Black, true, BackdropPref::Solid));
+    }
+}
+
+#[cfg(test)]
+mod reset_tests {
+    use super::{Settings, copy_looks};
+
+    #[test]
+    fn a_reset_puts_the_looks_back_keeps_what_was_typed_and_can_be_undone() {
+        let mine = Settings { dock_corner_radius: 8, dock_weather_city: "Lahore".into(), translucent_opacity: 0.7, ..Settings::default() };
+        let mut now = mine.clone();
+        copy_looks(&mut now, &Settings::default());
+        assert_eq!(now.dock_corner_radius, Settings::default().dock_corner_radius);
+        assert_eq!(now.translucent_opacity, Settings::default().translucent_opacity);
+        assert_eq!(now.dock_weather_city, "Lahore");
+        copy_looks(&mut now, &mine);
+        assert_eq!(now.dock_corner_radius, 8);
     }
 }
