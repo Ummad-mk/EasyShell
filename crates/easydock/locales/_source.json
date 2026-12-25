@@ -18942,5 +18942,143 @@
   "key": "Geri alındı",
   "tr": "Geri alındı",
   "en": "Undone"
+ },
+ {
+  "id": "db4d790a",
+  "key": "Hub açılamadı",
+  "tr": "Hub açılamadı",
+  "en": "Could not open the Hub"
+ },
+ {
+  "id": "3082c7cf",
+  "key": "EasyDock başlatılamadı",
+  "tr": "EasyDock başlatılamadı",
+  "en": "Could not start EasyDock"
+ },
+ {
+  "id": "95cf13d2",
+  "key": "Geri Dönüşüm Kutusu boşaltılamadı",
+  "tr": "Geri Dönüşüm Kutusu boşaltılamadı",
+  "en": "Could not empty the Recycle Bin"
+ },
+ {
+  "id": "386aab7e",
+  "key": "Dosya geri yüklenemedi",
+  "tr": "Dosya geri yüklenemedi",
+  "en": "Could not restore the file"
+ },
+ {
+  "id": "6db0ad66",
+  "key": "Görev Yöneticisi açılamadı",
+  "tr": "Görev Yöneticisi açılamadı",
+  "en": "Could not open Task Manager"
+ },
+ {
+  "id": "f39677cd",
+  "key": "Uygulama başlatılamadı",
+  "tr": "Uygulama başlatılamadı",
+  "en": "Could not start the app"
+ },
+ {
+  "id": "45e46435",
+  "key": "Pencere öne getirilemedi",
+  "tr": "Pencere öne getirilemedi",
+  "en": "Could not bring the window forward"
+ },
+ {
+  "id": "0c36eb90",
+  "key": "Yönetici olarak başlatılamadı",
+  "tr": "Yönetici olarak başlatılamadı",
+  "en": "Could not start as administrator"
+ },
+ {
+  "id": "804c6d66",
+  "key": "Özellikler açılamadı",
+  "tr": "Özellikler açılamadı",
+  "en": "Could not open the properties"
+ },
+ {
+  "id": "5e1bc360",
+  "key": "Dosyalar açılamadı",
+  "tr": "Dosyalar açılamadı",
+  "en": "Could not open the files"
+ },
+ {
+  "id": "dce14ef7",
+  "key": "Geri Dönüşüm Kutusu'na taşınamadı",
+  "tr": "Geri Dönüşüm Kutusu'na taşınamadı",
+  "en": "Could not move to the Recycle Bin"
+ },
+ {
+  "id": "7eb972b0",
+  "key": "Sabitleme değiştirilemedi",
+  "tr": "Sabitleme değiştirilemedi",
+  "en": "Could not change the pins"
+ },
+ {
+  "id": "a2907cf7",
+  "key": "Not kaydedilemedi",
+  "tr": "Not kaydedilemedi",
+  "en": "The note could not be saved"
+ },
+ {
+  "id": "490cc82b",
+  "key": "Windows yanıt vermedi",
+  "tr": "Windows yanıt vermedi",
+  "en": "Windows did not answer"
+ },
+ {
+  "id": "b0daef43",
+  "key": "Ethernet değiştirilemedi",
+  "tr": "Ethernet değiştirilemedi",
+  "en": "Could not change Ethernet"
+ },
+ {
+  "id": "cc21f25e",
+  "key": "Windows izin vermedi",
+  "tr": "Windows izin vermedi",
+  "en": "Windows did not allow it"
+ },
+ {
+  "id": "8294d2e7",
+  "key": "Bluetooth aygıtı bağlanamadı",
+  "tr": "Bluetooth aygıtı bağlanamadı",
+  "en": "Could not connect the Bluetooth device"
+ },
+ {
+  "id": "72a5d255",
+  "key": "Bluetooth aygıtının bağlantısı kesilemedi",
+  "tr": "Bluetooth aygıtının bağlantısı kesilemedi",
+  "en": "Could not disconnect the Bluetooth device"
+ },
+ {
+  "id": "13ceb888",
+  "key": "Görüntü kaydedilemedi",
+  "tr": "Görüntü kaydedilemedi",
+  "en": "Could not save the picture"
+ },
+ {
+  "id": "1f2e3ada",
+  "key": "Ayarlar kaydedilemedi",
+  "tr": "Ayarlar kaydedilemedi",
+  "en": "The settings could not be saved"
+ },
+ {
+  "id": "dfe73251",
+  "key": "Dock'tan kaldırıldı",
+  "tr": "Dock'tan kaldırıldı",
+  "en": "Removed from the Dock"
+ },
+ {
+  "id": "129e06e6",
+  "key": "Not silindi",
+  "tr": "Not silindi",
+  "en": "Note cleared"
+ },
+ {
+  "id": "8f4afcb9",
+  "key": "Cep boşaltıldı",
+  "tr": "Cep boşaltıldı",
+  "en": "EasyPocket cleared"
  }
 ]

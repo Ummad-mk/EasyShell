@@ -1032,6 +1032,7 @@ impl MiddleIsland {
             std::thread::spawn(move || {
                 if let Err(e) = rf_win::fileops::delete(&files, false) {
                     log::warn!("dock: the files dropped on the Recycle Bin could not be moved there: {e:#}");
+                    super::osd::failed(t!("Geri Dönüşüm Kutusu'na taşınamadı"), e.root_cause());
                 }
             });
             cx.notify();
@@ -1047,6 +1048,7 @@ impl MiddleIsland {
         std::thread::spawn(move || {
             if let Err(e) = rf_win::dock::launch::open_files(&launch, &files) {
                 log::warn!("dock: {name} could not open the dropped files: {e:#}");
+                super::osd::failed(t!("Dosyalar açılamadı"), e.root_cause());
             }
         });
         cx.notify();
