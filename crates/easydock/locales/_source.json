@@ -19572,5 +19572,17 @@
   "key": "{n} dk",
   "tr": "{n} dk",
   "en": "{n} min"
+ },
+ {
+  "id": "d19039c6",
+  "key": "Wi-Fi bağlantısı kurulamadı",
+  "tr": "Wi-Fi bağlantısı kurulamadı",
+  "en": "Could not connect to Wi-Fi"
+ },
+ {
+  "id": "b069f1c1",
+  "key": "Wi-Fi bağlantısı kesilemedi",
+  "tr": "Wi-Fi bağlantısı kesilemedi",
+  "en": "Could not disconnect from Wi-Fi"
  }
 ]

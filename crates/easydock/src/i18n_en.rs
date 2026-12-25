@@ -3248,4 +3248,6 @@ pub const EN: &[(&str, &str)] = &[
     ("Zamanlayıcı", "Timer"),
     ("Parça sonunda", "End of track"),
     ("{n} dk", "{n} min"),
+    ("Wi-Fi bağlantısı kurulamadı", "Could not connect to Wi-Fi"),
+    ("Wi-Fi bağlantısı kesilemedi", "Could not disconnect from Wi-Fi"),
 ];

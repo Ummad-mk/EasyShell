@@ -720,7 +720,11 @@ impl CcView {
             RadioKind::Bluetooth => self.bt_now().map(|b| b.power),
         };
         let Some(want) = now.and_then(radio::toggled) else { return };
-        radio::set(kind, want);
+        let what = match kind {
+            RadioKind::WiFi => t!("Wi-Fi değiştirilemedi"),
+            RadioKind::Bluetooth => t!("Bluetooth değiştirilemedi"),
+        };
+        radio::set(kind, want, move |e| super::osd::failed(what, e));
         let ask = Some((want, Instant::now()));
         match kind {
             RadioKind::WiFi => self.wifi_ask = ask,
@@ -742,9 +746,11 @@ impl CcView {
         if n.connected {
             self.joining = None;
             self.wifi_asking = None;
-            wifi::disconnect();
+            let what = t!("Wi-Fi bağlantısı kesilemedi");
+            wifi::disconnect(move |e| super::osd::failed(what, e));
         } else if wifi::way_to(&n).is_some() {
-            wifi::connect(ssid);
+            let what = t!("Wi-Fi bağlantısı kurulamadı");
+            wifi::connect(ssid, move |e| super::osd::failed(what, e));
             self.wifi_asking = None;
             self.joining = Some((ssid.to_string(), Instant::now()));
             self.redraw_in(JOIN_WAIT + Duration::from_millis(100), cx);
@@ -798,7 +804,8 @@ impl CcView {
             self.wifi_bad = true;
             return cx.notify();
         }
-        wifi::connect_with_password(&ssid, &password, self.wifi_auto);
+        let what = t!("Wi-Fi bağlantısı kurulamadı");
+        wifi::connect_with_password(&ssid, &password, self.wifi_auto, move |e| super::osd::failed(what, e));
         input.update(cx, |s, cx| s.set_value("", window, cx));
         self.wifi_asking = None;
         self.joining = Some((ssid, Instant::now()));
@@ -1348,6 +1355,7 @@ impl CcView {
                     )
                     .child(div().truncate().text_xs().text_color(secondary).child(text.subtitle)),
             )
+            .when(matches!(act, TileAct::Page(_)), |d| d.child(Icon::new(L::ArrowUpRight).size(px(14.)).flex_shrink_0().text_color(secondary)))
             // (a tile that opens out says so, and which way it is now)
             .when(matches!(act, TileAct::Detail(_)), |d| d.child(Icon::new(if open { L::ChevronUp } else { L::ChevronDown }).size(px(14.)).flex_shrink_0().text_color(secondary)))
             .on_click(cx.listener(move |this, _, _, cx| match act {
@@ -2209,8 +2217,14 @@ impl CcView {
         let mut left = h_flex().gap(px(gap)).items_center();
         for q in quick {
             let stop = self.stop("cc-quick", q as usize, cx);
+            // (one that only opens a page of Windows wears a small arrow)
+            let arrow = q.page().map(|_| {
+                div().absolute().top(px(1.)).right(px(1.)).child(Icon::new(L::ArrowUpRight).size(px(9.)).text_color(look.pal.text_secondary().hsla()))
+            });
             left = left.child(
                 self.round_button(("cc-quick", q as usize), q.icon(&state), size, q.lit(&state), look, (Some(&stop), Some(q.tip(&state, words))))
+                    .relative()
+                    .children(arrow)
                     .on_click(cx.listener(move |this, _, _, cx| this.press_quick(q, cx))),
             );
         }
