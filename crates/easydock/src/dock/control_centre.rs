@@ -920,9 +920,10 @@ impl CcView {
                 // the picture GPUI draws is made once per artwork, here (the pixels were decoded and cut down on the media thread)
                 let id = m.session.as_ref().and_then(|s| s.artwork.as_ref()).map(|a| a.id);
                 match (id, self.art.as_ref().map(|a| a.0)) {
-                    (None, _) => self.art = None,
+                    (None, _) => super::now_playing::release_art(self.art.take(), cx),
                     (Some(id), cur) if cur != Some(id) => {
-                        self.art = m.session.as_ref().and_then(|s| s.artwork.as_deref()).and_then(art_image).map(|i| (id, i));
+                        let new = m.session.as_ref().and_then(|s| s.artwork.as_deref()).and_then(art_image).map(|i| (id, i));
+                        super::now_playing::release_art(std::mem::replace(&mut self.art, new), cx);
                     }
                     _ => {}
                 }
