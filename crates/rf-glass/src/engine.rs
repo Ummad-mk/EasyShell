@@ -976,6 +976,11 @@ impl Reopen {
     fn opened(&mut self, hmon: isize) {
         self.failed.remove(&hmon);
     }
+
+    /// A failure just after a wake: try again after a pause that grows with the time awake, and count nothing against the monitor.
+    fn after_wake(&mut self, hmon: isize, woke_at: Option<Instant>, now: Instant) {
+        self.failed.insert(hmon, (0, now + wake::pause(woke_at, now)));
+    }
 }
 
 struct Engine {
@@ -1882,6 +1887,12 @@ impl Engine {
                 }
                 // Sessions worked in this run: this failure is probably a passing one (a display waking up, a mode change). The
                 // windows keep their last picture and the session is tried again after a pause; only repeated failures change the backend.
+                // Just after a wake a failure says nothing yet: keep the last picture and try again.
+                Some(Err(why)) if self.session_worked && wake::in_grace(self.woke_at, Instant::now()) => {
+                    log::info!("glass: the capture session of monitor {hmon:#x} could not be opened just after wake ({why}); trying again shortly");
+                    self.reopen.after_wake(hmon, self.woke_at, Instant::now());
+                    return;
+                }
                 Some(Err(why)) if self.session_worked && self.reopen.failed(hmon, Instant::now()) == Retry::Later => {
                     log::info!("glass: the capture session of monitor {hmon:#x} could not be opened again ({why}); trying again shortly");
                     return;
