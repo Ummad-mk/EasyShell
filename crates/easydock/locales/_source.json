@@ -19704,5 +19704,23 @@
   "key": "EasyPocket'e eklendi",
   "tr": "EasyPocket'e eklendi",
   "en": "Added to EasyPocket"
+ },
+ {
+  "id": "dcbc0884",
+  "key": "Daha az",
+  "tr": "Daha az",
+  "en": "Show less"
+ },
+ {
+  "id": "9f5921ef",
+  "key": "Daha fazla",
+  "tr": "Daha fazla",
+  "en": "Show more"
+ },
+ {
+  "id": "98b74fb1",
+  "key": "Bu programın bildirimlerini kaldır",
+  "tr": "Bu programın bildirimlerini kaldır",
+  "en": "Clear this app's notifications"
  }
 ]

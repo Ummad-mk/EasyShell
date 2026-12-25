@@ -85,6 +85,8 @@ pub struct NotifView {
     order: Vec<u32>,
     /// The notification the keyboard is on.
     cursor: Option<u32>,
+    /// The notifications whose whole text is shown.
+    expanded: std::collections::HashSet<u32>,
     scroll: ScrollHandle,
     icons: IconCache,
     /// The user's date pattern and AM / PM words, for the date of an old notification.
@@ -104,8 +106,14 @@ pub struct NotifView {
 /// What is removed when a leaving has been shown.
 #[derive(Clone, Copy)]
 enum Gone {
-    One(u32),
+    /// The leaving ones, one by one: a single notification, or a program's.
+    Each,
     All,
+}
+
+/// The text has more to it than the panel's three lines show.
+fn is_long(body: &str) -> bool {
+    toasts::clamp_text(body, 3, 120) != toasts::clamp_text(body, 40, 2000)
 }
 
 /// The drawer's "Pin" and "Desktop" buttons: the setting, and the desktop itself (the reload that follows a save finds the settings
@@ -136,6 +144,7 @@ impl NotifView {
             groups: Vec::new(),
             order: Vec::new(),
             cursor: None,
+            expanded: Default::default(),
             scroll: ScrollHandle::new(),
             icons: IconCache::default(),
             date_pattern: "dd.MM.yyyy".into(),
@@ -201,6 +210,7 @@ impl NotifView {
         self.groups.clear();
         self.order.clear();
         self.cursor = None;
+        self.expanded.clear();
         let f = clock::system_formats();
         (self.date_pattern, self.am, self.pm) = (f.date, f.am, f.pm);
         self.reported = self.height(cx);
@@ -400,7 +410,15 @@ impl NotifView {
 
     fn remove(&mut self, id: u32, cx: &mut Context<Self>) {
         if self.live_now() && self.can_remove() && !self.is_leaving(id) {
-            self.leave(vec![id], Gone::One(id), cx);
+            self.leave(vec![id], Gone::Each, cx);
+        }
+    }
+
+    /// Every notification of one program.
+    fn remove_many(&mut self, ids: Vec<u32>, cx: &mut Context<Self>) {
+        if self.live_now() && self.can_remove() {
+            let ids = ids.into_iter().filter(|id| !self.is_leaving(*id)).collect();
+            self.leave(ids, Gone::Each, cx);
         }
     }
 
@@ -420,10 +438,11 @@ impl NotifView {
     /// keeps all the same (it refused, or the call failed) is shown again after `LEAVE_HOLD_MS`. With animations off the removal is
     /// asked for at once and nothing moves.
     fn leave(&mut self, ids: Vec<u32>, what: Gone, cx: &mut Context<Self>) {
+        let asked = ids.clone();
         let ask = move |me: &Self| {
             if let Some(l) = &me.live {
                 match what {
-                    Gone::One(id) => l.remove(id),
+                    Gone::Each => asked.iter().for_each(|&id| l.remove(id)),
                     Gone::All => l.clear(),
                 }
             }
@@ -547,7 +566,10 @@ impl NotifView {
                 cx.stop_propagation();
                 this.remove(id, cx);
             }));
-        let body = toasts::body_lines(&t.body);
+        let long = is_long(&t.body);
+        let open = long && self.expanded.contains(&id);
+        let body = if open { toasts::clamp_text(&t.body, 40, 2000) } else { toasts::body_lines(&t.body) };
+        let accent = look.accent;
         let (alpha, slide, _) = self.leave_state(id, Instant::now());
         h_flex()
             .id(("notif", id as usize))
@@ -581,7 +603,24 @@ impl NotifView {
                             .child(div().flex_1().min_w_0().truncate().text_sm().font_weight(FontWeight::SEMIBOLD).child(t.title.clone()))
                             .child(div().flex_shrink_0().text_xs().text_color(secondary).child(when)),
                     )
-                    .when(!body.is_empty(), |d| d.child(div().w_full().line_clamp(3).text_ellipsis().text_xs().text_color(secondary).child(body))),
+                    .when(!body.is_empty(), |d| d.child(div().w_full().when(!open, |d| d.line_clamp(3).text_ellipsis()).text_xs().text_color(secondary).child(body)))
+                    .when(long, |d| {
+                        d.child(
+                            div()
+                                .id(("notif-more", id as usize))
+                                .text_xs()
+                                .text_color(accent)
+                                .cursor_pointer()
+                                .child(if open { t!("Daha az") } else { t!("Daha fazla") })
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    if !this.expanded.remove(&id) {
+                                        this.expanded.insert(id);
+                                    }
+                                    cx.notify();
+                                })),
+                        )
+                    }),
             )
             .when(removable, |d| d.child(div().flex_shrink_0().opacity(if selected { 1.0 } else { 0.0 }).group_hover("notif-row", |s| s.opacity(1.0)).child(x)))
             .on_click(cx.listener(move |this, _, _, cx| this.open_app(id, cx)))
@@ -594,7 +633,7 @@ impl NotifView {
         let groups = self.groups.clone();
         let mut column = v_flex().id("notif-list").w_full().min_w_0().flex_1().min_h_0().gap(px(notif_model::GAP)).overflow_y_scroll().overflow_x_hidden().track_scroll(&self.scroll);
         let at = Instant::now();
-        for g in &groups {
+        for (gi, g) in groups.iter().enumerate() {
             let name = if g.app.trim().is_empty() { notif_model::unknown_app(words).to_string() } else { g.app.clone() };
             let picture = self.picture(&g.app_id, &name, look, cx);
             // (a program's heading goes with the last of its notifications)
@@ -609,8 +648,16 @@ impl NotifView {
                     .px(px(6.))
                     .gap(px(8.))
                     .items_center()
+                    .group("notif-app")
                     .child(picture)
-                    .child(div().flex_1().min_w_0().truncate().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(secondary).child(name)),
+                    .child(div().flex_1().min_w_0().truncate().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(secondary).child(name))
+                    .child(div().flex_shrink_0().text_xs().text_color(secondary).child(g.items.len().to_string()))
+                    .when(removable, |d| {
+                        let ids: Vec<u32> = g.items.iter().map(|&i| snap.toasts[i].id).collect();
+                        let x = panel_parts::round_button(("notif-app-x", gi), L::X, 22.0, look, None, Some(t!("Bu programın bildirimlerini kaldır")), true)
+                            .on_click(cx.listener(move |this, _, _, cx| this.remove_many(ids.clone(), cx)));
+                        d.child(div().flex_shrink_0().opacity(0.0).group_hover("notif-app", |s| s.opacity(1.0)).child(x))
+                    }),
             );
             for &i in &g.items {
                 column = column.child(self.render_item(&snap.toasts[i], removable, (now, today), look, words, cx));
@@ -988,6 +1035,18 @@ impl Render for NotifView {
                     cx.stop_propagation();
                     this.move_cursor(ev.keystroke.key == "down", cx);
                 }
+                // the whole text of the notification under the cursor
+                "right" | "left" => {
+                    if let Some(id) = this.cursor {
+                        cx.stop_propagation();
+                        if ev.keystroke.key == "right" {
+                            this.expanded.insert(id);
+                        } else {
+                            this.expanded.remove(&id);
+                        }
+                        cx.notify();
+                    }
+                }
                 "enter" => {
                     if let Some(id) = this.cursor {
                         cx.stop_propagation();
@@ -1007,5 +1066,18 @@ impl Render for NotifView {
                 None => body.into_any_element(),
             })
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_long;
+
+    #[test]
+    fn only_a_long_text_is_offered_whole() {
+        assert!(!is_long(""));
+        assert!(!is_long("Two short\nlines"));
+        assert!(is_long("one\ntwo\nthree\nfour"));
+        assert!(is_long(&"word ".repeat(40)));
     }
 }

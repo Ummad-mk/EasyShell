@@ -3270,4 +3270,7 @@ pub const EN: &[(&str, &str)] = &[
     ("EasyPocket dolu", "EasyPocket is full"),
     ("en eskiler çıkarıldı (en çok 24)", "the oldest were removed (24 at most)"),
     ("EasyPocket'e eklendi", "Added to EasyPocket"),
+    ("Daha az", "Show less"),
+    ("Daha fazla", "Show more"),
+    ("Bu programın bildirimlerini kaldır", "Clear this app's notifications"),
 ];
