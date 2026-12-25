@@ -580,6 +580,11 @@ fn dark_now(island: &RefCell<IslandGlass>) -> bool {
     island.borrow().dark()
 }
 
+/// The monitor the panel asked for last is on.
+pub(super) fn asked_mon(cx: &App) -> MonId {
+    panel(cx).map_or(MonId::HOME, |p| p.want_mon)
+}
+
 fn open_panel(id: PanelId, cx: &mut App) {
     // the dock whose island asked is the one the panel sits above: everything below asks about THAT monitor
     let want = panel(cx).map_or(MonId::HOME, |p| p.want_mon);
