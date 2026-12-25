@@ -1473,7 +1473,28 @@ impl CcView {
                 .px(px(12.))
                 .gap(px(12.))
                 .children(progress)
-                .child(art)
+                // the picture opens the full card on this screen
+                .child({
+                    let (stop, ring) = (self.stop("cc-now-playing", 0, cx), look.accent);
+                    div()
+                        .id("cc-now-playing")
+                        .flex_shrink_0()
+                        .rounded(px(10.))
+                        .border_1()
+                        .border_color(transparent_black())
+                        .cursor_pointer()
+                        .track_focus(&stop)
+                        .focus_visible(move |s| s.border_color(ring))
+                        .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Şimdi çalıyor")).build(w, cx))
+                        .on_click(cx.listener(|_, _, _, cx| {
+                            cx.defer(|cx| {
+                                let mon = super::panel::asked_mon(cx);
+                                super::panel::close(CloseCause::Chosen, cx);
+                                super::now_playing::show(mon, cx);
+                            });
+                        }))
+                        .child(art)
+                })
                 .child(
                     v_flex()
                         .flex_1()

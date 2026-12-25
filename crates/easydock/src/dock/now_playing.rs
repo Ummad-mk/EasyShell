@@ -131,7 +131,8 @@ pub fn hide(cx: &mut App) {
     }
 }
 
-fn show(mon: MonId, cx: &mut App) {
+/// Opens the card at the right end of this monitor's bar (also asked for from the control centre).
+pub(super) fn show(mon: MonId, cx: &mut App) {
     let Some(glass) = host::visible_glass_rect_on(mon, Kind::Right, cx) else { return };
     let Some((scale, work)) = host::work_on(mon, cx) else { return };
     let island_glass = host::island_glass(Kind::Right, cx).unwrap_or_else(|| Rc::new(RefCell::new(IslandGlass::new())));
@@ -140,9 +141,15 @@ fn show(mon: MonId, cx: &mut App) {
     let (pw, ph) = ((PILL_W * scale).round() as i32, (PILL_H * scale).round() as i32);
     let gap = (8.0 * scale).round() as i32;
     let centre = glass.left + glass.width() / 2;
-    let left = (centre - cw / 2).clamp(work.left + gap, (work.right - gap - cw).max(work.left));
-    let top = (glass.bottom + gap).min((work.bottom - gap - ch).max(work.top));
-    let card = Rect::from_xywh(left, top, cw.max(1), ch.max(1));
+    // under a bar at the top it is centred on the button; with the bar on another edge it opens inward from that edge
+    let card = match host::dock_edge(cx) {
+        rf_win::dock::layout::DockEdge::Top => {
+            let left = (centre - cw / 2).clamp(work.left + gap, (work.right - gap - cw).max(work.left));
+            let top = (glass.bottom + gap).min((work.bottom - gap - ch).max(work.top));
+            Rect::from_xywh(left, top, cw.max(1), ch.max(1))
+        }
+        edge => geo::place_on_edge(glass, (CARD_W, CARD_H), scale, geo::Side::Right, work, edge),
+    };
     let pill = Rect::from_xywh(centre - pw / 2, glass.top + (glass.height() - ph) / 2, pw, ph);
 
     let handle = match host_mut(cx).handle {
