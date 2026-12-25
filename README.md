@@ -12,16 +12,16 @@
 
 Replace the static Windows taskbar with the edge-to-edge **EasyBar**, adaptive **EasyPill** (Dynamic-Island Top Pill), liquid-glass **EasyEdge** Apps Panel, **EasyPlay** (Now Playing & 30-band WASAPI FFT deck), **EasyPocket** (copy-only drag-out staging shelf), **EasySnip** (subtle-outline screenshot, OCR & eyedropper), **EasyClip** (privacy-safe clipboard history), **6 Detailed EasyWidgets**, **EasyStats Menus**, **EasyBattery** (direct Lenovo Bypass Charging), **8 Built-In Themes**, and the 5-tab **EasyShell Hub**.
 
-[![Latest Release](https://img.shields.io/github/v/release/Ummad-mk/EasyShell?style=for-the-badge&color=0078D4&label=Release)](https://github.com/Ummad-mk/EasyShell/releases/tag/v1.0.6)
+[![Latest Release](https://img.shields.io/github/v/release/Ummad-mk/EasyShell?include_prereleases&style=for-the-badge&color=0078D4&label=Release)](https://github.com/Ummad-mk/EasyShell/releases/tag/v1.0.10-beta)
 [![Built with Rust](https://img.shields.io/badge/Rust-Edition%202024-F74C00?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Rendering](https://img.shields.io/badge/GPUI%20%2B%20D3D11-DirectComposition-111827?style=for-the-badge&logo=windows&logoColor=38BDF8)](crates/rf-glass)
 [![Platform](https://img.shields.io/badge/Windows%2010%20%2F%2011-x64-0078D4?style=for-the-badge&logo=windows)](https://github.com/Ummad-mk/EasyShell/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-2EA44F?style=for-the-badge)](Cargo.toml)
 
 <p>
-  <a href="https://github.com/Ummad-mk/EasyShell/releases/tag/v1.0.6"><strong>Download v1.0.6</strong></a>
+  <a href="https://github.com/Ummad-mk/EasyShell/releases/tag/v1.0.10-beta"><strong>Download v1.0.10-beta</strong></a>
   &nbsp;&bull;&nbsp;
-  <a href="#whats-new-in-v106">What's New</a>
+  <a href="#whats-new-in-v1010-beta">What's New</a>
   &nbsp;&bull;&nbsp;
   <a href="#live-demos">Live Demos</a>
   &nbsp;&bull;&nbsp;
@@ -57,15 +57,25 @@ Built from scratch on **GPUI**, **Direct3D 11**, **Windows.Graphics.Capture**, a
 
 ---
 
-## What's New in v1.0.6
+## What's New in v1.0.10-beta
 
-- **Fixed EasyOSD Pill Rectangular Glass Bug (All 8 Themes):** Removed `PopupGlass` from the wider OSD host window so only the exact rounded-full capsule pill renders across all 8 themes with zero rectangular glass halo.
-- **Native-Only System OSDs:** Stopped EasyShell from duplicating Windows' built-in **Volume**, **Brightness**, **Caps Lock**, **Num Lock**, and **Scroll / Fn Lock** overlays (removed the `rf-osd-locks` polling thread and `SysState` volume observer for even lower battery usage). EasyOSD now shows strictly EasyShell actions (`EasyAwake`, `EasyPower`, `Do Not Disturb`, `EasySnip`, `EasyPocket`, `EasySpaces`).
-- **EasyClip Uses Native Windows Clipboard History (`Win+V`):** Clicking **EasyClip** on EasyBar opens native Windows Clipboard History (`Win+V`) and stops running the duplicate background clipboard listener.
-- **Crisp Hover & Active States on EasyPocket & EasyClip:** Added high-contrast hover states across EasyPocket's `Drag All`, `Clear`, item rows, and delete buttons, plus an active tinted indicator on EasyBar's EasyPocket button while open.
+- **Exact macOS 26 Tahoe EasyStart Menu:** Complete overhaul with a compact **`0.65×` (`468 px`)** height centered horizontally and vertically on the screen, frosted pill segmented control (**`Launchpad`** · **`Applications`** · **`Actions`**), macOS system blue (`#0A84FF`) accents, hairline category pills (`All`, `Internet`, `Developer`, `Productivity`, `Media`, `Social`, `Utilities`, `System`), airy 6-column Launchpad grid strictly clipped above the footer break line, and full-width Spotlight Quick Actions grouped rows with colored squircle badges and trailing chevrons. Toggleable between **macOS (Launchpad)** and **Windows 11** in EasyShell Hub.
+- **EasyNote Floating Scratchpad:** Brand-new HyperGlass quick-note window with a **visible blinking typing cursor**, **clickable checkboxes** (`+ Task` / `Ctrl+T`, auto-continues on `Enter`, strikethrough done items), **5 semantic color tags** (`Amber`, `Cyan`, `Green`, `Violet`, `Rose`), live word/char/task counter, JSON auto-save (`%APPDATA%\rustyfiles\quick_notes.json`, compatible with legacy `quick_note.txt`), `Ctrl+V` paste, `Ctrl+C` copy all, clean header (no `×` button), and guaranteed **`Esc`-to-close**.
+- **Guaranteed `Esc`-to-Close on EasyPocket & EasyNote:** Lightweight `VK_ESCAPE` polling while either non-activating popup is open ensures `Esc` always dismisses them while preserving all staged `EasyPocket` files and auto-saving `EasyNote`.
+- **Hidden Edge Zone Slider (`0.1–2.0 px`):** Turning off **Show Edge Handle** removes the visible edge panel completely and opens the dock at the outermost **1 px** pixel column (`≤ 1.0 px`) or **2 px** zone (`> 1.0 px`).
+- **Decoupled EasyBar Utility Slots:** **`EasySnip`**, **`EasyClip`**, **`EasyPocket`**, **`EasySpaces`**, and **`EasyNote`** can now each be toggled independently in EasyShell Hub (`EasyPocket`, `EasyClip`, and `EasySpaces` default on).
+- **EasyWeather Forecast Popover:** Clicking the EasyBar weather chip now opens a floating HyperGlass forecast card displaying feels-like, high/low, humidity, wind, rain chance, UV index, 6-hour hourly strip, and daily forecast.
+- **EasyClock Details:** Hover tooltip and middle-click `EasyOSD` pill now show **ISO week** and **system uptime**.
+- **macOS Hot Corners & Guard Key:** Configure actions for all 4 screen corners (`Show Desktop`, `Task View / Spaces`, `EasyStart`, `EasySnip`, `EasyPocket`, `EasyNote`, `Lock Screen`, `Sleep Display`) with an optional `Shift` / `Ctrl` / `Alt` modifier guard to prevent accidental triggers.
+- **Expanded Window Tiling & Always-on-Top Pin:** Added `TopHalf`, `BottomHalf`, quarters, thirds, center, and an inline **Always-on-Top** pin button on EasyBar.
+- **macOS 26 Icon Style Selector & Apple HIG Motion:** Added `Icon Style` dropdown (`Default`, `Dark`, `Clear / Glass`, `Tinted`) in Hub and tuned default spring physics (`expand: 320 ms`, `collapse: 220 ms`, `bounce: 4%`, `hover: 150 ms`).
+- **Sleep-Wake Lag Fix:** Staggered OS wake recovery (`800 ms` / `1,800 ms`) and added `SessionRetry` settle in `rf-glass` to eliminate post-wake GPU/WGC capture spikes.
+- **EasyStats, EasyBar & Hub Polish:** Removed `FANS` rings/section from EasyStats (`Combined` & `Sensors`), fixed the upright 270° EasyBar performance/thermal dial with active progress arc, exposed missing dock/shell switches in Hub, removed the dead `dock_hide_places` toggle, and clarified `Minimize Flight` (Windows DWM always animates toward Explorer's hidden taskbar position).
 
 <details>
-<summary><strong>Previous Releases (v1.0.5, v1.0.4 &amp; v1.0.3)</strong></summary>
+<summary><strong>Previous Releases (v1.0.6, v1.0.5, v1.0.4 &amp; v1.0.3)</strong></summary>
+
+- **v1.0.6:** Removed `PopupGlass` from the wider OSD host window so only the exact rounded-full capsule pill renders across all 8 themes. Stopped duplicating Windows' built-in Volume, Brightness, Caps/Num/Scroll/Fn Lock OSDs. EasyClip opens native `Win+V` Clipboard History. Added high-contrast hover/active states on EasyPocket & EasyClip.
 
 - **v1.0.5:** Added **EasyPocket** strict copy-only drag-out (`DROPEFFECT_COPY` only, multi-folder `CIDLData_CreateFromIDArray`), refined **EasySnip** subtle frosted outline & L-corner brackets, unified `Easy*` feature branding across the UI, and added all 9 new `2026-12-23` Hub/EasyBar screenshots.
 
@@ -216,13 +226,20 @@ Multi-threaded native Win32 telemetry with detailed drilldowns, **AlDente**-styl
       <img src="assests/screenshots/Screenshot%202026-12-17%20223438.png" alt="EasyBattery details drawer" /><br /><br />
       <sub>Battery Health ring, Cycle Count, Design/Full Capacity (Wh), Voltage (V), Heat Guard, and EasyAwake controls.</sub>
     </td>
-    <td width="33%" align="center" valign="middle">
-      <strong>EasyAwake</strong><br /><br />
-      <img src="assests/screenshots/Screenshot%202026-12-17%20223402.png" alt="EasyAwake amber Coffee button" width="96" /><br /><br />
-      <sub>Timed or indefinite amber Coffee toggle on EasyBar &amp; EasyPill to keep display awake in one click.</sub>
+    <td align="center" valign="middle">
+      <strong>EasyNote (v1.0.10-beta)</strong><br /><br />
+      <img src="assests/screenshots/Pasted%20image%202026-12-25%20200232.png" alt="EasyNote floating HyperGlass quick-note scratchpad with blinking cursor, checkboxes, and 5 color tags" width="290" /><br /><br />
+      <sub>Blinking typing cursor, clickable checkboxes (<code>+ Task</code> / <code>Ctrl+T</code>), 5 color tags (<code>Amber</code>, <code>Cyan</code>, <code>Green</code>, <code>Violet</code>, <code>Rose</code>), word/task counter, JSON auto-save, and <code>Esc</code>-to-close.</sub>
     </td>
   </tr>
 </table>
+
+<br />
+
+<div align="center">
+  <img src="assests/screenshots/Screenshot%202026-12-17%20223402.png" alt="EasyAwake amber Coffee button" width="96" /><br />
+  <sub><strong>EasyAwake:</strong> Timed or indefinite amber Coffee toggle on EasyBar &amp; EasyPill to keep display awake in one click.</sub>
+</div>
 
 ---
 
@@ -294,16 +311,18 @@ Every module across EasyShell shares unified **8-theme HyperGlass styling**, **E
 | **EasyEdge** | Left or right edge-pinned app launcher with customizable handle thickness (`1–24 px`), height (`40–960 px`), vertical anchor, hover open/close delays, visible or invisible trigger strip, live window hover previews, drag-to-reorder pins, jump lists, and Downloads/Recycle Bin stacks. |
 | **EasyDock** | Classic 3-island floating bottom or right dock (`Start/Search`, `Apps + Magnification`, `Tray/Status/Clock/Bell`) with auto-hide slide, thin-dock squeeze when maximized, and merge-bar / blur / solid maximized backdrops. |
 | **EasyPlay** | Active-playback-only centered EasyBar media pill (`248 px` fixed width, live progress underline, inline Prev/Play/Next & multi-source switch) opening a flagship **`420 × 280` 8-theme deck**: `76 × 76` artwork squircle with accent halo & live 3-bar corner EQ badge, borderless **30-bar harmonic WASAPI loopback FFT spectrum**, precision halo seekbar, arrowed Shuffle/Repeat glyphs, `-15s`/`+15s`, luminous Play/Pause button, and encapsulated output-device + volume capsule. |
-| **EasyPocket** | Floating 8-theme drag-and-drop staging shelf across windows and virtual desktops. Drop files from **one or multiple different folders** to stage them; **drag any individual row—or `Drag All`—straight into any folder or Desktop to COPY** (`DROPEFFECT_COPY` only, never cut/move!). Originals remain safely staged in EasyPocket; single-click reveals in Explorer or copies staged text. |
+| **EasyNote** | Floating HyperGlass scratchpad with blinking typing cursor, clickable checkboxes (`+ Task` / `Ctrl+T` + auto-continue on `Enter` + strikethrough done items), 5 semantic color tags (`Amber`, `Cyan`, `Green`, `Violet`, `Rose`), word/char/task counter, JSON auto-save (`quick_notes.json`), and `Esc`-to-close. |
+| **EasyHotCorners** | macOS-style 4-corner cursor triggers (`Show Desktop`, `Task View / Spaces`, `EasyStart`, `EasySnip`, `EasyPocket`, `EasyNote`, `Lock Screen`, `Sleep Display`) with an optional `Shift` / `Ctrl` / `Alt` guard key to prevent accidental triggers. |
+| **EasyPocket** | Floating 8-theme drag-and-drop staging shelf across windows and virtual desktops (`Esc` closes while keeping all staged items). Drop files from **one or multiple different folders** to stage them; **drag any individual row—or `Drag All`—straight into any folder or Desktop to COPY** (`DROPEFFECT_COPY` only, never cut/move!). Originals remain safely staged in EasyPocket; single-click reveals in Explorer or copies staged text. |
 | **EasySnip** | Instant full-screen capture overlay with a **subtle frosted-white hairline outline + delicate L-corner brackets** (zero harsh neon border), live pixel dimensions pill (`W × H`), hex color eyedropper (`Copy Hex`), off-UI-thread **`Save PNG`**, offline WinRT **`OCR Text`** extraction, **`Copy`** image to clipboard, and instant `Esc` / right-click / `Cancel` dismissal. |
 | **EasyClip** | Opens native **Windows Clipboard History (`Win+V`)** directly from EasyBar with zero duplicate background clipboard polling. |
 | **EasyStats** | Detailed hardware telemetry menus (`CPU`, `Memory`, `Sensors`, `Battery`) with User/System charts, per-core rings, Top 5 CPU & RAM processes, multi-segment RAM breakdown, swap/disk rings, NVMe & ACPI thermals (°C/°F), HWiNFO64/LibreHardwareMonitor bridges, wattage, voltage, and clocks. |
 | **EasyBattery** | Direct **Lenovo Conservation / Bypass Charging (80% cap)** via `EnergyDrv` without Lenovo Vantage, **40°C Heat Protection** guard, 1-click **Top Up** to 100%, live **Sankey Power Flow** ribbons (`CPU`, `Display/GPU`, `Other`), health ring, cycle count, capacity (Wh), voltage, and side-by-side EasyBar gauge (`[Icon] [%] [AC/CHG/ETA]`). |
 | **EasyPower** | 1-click EasyBar power-mode button cycling **Balanced ↔ Best Performance ↔ Best Power Efficiency** cleanly through Windows power overlays. |
 | **EasyAwake** | Timed or indefinite amber coffee toggle keeping the display and system awake in one click from EasyBar, EasyPill, or EasyBattery. |
-| **EasyWeather** | Open-Meteo inline temperature & condition chip on EasyBar plus detailed forecast card (feels-like, High/Low, humidity, wind, rain chance/UV, and 6-hour forecast strip) with optional Windows Location detection. |
+| **EasyWeather** | Open-Meteo inline temperature & condition chip on EasyBar plus a floating HyperGlass **forecast popover** (feels-like, High/Low, humidity, wind, rain chance, UV index, 6-hour hourly strip, and daily forecast) with optional Windows Location detection. |
 | **EasyPrivacy** | Event-driven Win32 Registry watcher (`RegNotifyChangeKeyValue`) highlighting live microphone or camera usage directly on EasyBar and Control Centre. |
-| **EasyStart & EasySearch** | Liquid-glass Start panel with pinned app grid, recent files, drag-to-pin, calculator, instant app/bookmark/file search, and quick power actions (`Sleep`, `Restart`, `Shut down`, `Lock`). |
+| **EasyStart & EasySearch** | Compact centered (`0.65×` / `468 px`) **macOS 26 Tahoe** Start panel with frosted pill segmented bar (`Launchpad` · `Applications` · `Actions`), hairline category pills, airy 6-column icon grid, full-width Spotlight Quick Actions rows, inline calculator, instant app/bookmark/file search, and quick power actions (switchable to classic Windows 11 layout in Hub). |
 | **EasyControl Centre** | One-click Wi-Fi, Bluetooth (with per-device sound connect/disconnect), Ethernet, Battery, live Audio output device switcher, per-app volume scroll, DDC/CI external monitor brightness/contrast + presets (`Work` / `Movie` / `Night`), Night Light, and Focus Assist. |
 | **EasyCalendar & Pomodoro** | Interactive month view with WebCal/iCal (`.ics`) Google Calendar sync and built-in Pomodoro focus timer. |
 | **EasyNotifications** | Grouped Windows toast notifications with per-app icons, unread pill badge, DND toggle, clear actions, and embedded EasyWidgets drawer. |
