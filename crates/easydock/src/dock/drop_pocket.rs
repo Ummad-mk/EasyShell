@@ -3,6 +3,7 @@
 //! file (or all staged files at once) back out to any folder to **COPY** (`DROPEFFECT_COPY` only —
 //! never cut/move). Originals remain safely staged in EasyPocket.
 
+use crate::t;
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -70,8 +71,14 @@ impl PocketStore {
         self.items.retain(|i| i.id != id);
     }
 
-    pub fn clear(&mut self) {
-        self.items.clear();
+    pub fn clear(&mut self) -> Vec<StagedItem> {
+        std::mem::take(&mut self.items)
+    }
+
+    /// Puts cleared items back, after what was dropped in since.
+    pub fn restore(&mut self, gone: Vec<StagedItem>) {
+        self.items.extend(gone);
+        self.items.truncate(24);
     }
 
     pub fn items(&self) -> &[StagedItem] {
@@ -345,7 +352,7 @@ impl Render for PocketView {
                                     .py(px(1.5))
                                     .rounded_full()
                                     .bg(field)
-                                    .text_size(px(9.5))
+                                    .text_size(px(11.0))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(secondary)
                                     .child(format!("{} staged", items.len())),
@@ -368,7 +375,7 @@ impl Render for PocketView {
                                         .bg(Hsla { a: 0.16, ..accent })
                                         .border_1()
                                         .border_color(Hsla { a: 0.35, ..accent })
-                                        .text_size(px(9.5))
+                                        .text_size(px(11.0))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(accent)
                                         .cursor_grab()
@@ -396,14 +403,21 @@ impl Render for PocketView {
                                         .bg(btn_bg)
                                         .border_1()
                                         .border_color(sep_soft)
-                                        .text_size(px(10.0))
+                                        .text_size(px(11.0))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(secondary)
                                         .cursor_pointer()
                                         .hover(move |s| s.bg(btn_hover).border_color(sep).text_color(text))
                                         .on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| {
                                             cx.stop_propagation();
-                                            me.store.clear();
+                                            let gone = me.store.clear();
+                                            let pocket = cx.weak_entity();
+                                            super::osd::offer_undo(cx, L::Trash, t!("Cep boşaltıldı"), move |cx| {
+                                                let _ = pocket.update(cx, |me, cx| {
+                                                    me.store.restore(gone);
+                                                    cx.notify();
+                                                });
+                                            });
                                             cx.notify();
                                         }))
                                         .child("Clear"),
@@ -436,7 +450,7 @@ impl Render for PocketView {
                                 .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child("Drop files or folders here"))
                                 .child(
                                     div()
-                                        .text_size(px(10.0))
+                                        .text_size(px(11.0))
                                         .text_color(secondary)
                                         .child("Drag out to any folder to copy — never cuts"),
                                 ),
@@ -486,7 +500,7 @@ impl Render for PocketView {
                                     .min_w_0()
                                     .gap(px(1.5))
                                     .child(div().text_xs().font_weight(FontWeight::MEDIUM).truncate().child(it.title))
-                                    .child(div().text_size(px(9.5)).text_color(secondary).truncate().child(it.detail)),
+                                    .child(div().text_size(px(11.0)).text_color(secondary).truncate().child(it.detail)),
                             )
                             .when(is_file, |d| {
                                 d.child(
@@ -495,7 +509,7 @@ impl Render for PocketView {
                                         .py(px(1.5))
                                         .rounded(px(4.5))
                                         .bg(Hsla { a: 0.10, ..accent })
-                                        .text_size(px(8.5))
+                                        .text_size(px(11.0))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(accent)
                                         .child("COPY"),
@@ -539,7 +553,7 @@ impl Render for PocketView {
                                 .child(Icon::new(L::Copy).size(px(10.5)).text_color(accent))
                                 .child(
                                     div()
-                                        .text_size(px(9.5))
+                                        .text_size(px(11.0))
                                         .text_color(secondary)
                                         .child(if dragging {
                                             "Drop into any folder to copy..."

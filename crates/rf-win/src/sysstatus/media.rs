@@ -120,6 +120,10 @@ pub struct MediaSnapshot {
     /// How many programs have a media session now, and which of them (from 0) the card shows.
     pub sources: usize,
     pub source: usize,
+    /// Every program with a session, as `(AppUserModelID, short name)`: for picking one by name.
+    pub players: Vec<(String, String)>,
+    /// The AppUserModelID of the program the card shows.
+    pub source_id: String,
 }
 
 /// Where a track is: how long it is, and where it stood at `at`. It moves on from there while it plays.
@@ -304,6 +308,8 @@ enum Msg {
     SetRepeat(RepeatMode),
     /// The user turned the card to the next program that plays.
     NextSource,
+    /// The user picked a program by name (its AppUserModelID).
+    PickSource(String),
     Quit,
 }
 
@@ -339,6 +345,11 @@ impl Media {
     /// The user clicked the source's name: the card turns to the next program that has a media session (and round again).
     pub fn next_source(&self) {
         let _ = self.tx.send(Msg::NextSource);
+    }
+
+    /// Turns the card to the program with this AppUserModelID.
+    pub fn pick_source(&self, id: &str) {
+        let _ = self.tx.send(Msg::PickSource(id.to_string()));
     }
 }
 
@@ -399,6 +410,7 @@ pub fn subscribe(callback: impl Fn(&MediaSnapshot) + Send + Sync + 'static) -> M
                     state.set_repeat(mode);
                 }
                 Msg::NextSource => state.turn(&mgr),
+                Msg::PickSource(id) => state.pick = Some(id),
                 Msg::Read => {}
             }
             let burst_end = std::time::Instant::now() + BURST * 5;
@@ -410,6 +422,7 @@ pub fn subscribe(callback: impl Fn(&MediaSnapshot) + Send + Sync + 'static) -> M
                     Ok(Msg::SetShuffle(on)) => state.set_shuffle(on),
                     Ok(Msg::SetRepeat(mode)) => state.set_repeat(mode),
                     Ok(Msg::NextSource) => state.turn(&mgr),
+                    Ok(Msg::PickSource(id)) => state.pick = Some(id),
                     Ok(Msg::Read) => continue,
                     Err(_) => break,
                 }
@@ -503,6 +516,7 @@ impl Reader {
         };
         let id = id_of(&session);
         let (sources, source) = (all.len().max(1), all.iter().position(|s| id_of(s) == id).unwrap_or(0));
+        let players: Vec<(String, String)> = all.iter().map(id_of).map(|id| { let name = app_name(&id); (id, name) }).collect();
         if self.current.as_ref().is_none_or(|(s, ..)| *s != session) {
             self.leave();
             let c = self.wake.clone();
@@ -603,6 +617,8 @@ impl Reader {
             timeline,
             sources,
             source,
+            players,
+            source_id: id,
         }
     }
 

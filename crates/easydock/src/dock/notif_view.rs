@@ -289,8 +289,11 @@ impl NotifView {
                             .map(|st| st.dock_widgets)
                             .unwrap_or_default();
                         let need_sec = w.in_drawer(crate::settings::MacWidgetId::DigitalClock)
-                            || w.in_drawer(crate::settings::MacWidgetId::WorldClock);
-                        let need = super::mac_widgets::NeedBgFeeds::for_drawer(&w);
+                            || w.in_drawer(crate::settings::MacWidgetId::WorldClock)
+                            || w.in_drawer(crate::settings::MacWidgetId::FocusTimer)
+                            || w.in_drawer(crate::settings::MacWidgetId::NowPlaying);
+                        let photo = cx.try_global::<crate::settings::Settings>().map_or("", |st| st.dock_widget_photo.as_str());
+                        let need = super::mac_widgets::NeedBgFeeds::for_drawer(&w, photo);
                         Some((emp_dark, w.world_cities, need_sec, need))
                     })
                     .ok()
@@ -743,7 +746,7 @@ impl Render for NotifView {
         }
 
         let wd_cfg = cx.try_global::<crate::settings::Settings>().map(|s| s.dock_widgets).unwrap_or_default();
-        let has_widgets = self.edit_widgets || wd_cfg.mac_drawer_mask != 0;
+        let has_widgets = self.edit_widgets || MacWidgetId::ALL.into_iter().any(|id| wd_cfg.in_drawer(id));
         if has_widgets != self.last_has_widgets {
             self.last_has_widgets = has_widgets;
             cx.spawn(async move |this, cx| {
@@ -788,38 +791,10 @@ impl Render for NotifView {
             .unwrap_or_else(|| super::mac_widgets::cached_fallback_feed(look.dark, cx));
         feed.local = rf_win::dock::clock::local_time();
         feed.dark = look.dark;
+        super::more_widgets::live(&mut feed.more, cx);
 
         let show_clk = wd_cfg.in_drawer(MacWidgetId::DigitalClock);
         let show_cal = wd_cfg.in_drawer(MacWidgetId::MonthCalendar);
-        let wrap_pin = |id: MacWidgetId, card: AnyElement| {
-            let pinned = wd_cfg.on_desktop(id);
-            div()
-                .relative()
-                .child(card)
-                .child(
-                    div()
-                        .id(("nc-pin-btn", id.index()))
-                        .absolute()
-                        .top(px(8.0))
-                        .right(px(8.0))
-                        .px(px(6.0))
-                        .py(px(2.0))
-                        .rounded_full()
-                        .bg(if pinned { look.accent } else { rgba(0x00000055).into() })
-                        .border_1()
-                        .border_color(rgba(0xFFFFFF2E))
-                        .cursor_pointer()
-                        .text_size(px(9.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(if pinned { look.on_accent } else { rgb(0xFFFFFF).into() })
-                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                            cx.stop_propagation();
-                            set_on_desktop(id, !pinned, cx);
-                        })
-                        .child(if pinned { "Pinned" } else { "Pin" }),
-                )
-        };
-
         let widgets_stack = if self.edit_widgets {
             v_flex()
                 .w_full()
@@ -890,23 +865,35 @@ impl Render for NotifView {
                         h_flex()
                             .w_full()
                             .max_w(px(340.0))
-                            .gap(px(8.0))
+                            .gap(px(12.0))
                             .justify_center()
-                            .when(show_clk, |r| r.child(wrap_pin(MacWidgetId::DigitalClock, super::mac_widgets::render_widget(MacWidgetId::DigitalClock, &feed))))
-                            .when(show_cal, |r| r.child(wrap_pin(MacWidgetId::MonthCalendar, super::mac_widgets::render_widget(MacWidgetId::MonthCalendar, &feed)))),
+                            .when(show_clk, |r| r.child(super::mac_widgets::render_widget(MacWidgetId::DigitalClock, wd_cfg.size_of(MacWidgetId::DigitalClock), &feed)))
+                            .when(show_cal, |r| r.child(super::mac_widgets::render_widget(MacWidgetId::MonthCalendar, wd_cfg.size_of(MacWidgetId::MonthCalendar), &feed))),
                     )
                 })
                 .when(wd_cfg.in_drawer(MacWidgetId::Batteries), |d| {
-                    d.child(wrap_pin(MacWidgetId::Batteries, super::mac_widgets::render_widget(MacWidgetId::Batteries, &feed)))
+                    d.child(super::mac_widgets::render_widget(MacWidgetId::Batteries, wd_cfg.size_of(MacWidgetId::Batteries), &feed))
                 })
                 .when(wd_cfg.in_drawer(MacWidgetId::WorldClock), |d| {
-                    d.child(wrap_pin(MacWidgetId::WorldClock, super::mac_widgets::render_widget(MacWidgetId::WorldClock, &feed)))
+                    d.child(super::mac_widgets::render_widget(MacWidgetId::WorldClock, wd_cfg.size_of(MacWidgetId::WorldClock), &feed))
                 })
                 .when(wd_cfg.in_drawer(MacWidgetId::ScreenTime), |d| {
-                    d.child(wrap_pin(MacWidgetId::ScreenTime, super::mac_widgets::render_widget(MacWidgetId::ScreenTime, &feed)))
+                    d.child(super::mac_widgets::render_widget(MacWidgetId::ScreenTime, wd_cfg.size_of(MacWidgetId::ScreenTime), &feed))
                 })
                 .when(wd_cfg.in_drawer(MacWidgetId::Weather), |d| {
-                    d.child(wrap_pin(MacWidgetId::Weather, super::mac_widgets::render_widget(MacWidgetId::Weather, &feed)))
+                    d.child(super::mac_widgets::render_widget(MacWidgetId::Weather, wd_cfg.size_of(MacWidgetId::Weather), &feed))
+                })
+                // (the later widgets, in their own order; two small ones share a row)
+                .when(MacWidgetId::ALL.into_iter().skip(6).any(|id| wd_cfg.in_drawer(id)), |d| {
+                    d.child(
+                        h_flex().w_full().max_w(px(340.0)).flex_wrap().gap(px(12.0)).children(
+                            MacWidgetId::ALL
+                                .into_iter()
+                                .skip(6)
+                                .filter(|&id| wd_cfg.in_drawer(id))
+                                .map(|id| super::mac_widgets::render_widget(id, wd_cfg.size_of(id), &feed)),
+                        ),
+                    )
                 })
                 .into_any_element()
         } else {

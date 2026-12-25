@@ -5,6 +5,8 @@
 //! only, as always). The first such change copies the taskbar's pins into `dock-pins.json` and applies the change; from then on that
 //! file is the list and the taskbar's pins are not read for the island. Windows' stores are never written, by this or by anything.
 
+use crate::t;
+use gpui_kit::assets::IconName as L;
 use std::path::PathBuf;
 
 use gpui_kit::*;
@@ -72,15 +74,51 @@ fn reload_islands(cx: &mut App) {
 /// Pins (`pin`) or unpins an app on the dock's own list, on a worker thread; the island reads the list again when it is written.
 pub fn set_pinned(app: DockApp, pin: bool, cx: &mut App) {
     cx.spawn(async move |cx| {
-        let done = cx.background_executor().spawn(async move { apply(&app, pin) }).await;
+        let (done, before) = cx
+            .background_executor()
+            .spawn(async move {
+                let before = path().and_then(|p| std::fs::read(p).ok());
+                (apply(&app, pin), before)
+            })
+            .await;
         match done {
             Ok(Changed::Written) => {
                 log::info!("dock: {} {} the dock's own pin list", if pin { "pinned" } else { "took off" }, if pin { "to" } else { "from" });
-                cx.update(reload_islands);
+                cx.update(|cx| {
+                    reload_islands(cx);
+                    if !pin {
+                        super::osd::offer_undo(cx, L::PinOff, t!("Dock'tan kaldırıldı"), move |cx| restore_list(before, cx));
+                    }
+                });
             }
             Ok(Changed::Same) => log::info!("dock: the pin list needed no change ({} for the app of the menu)", if pin { "it is already on it, or cannot be pinned" } else { "it is not on the dock's own list" }),
-            Err(e) => log::warn!("dock: cannot change the pin list: {e:?}"),
+            Err(e) => {
+                log::warn!("dock: cannot change the pin list: {e:?}");
+                super::osd::failed(t!("Sabitleme değiştirilemedi"), format!("{e:?}"));
+            }
         }
+    })
+    .detach();
+}
+
+/// Puts the pin list back as it was (`None`: there was no list of the dock's own, the taskbar's pins showed).
+fn restore_list(before: Option<Vec<u8>>, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let done = cx
+            .background_executor()
+            .spawn(async move {
+                let Some(p) = path() else { return Ok(()) };
+                match before {
+                    Some(bytes) => rf_core::write_atomic(&p, &bytes),
+                    None => std::fs::remove_file(&p),
+                }
+            })
+            .await;
+        if let Err(e) = done {
+            log::warn!("dock: the pin list could not be put back: {e}");
+            super::osd::failed(t!("Sabitleme değiştirilemedi"), e);
+        }
+        cx.update(reload_islands);
     })
     .detach();
 }
@@ -96,7 +134,10 @@ pub fn set_order(placed: Vec<Placed>, before: Vec<String>, cx: &mut App) {
         match done {
             Ok(Changed::Written) => log::info!("dock: wrote the dragged order to the dock's own pin list"),
             Ok(Changed::Same) => log::info!("dock: the dragged order needed no change in the pin list"),
-            Err(e) => log::warn!("dock: cannot write the dragged order to the pin list: {e:?}"),
+            Err(e) => {
+                log::warn!("dock: cannot write the dragged order to the pin list: {e:?}");
+                super::osd::failed(t!("Sabitleme değiştirilemedi"), format!("{e:?}"));
+            }
         }
         cx.update(reload_islands);
     })
@@ -114,7 +155,10 @@ pub fn pin_start_app(app: rf_win::apps::App, cx: &mut App) {
                 cx.update(reload_islands);
             }
             Ok(Changed::Same) => log::info!("dock: the app dropped on the dock is on the pin list already, or cannot be started again"),
-            Err(e) => log::warn!("dock: cannot add the dropped app to the pin list: {e:?}"),
+            Err(e) => {
+                log::warn!("dock: cannot add the dropped app to the pin list: {e:?}");
+                super::osd::failed(t!("Sabitleme değiştirilemedi"), format!("{e:?}"));
+            }
         }
     })
     .detach();

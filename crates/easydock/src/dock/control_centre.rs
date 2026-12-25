@@ -414,6 +414,7 @@ impl CcView {
             let outcome = cx.background_spawn(async move { rf_win::ethernet::set_enabled(&name, want) }).await;
             if outcome == rf_win::ethernet::Outcome::Failed {
                 log::warn!("ethernet: turning {:?} {} failed", card.name, if want { "on" } else { "off" });
+                super::osd::failed(t!("Ethernet değiştirilemedi"), t!("Windows izin vermedi"));
             }
             let cards = cx.background_spawn(async { rf_win::ethernet::adapters() }).await;
             let _ = this.update(cx, |cc, cx| {
@@ -817,6 +818,8 @@ impl CcView {
         std::thread::spawn(move || {
             if let Err(e) = btaudio::set_connected(&asked, connect) {
                 log::warn!("control centre: the Bluetooth device's sound was not {}: {e}", if connect { "connected" } else { "let go" });
+                let what = if connect { t!("Bluetooth aygıtı bağlanamadı") } else { t!("Bluetooth aygıtının bağlantısı kesilemedi") };
+                super::osd::failed(what, e);
             }
         });
         self.bt_busy = Some((address, connect, Instant::now()));
@@ -1022,6 +1025,7 @@ impl CcView {
                 std::thread::spawn(|| {
                     if let Err(e) = std::process::Command::new("DisplaySwitch.exe").spawn() {
                         log::warn!("control centre: Windows' project panel did not start: {e}");
+                        super::osd::failed(t!("Açılamadı"), e);
                     }
                 });
                 cx.defer(|cx| super::panel::close(CloseCause::Chosen, cx));
@@ -1105,10 +1109,7 @@ impl CcView {
         self.closing = true;
         std::thread::spawn(move || {
             let shown = url.clone();
-            let ok = rf_win::sta::call(Duration::from_secs(15), move || rf_win::shell::open(Path::new(&url))).and_then(Result::ok);
-            if ok.is_none() {
-                log::warn!("control centre: cannot open {shown}");
-            }
+            super::actions::report_open(rf_win::sta::call(Duration::from_secs(15), move || rf_win::shell::open(Path::new(&url))), &shown);
         });
         cx.defer(|cx| super::panel::close(CloseCause::Chosen, cx));
     }
@@ -1472,7 +1473,28 @@ impl CcView {
                 .px(px(12.))
                 .gap(px(12.))
                 .children(progress)
-                .child(art)
+                // the picture opens the full card on this screen
+                .child({
+                    let (stop, ring) = (self.stop("cc-now-playing", 0, cx), look.accent);
+                    div()
+                        .id("cc-now-playing")
+                        .flex_shrink_0()
+                        .rounded(px(10.))
+                        .border_1()
+                        .border_color(transparent_black())
+                        .cursor_pointer()
+                        .track_focus(&stop)
+                        .focus_visible(move |s| s.border_color(ring))
+                        .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Şimdi çalıyor")).build(w, cx))
+                        .on_click(cx.listener(|_, _, _, cx| {
+                            cx.defer(|cx| {
+                                let mon = super::panel::asked_mon(cx);
+                                super::panel::close(CloseCause::Chosen, cx);
+                                super::now_playing::show(mon, cx);
+                            });
+                        }))
+                        .child(art)
+                })
                 .child(
                     v_flex()
                         .flex_1()
@@ -2122,7 +2144,7 @@ impl CcView {
                 .py(px(1.5))
                 .rounded_full()
                 .bg(look.pal.field_fill().hsla())
-                .text_size(px(9.5))
+                .text_size(px(11.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(secondary)
                 .cursor_pointer()
@@ -2143,7 +2165,7 @@ impl CcView {
                 .py(px(1.5))
                 .rounded_full()
                 .bg(look.pal.field_fill().hsla())
-                .text_size(px(9.5))
+                .text_size(px(11.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(secondary)
                 .cursor_pointer()
@@ -2224,10 +2246,7 @@ fn art_image(a: &Artwork) -> Option<Arc<RenderImage>> {
 /// Opens a Windows page (`ms-settings:...`) through the shell, on the one shell thread and from a thread that may wait for it.
 fn open_uri(uri: &'static str) {
     std::thread::spawn(move || {
-        let ok = rf_win::sta::call(Duration::from_secs(15), move || rf_win::shell::open(Path::new(uri))).and_then(Result::ok);
-        if ok.is_none() {
-            log::warn!("control centre: cannot open {uri}");
-        }
+        super::actions::report_open(rf_win::sta::call(Duration::from_secs(15), move || rf_win::shell::open(Path::new(uri))), uri);
     });
 }
 

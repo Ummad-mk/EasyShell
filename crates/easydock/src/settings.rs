@@ -407,24 +407,139 @@ pub enum MacWidgetId {
     WorldClock = 3,
     ScreenTime = 4,
     Weather = 5,
+    NowPlaying = 6,
+    UpNext = 7,
+    System = 8,
+    ToDo = 9,
+    QuickControls = 10,
+    FocusTimer = 11,
+    Network = 12,
+    Storage = 13,
+    Photo = 14,
+}
+
+/// A widget's size. Each kind offers some of these (`MacWidgetId::sizes`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WidgetSize {
+    Small,
+    Medium,
+    Large,
+}
+
+impl WidgetSize {
+    /// Logical px: two small cards and the gap between them are as wide as a medium one.
+    pub const fn px(self) -> (f32, f32) {
+        match self {
+            WidgetSize::Small => (164.0, 164.0),
+            WidgetSize::Medium => (340.0, 164.0),
+            WidgetSize::Large => (340.0, 340.0),
+        }
+    }
+}
+
+/// What the file holds for one widget beyond the old keys. The six first widgets keep "shown" and "place" in the old keys
+/// (`mac_desktop_mask`, `mac_drawer_mask`, `mac_positions`), so an older version reads the same layout; a later widget keeps them here.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WidgetRecord {
+    /// The chosen size; `None` is the kind's own.
+    #[serde(deserialize_with = "size_or_own", skip_serializing_if = "Option::is_none")]
+    pub size: Option<WidgetSize>,
+    /// 0: the home monitor. n: `\\.\DISPLAYn`, and `x`, `y` count from the top left of its work area.
+    pub monitor: u8,
+    pub x: i32,
+    pub y: i32,
+    pub desktop: bool,
+    pub drawer: bool,
+}
+
+/// A size this build does not know costs that size, not every widget setting.
+fn size_or_own<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<WidgetSize>, D::Error> {
+    Ok(WidgetSize::deserialize(d).ok())
+}
+
+/// One [`WidgetRecord`] for every kind, written as a table keyed by the kind's name; a record that says nothing is left out.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct WidgetRecords([WidgetRecord; MacWidgetId::ALL.len()]);
+
+impl WidgetRecords {
+    fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+impl Serialize for WidgetRecords {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_map(MacWidgetId::ALL.into_iter().map(|id| (id.key(), self.0[id.index()])).filter(|(_, r)| *r != WidgetRecord::default()))
+    }
+}
+
+impl<'de> Deserialize<'de> for WidgetRecords {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let mut read = std::collections::BTreeMap::<String, WidgetRecord>::deserialize(d)?;
+        let mut out = Self::default();
+        for id in MacWidgetId::ALL {
+            if let Some(r) = read.remove(id.key()) {
+                out.0[id.index()] = r;
+            }
+        }
+        Ok(out)
+    }
 }
 
 impl MacWidgetId {
-    pub const ALL: [MacWidgetId; 6] = [
+    /// The name in the settings file.
+    pub const fn key(self) -> &'static str {
+        match self {
+            MacWidgetId::DigitalClock => "clock",
+            MacWidgetId::MonthCalendar => "calendar",
+            MacWidgetId::Batteries => "batteries",
+            MacWidgetId::WorldClock => "world_clock",
+            MacWidgetId::ScreenTime => "screen_time",
+            MacWidgetId::Weather => "weather",
+            MacWidgetId::NowPlaying => "now_playing",
+            MacWidgetId::UpNext => "up_next",
+            MacWidgetId::System => "system",
+            MacWidgetId::ToDo => "to_do",
+            MacWidgetId::QuickControls => "quick_controls",
+            MacWidgetId::FocusTimer => "focus_timer",
+            MacWidgetId::Network => "network",
+            MacWidgetId::Storage => "storage",
+            MacWidgetId::Photo => "photo",
+        }
+    }
+
+    /// Kept in the old keys (see [`WidgetRecord`]).
+    const fn old(self) -> bool {
+        (self as usize) < 6
+    }
+
+    pub const ALL: [MacWidgetId; 15] = [
         MacWidgetId::DigitalClock,
         MacWidgetId::MonthCalendar,
         MacWidgetId::Batteries,
         MacWidgetId::WorldClock,
         MacWidgetId::ScreenTime,
         MacWidgetId::Weather,
+        MacWidgetId::NowPlaying,
+        MacWidgetId::UpNext,
+        MacWidgetId::System,
+        MacWidgetId::ToDo,
+        MacWidgetId::QuickControls,
+        MacWidgetId::FocusTimer,
+        MacWidgetId::Network,
+        MacWidgetId::Storage,
+        MacWidgetId::Photo,
     ];
 
     pub const fn index(self) -> usize {
         self as usize
     }
 
+    /// Its bit in the old masks; a later widget has none.
     pub const fn bit(self) -> u8 {
-        1u8 << (self as u8)
+        if self.old() { 1u8 << (self as u8) } else { 0 }
     }
 
     pub const fn title(self) -> &'static str {
@@ -435,6 +550,15 @@ impl MacWidgetId {
             MacWidgetId::WorldClock => "World Clock",
             MacWidgetId::ScreenTime => "Screen Time",
             MacWidgetId::Weather => "Weather",
+            MacWidgetId::NowPlaying => "Now Playing",
+            MacWidgetId::UpNext => "Up Next",
+            MacWidgetId::System => "System",
+            MacWidgetId::ToDo => "To Do",
+            MacWidgetId::QuickControls => "Quick Controls",
+            MacWidgetId::FocusTimer => "Focus Timer",
+            MacWidgetId::Network => "Network",
+            MacWidgetId::Storage => "Storage",
+            MacWidgetId::Photo => "Photo",
         }
     }
 
@@ -446,27 +570,49 @@ impl MacWidgetId {
             MacWidgetId::WorldClock => "4 analog city dials with day/night faces",
             MacWidgetId::ScreenTime => "Daily screen hours, 24h histogram & top apps",
             MacWidgetId::Weather => "Current condition & 6-hour forecast strip",
+            MacWidgetId::NowPlaying => "Cover, title and playback buttons",
+            MacWidgetId::UpNext => "The next events of your calendar",
+            MacWidgetId::System => "CPU, memory and GPU load",
+            MacWidgetId::ToDo => "The tasks of EasyNote, ticked from here",
+            MacWidgetId::QuickControls => "Wi-Fi, Bluetooth, Do Not Disturb, power mode",
+            MacWidgetId::FocusTimer => "A focus timer that rings when done",
+            MacWidgetId::Network => "Download and upload speed",
+            MacWidgetId::Storage => "Free space on each drive",
+            MacWidgetId::Photo => "A picture of your own",
         }
     }
 
-    pub const fn size(self) -> (f32, f32) {
+    /// The sizes the kind offers; the first is its own.
+    pub const fn sizes(self) -> &'static [WidgetSize] {
         match self {
-            MacWidgetId::DigitalClock | MacWidgetId::MonthCalendar => (166.0, 162.0),
-            MacWidgetId::Batteries => (340.0, 136.0),
-            MacWidgetId::WorldClock => (340.0, 146.0),
-            MacWidgetId::ScreenTime => (340.0, 154.0),
-            MacWidgetId::Weather => (340.0, 148.0),
+            MacWidgetId::DigitalClock | MacWidgetId::MonthCalendar => &[WidgetSize::Small],
+            MacWidgetId::Batteries | MacWidgetId::WorldClock | MacWidgetId::ScreenTime => &[WidgetSize::Medium],
+            MacWidgetId::Weather => &[WidgetSize::Medium, WidgetSize::Large],
+            MacWidgetId::NowPlaying | MacWidgetId::System | MacWidgetId::Network | MacWidgetId::Storage => &[WidgetSize::Small, WidgetSize::Medium],
+            MacWidgetId::UpNext | MacWidgetId::ToDo => &[WidgetSize::Medium, WidgetSize::Large],
+            MacWidgetId::QuickControls => &[WidgetSize::Medium],
+            MacWidgetId::FocusTimer => &[WidgetSize::Small],
+            MacWidgetId::Photo => &[WidgetSize::Small, WidgetSize::Medium, WidgetSize::Large],
         }
     }
 
     pub const fn default_pos(self) -> [i32; 2] {
         match self {
             MacWidgetId::DigitalClock => [48, 64],
-            MacWidgetId::MonthCalendar => [228, 64],
-            MacWidgetId::Batteries => [48, 242],
-            MacWidgetId::WorldClock => [48, 392],
-            MacWidgetId::ScreenTime => [48, 552],
-            MacWidgetId::Weather => [404, 64],
+            MacWidgetId::MonthCalendar => [224, 64],
+            MacWidgetId::Batteries => [48, 240],
+            MacWidgetId::WorldClock => [48, 416],
+            MacWidgetId::ScreenTime => [48, 592],
+            MacWidgetId::Weather => [400, 64],
+            MacWidgetId::NowPlaying => [400, 416],
+            MacWidgetId::UpNext => [400, 592],
+            MacWidgetId::ToDo => [756, 64],
+            MacWidgetId::QuickControls => [756, 240],
+            MacWidgetId::System => [756, 416],
+            MacWidgetId::Network => [932, 416],
+            MacWidgetId::Storage => [756, 592],
+            MacWidgetId::FocusTimer => [932, 592],
+            MacWidgetId::Photo => [1108, 64],
         }
     }
 }
@@ -528,15 +674,30 @@ pub struct EasyWidgetsSettings {
     /// Selected timezone indices into `world_clock::preset_cities()`.
     #[serde(default = "default_world_cities")]
     pub world_cities: [u8; 4],
+    /// Size and monitor of each widget (and everything of a widget the old keys have no room for).
+    #[serde(skip_serializing_if = "WidgetRecords::is_empty")]
+    pub widgets: WidgetRecords,
+    /// The places are those of the current card sizes (see `onto_grid`).
+    pub grid: bool,
 }
 
 impl EasyWidgetsSettings {
+    pub fn record(&self, id: MacWidgetId) -> WidgetRecord {
+        self.widgets.0[id.index()]
+    }
+
+    fn record_mut(&mut self, id: MacWidgetId) -> &mut WidgetRecord {
+        &mut self.widgets.0[id.index()]
+    }
+
     pub fn in_drawer(&self, id: MacWidgetId) -> bool {
-        (self.mac_drawer_mask & id.bit()) != 0
+        if id.old() { (self.mac_drawer_mask & id.bit()) != 0 } else { self.record(id).drawer }
     }
 
     pub fn set_drawer(&mut self, id: MacWidgetId, on: bool) {
-        if on {
+        if !id.old() {
+            self.record_mut(id).drawer = on;
+        } else if on {
             self.mac_drawer_mask |= id.bit();
         } else {
             self.mac_drawer_mask &= !id.bit();
@@ -544,28 +705,92 @@ impl EasyWidgetsSettings {
     }
 
     pub fn on_desktop(&self, id: MacWidgetId) -> bool {
-        (self.mac_desktop_mask & id.bit()) != 0
+        if id.old() { (self.mac_desktop_mask & id.bit()) != 0 } else { self.record(id).desktop }
     }
 
     pub fn set_desktop(&mut self, id: MacWidgetId, on: bool) {
-        if on {
+        if !id.old() {
+            self.record_mut(id).desktop = on;
+        } else if on {
             self.mac_desktop_mask |= id.bit();
         } else {
             self.mac_desktop_mask &= !id.bit();
         }
     }
 
+    /// Logical px from the top left of the home work area (also where a widget goes when its own monitor is gone).
     pub fn desktop_pos(&self, id: MacWidgetId) -> (i32, i32) {
-        let p = self.mac_positions[id.index()];
-        (p[0], p[1])
+        if id.old() {
+            let p = self.mac_positions[id.index()];
+            (p[0], p[1])
+        } else {
+            let r = self.record(id);
+            // (both zero: never moved, so the kind's own place)
+            if (r.x, r.y) == (0, 0) { (id.default_pos()[0], id.default_pos()[1]) } else { (r.x, r.y) }
+        }
     }
 
-    pub fn set_desktop_pos(&mut self, id: MacWidgetId, x: i32, y: i32) {
-        self.mac_positions[id.index()] = [x, y];
+    /// A drop: `home` counts from the home work area, `away` is `(display number, x, y)` when it landed on another monitor.
+    pub fn set_desktop_place(&mut self, id: MacWidgetId, home: (i32, i32), away: Option<(u8, i32, i32)>) {
+        let old = id.old();
+        if old {
+            self.mac_positions[id.index()] = [home.0, home.1];
+        }
+        let r = self.record_mut(id);
+        (r.monitor, r.x, r.y) = away.unwrap_or(if old { (0, 0, 0) } else { (0, home.0, home.1) });
+    }
+
+    pub fn size_of(&self, id: MacWidgetId) -> WidgetSize {
+        self.record(id).size.filter(|s| id.sizes().contains(s)).unwrap_or(id.sizes()[0])
+    }
+
+    pub fn set_size(&mut self, id: MacWidgetId, size: WidgetSize) {
+        self.record_mut(id).size = Some(size);
+    }
+
+    /// Once: the cards became 164 px tall and 164 or 340 px wide (plan 7.3). A layout nobody arranged takes the new places; in an
+    /// arranged one, a card that sat under another moves down just far enough not to be covered.
+    fn onto_grid(&mut self) {
+        if std::mem::replace(&mut self.grid, true) {
+            return;
+        }
+        const WERE: [[i32; 2]; 6] = [[48, 64], [228, 64], [48, 242], [48, 392], [48, 552], [404, 64]];
+        const WAS_PX: [(i32, i32); 6] = [(166, 162), (166, 162), (340, 136), (340, 146), (340, 154), (340, 148)];
+        let old = self.mac_positions;
+        let shown: Vec<usize> = (0..6).filter(|&i| self.on_desktop(MacWidgetId::ALL[i])).collect();
+        let untouched = shown.iter().all(|&i| old[i] == WERE[i]);
+        for i in 0..6 {
+            if old[i] == WERE[i] && (untouched || !shown.contains(&i)) {
+                self.mac_positions[i] = MacWidgetId::ALL[i].default_pos();
+            }
+        }
+        if untouched {
+            return;
+        }
+        let sizes: [(i32, i32); 6] = std::array::from_fn(|i| {
+            let (w, h) = self.size_of(MacWidgetId::ALL[i]).px();
+            (w as i32, h as i32)
+        });
+        let mut order = shown;
+        order.sort_by_key(|&i| old[i][1]);
+        for n in 0..order.len() {
+            let i = order[n];
+            for &j in &order[..n] {
+                let x = self.mac_positions[i][0];
+                let [above_x, above_y] = self.mac_positions[j];
+                let beside = x < above_x + sizes[j].0 && above_x < x + sizes[i].0;
+                if beside && old[i][1] >= old[j][1] + WAS_PX[j].1 {
+                    self.mac_positions[i][1] = self.mac_positions[i][1].max(above_y + sizes[j].1 + 12);
+                }
+            }
+        }
     }
 
     pub fn reset_positions(&mut self) {
         self.mac_positions = default_mac_positions();
+        for r in &mut self.widgets.0 {
+            (r.monitor, r.x, r.y) = (0, 0, 0);
+        }
     }
 }
 
@@ -587,6 +812,8 @@ impl Default for EasyWidgetsSettings {
             mac_desktop_mask: 0,
             mac_positions: default_mac_positions(),
             world_cities: default_world_cities(),
+            widgets: WidgetRecords::default(),
+            grid: false,
         }
     }
 }
@@ -2081,6 +2308,9 @@ pub struct Settings {
     /// its events are shown in the Dock's calendar, read-only (empty: none, and nothing is fetched). A secret: never logged.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub dock_calendar_url: String,
+    /// The picture of the Photo widget.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub dock_widget_photo: String,
     /// The dock's islands on a solid fill instead of the glass (off; issue 113).
     pub dock_opaque: bool,
     /// The glass's tone follows what is behind it (on): light glass with dark text over a bright page. Off: the theme alone decides,
@@ -2683,6 +2913,7 @@ impl Default for Settings {
             dock_all_monitors: true,
             dock_apps_where: DockAppsWhere::All,
             dock_dnd: false,
+            dock_widget_photo: String::new(),
             dock_mixer_mute: true,
             dock_sysmon_gpu_fan: true,
             dock_sysmon_all_drives: true,
@@ -3124,6 +3355,7 @@ impl Settings {
             self.dock_one_switch = true;
         }
         self.parts_unnamed_in_old_file.clear();
+        self.dock_widgets.onto_grid();
     }
 
     /// Field by field: a value this version doesn't understand (a newer build's theme, a
@@ -3333,7 +3565,13 @@ pub fn save_later(settings: Settings, switched_off: bool) {
 
 fn note_saved(saved: crate::settings_merge::Saved) {
     use crate::settings_merge::Saved;
-    SAVE_FAILED.store(matches!(saved, Saved::Failed | Saved::Unreadable), Ordering::Relaxed);
+    let failed = matches!(saved, Saved::Failed | Saved::Unreadable);
+    // (said once, when it starts to fail: the Hub shows it for as long as it lasts)
+    if failed && !SAVE_FAILED.load(Ordering::Relaxed) {
+        let why = if matches!(saved, Saved::Unreadable) { "settings.toml cannot be read" } else { "settings.toml cannot be written" };
+        crate::dock::osd::failed(crate::t!("Ayarlar kaydedilemedi"), why);
+    }
+    SAVE_FAILED.store(failed, Ordering::Relaxed);
 }
 
 /// The last save did not reach the file (it is tried again with the next change).
@@ -4257,5 +4495,64 @@ mod follow_tests {
         // the dock changed b; this process changed c and has not saved it yet
         let merged = merge_others(&base, &t("a = 1\nb = 1\nc = 2"), &t("a = 1\nb = 3\nc = 1")).unwrap();
         assert_eq!(merged, t("a = 1\nb = 3\nc = 2"));
+    }
+}
+
+#[cfg(test)]
+mod widget_record_tests {
+    use super::{MacWidgetId, Settings, WidgetSize};
+
+    /// What v1.0.6 and v1.0.10-beta write (the two have the same widget keys).
+    const OLD: &str = "[dock_widgets]\nmac_drawer_mask = 5\nmac_desktop_mask = 36\nmac_positions = [[48, 64], [228, 64], [700, 90], [48, 392], [48, 552], [-900, 40]]\nworld_cities = [1, 2, 3, 4]\n";
+
+    #[test]
+    fn an_old_file_loads_with_every_widget_where_it_was() {
+        let w = Settings::parse_migrated(OLD).unwrap().dock_widgets;
+        assert!(w.on_desktop(MacWidgetId::Batteries) && w.on_desktop(MacWidgetId::Weather) && !w.on_desktop(MacWidgetId::DigitalClock));
+        assert!(w.in_drawer(MacWidgetId::DigitalClock) && w.in_drawer(MacWidgetId::Batteries) && !w.in_drawer(MacWidgetId::Weather));
+        assert_eq!(w.desktop_pos(MacWidgetId::Batteries), (700, 90));
+        assert_eq!(w.desktop_pos(MacWidgetId::Weather), (-900, 40));
+        assert_eq!(w.world_cities, [1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn taller_cards_do_not_cover_each_other() {
+        // nobody moved anything: the new places
+        let w = Settings::parse_migrated("[dock_widgets]\nmac_desktop_mask = 63\n").unwrap().dock_widgets;
+        assert_eq!(w.mac_positions, super::default_mac_positions());
+        // batteries moved, the world clock snapped 12 px under the old 136 px card
+        let text = "[dock_widgets]\nmac_desktop_mask = 12\nmac_positions = [[48, 64], [228, 64], [700, 100], [700, 248], [48, 552], [404, 64]]\n";
+        let mut s = Settings::parse_migrated(text).unwrap();
+        assert_eq!(s.dock_widgets.desktop_pos(MacWidgetId::WorldClock), (700, 276));
+        assert_eq!(s.dock_widgets.desktop_pos(MacWidgetId::Batteries), (700, 100));
+        // once: a later overlap is the user's own choice
+        s.dock_widgets.set_desktop_place(MacWidgetId::WorldClock, (700, 200), None);
+        let back = Settings::parse_migrated(&toml::to_string_pretty(&s).unwrap()).unwrap().dock_widgets;
+        assert_eq!(back.desktop_pos(MacWidgetId::WorldClock), (700, 200));
+    }
+
+    #[test]
+    fn a_record_round_trips_and_the_old_keys_still_say_the_layout() {
+        let mut s = Settings::parse_migrated(OLD).unwrap();
+        s.dock_widgets.set_desktop_place(MacWidgetId::Weather, (1970, 40), Some((2, 50, 40)));
+        s.dock_widgets.record_mut(MacWidgetId::Weather).size = Some(WidgetSize::Large);
+        let text = toml::to_string_pretty(&s).unwrap();
+        let back = Settings::parse_migrated(&text).unwrap().dock_widgets;
+        assert_eq!(back, s.dock_widgets);
+        // what an older version reads
+        let file: toml::Table = toml::from_str(&text).unwrap();
+        let old = file["dock_widgets"].as_table().unwrap();
+        assert_eq!(old["mac_positions"].as_array().unwrap()[5].as_array().unwrap()[0].as_integer(), Some(1970));
+        assert_eq!(old["mac_desktop_mask"].as_integer(), Some(36));
+        // only the widget with something to say is written
+        assert_eq!(old["widgets"].as_table().unwrap().keys().collect::<Vec<_>>(), ["weather"]);
+    }
+
+    #[test]
+    fn a_size_this_build_does_not_know_costs_only_that_size() {
+        let text = format!("{OLD}[dock_widgets.widgets.weather]\nsize = \"huge\"\nmonitor = 2\n[dock_widgets.widgets.from_a_newer_build]\nx = 1\n");
+        let w = Settings::parse_migrated(&text).unwrap().dock_widgets;
+        assert_eq!((w.record(MacWidgetId::Weather).size, w.record(MacWidgetId::Weather).monitor), (None, 2));
+        assert_eq!(w.mac_desktop_mask, 36);
     }
 }

@@ -639,7 +639,7 @@ fn interactive_mini_desktop_preview(p: &Palette, s: &Settings, view: WeakEntity<
                                 }
                             })
                             .child(div().text_size(px(9.)).font_weight(FontWeight::BOLD).text_color(rgb(0xFFFFFF)).child(format!("{pinned_count} Pinned")))
-                            .child(div().text_size(px(8.5)).text_color(rgba(0xFFFFFFAA)).child("EasyWidgets")),
+                            .child(div().text_size(px(11.0)).text_color(rgba(0xFFFFFFAA)).child("EasyWidgets")),
                     ),
             )
             .child(
@@ -883,7 +883,7 @@ fn accordion_toggle_card(
                     v_flex()
                         .gap(px(1.))
                         .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(p.text).child(title))
-                        .child(div().text_size(px(10.5)).text_color(p.text_secondary).child(summary)),
+                        .child(div().text_size(px(11.0)).text_color(p.text_secondary).child(summary)),
                 ),
         )
         .child(
@@ -1034,14 +1034,23 @@ fn build_live_search_cards(
             out.push(card(p, icon, &format!("EasyBar: {label}"), Some(desc), sw(id, p, get(&tp), set)));
         }
     }
-    if matches_q("mac widgets desktop notification center clock calendar batteries world clock screen time weather") {
-        let items: [(MacWidgetId, &'static str, fn(&mut Settings, bool)); 6] = [
+    if matches_q("mac widgets desktop notification center clock calendar batteries world clock screen time weather now playing up next system to do quick controls focus timer network storage photo") {
+        let items: [(MacWidgetId, &'static str, fn(&mut Settings, bool)); 15] = [
             (MacWidgetId::DigitalClock, "sa-srch-mw-clk", |st, v| st.dock_widgets.set_desktop(MacWidgetId::DigitalClock, v)),
             (MacWidgetId::MonthCalendar, "sa-srch-mw-cal", |st, v| st.dock_widgets.set_desktop(MacWidgetId::MonthCalendar, v)),
             (MacWidgetId::Batteries, "sa-srch-mw-bat", |st, v| st.dock_widgets.set_desktop(MacWidgetId::Batteries, v)),
             (MacWidgetId::WorldClock, "sa-srch-mw-wld", |st, v| st.dock_widgets.set_desktop(MacWidgetId::WorldClock, v)),
             (MacWidgetId::ScreenTime, "sa-srch-mw-sct", |st, v| st.dock_widgets.set_desktop(MacWidgetId::ScreenTime, v)),
             (MacWidgetId::Weather, "sa-srch-mw-wx", |st, v| st.dock_widgets.set_desktop(MacWidgetId::Weather, v)),
+            (MacWidgetId::NowPlaying, "sa-srch-mw-np", |st, v| st.dock_widgets.set_desktop(MacWidgetId::NowPlaying, v)),
+            (MacWidgetId::UpNext, "sa-srch-mw-upn", |st, v| st.dock_widgets.set_desktop(MacWidgetId::UpNext, v)),
+            (MacWidgetId::System, "sa-srch-mw-sys", |st, v| st.dock_widgets.set_desktop(MacWidgetId::System, v)),
+            (MacWidgetId::ToDo, "sa-srch-mw-todo", |st, v| st.dock_widgets.set_desktop(MacWidgetId::ToDo, v)),
+            (MacWidgetId::QuickControls, "sa-srch-mw-qc", |st, v| st.dock_widgets.set_desktop(MacWidgetId::QuickControls, v)),
+            (MacWidgetId::FocusTimer, "sa-srch-mw-foc", |st, v| st.dock_widgets.set_desktop(MacWidgetId::FocusTimer, v)),
+            (MacWidgetId::Network, "sa-srch-mw-net", |st, v| st.dock_widgets.set_desktop(MacWidgetId::Network, v)),
+            (MacWidgetId::Storage, "sa-srch-mw-sto", |st, v| st.dock_widgets.set_desktop(MacWidgetId::Storage, v)),
+            (MacWidgetId::Photo, "sa-srch-mw-pho", |st, v| st.dock_widgets.set_desktop(MacWidgetId::Photo, v)),
         ];
         for (id, sw_id, setter) in items {
             out.push(card(p, L::LayoutGrid, &format!("Mac Widget: {} (Desktop)", id.title()), Some(id.subtitle()), sw(sw_id, p, s.dock_widgets.on_desktop(id), setter)));
@@ -1167,6 +1176,18 @@ fn copy_diagnostics(cx: &mut App) {
     .detach();
 }
 
+/// The message (and `--` argument) that asks the Hub for its widgets page.
+pub const WIDGETS_PAGE: &str = "widgets";
+
+pub fn show_widgets_page(cx: &mut App) {
+    if let Some(handle) = cx.windows().into_iter().find_map(|h| h.downcast::<SettingsAppView>()) {
+        let _ = handle.update(cx, |me, _, cx| {
+            me.category = Category::Widgets;
+            cx.notify();
+        });
+    }
+}
+
 pub fn open_window(cx: &mut App) {
     if let Some(handle) = cx.windows().into_iter().find_map(|h| h.downcast::<SettingsAppView>()) {
         let _ = handle.update(cx, |_, window, _| {
@@ -1224,12 +1245,24 @@ pub fn run_settings_app() {
         theme::follow_system_accent(cx);
 
         open_window(cx);
+        if std::env::args().any(|a| a.strip_prefix("--") == Some(WIDGETS_PAGE)) {
+            show_widgets_page(cx);
+        }
         follow_the_file(cx);
 
         cx.spawn(async move |cx| {
             while let Some(msg) = rx.next().await {
-                if msg.trim() == "focus" {
-                    let _ = cx.update(open_window);
+                match msg.trim() {
+                    "focus" => {
+                        let _ = cx.update(open_window);
+                    }
+                    WIDGETS_PAGE => {
+                        let _ = cx.update(|cx| {
+                            open_window(cx);
+                            show_widgets_page(cx);
+                        });
+                    }
+                    _ => {}
                 }
             }
         })
@@ -1516,13 +1549,22 @@ fn build_category(
         }
         Category::Widgets => {
             let wd = s.dock_widgets;
-            let desktop_items: [(MacWidgetId, &'static str, &'static str, fn(&mut Settings, bool), fn(&mut Settings, bool)); 6] = [
+            let desktop_items: [(MacWidgetId, &'static str, &'static str, fn(&mut Settings, bool), fn(&mut Settings, bool)); 15] = [
                 (MacWidgetId::DigitalClock, "sa-mw-d-clk", "sa-mw-n-clk", |st, v| st.dock_widgets.set_desktop(MacWidgetId::DigitalClock, v), |st, v| st.dock_widgets.set_drawer(MacWidgetId::DigitalClock, v)),
                 (MacWidgetId::MonthCalendar, "sa-mw-d-cal", "sa-mw-n-cal", |st, v| st.dock_widgets.set_desktop(MacWidgetId::MonthCalendar, v), |st, v| st.dock_widgets.set_drawer(MacWidgetId::MonthCalendar, v)),
                 (MacWidgetId::Batteries, "sa-mw-d-bat", "sa-mw-n-bat", |st, v| st.dock_widgets.set_desktop(MacWidgetId::Batteries, v), |st, v| st.dock_widgets.set_drawer(MacWidgetId::Batteries, v)),
                 (MacWidgetId::WorldClock, "sa-mw-d-wld", "sa-mw-n-wld", |st, v| st.dock_widgets.set_desktop(MacWidgetId::WorldClock, v), |st, v| st.dock_widgets.set_drawer(MacWidgetId::WorldClock, v)),
                 (MacWidgetId::ScreenTime, "sa-mw-d-sct", "sa-mw-n-sct", |st, v| st.dock_widgets.set_desktop(MacWidgetId::ScreenTime, v), |st, v| st.dock_widgets.set_drawer(MacWidgetId::ScreenTime, v)),
                 (MacWidgetId::Weather, "sa-mw-d-wx", "sa-mw-n-wx", |st, v| st.dock_widgets.set_desktop(MacWidgetId::Weather, v), |st, v| st.dock_widgets.set_drawer(MacWidgetId::Weather, v)),
+                (MacWidgetId::NowPlaying, "sa-mw-d-np", "sa-mw-n-np", |st, v| st.dock_widgets.set_desktop(MacWidgetId::NowPlaying, v), |st, v| st.dock_widgets.set_drawer(MacWidgetId::NowPlaying, v)),
+                (MacWidgetId::UpNext, "sa-mw-d-upn", "sa-mw-n-upn", |st, v| st.dock_widgets.set_desktop(MacWidgetId::UpNext, v), |st, v| st.dock_widgets.set_drawer(MacWidgetId::UpNext, v)),
+                (MacWidgetId::System, "sa-mw-d-sys", "sa-mw-n-sys", |st, v| st.dock_widgets.set_desktop(MacWidgetId::System, v), |st, v| st.dock_widgets.set_drawer(MacWidgetId::System, v)),
+                (MacWidgetId::ToDo, "sa-mw-d-todo", "sa-mw-n-todo", |st, v| st.dock_widgets.set_desktop(MacWidgetId::ToDo, v), |st, v| st.dock_widgets.set_drawer(MacWidgetId::ToDo, v)),
+                (MacWidgetId::QuickControls, "sa-mw-d-qc", "sa-mw-n-qc", |st, v| st.dock_widgets.set_desktop(MacWidgetId::QuickControls, v), |st, v| st.dock_widgets.set_drawer(MacWidgetId::QuickControls, v)),
+                (MacWidgetId::FocusTimer, "sa-mw-d-foc", "sa-mw-n-foc", |st, v| st.dock_widgets.set_desktop(MacWidgetId::FocusTimer, v), |st, v| st.dock_widgets.set_drawer(MacWidgetId::FocusTimer, v)),
+                (MacWidgetId::Network, "sa-mw-d-net", "sa-mw-n-net", |st, v| st.dock_widgets.set_desktop(MacWidgetId::Network, v), |st, v| st.dock_widgets.set_drawer(MacWidgetId::Network, v)),
+                (MacWidgetId::Storage, "sa-mw-d-sto", "sa-mw-n-sto", |st, v| st.dock_widgets.set_desktop(MacWidgetId::Storage, v), |st, v| st.dock_widgets.set_drawer(MacWidgetId::Storage, v)),
+                (MacWidgetId::Photo, "sa-mw-d-pho", "sa-mw-n-pho", |st, v| st.dock_widgets.set_desktop(MacWidgetId::Photo, v), |st, v| st.dock_widgets.set_drawer(MacWidgetId::Photo, v)),
             ];
             let mut widget_cards: Vec<AnyElement> = Vec::new();
             for (id, d_sw, n_sw, set_d, set_n) in desktop_items {
@@ -1791,7 +1833,7 @@ fn build_category(
             out.push(section(p, "EASY GUIDE (v1.0.10-beta)"));
             out.extend(bento_pairs(vec![
                 guide(L::Zap, "EasyPower 3-Way Mode", "Click EasyBar Power to cycle Balanced -> Best Performance -> Best Power Efficiency cleanly using Windows power overlays."),
-                guide(L::LayoutGrid, "EasyWidgets Drag & Snap", "Hover any pinned EasyWidget and drag anywhere to snap cleanly to screen edges or neighbor widgets (hold Alt for free placement)."),
+                guide(L::LayoutGrid, "EasyWidgets Drag & Snap", "Drag a pinned EasyWidget to move it; it snaps to screen edges and neighbours (hold Alt for free placement). Click it for more, right-click for size, settings and remove."),
                 guide(L::Music, "EasyPlay Active Pill", "The EasyBar media pill appears automatically only while audio is actively playing (with 1.5s switch grace)."),
                 guide(L::FolderOpen, "EasyPocket Copy-Out Shelf", "Drop files into EasyPocket to stage across windows, then drag any file (or Drag All) into any folder to copy—originals stay safe."),
                 guide(L::Scissors, "EasySnip & OCR", "Click EasySnip on EasyBar for a subtle-outline capture overlay with Copy, Windows OCR text extraction, Save PNG, and hex eyedropper."),
@@ -1870,7 +1912,7 @@ impl Render for SettingsAppView {
                         .pt(px(if nav_elements.is_empty() { 2.0 } else { 10.0 }))
                         .pb(px(4.0))
                         .px_2p5()
-                        .text_size(px(10.0))
+                        .text_size(px(11.0))
                         .font_weight(FontWeight::BOLD)
                         .text_color(p.text_tertiary)
                         .child(grp)
@@ -2053,7 +2095,7 @@ impl Render for SettingsAppView {
                                                     .gap_1p5()
                                                     .items_center()
                                                     .child(div().size(px(6.5)).rounded_full().bg(if dock_on { rgb(0x22C55E) } else { rgb(0x64748B) }))
-                                                    .child(div().text_size(px(10.5)).text_color(p.text_secondary).child(format!("{} · v{}", if dock_on { "Active" } else { "Paused" }, env!("CARGO_PKG_VERSION")))),
+                                                    .child(div().text_size(px(11.0)).text_color(p.text_secondary).child(format!("{} · v{}", if dock_on { "Active" } else { "Paused" }, env!("CARGO_PKG_VERSION")))),
                                             ),
                                     ),
                             )

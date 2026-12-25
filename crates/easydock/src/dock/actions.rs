@@ -5,6 +5,7 @@
 //! argument over its single-instance pipe (a new tab, the quick search), and when none runs this starts one, exactly as a shortcut
 //! or the hotkey would.
 
+use crate::t;
 use rf_win::dock::{ClickAction, DockApp, Launch, Place};
 
 pub(crate) fn launch_self(args: Vec<String>) {
@@ -13,11 +14,13 @@ pub(crate) fn launch_self(args: Vec<String>) {
             Ok(e) => e,
             Err(e) => {
                 log::warn!("dock: cannot find EasyDock.exe: {e}");
+                super::osd::failed(t!("EasyDock başlatılamadı"), e);
                 return;
             }
         };
         if let Err(e) = std::process::Command::new(exe).args(&args).spawn() {
             log::warn!("dock: cannot start EasyDock {args:?}: {e}");
+            super::osd::failed(t!("EasyDock başlatılamadı"), e);
         }
     });
 }
@@ -34,6 +37,7 @@ pub fn open_in_explorer(path: &std::path::Path, select: bool) {
         }
         if let Err(e) = cmd.spawn() {
             log::warn!("dock: cannot open explorer for {}: {e}", p.display());
+            super::osd::failed(t!("Klasör açılamadı"), e);
         }
     });
 }
@@ -41,7 +45,16 @@ pub fn open_in_explorer(path: &std::path::Path, select: bool) {
 /// Launches or focuses the standalone `EasyDockHub.exe` desktop app, falling back to the
 /// in-process Hub window if the sibling executable is not present.
 pub fn open_dock_settings_app(cx: &mut gpui_kit::App) {
-    if rf_win::single_instance::send_to(crate::settings_app::SETTINGS_APP, "focus") {
+    open_hub(None, cx);
+}
+
+/// The Hub at its widgets page.
+pub(super) fn open_widget_settings(cx: &mut gpui_kit::App) {
+    open_hub(Some(crate::settings_app::WIDGETS_PAGE), cx);
+}
+
+fn open_hub(page: Option<&'static str>, cx: &mut gpui_kit::App) {
+    if rf_win::single_instance::send_to(crate::settings_app::SETTINGS_APP, page.unwrap_or("focus")) {
         return;
     }
     if let Ok(exe) = std::env::current_exe() {
@@ -49,8 +62,9 @@ pub fn open_dock_settings_app(cx: &mut gpui_kit::App) {
             let hub_exe = exe.with_file_name(candidate);
             if hub_exe.is_file() {
                 std::thread::spawn(move || {
-                    if let Err(e) = std::process::Command::new(hub_exe).spawn() {
+                    if let Err(e) = std::process::Command::new(hub_exe).args(page.map(|p| format!("--{p}"))).spawn() {
                         log::warn!("dock: cannot start Hub executable: {e}");
+                        super::osd::failed(t!("Hub açılamadı"), e);
                     }
                 });
                 return;
@@ -58,6 +72,20 @@ pub fn open_dock_settings_app(cx: &mut gpui_kit::App) {
         }
     }
     crate::settings_app::open_window(cx);
+    if page.is_some() {
+        crate::settings_app::show_widgets_page(cx);
+    }
+}
+
+/// What became of opening `what` through the shell: a failure, or no answer in time (`None`), is shown with its reason.
+pub(super) fn report_open<T>(done: Option<anyhow::Result<T>>, what: &str) {
+    let why = match done {
+        Some(Ok(_)) => return,
+        Some(Err(e)) => e.root_cause().to_string(),
+        None => t!("Windows yanıt vermedi").to_string(),
+    };
+    log::warn!("dock: cannot open {what}: {why}");
+    super::osd::failed(t!("Açılamadı"), why);
 }
 
 pub fn open_place(place: Place) {
@@ -68,6 +96,7 @@ pub fn open_place(place: Place) {
         };
         if let Err(e) = std::process::Command::new("explorer.exe").arg(arg).spawn() {
             log::warn!("dock: cannot open place {place:?}: {e}");
+            super::osd::failed(t!("Klasör açılamadı"), e);
         }
     });
 }
@@ -78,6 +107,10 @@ pub fn empty_bin() {
         rf_win::shell::ensure_com();
         if let Err(e) = rf_win::recycle::empty(true) {
             log::warn!("dock: empty the Recycle Bin: {e:#}");
+            // (Windows answers "unexpected" for a bin that is empty already, and "cancelled" for a No to its question)
+            if !format!("{e:#}").contains("0x8000FFFF") && !rf_win::dock::startapps::is_cancelled(&e) {
+                super::osd::failed(t!("Geri Dönüşüm Kutusu boşaltılamadı"), e.root_cause());
+            }
         }
     });
 }
@@ -91,10 +124,14 @@ pub fn restore_last_deleted() {
             Ok(Some(it)) => {
                 if let Err(e) = rf_win::recycle::restore(std::slice::from_ref(&it)) {
                     log::warn!("dock: restore the last deleted item: {e:#}");
+                    super::osd::failed(t!("Dosya geri yüklenemedi"), e.root_cause());
                 }
             }
             Ok(None) => {}
-            Err(e) => log::warn!("dock: list the Recycle Bin: {e:#}"),
+            Err(e) => {
+                log::warn!("dock: list the Recycle Bin: {e:#}");
+                super::osd::failed(t!("Dosya geri yüklenemedi"), e.root_cause());
+            }
         }
     });
 }
@@ -125,7 +162,10 @@ pub fn open_task_manager() {
         match rf_win::dock::launch::start(&rf_win::dock::taskmgr::launch()) {
             Ok(()) => {}
             Err(e) if rf_win::dock::taskmgr::was_cancelled(&e) => log::debug!("dock: Task Manager was not started: the prompt was declined"),
-            Err(e) => log::warn!("dock: cannot start Task Manager: {e:#}"),
+            Err(e) => {
+                log::warn!("dock: cannot start Task Manager: {e:#}");
+                super::osd::failed(t!("Görev Yöneticisi açılamadı"), e.root_cause());
+            }
         }
         if let Ok(mut g) = TASK_MANAGER.lock() {
             g.finished(gate_ms());
@@ -159,6 +199,8 @@ fn perform(action: ClickAction, launch: Option<Launch>, done: impl FnOnce(Option
             Ok(()) => done(None),
             Err(e) => {
                 log::warn!("dock: {action:?} failed: {e:#}");
+                let what = if matches!(action, ClickAction::Start) { t!("Uygulama başlatılamadı") } else { t!("Pencere öne getirilemedi") };
+                super::osd::failed(what, e.root_cause());
                 done(Some(crate::shellless::start_failure_text(&e)));
             }
         }

@@ -265,6 +265,12 @@ pub fn media_transport(t: media::Transport, cx: &App) {
     }
 }
 
+pub fn media_pick_source(id: &str, cx: &App) {
+    if let Some(m) = cx.try_global::<SysState>().and_then(|s| s._media.as_ref()) {
+        m.pick_source(id);
+    }
+}
+
 pub fn media_seek(position_ms: u64, cx: &App) {
     if let Some(m) = cx.try_global::<SysState>().and_then(|s| s._media.as_ref()) {
         m.seek_ms(position_ms);

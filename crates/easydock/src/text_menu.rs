@@ -3,7 +3,9 @@
 //! no menu of ours at all (issue 628: "I can't copy path with mouse but works with keyboard"; a Discord request for the rename box).
 
 use gpui_kit::assets::IconName as L;
-use gpui_kit::component::input::{Copy, Cut, Input, InputState, Paste, SelectAll};
+use std::rc::Rc;
+
+use gpui_kit::component::input::{Copy, Cut, Input, InputState, Paste, SelectAll, Textarea, TextareaState};
 use gpui_kit::*;
 
 use crate::fluent_menu::{Item, Menu, MenuIcon};
@@ -35,12 +37,30 @@ pub(crate) fn show_at(state: &Entity<InputState>, at: Point<Pixels>, window: &mu
         let p = s.presentation();
         (p.is_editable(), p.is_masked(), !s.selected_range().is_empty())
     };
-    let (cut, copy, paste) = offers(editable, masked, selected);
+    let st = state.clone();
+    open_menu(at, offers(editable, masked, selected), Rc::new(move |window, cx| st.update(cx, |s, cx| s.focus(window, cx))), window, cx);
+}
+
+/// `Textarea::new(state)` (a text of several lines) with the same right-click menu as [`input`].
+pub fn textarea(state: &Entity<TextareaState>) -> Textarea {
+    let st = state.clone();
+    Textarea::new(state).context_menu(move |nothing, window, cx| {
+        let (editable, selected) = {
+            let s = st.read(cx);
+            (s.presentation().is_editable(), !s.selected_range().is_empty())
+        };
+        let back = st.clone();
+        open_menu(window.mouse_position(), offers(editable, false, selected), Rc::new(move |window, cx| back.update(cx, |s, cx| s.focus(window, cx))), window, cx);
+        nothing
+    })
+}
+
+fn open_menu(at: Point<Pixels>, (cut, copy, paste): (bool, bool, bool), refocus: Rc<dyn Fn(&mut Window, &mut App)>, window: &mut Window, cx: &mut App) {
     // each command goes to the box itself: it takes the keyboard back first (the menu had it)
     let act = |action: fn() -> Box<dyn Action>| {
-        let st = state.clone();
+        let refocus = refocus.clone();
         move |window: &mut Window, cx: &mut App| {
-            st.update(cx, |s, cx| s.focus(window, cx));
+            refocus(window, cx);
             window.dispatch_action(action(), cx);
         }
     };

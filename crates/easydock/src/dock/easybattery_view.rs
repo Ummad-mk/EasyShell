@@ -112,7 +112,7 @@ fn sankey_ribbons(top_lbl: String, mid_lbl: String, bot_lbl: String, fg: Hsla, d
                 .py(px(14.0))
                 .items_center()
                 .child(div().text_size(px(11.0)).font_weight(FontWeight::BOLD).text_color(fg).child(top_lbl))
-                .child(div().text_size(px(9.5)).font_weight(FontWeight::BOLD).text_color(fg).child(mid_lbl))
+                .child(div().text_size(px(11.0)).font_weight(FontWeight::BOLD).text_color(fg).child(mid_lbl))
                 .child(div().text_size(px(11.0)).font_weight(FontWeight::BOLD).text_color(fg).child(bot_lbl)),
         )
 }
@@ -366,7 +366,7 @@ pub fn render(
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(10.5))
+                                        .text_size(px(11.0))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(if bat_temp_hot { rgb(AMBER_RGB).into() } else { Hsla { a: 0.72, ..fg } })
                                         .child(bat_temp_str.clone()),
@@ -438,7 +438,7 @@ pub fn render(
                         .justify_center()
                         .gap(px(2.0))
                         .child(div().text_size(px(if st.expanded { 14.0 } else { 17.0 })).font_weight(FontWeight::BOLD).text_color(fg).child(flow_main))
-                        .child(div().text_size(px(9.5)).text_color(Hsla { a: 0.72, ..fg }).child(flow_sub)),
+                        .child(div().text_size(px(11.0)).text_color(Hsla { a: 0.72, ..fg }).child(flow_sub)),
                 )
                 // Laptop node (click to expand/collapse curved Sankey!)
                 .child(
@@ -477,7 +477,7 @@ pub fn render(
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .text_size(px(10.0))
+                                    .text_size(px(11.0))
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(rgb(0x090D16))
                                     .child("3"),
@@ -600,23 +600,23 @@ pub fn render(
                                     ))
                                     .child(
                                         v_flex()
-                                            .child(div().text_size(px(9.0)).text_color(Hsla { a: 0.65, ..fg }).child("Health"))
+                                            .child(div().text_size(px(11.0)).text_color(Hsla { a: 0.65, ..fg }).child("Health"))
                                             .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(format!("{}%", b.health_pct))),
                                     ),
                             )
                             .child(
                                 v_flex()
-                                    .child(div().text_size(px(9.0)).text_color(Hsla { a: 0.65, ..fg }).child("Cycles"))
+                                    .child(div().text_size(px(11.0)).text_color(Hsla { a: 0.65, ..fg }).child("Cycles"))
                                     .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(b.cycle_count.map_or_else(|| "--".into(), |n| n.to_string()))),
                             )
                             .child(
                                 v_flex()
-                                    .child(div().text_size(px(9.0)).text_color(Hsla { a: 0.65, ..fg }).child("Capacity"))
+                                    .child(div().text_size(px(11.0)).text_color(Hsla { a: 0.65, ..fg }).child("Capacity"))
                                     .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(if b.full_charged_wh > 0.0 { format!("{:.0}/{:.0} Wh", b.remaining_wh, b.full_charged_wh) } else { "--".into() })),
                             )
                             .child(
                                 v_flex()
-                                    .child(div().text_size(px(9.0)).text_color(Hsla { a: 0.65, ..fg }).child("Voltage"))
+                                    .child(div().text_size(px(11.0)).text_color(Hsla { a: 0.65, ..fg }).child("Voltage"))
                                     .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(if b.voltage_v > 0.0 { format!("{:.2} V", b.voltage_v) } else { "--".into() })),
                             ),
                     )
@@ -642,7 +642,7 @@ pub fn render(
                                     .gap(px(6.0))
                                     .items_center()
                                     .child(Icon::new(L::Thermometer).size(px(13.0)).text_color(rgb(heat_col_rgb)))
-                                    .child(div().text_size(px(10.5)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(if b.temp_from_hardware {
+                                    .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(if b.temp_from_hardware {
                                         format!("Heat Guard {heat_limit_str} ({bat_temp_str})")
                                     } else {
                                         format!("Heat Guard (No Battery Sensor · {bat_temp_str})")
@@ -672,9 +672,9 @@ pub fn render(
                                     .gap(px(6.0))
                                     .items_center()
                                     .child(Icon::new(L::Coffee).size(px(13.0)).text_color(if st.awake_on { rgb(AMBER_RGB).into() } else { fg }))
-                                    .child(div().text_size(px(10.5)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child("EasyAwake")),
+                                    .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child("EasyAwake")),
                             )
-                            .child(div().text_size(px(9.5)).text_color(Hsla { a: 0.65, ..fg }).child(oem_tip))
+                            .child(div().text_size(px(11.0)).text_color(Hsla { a: 0.65, ..fg }).child(oem_tip))
                             .child(toggle_pill(st.awake_on, AMBER_RGB, track)),
                     ),
             )

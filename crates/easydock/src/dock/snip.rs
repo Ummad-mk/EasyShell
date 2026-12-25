@@ -1,6 +1,7 @@
 //! Instant Region Snip, Offline Windows OCR & Pixel Eyedropper overlay triggered from EasyBar (`easybar-snip-btn`).
 //! Captures the primary display desktop into memory immediately so selection works cleanly over menus/hover states.
 
+use crate::t;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -166,7 +167,7 @@ impl Render for SnipView {
                         .bg(rgba(0xFFFFFF18))
                         .border_1()
                         .border_color(rgba(0xFFFFFF20))
-                        .text_size(px(10.0))
+                        .text_size(px(11.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(rgb(0xF8FAFC))
                         .cursor_pointer()
@@ -182,7 +183,7 @@ impl Render for SnipView {
                         })
                         .child("Copy Hex"),
                 )
-                .child(div().text_size(px(10.0)).text_color(rgba(0x9CA3AFFF)).child("Drag · Right-click or Esc")),
+                .child(div().text_size(px(11.0)).text_color(rgba(0x9CA3AFFF)).child("Drag · Right-click or Esc")),
         );
 
         if let Some((sx, sy, sw, sh)) = sel {
@@ -257,7 +258,7 @@ impl Render for SnipView {
                                 .bg(rgba(0x111318CC))
                                 .border_1()
                                 .border_color(rgba(0xFFFFFF22))
-                                .text_size(px(10.0))
+                                .text_size(px(11.0))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(rgb(0xE5E7EB))
                                 .child(format!("{sw} × {sh}")),
@@ -313,7 +314,7 @@ impl Render for SnipView {
                                                 }
                                                 Err(e) => {
                                                     log::warn!("easysnip ocr failed: {e}");
-                                                    super::osd::show(super::osd::OsdKind::Done(L::FileText, "OCR Failed", false));
+                                                    super::osd::failed(t!("Metin okunamadı"), e);
                                                 }
                                             }
                                             close(cx);
@@ -333,7 +334,7 @@ impl Render for SnipView {
                                         Ok(()) => super::osd::show(super::osd::OsdKind::Done(L::Download, "EasySnip Saved", true)),
                                         Err(e) => {
                                             log::warn!("easysnip save failed: {e}");
-                                            super::osd::show(super::osd::OsdKind::Done(L::Download, "Save Failed", false));
+                                            super::osd::failed(t!("Görüntü kaydedilemedi"), e);
                                         }
                                     }
                                 })

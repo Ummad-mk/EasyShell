@@ -591,6 +591,7 @@ impl MenuView {
                     std::thread::spawn(move || {
                         if let Err(err) = jump_source::run(&jump, &action) {
                             log::warn!("dock: a jump-list entry failed: {err:#}");
+                            super::osd::failed(t!("Açılamadı"), err.root_cause());
                         }
                     });
                 }
@@ -605,6 +606,7 @@ impl MenuView {
                             && !rf_win::dock::startapps::is_cancelled(&e)
                         {
                             log::warn!("dock: starting as administrator failed: {e:#}");
+                            super::osd::failed(t!("Yönetici olarak başlatılamadı"), e.root_cause());
                         }
                     });
                 }
@@ -627,6 +629,7 @@ impl MenuView {
                     rf_win::sta::run(move |_| {
                         if let Err(e) = rf_win::shell::properties(&file) {
                             log::warn!("dock: the properties could not be opened: {e:#}");
+                            super::osd::failed(t!("Özellikler açılamadı"), e.root_cause());
                         }
                     });
                 }
@@ -654,6 +657,7 @@ impl MenuView {
                         let known = winmove::known_windows();
                         if let Err(e) = rf_win::dock::launch::start(&launch) {
                             log::warn!("dock: starting the app for monitor {number} failed: {e:#}");
+                            super::osd::failed(t!("Uygulama başlatılamadı"), e.root_cause());
                             return;
                         }
                         let found = program.and_then(|p| winmove::wait_for_new_window(&p, &known, std::time::Duration::from_secs(20)));

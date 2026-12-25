@@ -85,6 +85,7 @@ mod notif_model;
 mod notif_state;
 mod notif_view;
 mod now_playing;
+mod np_model;
 mod own_pins;
 pub(crate) mod parts;
 pub(crate) mod parts_status;
@@ -114,6 +115,7 @@ mod weather_state;
 mod weather_text;
 mod widgets;
 mod mac_widgets;
+mod more_widgets;
 
 use futures::channel::mpsc::UnboundedReceiver;
 use gpui_kit::App;

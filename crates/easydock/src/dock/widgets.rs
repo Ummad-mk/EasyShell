@@ -5,7 +5,6 @@
 use std::time::Duration;
 
 use gpui_kit::assets::IconName as L;
-use gpui_kit::component::{Icon, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use rf_win::dock::island;
@@ -15,17 +14,20 @@ use rf_win::dock::panel as geo;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_MENU};
 
 use super::host;
+use super::more_widgets;
 use super::mac_widgets::{MacWidgetFeed, NeedBgFeeds, assemble_feed, cached_fallback_feed, read_bg_snapshot_for, render_widget};
 use super::plan;
-use crate::settings::MacWidgetId;
+use crate::fluent_menu::{Item, Menu, MenuIcon};
+use crate::settings::{EasyWidgetsSettings, MacWidgetId, WidgetSize};
+use crate::t;
 
 struct WidgetSlot {
     id: MacWidgetId,
     handle: WindowHandle<WidgetView>,
     hwnd: isize,
     size: (f32, f32),
-    wx: i32,
-    wy: i32,
+    /// Where it was last put, in device px.
+    rect: Rect,
 }
 
 struct WidgetsHost {
@@ -147,17 +149,76 @@ fn clamp_widget_rect(bounds: Rect, x: i32, y: i32, w: i32, h: i32) -> Rect {
     Rect::from_xywh(x.clamp(bounds.left, max_x), y.clamp(bounds.top, max_y), w.max(1), h.max(1))
 }
 
+/// `\\.\DISPLAY2` is 2.
+fn display_number(name: &str) -> Option<u8> {
+    name.rsplit_once("DISPLAY")?.1.parse().ok()
+}
+
+/// Where a widget goes, in device px: on its own monitor when that one is there, else where the home work area has it.
+fn placement(cfg: &EasyWidgetsSettings, id: MacWidgetId, size: (f32, f32), home: (f32, Rect), displays: &[monitors::Display]) -> Rect {
+    let r = cfg.record(id);
+    let own = displays.iter().find(|d| r.monitor != 0 && display_number(&d.name) == Some(r.monitor));
+    let ((scale, work), (x, y)) = match own {
+        Some(d) => ((d.info.scale(), d.info.work), (r.x, r.y)),
+        None => (home, cfg.desktop_pos(id)),
+    };
+    let px = |v: f32| (v * scale).round() as i32;
+    Rect::from_xywh(work.left + px(x as f32), work.top + px(y as f32), px(size.0), px(size.1))
+}
+
+/// What a widget dropped with its top left at `at` is stored as: see `EasyWidgetsSettings::set_desktop_place`.
+type Place = ((i32, i32), Option<(u8, i32, i32)>);
+
+fn place_of(at: (i32, i32), size_px: (i32, i32), home: (f32, Rect), displays: &[monitors::Display]) -> Place {
+    let from = |scale: f32, work: Rect| (((at.0 - work.left) as f32 / scale).round() as i32, ((at.1 - work.top) as f32 / scale).round() as i32);
+    let middle = (at.0 + size_px.0 / 2, at.1 + size_px.1 / 2);
+    let away = displays.iter().find(|d| !d.primary && d.info.rect.contains(middle.0, middle.1)).and_then(|d| {
+        let n = display_number(&d.name)?;
+        let (x, y) = from(d.info.scale(), d.info.work);
+        Some((n, x, y))
+    });
+    (from(home.0, home.1), away)
+}
+
+fn set_size(id: MacWidgetId, size: WidgetSize, cx: &mut App) {
+    cx.defer(move |cx| {
+        crate::settings::update(cx, |st| st.dock_widgets.set_size(id, size));
+        on_settings(cx);
+    });
+}
+
+/// A click on a card opens the panel that says more about it (plan 7.7). There is no weather panel: there the click swaps the
+/// medium card for the large one with the rest of the reading, and back.
+fn clicked(id: MacWidgetId, cx: &mut App) {
+    let home = host::MonId::HOME;
+    match id {
+        MacWidgetId::DigitalClock | MacWidgetId::MonthCalendar | MacWidgetId::WorldClock => super::panel::toggle_calendar_on(home, cx),
+        MacWidgetId::Batteries => super::sysmon_panel::open_tab(home, super::sysmon_panel::Tab::EasyBattery, cx),
+        MacWidgetId::ScreenTime => super::sysmon_panel::open_tab(home, super::sysmon_panel::Tab::Combined, cx),
+        MacWidgetId::Weather => {
+            let large = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_widgets.size_of(id) == WidgetSize::Large);
+            set_size(id, if large { WidgetSize::Medium } else { WidgetSize::Large }, cx);
+        }
+        _ => more_widgets::clicked(id, cx),
+    }
+}
+
+/// Reads the feed again at once: one of the cards' own buttons changed what they show.
+pub(super) fn poke(cx: &mut App) {
+    if cx.has_global::<WidgetsHost>() {
+        cx.defer(|cx| {
+            if cx.has_global::<WidgetsHost>() {
+                cx.update_global::<WidgetsHost, _>(|h, _| h.feed_task = None);
+                sync(cx);
+            }
+        });
+    }
+}
+
 fn sync(cx: &mut App) {
     let cfg = cx.try_global::<crate::settings::Settings>().map(|s| s.dock_widgets).unwrap_or_default();
 
-    let wanted: Vec<(MacWidgetId, (f32, f32), i32, i32)> = MacWidgetId::ALL
-        .into_iter()
-        .filter(|&id| cfg.on_desktop(id))
-        .map(|id| {
-            let (wx, wy) = cfg.desktop_pos(id);
-            (id, id.size(), wx, wy)
-        })
-        .collect();
+    let wanted: Vec<(MacWidgetId, (f32, f32))> = MacWidgetId::ALL.into_iter().filter(|&id| cfg.on_desktop(id)).map(|id| (id, cfg.size_of(id).px())).collect();
 
     if wanted.is_empty() {
         stop(cx);
@@ -177,7 +238,7 @@ fn sync(cx: &mut App) {
     let mut removed = Vec::new();
     cx.update_global::<WidgetsHost, _>(|h, _| {
         h.slots.retain(|s| {
-            let keep = wanted.iter().any(|(id, _, _, _)| *id == s.id);
+            let keep = wanted.iter().any(|(id, _)| *id == s.id);
             if !keep {
                 removed.push(s.handle);
             }
@@ -196,29 +257,26 @@ fn sync(cx: &mut App) {
     let bounds = desktop_union(work);
     let display = cx.primary_display().map(|d| d.id());
 
-    for (id, sz, wx, wy) in wanted {
-        let w_px = (sz.0 * scale).round() as i32;
-        let h_px = (sz.1 * scale).round() as i32;
-        let sx = work.left + (wx as f32 * scale).round() as i32;
-        let sy = work.top + (wy as f32 * scale).round() as i32;
-        let rect = clamp_widget_rect(bounds, sx, sy, w_px, h_px);
+    let displays = monitors::displays();
+    for (id, sz) in wanted {
+        let at = placement(&cfg, id, sz, (scale, work), &displays);
+        let rect = clamp_widget_rect(bounds, at.left, at.top, at.width(), at.height());
 
         let existing = cx
             .global::<WidgetsHost>()
             .slots
             .iter()
             .find(|s| s.id == id)
-            .map(|s| (s.handle, s.hwnd, s.size, s.wx, s.wy));
+            .map(|s| (s.handle, s.hwnd, s.size, s.rect));
 
         match existing {
-            Some((handle, slot_hwnd, old_sz, old_x, old_y)) => {
+            Some((handle, slot_hwnd, old_sz, old_rect)) => {
                 let size_changed = (old_sz.0 - sz.0).abs() > 0.5 || (old_sz.1 - sz.1).abs() > 0.5;
-                let pos_changed = old_x != wx || old_y != wy;
+                let pos_changed = old_rect != rect;
                 cx.update_global::<WidgetsHost, _>(|h, _| {
                     if let Some(slot) = h.slots.iter_mut().find(|s| s.id == id) {
                         slot.size = sz;
-                        slot.wx = wx;
-                        slot.wy = wy;
+                        slot.rect = rect;
                     }
                 });
                 let _ = handle.update(cx, |v, _, cx| {
@@ -254,6 +312,10 @@ fn sync(cx: &mut App) {
                         if id == MacWidgetId::Weather {
                             cx.observe_global::<super::weather_state::WeatherState>(|_, cx| cx.notify()).detach();
                         }
+                        // (the track changes by itself: the card follows the dock's own reading)
+                        if id == MacWidgetId::NowPlaying {
+                            cx.observe_global::<super::sysstate::SysState>(|_, cx| cx.notify()).detach();
+                        }
                         WidgetView::new(id, hwnd, sz)
                     })
                 }) {
@@ -264,7 +326,7 @@ fn sync(cx: &mut App) {
                         });
                     }
                     cx.update_global::<WidgetsHost, _>(|h, _| {
-                        h.slots.push(WidgetSlot { id, handle, hwnd, size: sz, wx, wy });
+                        h.slots.push(WidgetSlot { id, handle, hwnd, size: sz, rect });
                     });
                 }
             }
@@ -319,12 +381,19 @@ fn sync(cx: &mut App) {
                     let emp_dark = host::effective_panel_emperor(cx).1;
                     let s = cx.try_global::<crate::settings::Settings>();
                     let w = s.map(|st| st.dock_widgets).unwrap_or_default();
-                    let need_sec = w.on_desktop(crate::settings::MacWidgetId::DigitalClock)
-                        || w.on_desktop(crate::settings::MacWidgetId::WorldClock);
-                    let need = NeedBgFeeds::for_desktop(&w);
-                    Some((h.dragging.is_some(), emp_dark, w.world_cities, need_sec, need))
+                    // (every second: a clock, a running timer, the moving line of a track that plays)
+                    let playing = w.on_desktop(MacWidgetId::NowPlaying)
+                        && cx.try_global::<super::sysstate::SysState>().and_then(|s| s.media.as_ref()).and_then(|m| m.session.as_ref()).is_some_and(|m| m.playing);
+                    let need_sec = w.on_desktop(MacWidgetId::DigitalClock)
+                        || w.on_desktop(MacWidgetId::WorldClock)
+                        || playing
+                        || (w.on_desktop(MacWidgetId::FocusTimer) && super::cal_view::focus_state().2);
+                    let need = NeedBgFeeds::for_desktop(&w, s.map_or("", |st| st.dock_widget_photo.as_str()));
+                    // (the meters move: these are read every few seconds too)
+                    let fast = need_sec || need.more.system || need.more.net;
+                    Some((h.dragging.is_some(), emp_dark, w.world_cities, need_sec, fast, need))
                 });
-                let Some((dragging, emp_dark, city_idxs, need_sec, need)) = req else {
+                let Some((dragging, emp_dark, city_idxs, need_sec, fast, need)) = req else {
                     break;
                 };
                 if rf_win::power_lifecycle::is_suspended() {
@@ -337,7 +406,13 @@ fn sync(cx: &mut App) {
                     cx.background_executor().timer(Duration::from_secs(1)).await;
                     continue;
                 }
-                let step_s: u64 = if need_sec { 1 } else { 15 };
+                let step_s: u64 = if need_sec {
+                    1
+                } else if fast {
+                    3
+                } else {
+                    15
+                };
                 if (!need_sec || tick % 3 == 0) && !rf_win::power_lifecycle::in_wake_window(2_500) {
                     let (dark, bg) = cx
                         .background_executor()
@@ -348,7 +423,8 @@ fn sync(cx: &mut App) {
                         })
                         .await;
                     cx.update(|cx| {
-                        let next = assemble_feed(dark, bg, cx);
+                        let mut next = assemble_feed(dark, bg, cx);
+                        more_widgets::live(&mut next.more, cx);
                         if !cx.has_global::<WidgetsHost>() {
                             return;
                         }
@@ -357,7 +433,8 @@ fn sync(cx: &mut App) {
                         redraw(cx, |id| id == MacWidgetId::DigitalClock || old.as_ref().is_none_or(|old| next.differs_for(old, id)));
                     });
                 } else {
-                    cx.update(|cx| redraw(cx, |id| id == MacWidgetId::DigitalClock));
+                    // (between two readings: the clock, the timer and the track's line still move)
+                    cx.update(|cx| redraw(cx, |id| matches!(id, MacWidgetId::DigitalClock | MacWidgetId::FocusTimer | MacWidgetId::NowPlaying)));
                 }
                 tick = tick.wrapping_add(1);
                 cx.background_executor().timer(Duration::from_secs(step_s)).await;
@@ -388,8 +465,6 @@ struct WidgetView {
     hwnd: isize,
     size: (f32, f32),
     drag: Option<DragState>,
-    hovered: bool,
-    hover_watch: Option<Task<()>>,
     /// The X was clicked: the widget leaves when this runs out, unless "Undo" drops it first.
     removing: Option<Task<()>>,
 }
@@ -411,65 +486,55 @@ impl WidgetView {
     }
 
     fn new(id: MacWidgetId, hwnd: isize, size: (f32, f32)) -> Self {
-        Self { id, hwnd, size, drag: None, hovered: false, hover_watch: None, removing: None }
+        Self { id, hwnd, size, drag: None, removing: None }
     }
 
-    fn sync_hover(&mut self, on: bool, cx: &mut Context<Self>) {
-        if !on {
-            self.hovered = false;
-            self.hover_watch = None;
-            cx.notify();
-            return;
-        }
-        let hwnd = self.hwnd;
-        if hwnd != 0 && !island::is_cursor_over_hwnd(hwnd) {
-            self.hovered = false;
-            self.hover_watch = None;
-            cx.notify();
-            return;
-        }
-        self.hovered = true;
-        cx.notify();
-        if hwnd == 0 || self.hover_watch.is_some() {
-            return;
-        }
-        self.hover_watch = Some(cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(Duration::from_millis(70)).await;
-                let cont = cx.update(|cx| {
-                    this.update(cx, |v, cx| {
-                        if !v.hovered {
-                            v.hover_watch = None;
-                            return false;
-                        }
-                        if v.drag.is_some() {
-                            return true;
-                        }
-                        if !island::is_cursor_over_hwnd(hwnd) {
-                            v.hovered = false;
-                            v.hover_watch = None;
-                            cx.notify();
-                            return false;
-                        }
-                        true
-                    })
-                    .unwrap_or(false)
-                });
-                if !cont {
-                    break;
-                }
+    /// Right-click: the sizes the kind offers, its settings, remove.
+    fn menu(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let id = self.id;
+        let cfg = cx.try_global::<crate::settings::Settings>().map(|s| s.dock_widgets).unwrap_or_default();
+        let view = cx.entity().downgrade();
+        let mut items = Vec::new();
+        if id.sizes().len() > 1 {
+            for &size in id.sizes() {
+                let label = match size {
+                    WidgetSize::Small => t!("Küçük"),
+                    WidgetSize::Medium => t!("Orta"),
+                    WidgetSize::Large => t!("Büyük"),
+                };
+                items.push(Item::action(label, MenuIcon::None, move |_, cx| set_size(id, size, cx)).checked(cfg.size_of(id) == size));
             }
+            items.push(Item::Separator);
+        }
+        if id == MacWidgetId::FocusTimer {
+            items.push(Item::action(t!("Sıfırla"), MenuIcon::Lucide(L::RotateCcw), |_, cx| {
+                super::cal_view::focus_reset();
+                poke(cx);
+            }));
+            for mins in [15u64, 25, 50] {
+                items.push(Item::action(t!("{n} dakika").replace("{n}", &mins.to_string()), MenuIcon::None, move |_, cx| {
+                    super::cal_view::focus_set_mins(mins);
+                    poke(cx);
+                }));
+            }
+            items.push(Item::Separator);
+        }
+        if id == MacWidgetId::Photo {
+            items.push(Item::action(t!("Fotoğraf seç"), MenuIcon::Lucide(L::ImagePlus), |_, cx| cx.defer(more_widgets::choose_photo)));
+        }
+        items.push(Item::action(t!("Widget ayarları"), MenuIcon::Lucide(L::Settings), |_, cx| cx.defer(super::actions::open_widget_settings)));
+        items.push(Item::action(t!("Widget'ı kaldır"), MenuIcon::Lucide(L::Trash), move |_, cx| {
+            let _ = view.update(cx, |me, cx| me.remove_later(cx));
         }));
+        crate::fluent_menu::show(Menu { quick: Vec::new(), items }, at, window, cx);
     }
 
     fn begin_drag(&mut self, cx: &mut Context<Self>) {
         let Some(c0) = geo::cursor() else { return };
         let Some((scale, work)) = host::home_work(cx) else { return };
         let cfg = cx.try_global::<crate::settings::Settings>().map(|s| s.dock_widgets).unwrap_or_default();
-        let (wx, wy) = cfg.desktop_pos(self.id);
-        let fallback_sx = work.left + (wx as f32 * scale).round() as i32;
-        let fallback_sy = work.top + (wy as f32 * scale).round() as i32;
-        let (sx, sy) = island::rect(self.hwnd).map_or((fallback_sx, fallback_sy), |r| (r.left, r.top));
+        let fallback = placement(&cfg, self.id, self.size, (scale, work), &monitors::displays());
+        let (sx, sy) = island::rect(self.hwnd).map_or((fallback.left, fallback.top), |r| (r.left, r.top));
         self.drag = Some(DragState { start_cursor: c0, start_win_xy: (sx, sy) });
         if cx.has_global::<WidgetsHost>() {
             let drag_id = self.id;
@@ -490,8 +555,9 @@ impl WidgetView {
             .map(|h| h.slots.iter().filter(|s| s.id != id).filter_map(|s| island::rect(s.hwnd)).collect())
             .unwrap_or_default();
         cx.spawn(async move |this, cx| {
-            let mut last_xy = (wx, wy);
             let mut prev_screen = (sx, sy);
+            // (a few pixels of play, so that a click is not taken for a move)
+            let mut moved = false;
             loop {
                 cx.background_executor().timer(Duration::from_millis(8)).await;
                 let down = geo::any_button_down();
@@ -508,26 +574,25 @@ impl WidgetView {
                         return false;
                     };
                     if !down {
-                        let still_over = hwnd != 0 && island::is_cursor_over_hwnd(hwnd);
                         let _ = this.update(cx, |v, cx| {
                             v.drag = None;
-                            if !still_over {
-                                v.hovered = false;
-                                v.hover_watch = None;
-                            }
                             cx.notify();
                         });
+                        if !moved {
+                            cx.defer(move |cx| clicked(id, cx));
+                        }
                         if cx.has_global::<WidgetsHost>() {
                             cx.update_global::<WidgetsHost, _>(|h, _| h.dragging = None);
                         }
-                        let (lx, ly) = last_xy;
-                        if cx.has_global::<crate::settings::Settings>() {
-                            cx.update_global::<crate::settings::Settings, _>(|st, _| st.dock_widgets.set_desktop_pos(id, lx, ly));
+                        // (a press that did not move it is not a drop: its stored place may be on a monitor that is gone)
+                        if prev_screen != (sx, sy) && cx.has_global::<crate::settings::Settings>() {
+                            let size_px = ((sz.0 * sc).round() as i32, (sz.1 * sc).round() as i32);
+                            let (home, away) = place_of(prev_screen, size_px, (sc, wk), &monitors::displays());
+                            cx.update_global::<crate::settings::Settings, _>(|st, _| st.dock_widgets.set_desktop_place(id, home, away));
                             if cx.has_global::<WidgetsHost>() {
                                 cx.update_global::<WidgetsHost, _>(|h, _| {
                                     if let Some(slot) = h.slots.iter_mut().find(|s| s.id == id) {
-                                        slot.wx = lx;
-                                        slot.wy = ly;
+                                        slot.rect = Rect::from_xywh(prev_screen.0, prev_screen.1, size_px.0, size_px.1);
                                     }
                                 });
                             }
@@ -536,12 +601,15 @@ impl WidgetView {
                         return false;
                     }
                     if let Some((mx, my)) = cursor {
+                        moved = moved || (mx - cx0).abs().max((my - cy0).abs()) > 4;
+                        if !moved {
+                            return true;
+                        }
                         let w_px = (sz.0 * sc).round() as i32;
                         let h_px = (sz.1 * sc).round() as i32;
                         let raw = clamp_widget_rect(bounds, sx0 + (mx - cx0), sy0 + (my - cy0), w_px, h_px);
                         let snapped = snap_desktop_rect(raw, wk, &sibling_rects, alt_free);
                         let rect = clamp_widget_rect(bounds, snapped.left, snapped.top, w_px, h_px);
-                        last_xy = (((rect.left - wk.left) as f32 / sc).round() as i32, ((rect.top - wk.top) as f32 / sc).round() as i32);
                         if (rect.left, rect.top) != prev_screen && hwnd != 0 {
                             prev_screen = (rect.left, rect.top);
                             host::on_message_loop(cx, move || {
@@ -569,13 +637,10 @@ impl Render for WidgetView {
             .unwrap_or_else(|| cached_fallback_feed(dark, cx));
         feed.local = rf_win::dock::clock::local_time();
         feed.dark = dark;
+        more_widgets::live(&mut feed.more, cx);
 
         let id = self.id;
         let active_drag = self.drag.is_some();
-        if self.hovered && !active_drag && self.hwnd != 0 && !island::is_cursor_over_hwnd(self.hwnd) {
-            self.hovered = false;
-            self.hover_watch = None;
-        }
         if self.removing.is_some() {
             return div()
                 .id(("mac-desktop-widget", id.index()))
@@ -587,7 +652,7 @@ impl Render for WidgetView {
                 .items_center()
                 .justify_center()
                 .gap(px(10.0))
-                .child(div().text_size(px(12.5)).text_color(rgb(0xFFFFFF)).child("Widget removed"))
+                .child(div().text_size(px(12.5)).text_color(rgb(0xFFFFFF)).child(t!("Widget kaldırıldı")))
                 .child(
                     div()
                         .id(("mac-wd-undo", id.index()))
@@ -604,7 +669,7 @@ impl Render for WidgetView {
                             me.removing = None;
                             cx.notify();
                         }))
-                        .child("Undo"),
+                        .child(t!("Geri al")),
                 )
                 .into_any_element();
         }
@@ -613,71 +678,19 @@ impl Render for WidgetView {
             .relative()
             .size_full()
             .rounded(px(22.0))
-            .when(active_drag, |d| d.cursor_grabbing())
-            .when(!active_drag, |d| d.cursor_grab())
-            .on_hover(cx.listener(|me, on: &bool, _, cx| {
-                me.sync_hover(*on, cx);
-            }))
+            .map(|d| if active_drag { d.cursor_grabbing() } else { d.cursor_pointer() })
             .on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| {
                 cx.stop_propagation();
                 me.begin_drag(cx);
                 cx.notify();
             }))
-            .child(render_widget(id, &feed))
-            .when(self.hovered || active_drag, |d| {
-                d.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .rounded(px(22.0))
-                        .border(px(if active_drag { 2.0 } else { 1.0 }))
-                        .border_color(if active_drag { rgba(0x38BDF8C8) } else { rgba(0xFFFFFF44) }),
-                )
-                .child(
-                    h_flex()
-                        .id(("mac-wd-move-hint", id.index()))
-                        .absolute()
-                        .top(px(6.0))
-                        .left(px(6.0))
-                        .h(px(20.0))
-                        .px(px(7.0))
-                        .gap(px(4.0))
-                        .rounded_full()
-                        .bg(rgba(if active_drag { 0x0284C7D8 } else { 0x00000099 }))
-                        .border_1()
-                        .border_color(rgba(0xFFFFFF44))
-                        .items_center()
-                        .child(Icon::new(L::LayoutGrid).size(px(10.0)).text_color(rgb(0xFFFFFF)))
-                        .child(
-                            div()
-                                .text_size(px(10.0))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(0xFFFFFF))
-                                .child(if active_drag { "Moving · Hold Alt for free" } else { "Drag to move" }),
-                        ),
-                )
-                .child(
-                    div()
-                        .id(("mac-wd-unpin", id.index()))
-                        .absolute()
-                        .top(px(6.0))
-                        .right(px(6.0))
-                        .size(px(20.0))
-                        .rounded_full()
-                        .bg(rgba(0x00000099))
-                        .border_1()
-                        .border_color(rgba(0xFFFFFF44))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| {
-                            cx.stop_propagation();
-                            me.remove_later(cx);
-                        }))
-                        .child(Icon::new(L::X).size(px(11.0)).text_color(rgb(0xFFFFFF))),
-                )
-            })
+            .on_mouse_down(MouseButton::Right, cx.listener(|me, ev: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                me.menu(ev.position, window, cx);
+            }))
+            .child(render_widget(id, cx.try_global::<crate::settings::Settings>().map_or(id.sizes()[0], |s| s.dock_widgets.size_of(id)), &feed))
+            // (only while it is being moved: nothing covers the card otherwise)
+            .when(active_drag, |d| d.child(div().absolute().inset_0().rounded(px(20.0)).border_2().border_color(rgba(0x38BDF8C8))))
             .into_any_element()
     }
 }

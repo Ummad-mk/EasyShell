@@ -18942,5 +18942,635 @@
   "key": "Geri alındı",
   "tr": "Geri alındı",
   "en": "Undone"
+ },
+ {
+  "id": "db4d790a",
+  "key": "Hub açılamadı",
+  "tr": "Hub açılamadı",
+  "en": "Could not open the Hub"
+ },
+ {
+  "id": "3082c7cf",
+  "key": "EasyDock başlatılamadı",
+  "tr": "EasyDock başlatılamadı",
+  "en": "Could not start EasyDock"
+ },
+ {
+  "id": "95cf13d2",
+  "key": "Geri Dönüşüm Kutusu boşaltılamadı",
+  "tr": "Geri Dönüşüm Kutusu boşaltılamadı",
+  "en": "Could not empty the Recycle Bin"
+ },
+ {
+  "id": "386aab7e",
+  "key": "Dosya geri yüklenemedi",
+  "tr": "Dosya geri yüklenemedi",
+  "en": "Could not restore the file"
+ },
+ {
+  "id": "6db0ad66",
+  "key": "Görev Yöneticisi açılamadı",
+  "tr": "Görev Yöneticisi açılamadı",
+  "en": "Could not open Task Manager"
+ },
+ {
+  "id": "f39677cd",
+  "key": "Uygulama başlatılamadı",
+  "tr": "Uygulama başlatılamadı",
+  "en": "Could not start the app"
+ },
+ {
+  "id": "45e46435",
+  "key": "Pencere öne getirilemedi",
+  "tr": "Pencere öne getirilemedi",
+  "en": "Could not bring the window forward"
+ },
+ {
+  "id": "0c36eb90",
+  "key": "Yönetici olarak başlatılamadı",
+  "tr": "Yönetici olarak başlatılamadı",
+  "en": "Could not start as administrator"
+ },
+ {
+  "id": "804c6d66",
+  "key": "Özellikler açılamadı",
+  "tr": "Özellikler açılamadı",
+  "en": "Could not open the properties"
+ },
+ {
+  "id": "5e1bc360",
+  "key": "Dosyalar açılamadı",
+  "tr": "Dosyalar açılamadı",
+  "en": "Could not open the files"
+ },
+ {
+  "id": "dce14ef7",
+  "key": "Geri Dönüşüm Kutusu'na taşınamadı",
+  "tr": "Geri Dönüşüm Kutusu'na taşınamadı",
+  "en": "Could not move to the Recycle Bin"
+ },
+ {
+  "id": "7eb972b0",
+  "key": "Sabitleme değiştirilemedi",
+  "tr": "Sabitleme değiştirilemedi",
+  "en": "Could not change the pins"
+ },
+ {
+  "id": "a2907cf7",
+  "key": "Not kaydedilemedi",
+  "tr": "Not kaydedilemedi",
+  "en": "The note could not be saved"
+ },
+ {
+  "id": "490cc82b",
+  "key": "Windows yanıt vermedi",
+  "tr": "Windows yanıt vermedi",
+  "en": "Windows did not answer"
+ },
+ {
+  "id": "b0daef43",
+  "key": "Ethernet değiştirilemedi",
+  "tr": "Ethernet değiştirilemedi",
+  "en": "Could not change Ethernet"
+ },
+ {
+  "id": "cc21f25e",
+  "key": "Windows izin vermedi",
+  "tr": "Windows izin vermedi",
+  "en": "Windows did not allow it"
+ },
+ {
+  "id": "8294d2e7",
+  "key": "Bluetooth aygıtı bağlanamadı",
+  "tr": "Bluetooth aygıtı bağlanamadı",
+  "en": "Could not connect the Bluetooth device"
+ },
+ {
+  "id": "72a5d255",
+  "key": "Bluetooth aygıtının bağlantısı kesilemedi",
+  "tr": "Bluetooth aygıtının bağlantısı kesilemedi",
+  "en": "Could not disconnect the Bluetooth device"
+ },
+ {
+  "id": "13ceb888",
+  "key": "Görüntü kaydedilemedi",
+  "tr": "Görüntü kaydedilemedi",
+  "en": "Could not save the picture"
+ },
+ {
+  "id": "1f2e3ada",
+  "key": "Ayarlar kaydedilemedi",
+  "tr": "Ayarlar kaydedilemedi",
+  "en": "The settings could not be saved"
+ },
+ {
+  "id": "dfe73251",
+  "key": "Dock'tan kaldırıldı",
+  "tr": "Dock'tan kaldırıldı",
+  "en": "Removed from the Dock"
+ },
+ {
+  "id": "129e06e6",
+  "key": "Not silindi",
+  "tr": "Not silindi",
+  "en": "Note cleared"
+ },
+ {
+  "id": "8f4afcb9",
+  "key": "Cep boşaltıldı",
+  "tr": "Cep boşaltıldı",
+  "en": "EasyPocket cleared"
+ },
+ {
+  "id": "e1e17978",
+  "key": "EasyShell ayarları",
+  "tr": "EasyShell ayarları",
+  "en": "EasyShell settings"
+ },
+ {
+  "id": "f5fbd587",
+  "key": "Sonraki masaüstü",
+  "tr": "Sonraki masaüstü",
+  "en": "Next desktop"
+ },
+ {
+  "id": "f976a781",
+  "key": "EasyPocket",
+  "tr": "EasyPocket",
+  "en": "EasyPocket"
+ },
+ {
+  "id": "36b4e0f2",
+  "key": "Ekran alıntısı (EasySnip)",
+  "tr": "Ekran alıntısı (EasySnip)",
+  "en": "Screen snip (EasySnip)"
+ },
+ {
+  "id": "4b997314",
+  "key": "Ortala",
+  "tr": "Ortala",
+  "en": "Center the window"
+ },
+ {
+  "id": "4865234e",
+  "key": "EasyAwake",
+  "tr": "EasyAwake",
+  "en": "EasyAwake"
+ },
+ {
+  "id": "987fcca6",
+  "key": "EasyStats",
+  "tr": "EasyStats",
+  "en": "EasyStats"
+ },
+ {
+  "id": "f7c8dd10",
+  "key": "Sola yasla",
+  "tr": "Sola yasla",
+  "en": "Snap left"
+ },
+ {
+  "id": "1ae31cda",
+  "key": "Pano geçmişi",
+  "tr": "Pano geçmişi",
+  "en": "Clipboard history"
+ },
+ {
+  "id": "e8da7766",
+  "key": "Önceki parça",
+  "tr": "Önceki parça",
+  "en": "Previous track"
+ },
+ {
+  "id": "507dc009",
+  "key": "Alt yarıya yasla",
+  "tr": "Alt yarıya yasla",
+  "en": "Snap to the bottom half"
+ },
+ {
+  "id": "5a97bb10",
+  "key": "Şimdi çalınıyor",
+  "tr": "Şimdi çalınıyor",
+  "en": "Now playing"
+ },
+ {
+  "id": "92ffe7bb",
+  "key": "EasyNote",
+  "tr": "EasyNote",
+  "en": "EasyNote"
+ },
+ {
+  "id": "34a6bd56",
+  "key": "Sonraki parça",
+  "tr": "Sonraki parça",
+  "en": "Next track"
+ },
+ {
+  "id": "92865da0",
+  "key": "Oynatıcıyı aç",
+  "tr": "Oynatıcıyı aç",
+  "en": "Open the player"
+ },
+ {
+  "id": "9aa11d69",
+  "key": "Hava durumu",
+  "tr": "Hava durumu",
+  "en": "Weather"
+ },
+ {
+  "id": "c84dc1c8",
+  "key": "Açık veya koyu tema",
+  "tr": "Açık veya koyu tema",
+  "en": "Light or dark theme"
+ },
+ {
+  "id": "22cca340",
+  "key": "Üst yarıya yasla",
+  "tr": "Üst yarıya yasla",
+  "en": "Snap to the top half"
+ },
+ {
+  "id": "9fa44987",
+  "key": "Sağa yasla",
+  "tr": "Sağa yasla",
+  "en": "Snap right"
+ },
+ {
+  "id": "8a712aad",
+  "key": "Oynat veya duraklat",
+  "tr": "Oynat veya duraklat",
+  "en": "Play or pause"
+ },
+ {
+  "id": "7e1a673b",
+  "key": "Mikrofon veya kamera kullanılıyor",
+  "tr": "Mikrofon veya kamera kullanılıyor",
+  "en": "Microphone or camera in use"
+ },
+ {
+  "id": "8f25e5ea",
+  "key": "Ekranı kapla",
+  "tr": "Ekranı kapla",
+  "en": "Maximize"
+ },
+ {
+  "id": "2d9be5df",
+  "key": "Pencereyi küçült veya geri getir",
+  "tr": "Pencereyi küçült veya geri getir",
+  "en": "Minimize or restore the window"
+ },
+ {
+  "id": "2e9dee3b",
+  "key": "Ekran kartı",
+  "tr": "Ekran kartı",
+  "en": "Graphics card"
+ },
+ {
+  "id": "82e5bf04",
+  "key": "Bellek",
+  "tr": "Bellek",
+  "en": "Memory"
+ },
+ {
+  "id": "b3638935",
+  "key": "Sıcaklık ve fanlar",
+  "tr": "Sıcaklık ve fanlar",
+  "en": "Temperature and fans"
+ },
+ {
+  "id": "09bc0448",
+  "key": "Pili olan aygıt yok",
+  "tr": "Pili olan aygıt yok",
+  "en": "No devices with a battery"
+ },
+ {
+  "id": "370b8244",
+  "key": "Bugünkü ekran süresi",
+  "tr": "Bugünkü ekran süresi",
+  "en": "Screen time today"
+ },
+ {
+  "id": "db165a1c",
+  "key": "Dün bu saatle aynı",
+  "tr": "Dün bu saatle aynı",
+  "en": "Same as yesterday by now"
+ },
+ {
+  "id": "2e657a9b",
+  "key": "Bu saate göre %{p} az",
+  "tr": "Bu saate göre %{p} az",
+  "en": "{p}% less by this time"
+ },
+ {
+  "id": "1c404abc",
+  "key": "Bu saate göre %{p} çok",
+  "tr": "Bu saate göre %{p} çok",
+  "en": "{p}% more by this time"
+ },
+ {
+  "id": "3f84914d",
+  "key": "Kullanım verisi toplanıyor",
+  "tr": "Kullanım verisi toplanıyor",
+  "en": "Collecting activity"
+ },
+ {
+  "id": "98efb4e0",
+  "key": "Henüz hava durumu yok",
+  "tr": "Henüz hava durumu yok",
+  "en": "No weather yet"
+ },
+ {
+  "id": "ef5fa8a4",
+  "key": "Yerel hava",
+  "tr": "Yerel hava",
+  "en": "Local weather"
+ },
+ {
+  "id": "ce9a0a1a",
+  "key": "Ayarlardan şehir seçin veya Konum'u açın",
+  "tr": "Ayarlardan şehir seçin veya Konum'u açın",
+  "en": "Set a city in Settings or turn on Location"
+ },
+ {
+  "id": "12ddf5a3",
+  "key": "En yüksek {h} · En düşük {l}",
+  "tr": "En yüksek {h} · En düşük {l}",
+  "en": "High {h} · Low {l}"
+ },
+ {
+  "id": "41666d55",
+  "key": "Hissedilen {t}",
+  "tr": "Hissedilen {t}",
+  "en": "Feels like {t}"
+ },
+ {
+  "id": "d1cbc3a9",
+  "key": "Yağmur %{p}",
+  "tr": "Yağmur %{p}",
+  "en": "Rain {p}%"
+ },
+ {
+  "id": "91243723",
+  "key": "Nem",
+  "tr": "Nem",
+  "en": "Humidity"
+ },
+ {
+  "id": "c5ed043a",
+  "key": "Rüzgar",
+  "tr": "Rüzgar",
+  "en": "Wind"
+ },
+ {
+  "id": "08eb8670",
+  "key": "Yağış olasılığı",
+  "tr": "Yağış olasılığı",
+  "en": "Chance of rain"
+ },
+ {
+  "id": "ebabcf1f",
+  "key": "UV indeksi",
+  "tr": "UV indeksi",
+  "en": "UV index"
+ },
+ {
+  "id": "bbf707d0",
+  "key": "düşük",
+  "tr": "düşük",
+  "en": "low"
+ },
+ {
+  "id": "eb4162a3",
+  "key": "orta",
+  "tr": "orta",
+  "en": "moderate"
+ },
+ {
+  "id": "d91d86dd",
+  "key": "yüksek",
+  "tr": "yüksek",
+  "en": "high"
+ },
+ {
+  "id": "29ba2e77",
+  "key": "çok yüksek",
+  "tr": "çok yüksek",
+  "en": "very high"
+ },
+ {
+  "id": "ff3c2244",
+  "key": "aşırı",
+  "tr": "aşırı",
+  "en": "extreme"
+ },
+ {
+  "id": "058d5349",
+  "key": "Aynı saat",
+  "tr": "Aynı saat",
+  "en": "Same time"
+ },
+ {
+  "id": "ad972dec",
+  "key": "{h} sa geri",
+  "tr": "{h} sa geri",
+  "en": "{h}h behind"
+ },
+ {
+  "id": "78c2c4fe",
+  "key": "{h} sa ileri",
+  "tr": "{h} sa ileri",
+  "en": "{h}h ahead"
+ },
+ {
+  "id": "f3c8d7a2",
+  "key": "Yarın",
+  "tr": "Yarın",
+  "en": "Tomorrow"
+ },
+ {
+  "id": "fd78c076",
+  "key": "Widget ayarları",
+  "tr": "Widget ayarları",
+  "en": "Widget settings"
+ },
+ {
+  "id": "caae7e06",
+  "key": "Widget'ı kaldır",
+  "tr": "Widget'ı kaldır",
+  "en": "Remove widget"
+ },
+ {
+  "id": "60cf5e1e",
+  "key": "Widget kaldırıldı",
+  "tr": "Widget kaldırıldı",
+  "en": "Widget removed"
+ },
+ {
+  "id": "959fc3f6",
+  "key": "Hiçbir şey çalmıyor",
+  "tr": "Hiçbir şey çalmıyor",
+  "en": "Nothing is playing"
+ },
+ {
+  "id": "def848d8",
+  "key": "Takvim bağlantısı ayarlardan eklenir",
+  "tr": "Takvim bağlantısı ayarlardan eklenir",
+  "en": "Add a calendar link in settings"
+ },
+ {
+  "id": "94e8725a",
+  "key": "Takvim okunamadı",
+  "tr": "Takvim okunamadı",
+  "en": "The calendar could not be read"
+ },
+ {
+  "id": "4e2f1fb7",
+  "key": "7 gün içinde etkinlik yok",
+  "tr": "7 gün içinde etkinlik yok",
+  "en": "Nothing in the next 7 days"
+ },
+ {
+  "id": "65abc077",
+  "key": "Sıradaki",
+  "tr": "Sıradaki",
+  "en": "Up next"
+ },
+ {
+  "id": "25193603",
+  "key": "Şimdi",
+  "tr": "Şimdi",
+  "en": "Now"
+ },
+ {
+  "id": "890e665d",
+  "key": "{n} dk sonra",
+  "tr": "{n} dk sonra",
+  "en": "In {n} min"
+ },
+ {
+  "id": "3c5aec4d",
+  "key": "Yapılacaklar",
+  "tr": "Yapılacaklar",
+  "en": "To do"
+ },
+ {
+  "id": "2266ce72",
+  "key": "{n}/{t} tamam",
+  "tr": "{n}/{t} tamam",
+  "en": "{n} of {t} done"
+ },
+ {
+  "id": "9e6e27c1",
+  "key": "Görev eklemek için tıklayın",
+  "tr": "Görev eklemek için tıklayın",
+  "en": "Click to add a task"
+ },
+ {
+  "id": "c1fd8034",
+  "key": "Açık süre: {s}",
+  "tr": "Açık süre: {s}",
+  "en": "Up {s}"
+ },
+ {
+  "id": "2bc15157",
+  "key": "indirme",
+  "tr": "indirme",
+  "en": "down"
+ },
+ {
+  "id": "e095cb65",
+  "key": "{r} yükleme",
+  "tr": "{r} yükleme",
+  "en": "{r} up"
+ },
+ {
+  "id": "5f45a066",
+  "key": "Depolama",
+  "tr": "Depolama",
+  "en": "Storage"
+ },
+ {
+  "id": "64ed2eb1",
+  "key": "{s} boş",
+  "tr": "{s} boş",
+  "en": "{s} free"
+ },
+ {
+  "id": "68afb285",
+  "key": "Verimlilik",
+  "tr": "Verimlilik",
+  "en": "Efficiency"
+ },
+ {
+  "id": "91397bb3",
+  "key": "Dengeli",
+  "tr": "Dengeli",
+  "en": "Balanced"
+ },
+ {
+  "id": "71f09282",
+  "key": "Odak",
+  "tr": "Odak",
+  "en": "Focus"
+ },
+ {
+  "id": "2ef0655d",
+  "key": "Fotoğraf seçmek için tıklayın",
+  "tr": "Fotoğraf seçmek için tıklayın",
+  "en": "Click to choose a photo"
+ },
+ {
+  "id": "82451cb7",
+  "key": "Fotoğraf seç",
+  "tr": "Fotoğraf seç",
+  "en": "Choose photo"
+ },
+ {
+  "id": "07f3e2e2",
+  "key": "{n} dakika",
+  "tr": "{n} dakika",
+  "en": "{n} minutes"
+ },
+ {
+  "id": "614a9b90",
+  "key": "Wi-Fi değiştirilemedi",
+  "tr": "Wi-Fi değiştirilemedi",
+  "en": "Wi-Fi could not be switched"
+ },
+ {
+  "id": "31cec42c",
+  "key": "Bluetooth değiştirilemedi",
+  "tr": "Bluetooth değiştirilemedi",
+  "en": "Bluetooth could not be switched"
+ },
+ {
+  "id": "e61ca1d3",
+  "key": "Güç modu değiştirilemedi",
+  "tr": "Güç modu değiştirilemedi",
+  "en": "The power mode could not be changed"
+ },
+ {
+  "id": "6950f125",
+  "key": "{app} uygulamasını aç",
+  "tr": "{app} uygulamasını aç",
+  "en": "Open {app}"
+ },
+ {
+  "id": "529cc73d",
+  "key": "Zamanlayıcı",
+  "tr": "Zamanlayıcı",
+  "en": "Timer"
+ },
+ {
+  "id": "3120abf5",
+  "key": "Parça sonunda",
+  "tr": "Parça sonunda",
+  "en": "End of track"
+ },
+ {
+  "id": "2b1f0394",
+  "key": "{n} dk",
+  "tr": "{n} dk",
+  "en": "{n} min"
  }
 ]
