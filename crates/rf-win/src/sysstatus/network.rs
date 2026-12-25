@@ -285,9 +285,7 @@ fn run(rx: Receiver<Msg>, tx: Sender<Msg>, hub: Hub<NetworkSnapshot>) {
                 break;
             }
         }
-        if crate::power_lifecycle::is_suspended() {
-            continue;
-        }
+        crate::power_lifecycle::hold_while_suspended();
         hub.publish(read());
     }
     if let Some(t) = token {
