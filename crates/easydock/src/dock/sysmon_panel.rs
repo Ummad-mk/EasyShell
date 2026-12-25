@@ -889,10 +889,7 @@ fn render_combined_tab(s: &Snapshot, hist: &VecDeque<(u8, u8)>, fahrenheit: bool
                 .justify_around()
                 .items_center()
                 .child(ring_gauge(58.0, 3.8, vec![(cpu_tmp_f, CYAN_RGB)], track, cpu_tmp, Some(s.cpu_ghz.map_or_else(|| "CPU".into(), |g| format!("{g:.2}G"))), fg, 12.0, 8.0))
-                .child(ring_gauge(58.0, 3.8, vec![(gpu_tmp_f, CYAN_RGB)], track, gpu_tmp, Some(s.gpu_ghz.map_or_else(|| "GPU".into(), |g| format!("{g:.2}G"))), fg, 12.0, 8.0))
-                .when(show_fans, |d| {
-                    d.child(ring_gauge(58.0, 3.8, vec![(fan_frac, CYAN_RGB)], track, fan_text, Some("FANS".into()), fg, 12.0, 8.0))
-                }),
+                .child(ring_gauge(58.0, 3.8, vec![(gpu_tmp_f, CYAN_RGB)], track, gpu_tmp, Some(s.gpu_ghz.map_or_else(|| "GPU".into(), |g| format!("{g:.2}G"))), fg, 12.0, 8.0)),
         )
         .child(section_divider(sep))
         .child(
@@ -1283,10 +1280,7 @@ fn render_sensors_tab(s: &Snapshot, fahrenheit: bool, show_fans: bool, fg: Hsla,
                         .items_center()
                         .py(px(2.0))
                         .child(ring_gauge(74.0, 4.8, vec![(cpu_f, CYAN_RGB)], track, cpu_t, Some(cpu_sub), fg, 14.5, 8.5))
-                        .child(ring_gauge(74.0, 4.8, vec![(gpu_f, CYAN_RGB)], track, gpu_t, Some(gpu_sub), fg, 14.5, 8.5))
-                        .when(show_fans, |d| {
-                            d.child(ring_gauge(74.0, 4.8, vec![(fan_f, CYAN_RGB)], track, fan_top, Some("FANS".into()), fg, 14.0, 8.5))
-                        }),
+                        .child(ring_gauge(74.0, 4.8, vec![(gpu_f, CYAN_RGB)], track, gpu_t, Some(gpu_sub), fg, 14.5, 8.5)),
                 )
                 .child(section_divider(sep))
                 .child(
@@ -1340,16 +1334,6 @@ fn render_sensors_tab(s: &Snapshot, fahrenheit: bool, show_fans: bool, fg: Hsla,
                         .when(s.voltage_rails.is_empty(), |d| d.child(kv_row("Battery", "--", fg)))
                         .children(s.voltage_rails.iter().map(|r| kv_row(r.name.clone(), format!("{:.2} {}", r.value, r.unit), fg))),
                 )
-                .when(show_fans, |d| {
-                    d.child(section_divider(sep)).child(
-                        v_flex()
-                            .w_full()
-                            .gap(px(3.0))
-                            .child(div().text_size(px(9.5)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.62, ..fg }).child("FANS"))
-                            .when(s.fan_rpms.is_empty(), |d| d.child(kv_row("System Fans", "Off (non-admin / EC passive)", fg)))
-                            .children(s.fan_rpms.iter().map(|f| kv_row(f.name.clone(), format!("{:.0} {}", f.value, f.unit), fg))),
-                    )
-                })
                 .child(section_divider(sep))
                 .child(
                     v_flex()
