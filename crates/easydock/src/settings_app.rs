@@ -1250,7 +1250,7 @@ fn build_category(
                 card(
                     p,
                     L::ShieldCheck,
-                    "EasySleep Shield (v1.0.9-beta)",
+                    "EasySleep Shield (v1.0.10-beta)",
                     Some("Staggered post-wake GPU recovery, D3cold NVMe guard & 120ms taskbar timeout active to prevent wake lag."),
                     pill_tag(p, "Armed", true),
                 ),
@@ -1695,7 +1695,7 @@ fn build_category(
                     .child(div().text_xs().text_color(p.text_secondary).child(body))
                     .into_any_element()
             };
-            out.push(section(p, "EASY GUIDE (v1.0.9-beta)"));
+            out.push(section(p, "EASY GUIDE (v1.0.10-beta)"));
             out.extend(bento_pairs(vec![
                 guide(L::Zap, "EasyPower 3-Way Mode", "Click EasyBar Power to cycle Balanced -> Best Performance -> Best Power Efficiency cleanly using Windows power overlays."),
                 guide(L::LayoutGrid, "EasyWidgets Drag & Snap", "Hover any pinned EasyWidget and drag anywhere to snap cleanly to screen edges or neighbor widgets (hold Alt for free placement)."),
