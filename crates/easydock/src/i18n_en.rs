@@ -2645,6 +2645,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Giriş dili", "Input language"),
     ("Giriş dili simgesi yalnızca birden fazla giriş yöntemi (klavye düzeni ya da IME) varken görünür; IME ile yazarken IME'nin modu da yanında görünür.", "The input language is shown only while you have more than one input method (keyboard layout or IME); while you type with an IME, its mode is shown beside it."),
     ("Görevi sonlandır", "End task"),
+    ("Sonlandırmak için tekrar seçin", "Choose again to end it"),
     ("Simge üzerinde kaydırarak uygulamanın sesini ayarla", "Scroll over an icon to change the app's volume"),
     (
         "Çalışan bir uygulamanın Dock simgesi üzerinde fare tekerleğini çevirmek yalnızca o uygulamanın sesini açar ya da kısar; düzey simgenin üzerinde kısa süre gösterilir. Henüz ses çalmamış bir uygulamada değişen bir şey olmaz.",
