@@ -279,6 +279,61 @@ fn seek_to(from: u64, by: i64, total: u64) -> u64 {
 #[derive(Clone, Copy, PartialEq)]
 enum Menu {
     Output,
+    Timer,
+}
+
+/// The sleep timer. It runs on with the card shut, so it is not the card's.
+struct SleepTimer {
+    kind: np_model::Sleep,
+    until: Instant,
+    /// The track it was set on.
+    track: String,
+    _task: Task<()>,
+}
+impl Global for SleepTimer {}
+
+fn track_key(cx: &App) -> String {
+    cx.try_global::<super::sysstate::SysState>()
+        .and_then(|s| s.media.as_ref()?.session.as_ref())
+        .map(|s| format!("{}\n{}", s.title, s.artist))
+        .unwrap_or_default()
+}
+
+/// Sets the sleep timer, or takes it off.
+fn set_sleep(kind: Option<np_model::Sleep>, cx: &mut App) {
+    let Some(kind) = kind else {
+        if cx.has_global::<SleepTimer>() {
+            cx.remove_global::<SleepTimer>();
+        }
+        return;
+    };
+    let minutes = match kind {
+        np_model::Sleep::Minutes(m) => m,
+        np_model::Sleep::EndOfTrack => 0,
+    };
+    let task = cx.spawn(async move |cx| loop {
+        cx.background_executor().timer(Duration::from_millis(500)).await;
+        let done = cx.update(|cx| {
+            let Some((until, set_on)) = cx.try_global::<SleepTimer>().map(|t| (t.until, t.track.clone())) else { return true };
+            let media = cx.try_global::<super::sysstate::SysState>().and_then(|s| s.media.as_ref());
+            let playing = media.and_then(|m| m.session.as_ref()).is_some_and(|s| s.playing);
+            let remaining = media.and_then(|m| m.timeline).map(|t| t.duration_ms.saturating_sub(t.position_at(Instant::now(), playing)));
+            let due = np_model::sleep_due(kind, until.saturating_duration_since(Instant::now()), track_key(cx) != set_on, remaining);
+            if due {
+                if playing {
+                    super::sysstate::media_transport(Transport::PlayPause, cx);
+                }
+                cx.remove_global::<SleepTimer>();
+            }
+            due
+        });
+        if done {
+            break;
+        }
+    });
+    let until = Instant::now() + Duration::from_secs(u64::from(minutes) * 60);
+    let track = track_key(cx);
+    cx.set_global(SleepTimer { kind, until, track, _task: task });
 }
 
 /// The program the card shows.
@@ -1121,6 +1176,12 @@ impl Render for NpView {
                     .child(div().child(remaining)),
             );
 
+        let sleep = cx.try_global::<SleepTimer>().map(|t| (t.kind, t.until));
+        let timer_label: SharedString = match sleep {
+            Some((np_model::Sleep::EndOfTrack, _)) => t!("Parça sonunda").into(),
+            Some((_, until)) => t!("{n} dk").replace("{n}", &until.saturating_duration_since(clock).as_secs().div_ceil(60).to_string()).into(),
+            None => t!("Zamanlayıcı").into(),
+        };
         let slider = self.slider.clone();
         let device = out_dev.clone();
         let footer = h_flex()
@@ -1198,6 +1259,24 @@ impl Render for NpView {
                     }))
                     .child(Icon::new(L::Headphones).size(px(14.0)).text_color(secondary))
                     .child(div().min_w_0().truncate().text_size(px(12.0)).text_color(text).child(device)),
+            )
+            .child(
+                h_flex()
+                    .id("np-timer")
+                    .flex_shrink_0()
+                    .px(px(8.0))
+                    .py(px(5.0))
+                    .gap(px(6.0))
+                    .rounded(px(6.0))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| {
+                        cx.stop_propagation();
+                        me.menu = (me.menu != Some(Menu::Timer)).then_some(Menu::Timer);
+                        cx.notify();
+                    }))
+                    .child(Icon::new(L::Timer).size(px(14.0)).text_color(if sleep.is_some() { accent } else { secondary }))
+                    .child(div().text_size(px(12.0)).text_color(if sleep.is_some() { accent } else { text }).child(timer_label)),
             );
 
         // an open list sits over the card, above the footer
@@ -1213,6 +1292,21 @@ impl Render for NpView {
                     (SharedString::from(d.name), d.default, pick)
                 })
                 .collect(),
+            Some(Menu::Timer) => {
+                let set = sleep.map(|(kind, _)| kind);
+                [
+                    (t!("Kapalı"), None),
+                    (t!("15 dakika"), Some(np_model::Sleep::Minutes(15))),
+                    (t!("30 dakika"), Some(np_model::Sleep::Minutes(30))),
+                    (t!("Parça sonunda"), Some(np_model::Sleep::EndOfTrack)),
+                ]
+                .into_iter()
+                .map(|(name, kind)| {
+                    let pick: Box<dyn Fn(&mut NpView, &mut Context<NpView>)> = Box::new(move |_, cx| set_sleep(kind, cx));
+                    (SharedString::from(name), set == kind, pick)
+                })
+                .collect()
+            }
             None => Vec::new(),
         };
         let list = (!choices.is_empty()).then(|| {

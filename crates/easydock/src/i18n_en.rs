@@ -3245,4 +3245,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Bluetooth değiştirilemedi", "Bluetooth could not be switched"),
     ("Güç modu değiştirilemedi", "The power mode could not be changed"),
     ("{app} uygulamasını aç", "Open {app}"),
+    ("Zamanlayıcı", "Timer"),
+    ("Parça sonunda", "End of track"),
+    ("{n} dk", "{n} min"),
 ];

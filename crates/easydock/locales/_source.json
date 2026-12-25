@@ -19554,5 +19554,23 @@
   "key": "{app} uygulamasını aç",
   "tr": "{app} uygulamasını aç",
   "en": "Open {app}"
+ },
+ {
+  "id": "529cc73d",
+  "key": "Zamanlayıcı",
+  "tr": "Zamanlayıcı",
+  "en": "Timer"
+ },
+ {
+  "id": "3120abf5",
+  "key": "Parça sonunda",
+  "tr": "Parça sonunda",
+  "en": "End of track"
+ },
+ {
+  "id": "2b1f0394",
+  "key": "{n} dk",
+  "tr": "{n} dk",
+  "en": "{n} min"
  }
 ]

@@ -158,9 +158,36 @@ pub fn players_shown<'a>(players: &'a [(String, String)], current: &str) -> Vec<
     shown
 }
 
+/// When the card's sleep timer pauses the music.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Sleep {
+    Minutes(u32),
+    EndOfTrack,
+}
+
+/// Is it time to pause: `left` of a timer in minutes has run out, or the track the timer was set on ends (`remaining_ms` of it)
+/// or has already given way to another (`changed`).
+pub fn sleep_due(kind: Sleep, left: Duration, changed: bool, remaining_ms: Option<u64>) -> bool {
+    match kind {
+        Sleep::Minutes(_) => left.is_zero(),
+        Sleep::EndOfTrack => changed || remaining_ms.is_some_and(|ms| ms <= 900),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_sleep_timer_waits_for_its_minutes_or_the_end_of_the_track() {
+        let (none, some) = (Duration::ZERO, Duration::from_secs(1));
+        assert!(!sleep_due(Sleep::Minutes(15), some, true, Some(0)), "minutes: the track does not matter");
+        assert!(sleep_due(Sleep::Minutes(15), none, false, None));
+        assert!(!sleep_due(Sleep::EndOfTrack, none, false, Some(5_000)));
+        assert!(!sleep_due(Sleep::EndOfTrack, none, false, None));
+        assert!(sleep_due(Sleep::EndOfTrack, some, false, Some(900)));
+        assert!(sleep_due(Sleep::EndOfTrack, some, true, None));
+    }
 
     #[test]
     fn three_players_are_offered_and_the_one_shown_is_among_them() {
