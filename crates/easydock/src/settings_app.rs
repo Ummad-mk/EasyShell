@@ -1357,11 +1357,18 @@ fn build_category(
                     bento_sw("sa-labels", p, L::Tag, "Show App Labels", "Display titles next to icons.", s.dock_labels, |st, v| st.dock_labels = v),
                     bento_sw("sa-previews", p, L::Eye, "Hover Window Previews", "Live window thumbnails on hover.", s.dock_hover_previews, |st, v| st.dock_hover_previews = v),
                     bento_sw("sa-app-menu", p, L::Menu, "App Right-Click Menu", "Jump-lists & quick snap menu.", s.dock_app_menu, |st, v| st.dock_app_menu = v),
-                    bento_sw("sa-hide-places", p, L::FolderOpen, "Hide Places Folders", "Hide user folders from dock.", s.dock_hide_places, |st, v| st.dock_hide_places = v),
                     bento_sw("sa-hide-bin", p, L::Trash, "Hide Recycle Bin", "Hide Recycle Bin icon.", s.dock_hide_recycle_bin, |st, v| st.dock_hide_recycle_bin = v),
                     bento_sw("sa-hide-dl", p, L::Download, "Hide Downloads Stack", "Hide Downloads folder stack.", s.dock_hide_downloads, |st, v| st.dock_hide_downloads = v),
                     bento_sw("sa-run-div", p, L::Minus, "Running Apps Divider", "Divider between pins & running.", s.dock_running_divider, |st, v| st.dock_running_divider = v),
                     bento_sw("sa-lock-icons", p, L::Lock, "Lock App Order", "Prevent accidental drag reordering.", s.dock_lock_icons, |st, v| st.dock_lock_icons = v),
+                    bento_sw("sa-clk-sec", p, L::Clock, "Show Clock Seconds", "Display live seconds in EasyClock.", s.dock_clock_seconds, |st, v| st.dock_clock_seconds = v),
+                    bento_sw("sa-min-flight", p, L::Sparkles, "Minimize Flight", "Animate windows flying into the dock.", s.dock_minimize_flight, |st, v| st.dock_minimize_flight = v),
+                    bento_sw("sa-thin-max", p, L::Minimize2, "Compact When Maximized", "Squeeze dock when a window is maximized.", s.dock_thin_when_maximized, |st, v| st.dock_thin_when_maximized = v),
+                    bento_sw("sa-ah-slide", p, L::ArrowDown, "Auto-Hide Slide", "Smoothly slide dock when auto-hiding.", s.dock_autohide_slide, |st, v| st.dock_autohide_slide = v),
+                    bento_sw("sa-ah-win", p, L::Layers, "Auto-Hide on Overlap", "Hide dock only when a window touches it.", s.dock_autohide_windows, |st, v| st.dock_autohide_windows = v),
+                    bento_sw("sa-win-key", p, L::Command, "Intercept Win Key", "Open EasyStart when pressing Win.", s.shell_win_key, |st, v| st.shell_win_key = v),
+                    bento_sw("sa-own-sw", p, L::LayoutGrid, "EasySwitcher (Alt+Tab)", "Use custom live-thumbnail window switcher.", s.shell_own_switcher, |st, v| st.shell_own_switcher = v),
+                    bento_sw("sa-tray-host", p, L::ChevronUp, "Host System Tray", "Host Windows tray icons inside EasyTray.", s.shell_tray_host, |st, v| st.shell_tray_host = v),
                 ]));
             }
             out
