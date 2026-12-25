@@ -230,6 +230,8 @@ pub fn parse_extended_json(body: &str, now_hour: u8, wd_today: usize) -> Option<
     }
     #[derive(Deserialize)]
     struct ExtCur {
+        /// The city's own date and time, `2026-12-22T23:15`.
+        time: Option<String>,
         relative_humidity_2m: Option<f64>,
         apparent_temperature: Option<f64>,
         wind_speed_10m: Option<f64>,
@@ -257,6 +259,18 @@ pub fn parse_extended_json(body: &str, now_hour: u8, wd_today: usize) -> Option<
     let cur = r.current;
     let hr = r.hourly;
     let dy = r.daily;
+    // The forecast's hours and days are the city's: they are matched with the city's time, not the PC's (which `now_hour` and
+    // `wd_today` are, used only when the answer tells no time).
+    let city_time = cur.as_ref().and_then(|c| c.time.clone());
+    let city_hour = city_time.as_deref().and_then(|t| t.get(..13));
+    let wd_today = city_time
+        .as_deref()
+        .and_then(|t| {
+            let mut d = t.split('T').next()?.split('-').map(str::parse::<u16>);
+            let (y, m, d) = (d.next()?.ok()?, d.next()?.ok()?, d.next()?.ok()?);
+            Some(crate::dock::clock::weekday_index(y, m as u8, d as u8))
+        })
+        .unwrap_or(wd_today);
 
     let mut hourly = Vec::new();
     let mut precip_prob = None;
@@ -268,7 +282,10 @@ pub fn parse_extended_json(body: &str, now_hour: u8, wd_today: usize) -> Option<
         let probs = h.precipitation_probability.unwrap_or_default();
         let uvs = h.uv_index.unwrap_or_default();
         let days = h.is_day.unwrap_or_default();
-        let start = (now_hour as usize).min(times.len().saturating_sub(1));
+        let start = city_hour
+            .and_then(|now| times.iter().position(|t| t.starts_with(now)))
+            .unwrap_or(now_hour as usize)
+            .min(times.len().saturating_sub(1));
         precip_prob = probs.get(start).map(|v| v.round().clamp(0.0, 100.0) as u8);
         uv_index = uvs.get(start).map(|v| *v as f32);
         for (idx, i) in (start..(start + 6).min(times.len())).enumerate() {
@@ -729,6 +746,14 @@ mod tests {
         assert!(http_get("http://api.open-meteo.com/v1/forecast", 100).is_err());
         assert!(http_get("ftp://x/y", 100).is_err());
         assert!(http_get("https://", 100).is_err());
+    }
+
+    #[test]
+    fn the_forecast_starts_at_the_citys_hour_not_the_pcs() {
+        let json = r#"{"current":{"time":"2026-12-22T23:15"},"hourly":{"time":["2026-12-22T22:00","2026-12-22T23:00","2026-12-23T00:00"],"temperature_2m":[13.0,12.0,11.0]}}"#;
+        let ext = parse_extended_json(json, 4, 0).expect("parsed");
+        assert_eq!(ext.hourly.len(), 2);
+        assert_eq!(ext.hourly[0].temp_c, 12.0);
     }
 
     #[test]
