@@ -3352,14 +3352,16 @@ pub fn prewarm_icon_pack(_cx: &mut App) {}
 
 /// Mutates the global settings, applies side effects, saves in the background and refreshes windows.
 pub fn update(cx: &mut App, f: impl FnOnce(&mut Settings)) {
+    let was_on = cx.global::<Settings>().dock_enabled;
     cx.update_global::<Settings, _>(|s, _| f(s));
     let s = cx.global::<Settings>().clone();
     s.apply_side_effects();
     apply_component_theme(cx);
+    let switched_off = was_on && !s.dock_enabled;
     std::thread::spawn(move || {
         s.save();
         // after the save: the dock process reads the file when it is told to reload
-        crate::dock::control::sync_process(&s);
+        crate::dock::control::sync_process(&s, switched_off);
     });
     cx.refresh_windows();
 }
@@ -3368,7 +3370,12 @@ pub fn update(cx: &mut App, f: impl FnOnce(&mut Settings)) {
 /// written once the changes have settled (the pane resize does the same), so a drag is not hundreds of writes.
 pub fn update_live(cx: &mut App, f: impl FnOnce(&mut Settings)) {
     static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    static SWITCHED_OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let was_on = cx.global::<Settings>().dock_enabled;
     cx.update_global::<Settings, _>(|s, _| f(s));
+    if was_on && !cx.global::<Settings>().dock_enabled {
+        SWITCHED_OFF.store(true, Ordering::Relaxed);
+    }
     cx.global::<Settings>().apply_side_effects();
     cx.refresh_windows();
     let mine = SERIAL.fetch_add(1, Ordering::Relaxed) + 1;
@@ -3378,10 +3385,11 @@ pub fn update_live(cx: &mut App, f: impl FnOnce(&mut Settings)) {
         if SERIAL.load(Ordering::Relaxed) == mine {
             cx.update(|cx| {
                 let snapshot = cx.global::<Settings>().clone();
+                let switched_off = SWITCHED_OFF.swap(false, Ordering::Relaxed);
                 std::thread::spawn(move || {
                     snapshot.save();
                     // the running dock takes the look from the file: tell it, or it hears of a slider only at its next look at the file
-                    crate::dock::control::sync_process(&snapshot);
+                    crate::dock::control::sync_process(&snapshot, switched_off);
                 });
             });
         }
