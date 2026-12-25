@@ -1,5 +1,6 @@
 //! Instant Region Snip, Offline Windows OCR & Pixel Eyedropper overlay triggered from EasyBar (`easybar-snip-btn`).
-//! Captures the primary display desktop into memory immediately so selection works cleanly over menus/hover states.
+//! Every monitor is captured into memory at once and gets its own overlay, so selection works over menus and hover states.
+//! A selection can be moved and resized; Enter or Ctrl+C copies it, Ctrl+S saves it. A click holds the colour under it.
 
 use crate::t;
 use std::path::PathBuf;
@@ -15,7 +16,8 @@ use rf_win::dock::snip_ocr::{self, CapturedScreen};
 use super::host;
 
 struct SnipState {
-    window: AnyWindowHandle,
+    /// One overlay for each monitor.
+    windows: Vec<WindowHandle<SnipView>>,
 }
 
 impl Global for SnipState {}
@@ -25,6 +27,59 @@ enum DragMode {
     None,
     Drawing,
     Selected,
+    /// The selection is pulled by an edge or a corner, or moved (`edges` 0): from where, and what it was then.
+    Adjusting { edges: u8, from: (i32, i32), was: Area },
+}
+
+/// A selection: `(x, y, width, height)` in device px of its monitor's picture.
+type Area = (i32, i32, i32, i32);
+
+const LEFT: u8 = 1;
+const TOP: u8 = 2;
+const RIGHT: u8 = 4;
+const BOTTOM: u8 = 8;
+
+/// What a press at `p` takes hold of: edges of `r` within `reach`, the whole selection (0) inside it, nothing outside.
+fn grab(r: Area, p: (i32, i32), reach: i32) -> Option<u8> {
+    let (x, y, w, h) = r;
+    if p.0 < x - reach || p.0 > x + w + reach || p.1 < y - reach || p.1 > y + h + reach {
+        return None;
+    }
+    let near = |a: i32, b: i32| (a - b).abs() <= reach;
+    let mut edges = 0;
+    if near(p.0, x) {
+        edges |= LEFT;
+    } else if near(p.0, x + w) {
+        edges |= RIGHT;
+    }
+    if near(p.1, y) {
+        edges |= TOP;
+    } else if near(p.1, y + h) {
+        edges |= BOTTOM;
+    }
+    let inside = p.0 >= x && p.0 <= x + w && p.1 >= y && p.1 <= y + h;
+    (edges != 0 || inside).then_some(edges)
+}
+
+/// The two corners of `r` after its `edges` were pulled by `(dx, dy)`; with no edge it moves as a whole and stays on the screen.
+fn adjusted(r: Area, edges: u8, (dx, dy): (i32, i32), (bw, bh): (i32, i32)) -> ((i32, i32), (i32, i32)) {
+    let (x, y, w, h) = r;
+    if edges == 0 {
+        let (nx, ny) = ((x + dx).clamp(0, (bw - w).max(0)), (y + dy).clamp(0, (bh - h).max(0)));
+        return ((nx, ny), (nx + w, ny + h));
+    }
+    let pull = |edge: u8, v: i32, d: i32| if edges & edge != 0 { v + d } else { v };
+    ((pull(LEFT, x, dx), pull(TOP, y, dy)), (pull(RIGHT, x + w, dx), pull(BOTTOM, y + h, dy)))
+}
+
+fn cursor_for(edges: u8) -> CursorStyle {
+    match edges {
+        0 => CursorStyle::OpenHand,
+        LEFT | RIGHT => CursorStyle::ResizeLeftRight,
+        TOP | BOTTOM => CursorStyle::ResizeUpDown,
+        e if e == LEFT | TOP || e == RIGHT | BOTTOM => CursorStyle::ResizeUpLeftDownRight,
+        _ => CursorStyle::ResizeUpRightDownLeft,
+    }
 }
 
 struct SnipView {
@@ -36,6 +91,10 @@ struct SnipView {
     start_px: (i32, i32),
     cur_px: (i32, i32),
     hover_px: (i32, i32),
+    /// The pointer is on this monitor, over the picture (not over a bar): the magnifier follows it.
+    pointing: bool,
+    /// The pixel whose colour a click holds.
+    held_px: Option<(i32, i32)>,
     ocr_busy: bool,
 }
 
@@ -50,6 +109,8 @@ impl SnipView {
             start_px: (0, 0),
             cur_px: (0, 0),
             hover_px: (bounds.width() / 2, bounds.height() / 2),
+            pointing: false,
+            held_px: None,
             ocr_busy: false,
         }
     }
@@ -67,6 +128,176 @@ impl SnipView {
             (f32::from(p.y) * self.scale).round() as i32,
         )
     }
+
+    fn reach(&self) -> i32 {
+        (8.0 * self.scale).round() as i32
+    }
+
+    fn colour_hex(&self, (x, y): (i32, i32)) -> String {
+        self.cap.pixel_hex_at(x, y).map_or_else(|| "#000000".into(), |c| c.0)
+    }
+
+    fn copy_colour(&mut self, at: (i32, i32), window: &mut Window, cx: &mut Context<Self>) {
+        if rf_win::sysstatus::clipboard::copy_text_to_clipboard(&self.colour_hex(at)) {
+            super::osd::show(super::osd::OsdKind::Done(L::Sparkles, "EasySnip Color Copied", true));
+        } else {
+            super::osd::show(super::osd::OsdKind::Done(L::Sparkles, "Copy Failed", false));
+        }
+        dismiss(window, cx);
+    }
+
+    fn copy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((x, y, w, h)) = self.selected_rect() else { return };
+        if self.cap.copy_crop_to_clipboard(x, y, w, h) {
+            super::osd::show(super::osd::OsdKind::Done(L::Scissors, "EasySnip Copied", true));
+        } else {
+            super::osd::show(super::osd::OsdKind::Done(L::Scissors, "Copy Failed", false));
+        }
+        dismiss(window, cx);
+    }
+
+    fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((x, y, w, h)) = self.selected_rect() else { return };
+        dismiss(window, cx);
+        let cap = Arc::clone(&self.cap);
+        let out = screenshot_save_path();
+        cx.to_async()
+            .spawn(async move |cx| {
+                let file = out.clone();
+                match cx.background_executor().spawn(async move { cap.save_crop_png(x, y, w, h, &file) }).await {
+                    Ok(()) => {
+                        let _ = cx.update(|cx| {
+                            super::osd::offer_action(cx, L::Download, t!("Görüntü kaydedildi"), t!("Klasörü aç"), move |_| {
+                                super::actions::open_in_explorer(&out, true);
+                            });
+                        });
+                    }
+                    Err(e) => {
+                        log::warn!("easysnip save failed: {e}");
+                        super::osd::failed(t!("Görüntü kaydedilemedi"), e);
+                    }
+                }
+            })
+            .detach();
+    }
+
+    fn key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let ks = &ev.keystroke;
+        let ctrl = ks.modifiers.control;
+        match ks.key.as_str() {
+            "escape" => dismiss(window, cx),
+            "enter" => self.copy(window, cx),
+            "c" if ctrl => self.copy(window, cx),
+            "s" if ctrl => self.save(window, cx),
+            "c" if !ks.modifiers.alt && !ks.modifiers.platform => {
+                let at = self.held_px.filter(|_| !self.pointing).unwrap_or(self.hover_px);
+                self.copy_colour(at, window, cx);
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
+    }
+
+    fn press(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        cx.stop_propagation();
+        // a selection begun here puts away the one on another monitor
+        let here = window.window_handle().window_id();
+        cx.defer(move |cx| {
+            let others = cx.try_global::<SnipState>().map(|s| s.windows.clone()).unwrap_or_default();
+            for other in others.into_iter().filter(|w| w.window_id() != here) {
+                let _ = other.update(cx, |v, _, cx| {
+                    v.drag_mode = DragMode::None;
+                    cx.notify();
+                });
+            }
+        });
+        let pt = self.to_phys(ev.position);
+        self.hover_px = pt;
+        let held = self.selected_rect().filter(|_| self.drag_mode == DragMode::Selected).and_then(|r| Some((grab(r, pt, self.reach())?, r)));
+        self.drag_mode = match held {
+            Some((edges, was)) => DragMode::Adjusting { edges, from: pt, was },
+            None => {
+                (self.start_px, self.cur_px) = (pt, pt);
+                DragMode::Drawing
+            }
+        };
+        cx.notify();
+    }
+
+    fn moved(&mut self, ev: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // the keys follow the pointer from monitor to monitor
+        if !window.is_window_active() {
+            window.activate_window();
+            window.focus(&self.focus_handle, cx);
+        }
+        let pt = self.to_phys(ev.position);
+        (self.hover_px, self.pointing) = (pt, true);
+        match self.drag_mode {
+            DragMode::Drawing => self.cur_px = pt,
+            DragMode::Adjusting { edges, from, was } => {
+                (self.start_px, self.cur_px) = adjusted(was, edges, (pt.0 - from.0, pt.1 - from.1), (self.cap.width, self.cap.height));
+            }
+            DragMode::None | DragMode::Selected => {}
+        }
+        cx.notify();
+    }
+
+    fn release(&mut self, ev: &MouseUpEvent, cx: &mut Context<Self>) {
+        let pt = self.to_phys(ev.position);
+        match self.drag_mode {
+            DragMode::Drawing => {
+                self.cur_px = pt;
+                // a click, not a drag: its colour is held for "Copy Hex"
+                if self.selected_rect().is_none() {
+                    self.held_px = Some(pt);
+                }
+            }
+            DragMode::Adjusting { .. } => {}
+            DragMode::None | DragMode::Selected => return,
+        }
+        self.drag_mode = if self.selected_rect().is_some() { DragMode::Selected } else { DragMode::None };
+        cx.notify();
+    }
+
+    /// The pointer is over one of the overlay's own bars.
+    fn over_bar(&mut self, _: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.drag_mode, DragMode::None | DragMode::Selected) {
+            cx.stop_propagation();
+            if std::mem::take(&mut self.pointing) {
+                cx.notify();
+            }
+        }
+    }
+
+    /// The pixels around the pointer, enlarged, with the colour of the middle one.
+    fn loupe(&self, w_lp: f32, h_lp: f32) -> Div {
+        const HALF: i32 = 5;
+        const CELL: f32 = 10.0;
+        const SIDE: f32 = (2 * HALF + 1) as f32 * CELL;
+        let (hx, hy) = self.hover_px;
+        let (px_x, px_y) = (hx as f32 / self.scale, hy as f32 / self.scale);
+        let left = if px_x + 20.0 + SIDE + 8.0 < w_lp { px_x + 20.0 } else { px_x - 20.0 - SIDE };
+        let top = if px_y + 20.0 + SIDE + 30.0 < h_lp { px_y + 20.0 } else { px_y - 44.0 - SIDE };
+        let grid = (-HALF..=HALF).fold(div().flex().flex_col(), |col, dy| {
+            col.child((-HALF..=HALF).fold(div().flex(), |row, dx| {
+                let (r, g, b) = self.cap.pixel_at(hx + dx, hy + dy).unwrap_or_default();
+                let colour = rgb((u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b));
+                let cell = div().size(px(CELL)).bg(colour);
+                row.child(if (dx, dy) == (0, 0) { cell.border_1().border_color(rgba(if u32::from(r) + u32::from(g) + u32::from(b) > 382 { 0x000000FF } else { 0xFFFFFFFF })) } else { cell })
+            }))
+        });
+        div()
+            .absolute()
+            .left(px(left.max(0.0)))
+            .top(px(top.max(0.0)))
+            .p(px(3.0))
+            .rounded(px(6.0))
+            .bg(rgba(0x111318F0))
+            .border_1()
+            .border_color(rgba(0xFFFFFF30))
+            .child(grid)
+            .child(div().pt(px(3.0)).text_size(px(11.0)).text_center().text_color(rgb(0xF8FAFC)).child(self.colour_hex(self.hover_px)))
+    }
 }
 
 fn screenshot_save_path() -> PathBuf {
@@ -79,8 +310,13 @@ impl Render for SnipView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = self.scale;
         let sel = self.selected_rect();
-        let (hx, hy) = self.hover_px;
-        let picked = self.cap.pixel_hex_at(hx, hy).unwrap_or_else(|| ("#000000".into(), 0, 0, 0));
+        let colour_px = self.held_px.unwrap_or(self.hover_px);
+        let picked = self.cap.pixel_hex_at(colour_px.0, colour_px.1).unwrap_or_else(|| ("#000000".into(), 0, 0, 0));
+        let cursor = match self.drag_mode {
+            DragMode::Adjusting { edges, .. } => cursor_for(edges),
+            DragMode::Selected => sel.and_then(|r| grab(r, self.hover_px, self.reach())).map_or(CursorStyle::Crosshair, cursor_for),
+            _ => CursorStyle::Crosshair,
+        };
         let swatch = rgb((u32::from(picked.1) << 16) | (u32::from(picked.2) << 8) | u32::from(picked.3));
         let w_lp = self.bounds.width() as f32 / scale;
         let h_lp = self.bounds.height() as f32 / scale;
@@ -91,40 +327,14 @@ impl Render for SnipView {
             .relative()
             .w(px(w_lp))
             .h(px(h_lp))
-            .cursor_crosshair()
+            .cursor(cursor)
             .bg(rgba(0x0000005C))
-            .on_key_down(|ev: &KeyDownEvent, window, cx| {
-                if ev.keystroke.key == "escape" {
-                    cx.stop_propagation();
-                    dismiss(window, cx);
-                }
-            })
-            .on_mouse_down(MouseButton::Left, cx.listener(|me, ev: &MouseDownEvent, _, cx| {
-                cx.stop_propagation();
-                let pt = me.to_phys(ev.position);
-                me.start_px = pt;
-                me.cur_px = pt;
-                me.hover_px = pt;
-                me.drag_mode = DragMode::Drawing;
-                cx.notify();
-            }))
-            .on_mouse_move(cx.listener(|me, ev: &MouseMoveEvent, _, cx| {
-                let pt = me.to_phys(ev.position);
-                me.hover_px = pt;
-                if me.drag_mode == DragMode::Drawing {
-                    me.cur_px = pt;
-                }
-                cx.notify();
-            }))
-            .on_mouse_up(MouseButton::Left, cx.listener(|me, ev: &MouseUpEvent, _, cx| {
-                let pt = me.to_phys(ev.position);
-                if me.drag_mode == DragMode::Drawing {
-                    me.cur_px = pt;
-                    if me.selected_rect().is_some() {
-                        me.drag_mode = DragMode::Selected;
-                    } else {
-                        me.drag_mode = DragMode::None;
-                    }
+            .on_key_down(cx.listener(Self::key))
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::press))
+            .on_mouse_move(cx.listener(Self::moved))
+            .on_mouse_up(MouseButton::Left, cx.listener(|me, ev: &MouseUpEvent, _, cx| me.release(ev, cx)))
+            .on_hover(cx.listener(|me, on: &bool, _, cx| {
+                if !on && std::mem::take(&mut me.pointing) {
                     cx.notify();
                 }
             }))
@@ -148,6 +358,9 @@ impl Render for SnipView {
                 .bg(rgba(0x111318E8))
                 .border_1()
                 .border_color(rgba(0xFFFFFF24))
+                .cursor(CursorStyle::Arrow)
+                .on_mouse_move(cx.listener(Self::over_bar))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(
                     h_flex()
                         .gap(px(5.0))
@@ -172,18 +385,13 @@ impl Render for SnipView {
                         .text_color(rgb(0xF8FAFC))
                         .cursor_pointer()
                         .hover(|s| s.bg(rgba(0xFFFFFF28)))
-                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                        .on_mouse_down(MouseButton::Left, cx.listener(move |me, _, window, cx| {
                             cx.stop_propagation();
-                            if rf_win::sysstatus::clipboard::copy_text_to_clipboard(&picked.0) {
-                                super::osd::show(super::osd::OsdKind::Done(L::Sparkles, "EasySnip Color Copied", true));
-                            } else {
-                                super::osd::show(super::osd::OsdKind::Done(L::Sparkles, "Copy Failed", false));
-                            }
-                            dismiss(window, cx);
-                        })
+                            me.copy_colour(colour_px, window, cx);
+                        }))
                         .child("Copy Hex"),
                 )
-                .child(div().text_size(px(11.0)).text_color(rgba(0x9CA3AFFF)).child("Drag · Right-click or Esc")),
+                .child(div().text_size(px(11.0)).text_color(rgba(0x9CA3AFFF)).child("Drag · click or C for colour · Esc")),
         );
 
         if let Some((sx, sy, sw, sh)) = sel {
@@ -191,9 +399,7 @@ impl Render for SnipView {
             let ly = sy as f32 / scale;
             let lw = sw as f32 / scale;
             let lh = sh as f32 / scale;
-            let cap_copy = Arc::clone(&self.cap);
             let cap_ocr = Arc::clone(&self.cap);
-            let cap_save = Arc::clone(&self.cap);
             let ocr_busy = self.ocr_busy;
 
             let act_btn = |id: &'static str, icon: L, label: &'static str, primary: bool| {
@@ -277,15 +483,13 @@ impl Render for SnipView {
                             .bg(rgba(0x111318F0))
                             .border_1()
                             .border_color(rgba(0xFFFFFF24))
-                            .child(act_btn("snip-act-copy", L::Copy, "Copy", true).on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                            .cursor(CursorStyle::Arrow)
+                            .on_mouse_move(cx.listener(Self::over_bar))
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .child(act_btn("snip-act-copy", L::Copy, "Copy", true).on_mouse_down(MouseButton::Left, cx.listener(|me, _, window, cx| {
                                 cx.stop_propagation();
-                                if cap_copy.copy_crop_to_clipboard(sx, sy, sw, sh) {
-                                    super::osd::show(super::osd::OsdKind::Done(L::Scissors, "EasySnip Copied", true));
-                                } else {
-                                    super::osd::show(super::osd::OsdKind::Done(L::Scissors, "Copy Failed", false));
-                                }
-                                dismiss(window, cx);
-                            }))
+                                me.copy(window, cx);
+                            })))
                             .child(act_btn("snip-act-ocr", L::FileText, if ocr_busy { "OCR..." } else { "OCR Text" }, false).on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |me, _, window, cx| {
@@ -301,7 +505,7 @@ impl Render for SnipView {
                                         let res = cx.background_executor().spawn(async move { cap.ocr_crop(sx, sy, sw, sh) }).await;
                                         let _ = cx.update(|cx| {
                                             // cancelled while the text was read: copy nothing, and leave a newer snip open
-                                            if cx.try_global::<SnipState>().is_none_or(|s| s.window.window_id() != this_snip) {
+                                            if cx.try_global::<SnipState>().is_none_or(|s| s.windows.iter().all(|w| w.window_id() != this_snip)) {
                                                 return;
                                             }
                                             match res {
@@ -323,29 +527,27 @@ impl Render for SnipView {
                                     .detach();
                                 }),
                             ))
-                            .child(act_btn("snip-act-save", L::Download, "Save PNG", false).on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                            .child(act_btn("snip-act-save", L::Download, "Save PNG", false).on_mouse_down(MouseButton::Left, cx.listener(|me, _, window, cx| {
                                 cx.stop_propagation();
-                                dismiss(window, cx);
-                                let cap = Arc::clone(&cap_save);
-                                let out = screenshot_save_path();
-                                cx.spawn(async move |cx| {
-                                    let res = cx.background_executor().spawn(async move { cap.save_crop_png(sx, sy, sw, sh, &out) }).await;
-                                    match res {
-                                        Ok(()) => super::osd::show(super::osd::OsdKind::Done(L::Download, "EasySnip Saved", true)),
-                                        Err(e) => {
-                                            log::warn!("easysnip save failed: {e}");
-                                            super::osd::failed(t!("Görüntü kaydedilemedi"), e);
-                                        }
-                                    }
-                                })
-                                .detach();
-                            }))
+                                me.save(window, cx);
+                            })))
                             .child(act_btn("snip-act-close", L::X, "Cancel", false).on_mouse_down(MouseButton::Left, |_, window, cx| {
                                 cx.stop_propagation();
                                 dismiss(window, cx);
                             })),
                     )
                 });
+        }
+
+        if let Some((sx, sy, sw, sh)) = sel {
+            // the eight places the selection is pulled by
+            for (fx, fy) in [(0.0, 0.0), (0.5, 0.0), (1.0, 0.0), (0.0, 0.5), (1.0, 0.5), (0.0, 1.0), (0.5, 1.0), (1.0, 1.0)] {
+                let (cx_, cy_) = ((sx as f32 + sw as f32 * fx) / scale, (sy as f32 + sh as f32 * fy) / scale);
+                root = root.child(div().absolute().left(px(cx_ - 3.5)).top(px(cy_ - 3.5)).size(px(7.0)).bg(rgb(0xF8FAFC)).border_1().border_color(rgba(0x00000080)));
+            }
+        }
+        if self.pointing && self.drag_mode != DragMode::Selected {
+            root = root.child(self.loupe(w_lp, h_lp));
         }
 
         root.into_any_element()
@@ -357,39 +559,46 @@ pub fn launch(cx: &mut App) {
         close(cx);
         return;
     }
-    let Some(home) = host::home_monitor(cx) else { return };
-    let bounds = rf_win::dock::monitors::displays()
+    // every monitor is pictured before any overlay is shown, so that none is in another's picture (the primary one first)
+    let shots: Vec<_> = rf_win::dock::monitors::displays()
         .into_iter()
-        .find(|d| d.primary)
-        .map(|d| d.info.rect)
-        .unwrap_or(home.work);
-    let Some(cap) = snip_ocr::capture_screen(bounds) else {
+        .filter_map(|d| Some((snip_ocr::capture_screen(d.info.rect)?, d.info)))
+        .collect();
+    let windows: Vec<_> = shots.into_iter().enumerate().filter_map(|(i, (cap, info))| open_overlay(cap, info, i == 0, cx)).collect();
+    if windows.is_empty() {
         super::panel_parts::open_uri("ms-screenclip:");
         return;
-    };
-    let scale = home.scale;
+    }
+    cx.set_global(SnipState { windows });
+}
+
+fn open_overlay(cap: CapturedScreen, info: rf_win::dock::system::MonitorInfo, focus: bool, cx: &mut App) -> Option<WindowHandle<SnipView>> {
+    let bounds = info.rect;
+    let scale = (info.dpi.max(96) as f32) / 96.0;
     let (lx, ly, lw, lh) = (bounds.left as f32 / scale, bounds.top as f32 / scale, bounds.width() as f32 / scale, bounds.height() as f32 / scale);
     let opts = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::new(point(px(lx), px(ly)), size(px(lw), px(lh))))),
         window_min_size: Some(size(px(1.0), px(1.0))),
-        display_id: cx.primary_display().map(|d| d.id()),
+        display_id: Some(DisplayId::new(info.handle as u64)),
         titlebar: None,
-        focus: true,
+        focus,
         show: true,
         kind: WindowKind::PopUp,
         window_background: WindowBackgroundAppearance::Transparent,
         window_decorations: Some(WindowDecorations::Client),
         ..Default::default()
     };
-    let Ok(win) = cx.open_window(opts, move |window, cx| {
-        let view = cx.new(move |cx| SnipView::new(cap, bounds, scale, cx));
-        let fh = view.read(cx).focus_handle.clone();
-        window.focus(&fh, cx);
-        window.activate_window();
-        view
-    }) else {
-        return;
-    };
+    let win = cx
+        .open_window(opts, move |window, cx| {
+            let view = cx.new(move |cx| SnipView::new(cap, bounds, scale, cx));
+            if focus {
+                let fh = view.read(cx).focus_handle.clone();
+                window.focus(&fh, cx);
+                window.activate_window();
+            }
+            view
+        })
+        .ok()?;
     let hwnd = win
         .update(cx, |_, window, _| crate::look::window::hwnd_of(window))
         .unwrap_or(0);
@@ -398,20 +607,20 @@ pub fn launch(cx: &mut App) {
             let _ = rf_win::dock::island::place_behind(hwnd, bounds, 0);
         });
     }
-    cx.set_global(SnipState { window: win.into() });
+    Some(win)
 }
 
 fn dismiss(window: &mut Window, cx: &mut App) {
-    if cx.has_global::<SnipState>() {
-        cx.remove_global::<SnipState>();
-    }
     window.remove_window();
+    close(cx);
 }
 
 pub fn close(cx: &mut App) {
-    if cx.has_global::<SnipState>() {
-        let s = cx.remove_global::<SnipState>();
-        let win = s.window;
+    if !cx.has_global::<SnipState>() {
+        return;
+    }
+    for win in cx.remove_global::<SnipState>().windows {
+        // (the window whose event this is cannot be reached from inside it)
         if win.update(cx, |_, window, _| window.remove_window()).is_err() {
             cx.defer(move |cx| {
                 let _ = win.update(cx, |_, window, _| window.remove_window());
@@ -421,5 +630,28 @@ pub fn close(cx: &mut App) {
 }
 
 pub fn window_ids(cx: &App) -> Vec<WindowId> {
-    cx.try_global::<SnipState>().map(|s| vec![s.window.window_id()]).unwrap_or_default()
+    cx.try_global::<SnipState>().map(|s| s.windows.iter().map(|w| w.window_id()).collect()).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BOTTOM, LEFT, RIGHT, TOP, adjusted, grab};
+
+    #[test]
+    fn a_selection_is_taken_by_its_edges_corners_or_middle() {
+        let r = (100, 100, 200, 100);
+        assert_eq!(grab(r, (103, 98), 8), Some(LEFT | TOP));
+        assert_eq!(grab(r, (300, 150), 8), Some(RIGHT));
+        assert_eq!(grab(r, (200, 204), 8), Some(BOTTOM));
+        assert_eq!(grab(r, (200, 150), 8), Some(0));
+        assert_eq!(grab(r, (50, 150), 8), None);
+    }
+
+    #[test]
+    fn pulling_resizes_and_moving_stays_on_the_screen() {
+        let r = (100, 100, 200, 100);
+        assert_eq!(adjusted(r, RIGHT | BOTTOM, (10, -5), (1000, 800)), ((100, 100), (310, 195)));
+        assert_eq!(adjusted(r, LEFT, (20, 99), (1000, 800)), ((120, 100), (300, 200)));
+        assert_eq!(adjusted(r, 0, (-500, 900), (1000, 800)), ((0, 700), (200, 800)));
+    }
 }

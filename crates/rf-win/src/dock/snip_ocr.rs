@@ -46,6 +46,12 @@ pub fn clamp_crop_rect(x0: i32, y0: i32, x1: i32, y1: i32, bounds_w: i32, bounds
 impl CapturedScreen {
     /// Reads the `#RRGGBB` hex string and RGB channels at capture-local pixel coordinates `(lx, ly)`.
     pub fn pixel_hex_at(&self, lx: i32, ly: i32) -> Option<(String, u8, u8, u8)> {
+        let (r, g, b) = self.pixel_at(lx, ly)?;
+        Some((format!("#{r:02X}{g:02X}{b:02X}"), r, g, b))
+    }
+
+    /// The colour of one pixel of the picture, `None` outside it.
+    pub fn pixel_at(&self, lx: i32, ly: i32) -> Option<(u8, u8, u8)> {
         if lx < 0 || ly < 0 || lx >= self.width || ly >= self.height {
             return None;
         }
@@ -56,7 +62,7 @@ impl CapturedScreen {
         let b = self.bgra[idx];
         let g = self.bgra[idx + 1];
         let r = self.bgra[idx + 2];
-        Some((format!("#{r:02X}{g:02X}{b:02X}"), r, g, b))
+        Some((r, g, b))
     }
 
     pub fn crop_bgra(&self, lx: i32, ly: i32, cw: i32, ch: i32) -> Option<Vec<u8>> {

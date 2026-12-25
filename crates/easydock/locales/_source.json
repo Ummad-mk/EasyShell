@@ -19614,5 +19614,17 @@
   "key": "+{n} pencere daha",
   "tr": "+{n} pencere daha",
   "en": "+{n} more"
+ },
+ {
+  "id": "d223cd39",
+  "key": "Görüntü kaydedildi",
+  "tr": "Görüntü kaydedildi",
+  "en": "Image saved"
+ },
+ {
+  "id": "6bdfade1",
+  "key": "Klasörü aç",
+  "tr": "Klasörü aç",
+  "en": "Open folder"
  }
 ]

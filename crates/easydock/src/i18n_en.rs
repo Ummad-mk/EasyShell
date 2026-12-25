@@ -3255,4 +3255,6 @@ pub const EN: &[(&str, &str)] = &[
     ("Uygulama listesi okunamadı.", "The list of apps could not be read."),
     ("Küçültülmüş", "Minimised"),
     ("+{n} pencere daha", "+{n} more"),
+    ("Görüntü kaydedildi", "Image saved"),
+    ("Klasörü aç", "Open folder"),
 ];
