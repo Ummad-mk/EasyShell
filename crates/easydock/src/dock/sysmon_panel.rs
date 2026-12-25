@@ -765,14 +765,18 @@ pub(super) fn toggle_pill(on: bool, accent_rgb: u32, track: Hsla) -> impl IntoEl
         .child(div().w(px(12.0)).h(px(12.0)).rounded_full().bg(rgb(0xFFFFFF)))
 }
 
-fn net_history_chart(up_hist: Vec<u64>, down_hist: Vec<u64>, track: Hsla) -> impl IntoElement {
+fn net_history_chart(up_hist: Vec<u64>, down_hist: Vec<u64>, track: Hsla, fg: Hsla) -> impl IntoElement {
     let up_col: Hsla = rgb(RED_RGB).into();
     let down_col: Hsla = rgb(CYAN_RGB).into();
+    // the busiest moment on the chart, which is the height of a full bar (at least 16 KB/s, so an idle line stays flat)
+    let top = up_hist.iter().chain(down_hist.iter()).copied().max().unwrap_or(0).max(16 * 1024);
     div()
+        .relative()
         .w_full()
         .h(px(44.0))
         .flex_shrink_0()
         .rounded(px(6.0))
+        .child(div().absolute().right_0().top(px(-1.0)).text_size(px(9.0)).text_color(Hsla { a: 0.55, ..fg }).child(format_rate(top)))
         .child(
             canvas(
                 move |_, _, _| {},
@@ -791,13 +795,7 @@ fn net_history_chart(up_hist: Vec<u64>, down_hist: Vec<u64>, track: Hsla) -> imp
                         Bounds::new(point(px(x0), px(mid_y)), size(px(w), px(1.0))),
                         track,
                     ));
-                    let max_bps = up_hist
-                        .iter()
-                        .chain(down_hist.iter())
-                        .copied()
-                        .max()
-                        .unwrap_or(0)
-                        .max(16 * 1024) as f32;
+                    let max_bps = top as f32;
 
                     for i in 0..n {
                         let u = up_hist.get(i).copied().unwrap_or(0) as f32;
@@ -886,7 +884,7 @@ fn render_combined_tab(s: &Snapshot, hist: &VecDeque<(u8, u8)>, fahrenheit: bool
                 .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.72, ..fg }).child("CPU"))
                 .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(cpu_right)),
         )
-        .child(cpu_history_chart(cpu_points, track))
+        .child(cpu_history_chart(cpu_points, track, fg))
         .child(
             h_flex()
                 .w_full()
@@ -931,7 +929,10 @@ fn render_combined_tab(s: &Snapshot, hist: &VecDeque<(u8, u8)>, fahrenheit: bool
                     v_flex()
                         .flex_1()
                         .child(div().text_size(px(11.0)).font_weight(FontWeight::MEDIUM).text_color(fg).child("System Drive (C:)"))
-                        .child(div().text_size(px(11.0)).text_color(Hsla { a: 0.72, ..fg }).child(format!("{:.1} GB available", s.disk_free_gb))),
+                        .child(div().text_size(px(11.0)).text_color(Hsla { a: 0.72, ..fg }).child(match s.disk_temp_c {
+                            Some(t) => format!("{:.1} GB available, {}", s.disk_free_gb, format_temp(t, fahrenheit, true)),
+                            None => format!("{:.1} GB available", s.disk_free_gb),
+                        })),
                 )
                 .child(
                     v_flex()
@@ -963,7 +964,7 @@ fn render_combined_tab(s: &Snapshot, hist: &VecDeque<(u8, u8)>, fahrenheit: bool
                                     .child(h_flex().gap(px(4.0)).items_center().child(div().w(px(6.5)).h(px(6.5)).rounded_full().bg(rgb(CYAN_RGB))).child(div().text_size(px(11.0)).text_color(Hsla { a: 0.75, ..fg }).child("Download"))),
                             ),
                     )
-                    .child(net_history_chart(s.net_up_hist.clone(), s.net_down_hist.clone(), track)),
+                    .child(net_history_chart(s.net_up_hist.clone(), s.net_down_hist.clone(), track, fg)),
             )
         })
         .child(section_divider(sep))
@@ -1001,14 +1002,18 @@ fn render_combined_tab(s: &Snapshot, hist: &VecDeque<(u8, u8)>, fahrenheit: bool
         .into_any_element()
 }
 
-fn cpu_history_chart(history: Vec<(u8, u8)>, track: Hsla) -> impl IntoElement {
+fn cpu_history_chart(history: Vec<(u8, u8)>, track: Hsla, fg: Hsla) -> impl IntoElement {
     let user_col: Hsla = rgb(CYAN_RGB).into();
     let sys_col: Hsla = rgb(RED_RGB).into();
+    let figure = |top: f32, label: &'static str| div().absolute().right_0().top(px(top)).text_size(px(9.0)).text_color(Hsla { a: 0.55, ..fg }).child(label);
     div()
+        .relative()
         .w_full()
         .h(px(58.0))
         .flex_shrink_0()
         .rounded(px(6.0))
+        .child(figure(-1.0, "100%"))
+        .child(figure(23.0, "50%"))
         .child(
             canvas(
                 move |_, _, _| {},
@@ -1021,10 +1026,10 @@ fn cpu_history_chart(history: Vec<(u8, u8)>, track: Hsla) -> impl IntoElement {
                     let slot = w / n as f32;
                     let bar_w = (slot - 1.5).max(2.0);
 
-                    window.paint_quad(fill(
-                        Bounds::new(point(px(x0), px(y0 + h - 1.0)), size(px(w), px(1.0))),
-                        track,
-                    ));
+                    // the base line, and the lines for 50% and 100%
+                    for at in [h - 1.0, h / 2.0, 1.0] {
+                        window.paint_quad(fill(Bounds::new(point(px(x0), px(y0 + at)), size(px(w), px(1.0))), track));
+                    }
 
                     for (i, &(u_pct, s_pct)) in history.iter().enumerate() {
                         let u_h = ((f32::from(u_pct.min(100)) / 100.0) * (h - 2.0)).max(0.0);
@@ -1142,7 +1147,7 @@ fn render_cpu_tab(s: &Snapshot, hist: &VecDeque<(u8, u8)>, fahrenheit: bool, all
                 .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.72, ..fg }).child("CPU"))
                 .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(cpu_right)),
         )
-        .child(cpu_history_chart(hist.iter().copied().collect(), track))
+        .child(cpu_history_chart(hist.iter().copied().collect(), track, fg))
         .child(
             h_flex()
                 .w_full()
@@ -1259,7 +1264,8 @@ fn render_cpu_tab(s: &Snapshot, hist: &VecDeque<(u8, u8)>, fahrenheit: bool, all
                         .child(ring_gauge(62.0, 4.4, vec![(f32::from(s.gpu_pct) / 100.0, CYAN_RGB)], track, format!("{}%", s.gpu_pct), Some("MEM".into()), fg, 12.0, 8.0))
                         .child(ring_gauge(62.0, 4.4, vec![(gpu_tmp_frac, CYAN_RGB)], track, gpu_tmp_str, Some("TMP".into()), fg, 12.0, 8.0))
                         .child(ring_gauge(62.0, 4.4, vec![(fourth_frac, CYAN_RGB)], track, fourth_val, Some(fourth_lbl.into()), fg, 11.5, 8.0)),
-                ),
+                )
+                .when(s.gpu_total_gb > 0.0, |d| d.child(kv_row("GPU memory", format!("{:.1} / {:.1} GB", s.gpu_used_gb, s.gpu_total_gb), fg))),
         )
         .child(section_divider(sep))
         .child(

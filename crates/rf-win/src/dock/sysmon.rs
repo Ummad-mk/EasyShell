@@ -218,11 +218,11 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    /// The busiest of processor, memory and graphics, for the header's badge. A full disk is not load, so it is not counted.
     pub fn peak_pct(&self) -> u8 {
         self.cpu_pct
             .max(self.ram_pct)
             .max(self.gpu_util_pct.unwrap_or(self.gpu_pct))
-            .max(self.disk_pct)
     }
 }
 
@@ -1707,6 +1707,12 @@ impl Sampler {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_full_disk_does_not_read_as_a_busy_machine() {
+        let s = Snapshot { cpu_pct: 12, ram_pct: 40, disk_pct: 97, ..Default::default() };
+        assert_eq!(s.peak_pct(), 40);
+    }
 
     #[test]
     fn usage_color_and_label_follow_thermal_ranges() {
