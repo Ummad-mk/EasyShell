@@ -529,7 +529,11 @@ impl RightIsland {
     /// devices: nothing here.
     fn right_click(&mut self, at: Point<Pixels>, shift: bool, cx: &mut Context<Self>) {
         let spot = if shift {
-            super::island_menu::Spot::Glass
+            // (on a tray icon the menu also offers to hide it)
+            match self.spot_hit(at, cx) {
+                Some(hit) if self.mon.is_home() => super::tray_strip::visible_key(hit, cx).map_or(super::island_menu::Spot::Glass, super::island_menu::Spot::TrayIcon),
+                _ => super::island_menu::Spot::Glass,
+            }
         } else {
             let Some(spot) = self.spot_at(at, true, cx) else { return };
             if spot == super::island_menu::Spot::Status(Status::Volume) {
@@ -616,23 +620,35 @@ impl RightIsland {
     /// What is at `at` (the window's logical px): the empty glass (the "Show desktop" strip counts as glass, and for a right click
     /// `for_menu = true` the tray overflow chevron counts as glass too), one of the island's own symbols, the clock or the bell.
     /// `None` off the glass and on a tray icon (and on the chevron for a left double click, so double-clicking it never minimizes windows).
-    fn spot_at(&self, at: Point<Pixels>, for_menu: bool, cx: &App) -> Option<super::island_menu::Spot> {
-        use super::island_menu::Spot;
+    /// The control under `at`, by its place in [`Self::controls`] (tray cells first).
+    fn spot_hit(&self, at: Point<Pixels>, cx: &App) -> Option<usize> {
+        let (point, height) = self.glass_point(at, cx);
+        let down = (height - rf_win::dock::layout::SIDE_HEIGHT) / 2.0;
+        self.controls(cx).iter().position(|b| point.0 >= b[0] && point.0 < b[0] + b[2] && point.1 >= b[1] + down && point.1 < b[1] + down + b[3])
+    }
+
+    /// `at` (the window's logical px) in dock units from the glass's corner, and the glass's height in them.
+    fn glass_point(&self, at: Point<Pixels>, cx: &App) -> ((f32, f32), f32) {
         let k = super::host::side_size_on(self.mon, cx);
         let [ml, mt, ..] = super::host::insets_on(self.mon, Kind::Right, cx).margins;
         let left_off = if super::host::split_mode(cx) { super::host::split_top_left_width(self.mon, cx) } else { 0.0 };
         let point = ((f32::from(at.x) - ml) / k - left_off, (f32::from(at.y) - mt) / k);
         let point = if super::host::vertical(cx) { (point.1, point.0) } else { point };
+        (point, super::host::side_height_on(self.mon, cx))
+    }
+
+    fn spot_at(&self, at: Point<Pixels>, for_menu: bool, cx: &App) -> Option<super::island_menu::Spot> {
+        use super::island_menu::Spot;
+        let (point, height) = self.glass_point(at, cx);
         if point.0 < 0.0 {
             return Some(Spot::Glass);
         }
-        let (width, height) = (self.wanted_width(cx), super::host::side_height_on(self.mon, cx));
+        let width = self.wanted_width(cx);
         let controls = self.controls(cx);
         if super::empty::side_is_empty(width, height, &controls, point) {
             return Some(Spot::Glass);
         }
-        let down = (height - rf_win::dock::layout::SIDE_HEIGHT) / 2.0;
-        let hit = controls.iter().position(|b| point.0 >= b[0] && point.0 < b[0] + b[2] && point.1 >= b[1] + down && point.1 < b[1] + down + b[3])?;
+        let hit = self.spot_hit(at, cx)?;
         if !self.mon.is_home() {
             return Some(if hit == 0 { Spot::Clock } else { Spot::Bell });
         }

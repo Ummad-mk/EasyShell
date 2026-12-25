@@ -686,7 +686,17 @@ pub fn strip_element(pal: Palette, cx: &App) -> Option<AnyElement> {
         .cursor_pointer()
         .when(chevron_hot, |d| d.bg(if target == Some(DropTarget::Chevron) { drop_bg } else { hover_bg }))
         .when(pressed == Some(Source::Chevron), |d| d.bg(press_bg))
-        .child(Icon::new(L::ChevronUp).size(px(14. * k)).text_color(if super::look::emperor() { rgb(0xC59B27).into() } else { pal.text_secondary().hsla() }));
+        .map(|d| {
+            let colour: Hsla = if super::look::emperor() { rgb(0xC59B27).into() } else { pal.text_secondary().hsla() };
+            // with icons behind it, the arrow says how many
+            match st.lay.overflow.len() {
+                0 => d.child(Icon::new(L::ChevronUp).size(px(14. * k)).text_color(colour)),
+                n => d
+                    .flex_col()
+                    .child(Icon::new(L::ChevronUp).size(px(11. * k)).text_color(colour))
+                    .child(div().text_size(px(11. * k)).line_height(px(11. * k)).text_color(colour).child(n.to_string())),
+            }
+        });
     row = row.child(wire(chevron, Source::Chevron));
     Some(
         div()
@@ -963,6 +973,17 @@ fn drop_target_at(cursor: (i32, i32), cx: &App) -> Option<DropTarget> {
         return Some(ts::drop_target(&Geometry { glass: rf_win::dock::layout::edge_axes(glass, edge), scale: unit, visible: st.lay.visible.len(), chevron: st.lay.chevron, overflow: None }, (cursor.1, cursor.0)));
     }
     Some(ts::drop_target(&Geometry { glass, scale: unit, visible: st.lay.visible.len(), chevron: st.lay.chevron, overflow: overflow_rect(cx) }, cursor))
+}
+
+/// The visible strip's icon in cell `cell`.
+pub fn visible_key(cell: usize, cx: &App) -> Option<IconKey> {
+    let st = cx.try_global::<TrayState>()?;
+    st.icons().get(*st.lay.visible.get(cell)?).map(|i| i.key)
+}
+
+/// "Hide this icon" from the menu: as if it was dragged onto the arrow.
+pub fn hide_icon(key: IconKey, cx: &mut App) {
+    drop_icon(key, DropTarget::Chevron, cx);
 }
 
 /// A dragged icon was let go on `target`: the order changes (and is written) when that moves something.
