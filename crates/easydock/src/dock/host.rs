@@ -368,6 +368,14 @@ pub fn changes(old: &Prefs, new: &Prefs) -> Changes {
     }
 }
 
+/// Whether nothing the dock watches ([`super::control::Keys`]) differs but the widgets, which have a short way of their own.
+/// [`changes`] alone does not do: it has no flag for the clock's seconds, the desktop strip, the Recycle Bin and more, which then
+/// did nothing until a restart.
+fn same_but_widgets(prev: &Settings, fresh: &Settings) -> bool {
+    use super::control::Keys;
+    Keys { widgets: fresh.dock_widgets, ..Keys::of(prev) } == Keys::of(fresh)
+}
+
 /// Whether the settings file is new since last looked at (its modification time differs; a file that appears or disappears counts).
 pub fn file_changed(before: Option<SystemTime>, now: Option<SystemTime>) -> bool {
     before != now
@@ -3380,6 +3388,7 @@ fn apply_reloaded(fresh: Option<Settings>, stamp: Option<SystemTime>, cx: &mut A
         && prev_temp == Some(fresh.temp_unit_fahrenheit)
         && prev_tray == Some((fresh.dock_tray_compact, fresh.dock_tray_two_rows))
         && prev_city.as_ref().is_some_and(|(c, l)| *c == fresh.dock_weather_city && *l == fresh.dock_weather_location)
+        && cx.try_global::<Settings>().is_some_and(|s| same_but_widgets(s, &fresh))
         && cx.try_global::<Host>().is_some_and(|h| changes(&h.prefs, &new) == Changes::NONE);
     if same_core && prev_widgets == Some(fresh.dock_widgets) {
         cx.set_global(fresh);
@@ -3502,11 +3511,10 @@ fn apply_reloaded(fresh: Option<Settings>, stamp: Option<SystemTime>, cx: &mut A
             resync_glass_of(id, cx);
         }
     }
-    if ch.status {
-        // the right island's own buttons have another order, or one was hidden or shown: its width and its picture follow
-        for right in right_islands(cx) {
-            right.update(cx, |v, cx| v.drives_changed(cx));
-        }
+    // the right island's own buttons have another order, one was hidden or shown, or the desktop strip was switched: its width and
+    // its picture follow (nothing is resized when the width is as before)
+    for right in right_islands(cx) {
+        right.update(cx, |v, cx| v.drives_changed(cx));
     }
     // the clock's seconds (each island looks at the setting itself and does nothing when it is as before)
     for right in right_islands(cx) {
@@ -4589,5 +4597,25 @@ mod tests {
         assert!(p3.bar_is_emperor_dark());
         assert!(!p3.is_emperor());
         assert!(p3.right_is_plain());
+    }
+}
+
+#[cfg(test)]
+mod reload_tests {
+    use super::same_but_widgets;
+    use crate::settings::Settings;
+
+    #[test]
+    fn a_setting_without_a_change_flag_is_still_a_change() {
+        let base = Settings::default();
+        assert!(same_but_widgets(&base, &base.clone()));
+        for changed in [
+            Settings { dock_clock_seconds: true, ..base.clone() },
+            Settings { dock_hide_recycle_bin: true, ..base.clone() },
+            Settings { dock_show_desktop: !base.dock_show_desktop, ..base.clone() },
+            Settings { dock_compact_when_thin: !base.dock_compact_when_thin, ..base.clone() },
+        ] {
+            assert!(!same_but_widgets(&base, &changed));
+        }
     }
 }
