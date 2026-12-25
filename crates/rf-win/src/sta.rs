@@ -4,7 +4,8 @@
 //! extension can't freeze rustyfiles.
 
 use std::collections::VecDeque;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -21,18 +22,27 @@ type Job = Box<dyn FnOnce(HWND) + Send>;
 struct ShellThread {
     hwnd: isize,
     queue: Mutex<VecDeque<Job>>,
+    /// When the job now running began.
+    busy_since: Mutex<Option<Instant>>,
 }
+
+/// A job of the shell thread that runs this long is taken for one that will not come back (a shell extension that hangs): the jobs
+/// after it go to a new thread. (A menu left open this long is moved past in the same way, which does it no harm.)
+const STUCK_AFTER: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 30 });
 
 thread_local! {
     /// Set on the shell thread itself, so a [`call`] made from a job running there runs in place instead of waiting for itself.
     static ON_SHELL_THREAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-static THREAD: OnceLock<ShellThread> = OnceLock::new();
+/// Every thread of this kind, for the window procedure to find the queue of the one it runs on.
+static ALL: Mutex<Vec<Arc<ShellThread>>> = Mutex::new(Vec::new());
+/// The shell thread of [`run`] and [`call`].
+static THREAD: Mutex<Option<Arc<ShellThread>>> = Mutex::new(None);
 /// The thread of [`run_drag`]: a second one of the same kind, for drags only.
-static DRAG_THREAD: OnceLock<ShellThread> = OnceLock::new();
+static DRAG_THREAD: OnceLock<Arc<ShellThread>> = OnceLock::new();
 /// The thread of [`run_preview`]: a dedicated STA for `preview_host` (preview handlers and MFPlay).
-static PREVIEW_THREAD: OnceLock<ShellThread> = OnceLock::new();
+static PREVIEW_THREAD: OnceLock<Arc<ShellThread>> = OnceLock::new();
 const WM_RUN: u32 = WM_APP + 1;
 
 thread_local! {
@@ -55,17 +65,23 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
 
 fn drain(hwnd: HWND) {
     // (all STA threads share this window procedure: the window says whose queue it is)
-    let Some(t) = [THREAD.get(), DRAG_THREAD.get(), PREVIEW_THREAD.get()].into_iter().flatten().find(|t| t.hwnd == hwnd.0 as isize) else { return };
+    let Some(t) = ALL.lock().iter().find(|t| t.hwnd == hwnd.0 as isize).cloned() else { return };
     loop {
         let job = t.queue.lock().pop_front();
         match job {
-            Some(j) => j(hwnd),
+            Some(j) => {
+                // (a job may pump messages and run another inside it: the outer one's start stays)
+                let outer = *t.busy_since.lock();
+                *t.busy_since.lock() = outer.or(Some(Instant::now()));
+                j(hwnd);
+                *t.busy_since.lock() = outer;
+            }
             None => break,
         }
     }
 }
 
-fn start(name: &str, shell_thread: bool) -> ShellThread {
+fn start(name: &str, shell_thread: bool) -> Arc<ShellThread> {
     let (tx, rx) = std::sync::mpsc::channel::<isize>();
     std::thread::Builder::new()
         .name(name.into())
@@ -105,12 +121,33 @@ fn start(name: &str, shell_thread: bool) -> ShellThread {
         })
         .expect("spawn shell thread");
     let hwnd = rx.recv().unwrap_or(0);
-    ShellThread { hwnd, queue: Mutex::new(VecDeque::new()) }
+    let thread = Arc::new(ShellThread { hwnd, queue: Mutex::new(VecDeque::new()), busy_since: Mutex::new(None) });
+    ALL.lock().push(thread.clone());
+    thread
+}
+
+/// The thread in `slot`: started when first asked for, and replaced (with its waiting jobs) when its job is stuck.
+fn live(slot: &Mutex<Option<Arc<ShellThread>>>, name: &str) -> Arc<ShellThread> {
+    let mut current = slot.lock();
+    if let Some(t) = current.as_ref()
+        && t.busy_since.lock().is_none_or(|at| at.elapsed() < STUCK_AFTER)
+    {
+        return t.clone();
+    }
+    let fresh = start(name, true);
+    if let Some(old) = current.replace(fresh.clone()) {
+        log::warn!("shell: a job has not come back in {} s; a new shell thread takes over", STUCK_AFTER.as_secs());
+        let waiting = std::mem::take(&mut *old.queue.lock());
+        for job in waiting {
+            post(&fresh, job);
+        }
+    }
+    fresh
 }
 
 /// Runs `f` on the shell STA thread. `f` receives the hidden owner window.
 pub fn run(f: impl FnOnce(HWND) + Send + 'static) {
-    post(THREAD.get_or_init(|| start("rf-shell-sta", true)), Box::new(f));
+    post(&live(&THREAD, "rf-shell-sta"), Box::new(f));
 }
 
 /// Runs `f` on the drag thread: a thread like the shell thread (OLE, a message pump, a hidden owner window that `f` receives) that
@@ -155,7 +192,7 @@ fn post(t: &ShellThread, job: Job) {
 /// not help (the very first one still hung while the workers were busy with files' icons); sending every shell request of the dock
 /// here did: 25 of 25 icons in each of four runs, and no worker apartment left in the process. The limit is there so that no shell
 /// answer, whatever its cause, can hold the caller for ever.
-pub fn call<R: Send + 'static>(limit: std::time::Duration, f: impl FnOnce() -> R + Send + 'static) -> Option<R> {
+pub fn call<R: Send + 'static>(limit: Duration, f: impl FnOnce() -> R + Send + 'static) -> Option<R> {
     if ON_SHELL_THREAD.with(|c| c.get()) {
         return Some(f());
     }
@@ -220,6 +257,23 @@ mod tests {
         use windows::Win32::System::Com::{APTTYPE_MAINSTA, APTTYPE_STA};
         assert!(apartment == Some(APTTYPE_STA) || apartment == Some(APTTYPE_MAINSTA), "{apartment:?}");
         assert_eq!(name.as_deref(), Some("rf-preview-sta"));
+    }
+
+    #[test]
+    fn a_job_that_hangs_does_not_hold_up_the_calls_after_it() {
+        // (a thread of its own: the other tests share the shell thread and must not wait behind this one)
+        static SLOT: parking_lot::Mutex<Option<std::sync::Arc<super::ShellThread>>> = parking_lot::Mutex::new(None);
+        let first = super::live(&SLOT, "rf-test-sta");
+        assert!(std::sync::Arc::ptr_eq(&first, &super::live(&SLOT, "rf-test-sta")), "an idle thread is kept");
+        super::post(&first, Box::new(|_| std::thread::sleep(Duration::from_secs(8))));
+        let (tx, rx) = std::sync::mpsc::channel();
+        super::post(&first, Box::new(move |_| {
+            let _ = tx.send(());
+        }));
+        std::thread::sleep(super::STUCK_AFTER + Duration::from_millis(500));
+        let second = super::live(&SLOT, "rf-test-sta");
+        assert!(!std::sync::Arc::ptr_eq(&first, &second), "a stuck thread is replaced");
+        rx.recv_timeout(Duration::from_secs(2)).expect("the job that waited behind the stuck one ran on the new thread");
     }
 
     #[test]
