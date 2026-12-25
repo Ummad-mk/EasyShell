@@ -390,11 +390,28 @@ struct WidgetView {
     drag: Option<DragState>,
     hovered: bool,
     hover_watch: Option<Task<()>>,
+    /// The X was clicked: the widget leaves when this runs out, unless "Undo" drops it first.
+    removing: Option<Task<()>>,
 }
 
+/// How long a removed widget offers "Undo".
+const UNDO_FOR: Duration = Duration::from_secs(6);
+
 impl WidgetView {
+    fn remove_later(&mut self, cx: &mut Context<Self>) {
+        let id = self.id;
+        self.removing = Some(cx.spawn(async move |_, cx| {
+            cx.background_executor().timer(UNDO_FOR).await;
+            cx.update(|cx| {
+                crate::settings::update(cx, |st| st.dock_widgets.set_desktop(id, false));
+                on_settings(cx);
+            });
+        }));
+        cx.notify();
+    }
+
     fn new(id: MacWidgetId, hwnd: isize, size: (f32, f32)) -> Self {
-        Self { id, hwnd, size, drag: None, hovered: false, hover_watch: None }
+        Self { id, hwnd, size, drag: None, hovered: false, hover_watch: None, removing: None }
     }
 
     fn sync_hover(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -559,6 +576,38 @@ impl Render for WidgetView {
             self.hovered = false;
             self.hover_watch = None;
         }
+        if self.removing.is_some() {
+            return div()
+                .id(("mac-desktop-widget", id.index()))
+                .size_full()
+                .rounded(px(22.0))
+                .bg(rgba(0x1C1C1EF2))
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(10.0))
+                .child(div().text_size(px(12.5)).text_color(rgb(0xFFFFFF)).child("Widget removed"))
+                .child(
+                    div()
+                        .id(("mac-wd-undo", id.index()))
+                        .px(px(14.0))
+                        .py(px(6.0))
+                        .rounded(px(8.0))
+                        .bg(rgba(0xFFFFFF2E))
+                        .cursor_pointer()
+                        .text_size(px(12.5))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(0xFFFFFF))
+                        .on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| {
+                            cx.stop_propagation();
+                            me.removing = None;
+                            cx.notify();
+                        }))
+                        .child("Undo"),
+                )
+                .into_any_element();
+        }
         div()
             .id(("mac-desktop-widget", id.index()))
             .relative()
@@ -622,17 +671,14 @@ impl Render for WidgetView {
                         .items_center()
                         .justify_center()
                         .cursor_pointer()
-                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                        .on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| {
                             cx.stop_propagation();
-                            // (after the click has finished: `sync` closes this very window)
-                            cx.defer(move |cx| {
-                                crate::settings::update(cx, |st| st.dock_widgets.set_desktop(id, false));
-                                super::widgets::on_settings(cx);
-                            });
-                        })
+                            me.remove_later(cx);
+                        }))
                         .child(Icon::new(L::X).size(px(11.0)).text_color(rgb(0xFFFFFF))),
                 )
             })
+            .into_any_element()
     }
 }
 
