@@ -2898,13 +2898,14 @@ fn edge_panel_hot(
     panel_g: Rect,
     side_left: bool,
     edge_open: bool,
-    extreme_edge_only: bool,
+    extreme_edge_px: Option<f32>,
 ) -> bool {
-    let on_handle = if extreme_edge_only && !edge_open {
+    let on_handle = if let Some(px_val) = extreme_edge_px.filter(|_| !edge_open) {
+        let thick = if px_val.clamp(0.1, 2.0) > 1.0 { 1 } else { 0 };
         let on_x = if side_left {
-            cx_px <= mon_rect.left
+            cx_px <= mon_rect.left + thick
         } else {
-            cx_px >= mon_rect.right - 1
+            cx_px >= mon_rect.right - 1 - thick
         };
         on_x && cy_px >= mon_rect.top + 48 && cy_px <= mon_rect.bottom - 48
     } else {
@@ -3000,7 +3001,7 @@ fn split_hover_step(cx: &mut App) -> Option<Duration> {
         // with the Edge Handle so keeping the cursor on the handle NEVER causes expand/collapse shivering.
         let handle_g = layout::edge_handle_rect(mon_rect, side_left, ep.handle_width, ep.handle_height, ep.handle_offset_y, geo.scale);
         let full_panel_g = layout::edge_panel_rect(mon_rect, side_left, d.widths.middle, ep.handle_offset_y, geo.unit);
-        let edge_hot = edge_panel_hot(cx_px, cy_px, mon_rect, handle_g, full_panel_g, side_left, d.edge_open, !ep.handle_visible);
+        let edge_hot = edge_panel_hot(cx_px, cy_px, mon_rect, handle_g, full_panel_g, side_left, d.edge_open, (!ep.handle_visible).then_some(ep.extreme_edge_px));
         let near_edge_zone = if side_left {
             cx_px >= mon_rect.left && cx_px <= handle_g.right + 72
         } else {

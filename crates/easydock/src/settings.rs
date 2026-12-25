@@ -321,6 +321,9 @@ pub struct EdgePanelSettings {
     /// Whether the collapsed edge handle pill is visible (true by default; false = invisible hover trigger).
     #[serde(default = "default_edge_handle_visible")]
     pub handle_visible: bool,
+    /// Trigger thickness / sensitivity when edge handle is hidden (0.1..=2.0, default 1.0).
+    #[serde(default = "default_extreme_edge_px")]
+    pub extreme_edge_px: f32,
     /// Collapsed edge handle length in logical px.
     pub handle_height: f32,
     /// Vertical center position along the screen edge in percent (0.0..=100.0).
@@ -337,6 +340,7 @@ impl Default for EdgePanelSettings {
             side: EdgePanelSide::Right,
             handle_width: 4.0,
             handle_visible: true,
+            extreme_edge_px: 1.0,
             handle_height: 140.0,
             handle_offset_y: 50.0,
             hover_open_ms: 80,
@@ -347,6 +351,10 @@ impl Default for EdgePanelSettings {
 
 fn default_edge_handle_visible() -> bool {
     true
+}
+
+fn default_extreme_edge_px() -> f32 {
+    1.0
 }
 
 /// Idle presentation mode for the Top-Center Dynamic-Island pill when not hovered.
