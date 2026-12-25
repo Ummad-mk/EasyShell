@@ -10,7 +10,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, DefWindowProcW, GA_ROOT, GCL_STYLE, GWL_EXSTYLE, GWLP_WNDPROC, GW_HWNDPREV, GetAncestor, GetClassLongPtrW,
     GetCursorPos, GetShellWindow, GetWindow, GetWindowLongPtrW, HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOPMOST, IsWindowVisible, MINMAXINFO,
     SW_HIDE, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSENDCHANGING, SWP_NOSIZE,
-    SWP_NOZORDER, SetClassLongPtrW, SetWindowLongPtrW, SetWindowPos, ShowWindow, WINDOWPOS, WM_DPICHANGED, WM_GETMINMAXINFO,
+    SWP_NOZORDER, SET_WINDOW_POS_FLAGS, SetClassLongPtrW, SetWindowLongPtrW, SetWindowPos, ShowWindow, WINDOWPOS, WM_DPICHANGED, WM_GETMINMAXINFO,
     WM_MOUSEACTIVATE, WM_NCCALCSIZE, WM_NCDESTROY, WM_WINDOWPOSCHANGING, WNDPROC, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
     WS_EX_TOPMOST, WindowFromPoint,
 };
@@ -111,7 +111,10 @@ unsafe extern "system" fn island_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             if (pos.flags & SWP_NOZORDER) == SWP_NOZORDER {
                 // Keep z-order untouched when only moving/resizing.
             } else {
-                pos.hwndInsertAfter = desktop_insert_after();
+                match desktop_insert_after(hwnd) {
+                    Some(after) => pos.hwndInsertAfter = after,
+                    None => pos.flags |= SWP_NOZORDER,
+                }
             }
         }
         // `DefWindowProcW` clamps windows that still carry `WS_CAPTION` to `SM_CYMIN` (~39 px at 100 % DPI) even when
@@ -275,26 +278,39 @@ fn is_desktop_widget(hwnd: isize) -> bool {
     DESKTOP_WIDGETS.lock().unwrap_or_else(|p| p.into_inner()).contains(&hwnd)
 }
 
-fn desktop_insert_after() -> HWND {
-    unsafe {
+/// The window a desktop widget goes behind: the one just above the desktop, else the bottom. `None` when `hwnd` is that window
+/// already. WHY: a window told to go behind itself is not touched at all (Windows answers "ok" and leaves its place and size), so a
+/// widget that sat directly above the desktop could no longer be moved or sized.
+fn desktop_insert_after(hwnd: HWND) -> Option<HWND> {
+    // SAFETY: reads of the shell window and its neighbour
+    let after = unsafe {
         let shell = GetShellWindow();
-        if !shell.0.is_null() {
-            if let Ok(prev) = GetWindow(shell, GW_HWNDPREV) {
-                if !prev.0.is_null() && prev != shell {
-                    let ex = GetWindowLongPtrW(prev, GWL_EXSTYLE) as u32;
-                    if (ex & WS_EX_TOPMOST.0) == 0 {
-                        return prev;
-                    }
-                    return HWND_NOTOPMOST;
-                }
+        let prev = if shell.0.is_null() { None } else { GetWindow(shell, GW_HWNDPREV).ok() };
+        match prev {
+            Some(prev) if !prev.0.is_null() && prev != shell => {
+                let topmost = GetWindowLongPtrW(prev, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0;
+                if topmost { HWND_NOTOPMOST } else { prev }
             }
+            _ => HWND_BOTTOM,
         }
-        HWND_BOTTOM
-    }
+    };
+    (after != hwnd).then_some(after)
 }
 
-/// Configures `hwnd` as an interactive desktop-layer widget: frameless, non-activating, no taskbar button,
-/// and anchored directly above the desktop wallpaper (`Progman`) below all normal application windows.
+/// `SetWindowPos` of a desktop widget into the desktop layer, with `flags`.
+///
+/// # Safety
+/// `h` is a window of this process.
+unsafe fn put_on_desktop_layer(h: HWND, r: Option<Rect>, mut flags: SET_WINDOW_POS_FLAGS) -> bool {
+    let after = desktop_insert_after(h);
+    if after.is_none() {
+        flags |= SWP_NOZORDER;
+    }
+    let (x, y, w, hgt) = r.map_or((0, 0, 0, 0), |r| (r.left, r.top, r.width().max(1), r.height().max(1)));
+    // SAFETY: the caller's window
+    unsafe { SetWindowPos(h, after, x, y, w, hgt, flags).is_ok() }
+}
+
 pub fn make_desktop_widget(hwnd: isize) -> anyhow::Result<()> {
     make_popup(hwnd)?;
     {
@@ -306,7 +322,7 @@ pub fn make_desktop_widget(hwnd: isize) -> anyhow::Result<()> {
     unsafe {
         let h = hwnd_of(hwnd);
         let _ = SetWindowPos(h, Some(HWND_NOTOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
-        let _ = SetWindowPos(h, Some(desktop_insert_after()), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+        put_on_desktop_layer(h, None, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
     }
     Ok(())
 }
@@ -314,18 +330,8 @@ pub fn make_desktop_widget(hwnd: isize) -> anyhow::Result<()> {
 /// Moves and sizes a desktop widget without altering its desktop-layer z-order or stealing focus.
 pub fn place_desktop(hwnd: isize, r: Rect) -> bool {
     remember(hwnd, r);
-    unsafe {
-        SetWindowPos(
-            hwnd_of(hwnd),
-            Some(desktop_insert_after()),
-            r.left,
-            r.top,
-            r.width().max(1),
-            r.height().max(1),
-            SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING,
-        )
-        .is_ok()
-    }
+    // SAFETY: an island or widget window of this process
+    unsafe { put_on_desktop_layer(hwnd_of(hwnd), Some(r), SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING) }
 }
 
 /// Moves a desktop widget to `(left, top)` in screen pixels without querying or changing Z-order or size.
@@ -356,7 +362,7 @@ pub fn move_desktop(hwnd: isize, left: i32, top: i32) -> bool {
 /// Re-anchors a desktop widget to the desktop layer (e.g. after Show Desktop / Win+D).
 pub fn restack_desktop(hwnd: isize) {
     unsafe {
-        let _ = SetWindowPos(hwnd_of(hwnd), Some(desktop_insert_after()), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+        put_on_desktop_layer(hwnd_of(hwnd), None, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
     }
 }
 
