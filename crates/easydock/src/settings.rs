@@ -639,6 +639,15 @@ pub struct TopPillSettings {
     /// Show a quick Screen Snip button on EasyBar.
     #[serde(default)]
     pub bar_show_quick_snip: bool,
+    /// Show a quick Clipboard History button on EasyBar.
+    #[serde(default)]
+    pub bar_show_quick_clip: bool,
+    /// Show a quick EasyPocket drag-and-drop shelf button on EasyBar.
+    #[serde(default)]
+    pub bar_show_quick_pocket: bool,
+    /// Show a quick Virtual Desktop / EasySpaces switcher button on EasyBar.
+    #[serde(default)]
+    pub bar_show_quick_spaces: bool,
     /// Show a quick Light/Dark theme toggle button on EasyBar.
     #[serde(default)]
     pub bar_show_quick_dark: bool,
@@ -727,6 +736,9 @@ impl Default for TopPillSettings {
             bar_show_privacy: true,
             bar_show_awake_timer: true,
             bar_show_quick_snip: false,
+            bar_show_quick_clip: false,
+            bar_show_quick_pocket: false,
+            bar_show_quick_spaces: false,
             bar_show_quick_dark: false,
             bar_show_power_cycler: true,
             bar_show_clock_details: true,

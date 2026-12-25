@@ -2064,8 +2064,11 @@ impl Render for RightIsland {
                             super::snip::launch(cx);
                         })
                         .child(Icon::new(L::Scissors).size(px(14.0)).text_color(bar_icon_col)),
-                )
-                .child(
+                );
+            }
+            if tp_cfg.bar_show_quick_clip {
+                any = true;
+                row = row.child(
                     hbind
                         .wire(
                             div()
@@ -2087,9 +2090,12 @@ impl Render for RightIsland {
                             rf_win::dock::triggers::clipboard_history();
                         })
                         .child(Icon::new(L::Copy).size(px(13.5)).text_color(bar_icon_col)),
-                )
-                .child({
-                    let pocket_open = super::drop_pocket::is_open(cx);
+                );
+            }
+            if tp_cfg.bar_show_quick_pocket {
+                any = true;
+                let pocket_open = super::drop_pocket::is_open(cx);
+                row = row.child(
                     hbind
                         .wire(
                             div()
@@ -2113,11 +2119,14 @@ impl Render for RightIsland {
                             if bar_emperor { rgb(super::look::EMPEROR_GOLD).into() } else { bar_icon_col }
                         } else {
                             bar_icon_col
-                        }))
-                })
-                .children({
-                    let space = rf_win::dock::spaces::current();
-                    (space.total > 1).then(|| {
+                        })),
+                );
+            }
+            if tp_cfg.bar_show_quick_spaces {
+                let space = rf_win::dock::spaces::current();
+                if space.total > 1 {
+                    any = true;
+                    row = row.child(
                         hbind
                             .wire(
                                 div()
@@ -2146,9 +2155,9 @@ impl Render for RightIsland {
                                 cx.stop_propagation();
                                 rf_win::dock::spaces::open_task_view();
                             })
-                            .child(div().text_size(px(10.0)).font_weight(FontWeight::SEMIBOLD).text_color(bar_icon_col).child(space.name))
-                    })
-                });
+                            .child(div().text_size(px(10.0)).font_weight(FontWeight::SEMIBOLD).text_color(bar_icon_col).child(space.name)),
+                    );
+                }
             }
             if tp_cfg.bar_show_quick_dark {
                 any = true;
