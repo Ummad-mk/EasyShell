@@ -1250,7 +1250,7 @@ fn build_category(
                 card(
                     p,
                     L::ShieldCheck,
-                    "EasySleep Shield (v1.0.6)",
+                    "EasySleep Shield (v1.0.7-beta)",
                     Some("Staggered post-wake GPU recovery, D3cold NVMe guard & 120ms taskbar timeout active to prevent wake lag."),
                     pill_tag(p, "Armed", true),
                 ),
@@ -1392,6 +1392,10 @@ fn build_category(
                         (crate::settings::IconStyleMode::Clear, "Clear / Glass".into()),
                         (crate::settings::IconStyleMode::Tinted, "Tinted".into()),
                     ], |st, v| st.dock_icon_style = v)),
+                    card(p, L::LayoutGrid, "Start Menu Style", Some("Choose macOS Launchpad/Tahoe or classic Windows 11."), dropdown("sa-start-style", p, s.dock_start_style, vec![
+                        (crate::settings::StartStyle::MacOS, "macOS (Launchpad)".into()),
+                        (crate::settings::StartStyle::Windows, "Windows 11".into()),
+                    ], |st, v| st.dock_start_style = v)),
                     card(p, L::Shield, "Hot Corner Guard Key", Some("Optional modifier key to prevent accidental triggers."), dropdown("sa-hc-mod", p, s.dock_hot_corners.modifier, vec![
                         (crate::settings::HotCornerModifier::None, "None".into()),
                         (crate::settings::HotCornerModifier::Shift, "Shift".into()),
@@ -1676,7 +1680,7 @@ fn build_category(
                     .child(div().text_xs().text_color(p.text_secondary).child(body))
                     .into_any_element()
             };
-            out.push(section(p, "EASY GUIDE (v1.0.6)"));
+            out.push(section(p, "EASY GUIDE (v1.0.7-beta)"));
             out.extend(bento_pairs(vec![
                 guide(L::Zap, "EasyPower 3-Way Mode", "Click EasyBar Power to cycle Balanced -> Best Performance -> Best Power Efficiency cleanly using Windows power overlays."),
                 guide(L::LayoutGrid, "EasyWidgets Drag & Snap", "Hover any pinned EasyWidget and drag anywhere to snap cleanly to screen edges or neighbor widgets (hold Alt for free placement)."),

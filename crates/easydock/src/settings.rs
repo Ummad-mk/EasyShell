@@ -745,6 +745,15 @@ impl Default for HotCornerSettings {
     }
 }
 
+/// Start panel layout style: macOS Launchpad + Tahoe Spotlight vs classic Windows 11 Start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum StartStyle {
+    #[default]
+    MacOS,
+    Windows,
+}
+
 /// macOS 26 Tahoe-inspired app icon style mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -2197,6 +2206,9 @@ pub struct Settings {
     /// macOS-style Hot Corners (trigger actions by moving cursor to screen corners).
     #[serde(default)]
     pub dock_hot_corners: HotCornerSettings,
+    /// Start menu visual style (`MacOS` Launchpad/Tahoe or classic `Windows`).
+    #[serde(default)]
+    pub dock_start_style: StartStyle,
     /// macOS 26 Tahoe-style dock icon appearance mode.
     #[serde(default)]
     pub dock_icon_style: IconStyleMode,
@@ -2599,6 +2611,7 @@ impl Default for Settings {
             dock_top_pill: TopPillSettings::default(),
             dock_motion: MotionSettings::default(),
             dock_hot_corners: HotCornerSettings::default(),
+            dock_start_style: StartStyle::default(),
             dock_icon_style: IconStyleMode::default(),
             dock_theme: ThemePref::System,
             translucent_opacity: default_translucent_opacity(),
