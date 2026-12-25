@@ -790,10 +790,11 @@ pub struct MotionSettings {
 impl Default for MotionSettings {
     fn default() -> Self {
         Self {
-            expand_ms: 360,
-            collapse_ms: 260,
-            spring_bounce_pct: 0,
-            hover_ms: 180,
+            // Apple HIG fluid spring defaults: fast, interruptible, subtle momentum settle.
+            expand_ms: 320,
+            collapse_ms: 220,
+            spring_bounce_pct: 4,
+            hover_ms: 150,
         }
     }
 }
