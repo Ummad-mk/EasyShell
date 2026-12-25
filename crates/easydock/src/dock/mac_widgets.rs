@@ -20,6 +20,8 @@ use crate::settings::{MacWidgetId, ThemePref};
 #[derive(Clone)]
 pub struct MacWidgetFeed {
     pub local: ClockTime,
+    /// The user's short time runs 0 to 23.
+    pub h24: bool,
     pub batteries: Vec<DeviceBattery>,
     pub world: Vec<WorldCityTime>,
     pub screen_time: ScreenTimeSnapshot,
@@ -37,19 +39,21 @@ pub struct MacWidgetFeed {
     pub dark: bool,
     pub theme: ThemePref,
     pub opacity: f32,
+    /// The first day of the week, 0 Monday .. 6 Sunday.
+    pub first_dow: u8,
 }
 
 impl MacWidgetFeed {
     /// Whether the widget `id` draws something else from this feed than from `old`. (The digital clock reads the time when it is
     /// drawn: it is drawn every time and not asked about here.)
     pub fn differs_for(&self, old: &MacWidgetFeed, id: MacWidgetId) -> bool {
-        if (self.dark, self.theme, self.opacity) != (old.dark, old.theme, old.opacity) {
+        if self.h24 != old.h24 || (self.dark, self.theme, self.opacity) != (old.dark, old.theme, old.opacity) {
             return true;
         }
         let day = |f: &MacWidgetFeed| (f.local.year, f.local.month, f.local.day);
         match id {
             MacWidgetId::DigitalClock => false,
-            MacWidgetId::MonthCalendar => day(self) != day(old),
+            MacWidgetId::MonthCalendar => (day(self), self.first_dow) != (day(old), old.first_dow),
             MacWidgetId::Batteries => self.batteries != old.batteries,
             MacWidgetId::WorldClock => self.world != old.world,
             MacWidgetId::ScreenTime => self.screen_time != old.screen_time,
@@ -212,21 +216,20 @@ fn weekday_index(y: u16, m: u8, d: u8) -> usize {
     ((year + year / 4 - year / 100 + year / 400 + T[mon - 1] + i32::from(d)).rem_euclid(7)) as usize
 }
 
+/// `16:05` on a 24 hour clock, `4:05` on a 12 hour one (the AM or PM beside it is the caller's).
+fn hour_minute(hour: u8, minute: u8, h24: bool) -> String {
+    let h = if h24 { hour } else { (hour + 11) % 12 + 1 };
+    format!("{h}:{minute:02}")
+}
+
 // ------------------------------------------------------------------ 1. Digital Clock (60 perimeter ticks + date & AM/PM)
 
 fn render_digital_clock(feed: &MacWidgetFeed) -> AnyElement {
     let s = widget_surface(feed);
     let dim_tick: Hsla = Hsla { a: 0.22, ..s.fg };
     let sec = feed.local.second;
-    let h12 = if feed.local.hour == 0 {
-        12
-    } else if feed.local.hour > 12 {
-        feed.local.hour - 12
-    } else {
-        feed.local.hour
-    };
     let am_pm = if feed.local.hour < 12 { "AM" } else { "PM" };
-    let time_str = format!("{h12}:{:02}", feed.local.minute);
+    let time_str = hour_minute(feed.local.hour, feed.local.minute, feed.h24);
     const WDAYS: [&str; 7] = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
     const MONS: [&str; 12] = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
     let wd = WDAYS[weekday_index(feed.local.year, feed.local.month, feed.local.day)];
@@ -306,6 +309,7 @@ fn render_digital_clock(feed: &MacWidgetFeed) -> AnyElement {
                         .line_height(px(10.0))
                         .font_weight(FontWeight::BOLD)
                         .text_color(s.accent)
+                        .when(feed.h24, |d| d.invisible())
                         .child(am_pm),
                 )
                 .child(
@@ -336,14 +340,15 @@ fn render_month_calendar(feed: &MacWidgetFeed) -> AnyElement {
     let m = feed.local.month;
     let d = feed.local.day;
     let today = calendar::Date::new(y, m, d).unwrap_or_else(calendar::Date::first);
-    let cells = calendar::month_grid(y, m, 0, Some(today));
+    let cells = calendar::month_grid(y, m, feed.first_dow, Some(today));
 
     const MONTHS: [&str; 12] = [
         "JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE",
         "JULY", "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER",
     ];
     let month_name = MONTHS.get(usize::from(m.saturating_sub(1))).copied().unwrap_or("MONTH");
-    let day_hdr = ["M", "T", "W", "T", "F", "S", "S"];
+    let mut day_hdr = ["M", "T", "W", "T", "F", "S", "S"];
+    day_hdr.rotate_left(usize::from(feed.first_dow % 7));
 
     v_flex()
         .size_full()
@@ -602,7 +607,11 @@ fn render_world_clock(feed: &MacWidgetFeed) -> AnyElement {
             let dial_border: Hsla = if is_day { rgba(0x00000018).into() } else { rgba(0xFFFFFF22).into() };
             let hand_col: Hsla = if is_day { rgb(0x111827).into() } else { rgb(0xF8FAFC).into() };
             let tick_col: Hsla = if is_day { rgba(0x11182766).into() } else { rgba(0xFFFFFF66).into() };
-            let digital = format!("{:02}:{:02}", city.hour, city.minute);
+            let digital = if feed.h24 {
+                format!("{:02}:{:02}", city.hour, city.minute)
+            } else {
+                format!("{} {}", hour_minute(city.hour, city.minute, false), if city.hour < 12 { "AM" } else { "PM" })
+            };
 
             v_flex()
                 .w(px(76.0))
@@ -796,11 +805,7 @@ fn render_screen_time(feed: &MacWidgetFeed) -> AnyElement {
                         .justify_between()
                         .text_size(px(8.5))
                         .text_color(s.muted)
-                        .child("12 AM")
-                        .child("6 AM")
-                        .child("12 PM")
-                        .child("6 PM")
-                        .child("12 AM"),
+                        .children(if feed.h24 { ["00", "06", "12", "18", "24"] } else { ["12 AM", "6 AM", "12 PM", "6 PM", "12 AM"] }),
                 ),
         )
         .child(
@@ -1096,6 +1101,7 @@ pub fn assemble_feed(dark: bool, bg: BgWidgetSnapshot, cx: &App) -> MacWidgetFee
 
     MacWidgetFeed {
         local: rf_win::dock::clock::local_time(),
+        h24: rf_win::dock::clock::system_formats().time.contains('H'),
         batteries: bg.batteries,
         world: bg.world,
         screen_time: bg.screen_time,
@@ -1113,6 +1119,7 @@ pub fn assemble_feed(dark: bool, bg: BgWidgetSnapshot, cx: &App) -> MacWidgetFee
         dark,
         theme: super::host::effective_panel_theme(cx),
         opacity: super::host::effective_panel_opacity(cx),
+        first_dow: calendar::first_day_of_week(),
     }
 }
 
@@ -1175,6 +1182,8 @@ mod redraw_tests {
             dark: true,
             theme: ThemePref::Dark,
             opacity: 0.5,
+            h24: true,
+            first_dow: 0,
         };
         let mut new = old.clone();
         new.local.second = 6;
@@ -1185,5 +1194,18 @@ mod redraw_tests {
         assert!(new.differs_for(&old, MacWidgetId::MonthCalendar) && !new.differs_for(&old, MacWidgetId::Batteries));
         new.dark = false;
         assert!(new.differs_for(&old, MacWidgetId::Batteries), "a new look draws every one");
+    }
+}
+
+#[cfg(test)]
+mod hour_tests {
+    use super::hour_minute;
+
+    #[test]
+    fn the_time_is_written_as_the_users_clock_runs() {
+        assert_eq!(hour_minute(0, 5, false), "12:05");
+        assert_eq!(hour_minute(12, 0, false), "12:00");
+        assert_eq!(hour_minute(16, 7, false), "4:07");
+        assert_eq!(hour_minute(16, 7, true), "16:07");
     }
 }
