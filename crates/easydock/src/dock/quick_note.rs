@@ -629,7 +629,8 @@ pub fn dismiss(cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    // (not `super::*`: that brings in gpui's own `test` attribute, which expands into itself and stops the build)
+    use super::{parse_line, toggle_task_line};
 
     #[test]
     fn parses_and_toggles_checkbox_lines() {
