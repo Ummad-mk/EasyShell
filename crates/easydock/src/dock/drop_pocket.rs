@@ -234,7 +234,7 @@ impl PocketView {
         }
         let existing: Vec<PathBuf> = files.into_iter().filter(|p| p.exists()).collect();
         if existing.is_empty() {
-            super::osd::show(super::osd::OsdKind::Done(L::Copy, "File Not Found", false));
+            super::osd::show(super::osd::OsdKind::Done(L::Copy, t!("Dosya bulunamadı"), false));
             return;
         }
         self.dragging = true;
@@ -258,15 +258,15 @@ impl PocketView {
                 if let Ok(Ok(effect)) = res {
                     if (effect & 1) != 0 {
                         let msg = if count == 1 {
-                            "Copied from EasyPocket"
+                            t!("EasyPocket'ten kopyalandı")
                         } else {
-                            "Copied Files from EasyPocket"
+                            t!("Dosyalar EasyPocket'ten kopyalandı")
                         };
                         super::osd::show(super::osd::OsdKind::Done(L::Copy, msg, true));
                     }
                 } else if let Ok(Err(e)) = res {
                     log::warn!("easypocket copy drag failed: {e}");
-                    super::osd::show(super::osd::OsdKind::Done(L::Copy, "Copy Drag Failed", false));
+                    super::osd::show(super::osd::OsdKind::Done(L::Copy, t!("Sürükleyerek kopyalanamadı"), false));
                 }
                 cx.notify();
             });
@@ -380,7 +380,7 @@ impl Render for PocketView {
                                 super::actions::open_in_explorer(first, true);
                             } else if let Some(txt) = p.fallback_text {
                                 rf_win::sysstatus::clipboard::copy_text_to_clipboard(&txt);
-                                super::osd::show(super::osd::OsdKind::Done(L::Copy, "Copied from EasyPocket", true));
+                                super::osd::show(super::osd::OsdKind::Done(L::Copy, t!("EasyPocket'ten kopyalandı"), true));
                             }
                         }
                     }
@@ -442,7 +442,7 @@ impl Render for PocketView {
                                             });
                                         }))
                                         .child(Icon::new(L::Copy).size(px(10.0)).text_color(accent))
-                                        .child("Drag All"),
+                                        .child(t!("Tümünü sürükle")),
                                 )
                             })
                             .when(!items.is_empty(), |d| {
@@ -468,7 +468,7 @@ impl Render for PocketView {
                                             });
                                             cx.notify();
                                         }))
-                                        .child("Clear"),
+                                        .child(t!("Temizle")),
                                 )
                             }),
                     ),
@@ -495,12 +495,12 @@ impl Render for PocketView {
                                 .border_1()
                                 .border_color(sep_soft)
                                 .child(Icon::new(L::Download).size(px(22.0)).text_color(accent))
-                                .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child("Drop files or folders here"))
+                                .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child(t!("Dosya veya klasörleri buraya bırakın")))
                                 .child(
                                     div()
                                         .text_size(px(11.0))
                                         .text_color(secondary)
-                                        .child("Drag out to any folder to copy — never cuts"),
+                                        .child(t!("Kopyalamak için bir klasöre sürükleyin — asla taşımaz")),
                                 ),
                         )
                     })
@@ -560,7 +560,7 @@ impl Render for PocketView {
                                         .text_size(px(11.0))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(accent)
-                                        .child("COPY"),
+                                        .child(t!("KOPYA")),
                                 )
                             })
                             .child(
@@ -604,9 +604,9 @@ impl Render for PocketView {
                                         .text_size(px(11.0))
                                         .text_color(secondary)
                                         .child(if dragging {
-                                            "Drop into any folder to copy..."
+                                            t!("Kopyalamak için bir klasöre bırakın...")
                                         } else {
-                                            "Drag to any folder to copy · click to reveal"
+                                            t!("Kopyalamak için sürükleyin · göstermek için tıklayın")
                                         }),
                                 ),
                         ),

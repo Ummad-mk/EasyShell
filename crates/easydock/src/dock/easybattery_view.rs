@@ -2,6 +2,7 @@
 //! Top Up Force Charging, 40°C Heat Protection, true separated curved Sankey Power Flow
 //! ribbons, expandable Grid details drawer, and Using Significant Energy card.
 
+use crate::t;
 use gpui_kit::assets::IconName as L;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -56,13 +57,13 @@ fn no_battery(s: &Snapshot, fg: Hsla, chip_bg: Hsla) -> AnyElement {
                 .rounded(px(14.0))
                 .bg(chip_bg)
                 .child(Icon::new(L::Plug).size(px(28.0)).text_color(fg))
-                .child(div().text_size(px(14.0)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child("This PC has no battery"))
+                .child(div().text_size(px(14.0)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(t!("Bu bilgisayarda pil yok")))
                 .child(
                     div()
                         .text_size(px(11.0))
                         .text_center()
                         .text_color(Hsla { a: 0.72, ..fg })
-                        .child("It runs from the mains, so there is no charge, health or charge limit to show."),
+                        .child(t!("Şebekeden çalıştığı için gösterilecek şarj, sağlık veya şarj sınırı yok.")),
                 ),
         )
         .child(
@@ -212,9 +213,9 @@ pub fn render(
     let total_w = b.power_w.abs();
     let on_ac_bypass = b.present && b.on_ac && total_w < 0.1;
     let flow_main: String = if !b.present {
-        "AC Power".into()
+        t!("Şebeke gücü").into()
     } else if on_ac_bypass {
-        "AC → Sys".into()
+        t!("Şebeke → Sistem").into()
     } else {
         format!("{total_w:.1} W")
     };
@@ -226,19 +227,19 @@ pub fn render(
     });
 
     let flow_sub: String = if !b.present {
-        "No Battery".into()
+        t!("Pil yok").into()
     } else if st.heat_tripped {
         format!("Heat Guard ≥{heat_limit_str}")
     } else if st.top_up_force {
-        "Force Charging".into()
+        t!("Zorla şarj ediliyor").into()
     } else if cons_on && b.on_ac && !b.charging && !b.discharging {
-        "Bypass Active".into()
+        t!("Bypass açık").into()
     } else if b.charging {
-        "Charging".into()
+        t!("Şarj oluyor").into()
     } else if b.discharging {
-        "Discharging".into()
+        t!("Pilden çalışıyor").into()
     } else {
-        "AC Power".into()
+        t!("Şebeke gücü").into()
     };
 
     let (ribbon_top, ribbon_mid, ribbon_bot) = if on_ac_bypass {
@@ -294,7 +295,7 @@ pub fn render(
                         .text_size(px(11.5))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(fg)
-                        .child(if cons_on { "Limit: 80%" } else { "Limit: 100%" }),
+                        .child(if cons_on { t!("Sınır: %80") } else { t!("Sınır: %100") }),
                 )
                 .child(div().flex_1())
                 .child(
@@ -356,7 +357,7 @@ pub fn render(
                                 }),
                             )
                         })
-                        .child(div().text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).text_color(topup_fg).child("Top Up"))
+                        .child(div().text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).text_color(topup_fg).child(t!("Tam doldur")))
                         .child(
                             div()
                                 .w(px(17.0))
@@ -668,23 +669,23 @@ pub fn render(
                                     ))
                                     .child(
                                         v_flex()
-                                            .child(div().text_size(px(11.0)).text_color(Hsla { a: 0.65, ..fg }).child("Health"))
+                                            .child(div().text_size(px(11.0)).text_color(Hsla { a: 0.65, ..fg }).child(t!("Sağlık")))
                                             .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(format!("{}%", b.health_pct))),
                                     ),
                             )
                             .child(
                                 v_flex()
-                                    .child(div().text_size(px(11.0)).text_color(Hsla { a: 0.65, ..fg }).child("Cycles"))
+                                    .child(div().text_size(px(11.0)).text_color(Hsla { a: 0.65, ..fg }).child(t!("Döngü")))
                                     .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(b.cycle_count.map_or_else(|| "--".into(), |n| n.to_string()))),
                             )
                             .child(
                                 v_flex()
-                                    .child(div().text_size(px(11.0)).text_color(Hsla { a: 0.65, ..fg }).child("Capacity"))
+                                    .child(div().text_size(px(11.0)).text_color(Hsla { a: 0.65, ..fg }).child(t!("Kapasite")))
                                     .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(if b.full_charged_wh > 0.0 { format!("{:.0}/{:.0} Wh", b.remaining_wh, b.full_charged_wh) } else { "--".into() })),
                             )
                             .child(
                                 v_flex()
-                                    .child(div().text_size(px(11.0)).text_color(Hsla { a: 0.65, ..fg }).child("Voltage"))
+                                    .child(div().text_size(px(11.0)).text_color(Hsla { a: 0.65, ..fg }).child(t!("Gerilim")))
                                     .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(if b.voltage_v > 0.0 { format!("{:.2} V", b.voltage_v) } else { "--".into() })),
                             ),
                     )
@@ -748,7 +749,7 @@ pub fn render(
                     ),
             )
         })
-        // 5. Spacious AlDente "Using Significant Energy" Glass Card
+        // 5. Spacious AlDente t!("Çok enerji kullananlar") Glass Card
         .child(
             v_flex()
                 .w_full()
@@ -764,7 +765,7 @@ pub fn render(
                         .text_size(px(11.5))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(Hsla { a: 0.72, ..fg })
-                        .child("Using Significant Energy"),
+                        .child(t!("Çok enerji kullananlar")),
                 )
                 .children(s.top_cpu_procs.iter().take(if st.details_open { 2 } else { 4 }).map(|p| {
                     h_flex()

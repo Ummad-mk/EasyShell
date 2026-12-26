@@ -1,6 +1,7 @@
 //! EasyWeather Forecast Popover (`weather_view.rs`): floating HyperGlass card triggered from
 //! EasyBar's weather chip showing current conditions, metrics, hourly strip, and daily forecast.
 
+use crate::t;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -66,9 +67,9 @@ fn weather_icon(code: u8, is_day: bool) -> L {
 /// "Updated 5 min ago", for the pop-up's last line.
 fn updated_text(secs: u64) -> String {
     match secs {
-        0..60 => "Updated just now".to_string(),
-        60..3600 => format!("Updated {} min ago", secs / 60),
-        _ => format!("Updated {} h ago", secs / 3600),
+        0..60 => t!("Az önce güncellendi").to_string(),
+        60..3600 => t!("{} dk önce güncellendi").replace("{}", &(secs / 60).to_string()),
+        _ => t!("{} sa önce güncellendi").replace("{}", &(secs / 3600).to_string()),
     }
 }
 
@@ -118,7 +119,7 @@ impl Render for WeatherView {
         let city = wstate
             .map(|w| w.city.clone())
             .filter(|c| !c.trim().is_empty())
-            .unwrap_or_else(|| "Current Location".to_string());
+            .unwrap_or_else(|| t!("Bulunduğunuz yer").to_string());
 
         let header = h_flex()
             .w_full()
@@ -173,7 +174,7 @@ impl Render for WeatherView {
                         .items_end()
                         .gap(px(2.0))
                         .children(ext.as_ref().and_then(|e| e.feels_like_c).map(|fl| {
-                            div().text_size(px(11.0)).text_color(secondary).child(format!("Feels like {}", fmt_temp(fl, temp_f)))
+                            div().text_size(px(11.0)).text_color(secondary).child(t!("Hissedilen {}").replace("{}", &fmt_temp(fl, temp_f)))
                         }))
                         .children(hl.map(|s| div().text_size(px(11.0)).font_weight(FontWeight::MEDIUM).text_color(text).child(s))),
                 )
@@ -185,22 +186,22 @@ impl Render for WeatherView {
                 .text_center()
                 .text_size(px(12.0))
                 .text_color(secondary)
-                .child("No weather data yet — configure a city or enable location.")
+                .child(t!("Henüz hava durumu yok — bir şehir ayarlayın veya konumu açın."))
                 .into_any_element()
         };
 
         let metrics = ext.as_ref().map(|e| {
             let mut items: Vec<(String, String)> = Vec::new();
             if let Some(h) = e.humidity_pct {
-                items.push(("Humidity".into(), format!("{h}%")));
+                items.push((t!("Nem").into(), format!("{h}%")));
             }
             if let Some(w) = e.wind_kph {
                 // (miles with Fahrenheit, as the places that use it measure)
                 let wind = if temp_f { format!("{:.0} mph", w * 0.621_371) } else { format!("{w:.0} km/h") };
-                items.push(("Wind".into(), wind));
+                items.push((t!("Rüzgar").into(), wind));
             }
             if let Some(p) = e.precip_prob {
-                items.push(("Rain".into(), format!("{p}%")));
+                items.push((t!("Yağmur").into(), format!("{p}%")));
             }
             if let Some(uv) = e.uv_index {
                 items.push(("UV".into(), format!("{uv:.0}")));
@@ -289,7 +290,7 @@ impl Render for WeatherView {
                         cx.defer(dismiss);
                         super::actions::open_dock_settings_app(cx);
                     })
-                    .child("Weather Settings"),
+                    .child(t!("Hava durumu ayarları")),
             );
 
         v_flex()
@@ -346,8 +347,8 @@ mod tests {
 
     #[test]
     fn the_age_of_the_reading_is_said_in_minutes_then_hours() {
-        assert_eq!(updated_text(5), "Updated just now");
-        assert_eq!(updated_text(61), "Updated 1 min ago");
-        assert_eq!(updated_text(7_300), "Updated 2 h ago");
+        assert_eq!(updated_text(5), crate::t!("Az önce güncellendi"));
+        assert_eq!(updated_text(61), crate::t!("{} dk önce güncellendi").replace("{}", "1"));
+        assert_eq!(updated_text(7_300), crate::t!("{} sa önce güncellendi").replace("{}", "2"));
     }
 }

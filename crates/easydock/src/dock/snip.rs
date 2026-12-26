@@ -193,9 +193,9 @@ impl SnipView {
 
     fn copy_colour(&mut self, at: (i32, i32), window: &mut Window, cx: &mut Context<Self>) {
         if rf_win::sysstatus::clipboard::copy_text_to_clipboard(&self.colour_hex(at)) {
-            super::osd::show(super::osd::OsdKind::Done(L::Sparkles, "EasySnip Color Copied", true));
+            super::osd::show(super::osd::OsdKind::Done(L::Sparkles, t!("EasySnip rengi kopyalandı"), true));
         } else {
-            super::osd::show(super::osd::OsdKind::Done(L::Sparkles, "Copy Failed", false));
+            super::osd::show(super::osd::OsdKind::Done(L::Sparkles, t!("Kopyalanamadı"), false));
         }
         dismiss(window, cx);
     }
@@ -203,9 +203,9 @@ impl SnipView {
     fn copy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((x, y, w, h)) = self.selected_rect() else { return };
         if self.picture().copy_crop_to_clipboard(x, y, w, h) {
-            super::osd::show(super::osd::OsdKind::Done(L::Scissors, "EasySnip Copied", true));
+            super::osd::show(super::osd::OsdKind::Done(L::Scissors, t!("EasySnip kopyalandı"), true));
         } else {
-            super::osd::show(super::osd::OsdKind::Done(L::Scissors, "Copy Failed", false));
+            super::osd::show(super::osd::OsdKind::Done(L::Scissors, t!("Kopyalanamadı"), false));
         }
         dismiss(window, cx);
     }
@@ -329,7 +329,7 @@ impl SnipView {
         match self.drag_mode {
             DragMode::Drawing => {
                 self.cur_px = pt;
-                // a click, not a drag: its colour is held for "Copy Hex"
+                // a click, not a drag: its colour is held for t!("Hex kopyala")
                 if self.selected_rect().is_none() {
                     self.held_px = Some(pt);
                 }
@@ -508,9 +508,9 @@ impl Render for SnipView {
                             cx.stop_propagation();
                             me.copy_colour(colour_px, window, cx);
                         }))
-                        .child("Copy Hex"),
+                        .child(t!("Hex kopyala")),
                 )
-                .child(div().text_size(px(11.0)).text_color(rgba(0x9CA3AFFF)).child(if self.tool == Tool::Window { "Click a window · Esc" } else { "Drag · W window · C colour · Esc" })),
+                .child(div().text_size(px(11.0)).text_color(rgba(0x9CA3AFFF)).child(if self.tool == Tool::Window { t!("Bir pencereye tıklayın · Esc") } else { t!("Sürükleyin · W pencere · C renk · Esc") })),
         );
 
         // the window a click would take
@@ -624,11 +624,11 @@ impl Render for SnipView {
                             .cursor(CursorStyle::Arrow)
                             .on_mouse_move(cx.listener(Self::over_bar))
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .child(act_btn("snip-act-copy", L::Copy, "Copy", true).on_mouse_down(MouseButton::Left, cx.listener(|me, _, window, cx| {
+                            .child(act_btn("snip-act-copy", L::Copy, t!("Kopyala"), true).on_mouse_down(MouseButton::Left, cx.listener(|me, _, window, cx| {
                                 cx.stop_propagation();
                                 me.copy(window, cx);
                             })))
-                            .child(act_btn("snip-act-ocr", L::FileText, if ocr_busy { "OCR..." } else { "OCR Text" }, false).on_mouse_down(
+                            .child(act_btn("snip-act-ocr", L::FileText, if ocr_busy { "OCR..." } else { t!("Metni oku (OCR)") }, false).on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |me, _, window, cx| {
                                     cx.stop_propagation();
@@ -649,10 +649,10 @@ impl Render for SnipView {
                                             match res {
                                                 Ok(txt) if !txt.is_empty() => {
                                                     rf_win::sysstatus::clipboard::copy_text_to_clipboard(&txt);
-                                                    super::osd::show(super::osd::OsdKind::Done(L::FileText, "EasySnip OCR Copied", true));
+                                                    super::osd::show(super::osd::OsdKind::Done(L::FileText, t!("EasySnip metni kopyalandı"), true));
                                                 }
                                                 Ok(_) => {
-                                                    super::osd::show(super::osd::OsdKind::Done(L::FileText, "No Text Detected", false));
+                                                    super::osd::show(super::osd::OsdKind::Done(L::FileText, t!("Metin bulunamadı"), false));
                                                 }
                                                 Err(e) => {
                                                     log::warn!("easysnip ocr failed: {e}");
@@ -665,19 +665,19 @@ impl Render for SnipView {
                                     .detach();
                                 }),
                             ))
-                            .child(act_btn("snip-act-arrow", L::ArrowUpRight, "Arrow (A)", tool == Tool::Arrow).on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| {
+                            .child(act_btn("snip-act-arrow", L::ArrowUpRight, t!("Ok (A)"), tool == Tool::Arrow).on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| {
                                 cx.stop_propagation();
                                 me.use_tool(Tool::Arrow, cx);
                             })))
-                            .child(act_btn("snip-act-blur", L::EyeOff, "Blur (B)", tool == Tool::Blur).on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| {
+                            .child(act_btn("snip-act-blur", L::EyeOff, t!("Bulanıklaştır (B)"), tool == Tool::Blur).on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| {
                                 cx.stop_propagation();
                                 me.use_tool(Tool::Blur, cx);
                             })))
-                            .child(act_btn("snip-act-save", L::Download, "Save PNG", false).on_mouse_down(MouseButton::Left, cx.listener(|me, _, window, cx| {
+                            .child(act_btn("snip-act-save", L::Download, t!("PNG kaydet"), false).on_mouse_down(MouseButton::Left, cx.listener(|me, _, window, cx| {
                                 cx.stop_propagation();
                                 me.save(window, cx);
                             })))
-                            .child(act_btn("snip-act-close", L::X, "Cancel", false).on_mouse_down(MouseButton::Left, |_, window, cx| {
+                            .child(act_btn("snip-act-close", L::X, t!("İptal"), false).on_mouse_down(MouseButton::Left, |_, window, cx| {
                                 cx.stop_propagation();
                                 dismiss(window, cx);
                             })),

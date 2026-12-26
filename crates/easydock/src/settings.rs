@@ -1,5 +1,6 @@
 //! Persistent user settings (%APPDATA%\rustyfiles\settings.toml) as a GPUI global.
 
+use crate::t;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -542,43 +543,43 @@ impl MacWidgetId {
         if self.old() { 1u8 << (self as u8) } else { 0 }
     }
 
-    pub const fn title(self) -> &'static str {
+    pub fn title(self) -> &'static str {
         match self {
-            MacWidgetId::DigitalClock => "Clock (Ticks)",
-            MacWidgetId::MonthCalendar => "Calendar",
-            MacWidgetId::Batteries => "Batteries",
-            MacWidgetId::WorldClock => "World Clock",
-            MacWidgetId::ScreenTime => "Screen Time",
-            MacWidgetId::Weather => "Weather",
-            MacWidgetId::NowPlaying => "Now Playing",
-            MacWidgetId::UpNext => "Up Next",
-            MacWidgetId::System => "System",
-            MacWidgetId::ToDo => "To Do",
-            MacWidgetId::QuickControls => "Quick Controls",
-            MacWidgetId::FocusTimer => "Focus Timer",
-            MacWidgetId::Network => "Network",
-            MacWidgetId::Storage => "Storage",
-            MacWidgetId::Photo => "Photo",
+            MacWidgetId::DigitalClock => t!("Saat (çizgili)"),
+            MacWidgetId::MonthCalendar => t!("Takvim"),
+            MacWidgetId::Batteries => t!("Piller"),
+            MacWidgetId::WorldClock => t!("Dünya saati"),
+            MacWidgetId::ScreenTime => t!("Ekran süresi"),
+            MacWidgetId::Weather => t!("Hava durumu"),
+            MacWidgetId::NowPlaying => t!("Şimdi çalan"),
+            MacWidgetId::UpNext => t!("Sıradaki etkinlikler"),
+            MacWidgetId::System => t!("Sistem"),
+            MacWidgetId::ToDo => t!("Yapılacak işler"),
+            MacWidgetId::QuickControls => t!("Hızlı denetimler"),
+            MacWidgetId::FocusTimer => t!("Odak sayacı"),
+            MacWidgetId::Network => t!("Ağ"),
+            MacWidgetId::Storage => t!("Depolama"),
+            MacWidgetId::Photo => t!("Fotoğraf"),
         }
     }
 
-    pub const fn subtitle(self) -> &'static str {
+    pub fn subtitle(self) -> &'static str {
         match self {
-            MacWidgetId::DigitalClock => "Digital time inside 60 perimeter tick dashes",
-            MacWidgetId::MonthCalendar => "Clean monthly grid with active day pill",
-            MacWidgetId::Batteries => "4 circular gauges for PC & Bluetooth gear",
-            MacWidgetId::WorldClock => "4 analog city dials with day/night faces",
-            MacWidgetId::ScreenTime => "Daily screen hours, 24h histogram & top apps",
-            MacWidgetId::Weather => "Current condition & 6-hour forecast strip",
-            MacWidgetId::NowPlaying => "Cover, title and playback buttons",
-            MacWidgetId::UpNext => "The next events of your calendar",
-            MacWidgetId::System => "CPU, memory and GPU load",
-            MacWidgetId::ToDo => "The tasks of EasyNote, ticked from here",
-            MacWidgetId::QuickControls => "Wi-Fi, Bluetooth, Do Not Disturb, power mode",
-            MacWidgetId::FocusTimer => "A focus timer that rings when done",
-            MacWidgetId::Network => "Download and upload speed",
-            MacWidgetId::Storage => "Free space on each drive",
-            MacWidgetId::Photo => "A picture of your own",
+            MacWidgetId::DigitalClock => t!("Çevresinde 60 çizgi olan dijital saat"),
+            MacWidgetId::MonthCalendar => t!("Bugünü işaretli sade aylık takvim"),
+            MacWidgetId::Batteries => t!("Bilgisayar ve Bluetooth aygıtları için 4 halka gösterge"),
+            MacWidgetId::WorldClock => t!("Gece/gündüz kadranlı 4 şehir saati"),
+            MacWidgetId::ScreenTime => t!("Günlük ekran süresi, 24 saatlik grafik ve en çok kullanılanlar"),
+            MacWidgetId::Weather => t!("Şu anki durum ve 6 saatlik tahmin"),
+            MacWidgetId::NowPlaying => t!("Kapak, başlık ve çalma düğmeleri"),
+            MacWidgetId::UpNext => t!("Takviminizdeki sonraki etkinlikler"),
+            MacWidgetId::System => t!("CPU, bellek ve GPU yükü"),
+            MacWidgetId::ToDo => t!("EasyNote görevleri, buradan işaretlenir"),
+            MacWidgetId::QuickControls => t!("Wi-Fi, Bluetooth, Rahatsız Etme, güç modu"),
+            MacWidgetId::FocusTimer => t!("Bitince çalan odak sayacı"),
+            MacWidgetId::Network => t!("İndirme ve yükleme hızı"),
+            MacWidgetId::Storage => t!("Her sürücüdeki boş alan"),
+            MacWidgetId::Photo => t!("Kendi seçtiğiniz bir resim"),
         }
     }
 

@@ -52,21 +52,21 @@ impl HubPreset {
         }
     }
 
-    pub const fn badge(self) -> &'static str {
+    pub fn badge(self) -> &'static str {
         match self {
-            HubPreset::MacSequoia => "Glass · EasyBar",
-            HubPreset::WinMinimal => "3-Island Classic",
-            HubPreset::DevPro => "EasyStats · Dark",
-            HubPreset::BatterySaver => "Low Draw · Crisp",
+            HubPreset::MacSequoia => t!("Cam · EasyBar"),
+            HubPreset::WinMinimal => t!("3 adalı klasik"),
+            HubPreset::DevPro => t!("EasyStats · Koyu"),
+            HubPreset::BatterySaver => t!("Az güç · Net"),
         }
     }
 
-    pub const fn desc(self) -> &'static str {
+    pub fn desc(self) -> &'static str {
         match self {
-            HubPreset::MacSequoia => "Edge-to-edge Liquid Glass EasyBar, live EasyPlay pill, EasyWeather & all 6 EasyWidgets.",
-            HubPreset::WinMinimal => "Clean floating bottom Acrylic EasyDock with subtle zoom magnification and uncluttered status icons.",
-            HubPreset::DevPro => "Dark workspace with EasyStats bar meters, numeric CPU/RAM/Temp/Watt readouts, GPU fan & snap tools.",
-            HubPreset::BatterySaver => "Zero transparency overhead, crisp solid contrast, disabled animations & paused snow FX for max runtime.",
+            HubPreset::MacSequoia => t!("Kenardan kenara sıvı cam EasyBar, canlı EasyPlay hapı, EasyWeather ve 6 EasyWidgets'in tümü."),
+            HubPreset::WinMinimal => t!("Altta sade, yüzen akrilik EasyDock; hafif büyütme efekti ve derli toplu durum simgeleri."),
+            HubPreset::DevPro => t!("EasyStats ölçerleri, sayısal CPU/RAM/sıcaklık/watt değerleri, GPU fanı ve yerleştirme araçları olan koyu çalışma alanı."),
+            HubPreset::BatterySaver => t!("Saydamlık yükü yok, net karşıtlık; en uzun pil için animasyonlar ve kar efekti kapalı."),
         }
     }
 
@@ -243,19 +243,19 @@ fn world_city_options() -> Vec<(u8, String)> {
 
 fn theme_options() -> Vec<(ThemePref, String)> {
     vec![
-        (ThemePref::System, "System".into()),
-        (ThemePref::Light, "Light".into()),
-        (ThemePref::Dark, "Dark".into()),
-        (ThemePref::Black, "Black (OLED)".into()),
-        (ThemePref::Emperor, "Emperor (White & Gold)".into()),
-        (ThemePref::EmperorDark, "Emperor Dark (Obsidian & Gold)".into()),
-        (ThemePref::Translucent, "Translucent Glass".into()),
-        (ThemePref::Acrylic, "Acrylic Frosted".into()),
+        (ThemePref::System, t!("Sistem").into()),
+        (ThemePref::Light, t!("Açık tema").into()),
+        (ThemePref::Dark, t!("Koyu").into()),
+        (ThemePref::Black, t!("Siyah (OLED)").into()),
+        (ThemePref::Emperor, t!("Emperor (beyaz ve altın)").into()),
+        (ThemePref::EmperorDark, t!("Emperor Dark (obsidyen ve altın)").into()),
+        (ThemePref::Translucent, t!("Yarı saydam cam").into()),
+        (ThemePref::Acrylic, t!("Buzlu akrilik").into()),
     ]
 }
 
 fn bar_theme_options() -> Vec<(Option<ThemePref>, String)> {
-    let mut out = vec![(None, "Follow Shell Theme".into())];
+    let mut out = vec![(None, t!("Kabuk temasını izle").into())];
     for (t, lbl) in theme_options() {
         out.push((Some(t), lbl));
     }
@@ -371,44 +371,44 @@ fn bar_core_items() -> Vec<(
     fn(&mut Settings, bool),
 )> {
     vec![
-        ("sa-bar-c-start", "EasyStart", L::LayoutGrid, "EasyStart Grid", "Show the EasyStart menu grid trigger on left of EasyBar.", "easybar start grid left", |t| t.bar_show_start, |s, v| s.dock_top_pill.bar_show_start = v),
-        ("sa-bar-c-brand", "EasyHub", L::AppWindow, "EasyShell Hub", "Show the bold EasyShell Hub shortcut on EasyBar.", "easybar easyshell brand title left", |t| t.bar_show_brand, |s, v| s.dock_top_pill.bar_show_brand = v),
-        ("sa-bar-c-search", "EasySearch", L::Search, "EasySearch Trigger", "Show the quick EasySearch button on left of EasyBar.", "easybar search button left easysearch", |t| t.bar_show_search, |s, v| s.dock_top_pill.bar_show_search = v),
-        ("sa-bar-app", "EasyApp", L::AppWindow, "EasyApp Title", "Show focused app title & quick window snap menu.", "easybar active app name window menu", |t| t.bar_show_app_name, |s, v| s.dock_top_pill.bar_show_app_name = v),
-        ("sa-bar-media", "EasyPlay", L::Music, "EasyPlay Media", "Active-playback-only centered EasyPlay pill & deck.", "easybar now playing media easyplay", |t| t.bar_show_media, |s, v| s.dock_top_pill.bar_show_media = v),
-        ("sa-bar-pwr", "EasyPower", L::Zap, "EasyPower Button", "1-click Balanced <-> Performance button on EasyBar.", "easybar power balanced performance easypower", |t| t.bar_show_power_cycler, |s, v| s.dock_top_pill.bar_show_power_cycler = v),
-        ("sa-bar-c-cpu", "EasyCPU", L::Activity, "EasyCPU Meter", "Show live CPU meter & EasyStats graph icon.", "easybar stats cpu icon easystats", |t| t.bar_show_stats_cpu, |s, v| s.dock_top_pill.bar_show_stats_cpu = v),
-        ("sa-bar-c-mem", "EasyRAM", L::HardDrive, "EasyRAM Meter", "Show live RAM pressure meter & icon.", "easybar stats memory ram icon", |t| t.bar_show_stats_mem, |s, v| s.dock_top_pill.bar_show_stats_mem = v),
-        ("sa-bar-c-sens", "EasyTemp", L::Thermometer, "EasyTemp Icon", "Show thermal & fan readout trigger.", "easybar stats sensors temp icon", |t| t.bar_show_stats_sensors, |s, v| s.dock_top_pill.bar_show_stats_sensors = v),
-        ("sa-bar-c-bat", "EasyBat", L::BatteryCharging, "EasyBattery Icon", "Show EasyBattery gauge, % & status text.", "easybar stats battery power icon easybattery", |t| t.bar_show_stats_battery, |s, v| s.dock_top_pill.bar_show_stats_battery = v),
-        ("sa-bar-stats-num", "Stats#", L::Gauge, "Numeric Readouts", "Display % / W / ° numbers beside meters.", "easybar live stats numbers", |t| t.bar_show_stats_numbers, |s, v| s.dock_top_pill.bar_show_stats_numbers = v),
-        ("sa-bar-weather", "EasyWeather", L::Sun, "EasyWeather Chip", "Inline weather temperature & forecast chip.", "easybar weather temperature chip easyweather", |t| t.bar_show_weather, |s, v| s.dock_top_pill.bar_show_weather = v),
-        ("sa-bar-privacy", "EasyPrivacy", L::Mic, "EasyPrivacy Dot", "Indicator when mic or camera is capturing.", "easybar privacy mic camera indicator easyprivacy", |t| t.bar_show_privacy, |s, v| s.dock_top_pill.bar_show_privacy = v),
-        ("sa-bar-c-snip", "EasySnip", L::Scissors, "EasySnip", "1-click EasySnip screenshot, OCR & Eyedropper.", "easybar quick snip screenshot easysnip", |t| t.bar_show_quick_snip, |s, v| s.dock_top_pill.bar_show_quick_snip = v),
-        ("sa-bar-c-clip", "EasyClip", L::Copy, "EasyClip", "What you copied: search, pin, copy again. Kept in memory only.", "easybar clipboard history win+v easyclip", |t| t.bar_show_quick_clip, |s, v| s.dock_top_pill.bar_show_quick_clip = v),
-        ("sa-bar-c-pocket", "EasyPocket", L::FolderOpen, "EasyPocket", "1-click floating drag-and-drop staging shelf.", "easybar pocket drop shelf easypocket", |t| t.bar_show_quick_pocket, |s, v| s.dock_top_pill.bar_show_quick_pocket = v),
-        ("sa-bar-c-spaces", "EasySpaces", L::Monitor, "EasySpaces", "Virtual Desktop switcher pill (when >1 desktop).", "easybar virtual desktop spaces easyspaces", |t| t.bar_show_quick_spaces, |s, v| s.dock_top_pill.bar_show_quick_spaces = v),
-        ("sa-bar-c-note", "EasyNote", L::StickyNote, "EasyNote", "1-click floating quick-note scratchpad.", "easybar note scratchpad easynote", |t| t.bar_show_quick_note, |s, v| s.dock_top_pill.bar_show_quick_note = v),
-        ("sa-bar-c-dark", "EasyTheme", L::Moon, "EasyTheme Switch", "1-click Windows Dark/Light switch on bar.", "easybar quick dark light toggle easytheme", |t| t.bar_show_quick_dark, |s, v| s.dock_top_pill.bar_show_quick_dark = v),
-        ("sa-bar-c-awake", "EasyAwake", L::Coffee, "EasyAwake", "Show Keep-Screen-Awake Coffee button.", "easybar easyawake coffee icon", |t| t.bar_show_awake, |s, v| s.dock_top_pill.bar_show_awake = v),
-        ("sa-bar-c-tray", "EasyTray", L::ChevronUp, "EasyTray", "Show Windows tray icons & overflow chevron.", "easybar system tray icons easytray", |t| t.bar_show_tray, |s, v| s.dock_top_pill.bar_show_tray = v),
-        ("sa-bar-c-status", "EasyStatus", L::Wifi, "EasyStatus Icons", "Wi-Fi, Bluetooth, Volume, Language & CC.", "easybar wifi volume battery status easystatus", |t| t.bar_show_status_icons, |s, v| s.dock_top_pill.bar_show_status_icons = v),
-        ("sa-bar-c-clock", "EasyClock", L::Clock, "EasyClock", "Fixed-width inline Date & Time readout.", "easybar clock time date easyclock", |t| t.bar_show_clock, |s, v| s.dock_top_pill.bar_show_clock = v),
-        ("sa-bar-c-bell", "EasyBell", L::Bell, "EasyNotifications", "Notification Center drawer & EasyWidgets deck.", "easybar bell notifications dnd easybell", |t| t.bar_show_bell, |s, v| s.dock_top_pill.bar_show_bell = v),
+        ("sa-bar-c-start", "EasyStart", L::LayoutGrid, t!("EasyStart ızgarası"), t!("EasyBar'ın solunda EasyStart menü düğmesini göster."), "easybar start grid left", |t| t.bar_show_start, |s, v| s.dock_top_pill.bar_show_start = v),
+        ("sa-bar-c-brand", "EasyHub", L::AppWindow, "EasyShell Hub", t!("EasyBar'da kalın EasyShell Hub kısayolunu göster."), "easybar easyshell brand title left", |t| t.bar_show_brand, |s, v| s.dock_top_pill.bar_show_brand = v),
+        ("sa-bar-c-search", "EasySearch", L::Search, t!("EasySearch düğmesi"), t!("EasyBar'ın solunda hızlı EasySearch düğmesini göster."), "easybar search button left easysearch", |t| t.bar_show_search, |s, v| s.dock_top_pill.bar_show_search = v),
+        ("sa-bar-app", "EasyApp", L::AppWindow, t!("EasyApp başlığı"), t!("Etkin uygulamanın adını ve hızlı pencere yerleştirme menüsünü göster."), "easybar active app name window menu", |t| t.bar_show_app_name, |s, v| s.dock_top_pill.bar_show_app_name = v),
+        ("sa-bar-media", "EasyPlay", L::Music, t!("EasyPlay medya"), t!("Yalnız bir şey çalarken ortada EasyPlay hapı ve kartı."), "easybar now playing media easyplay", |t| t.bar_show_media, |s, v| s.dock_top_pill.bar_show_media = v),
+        ("sa-bar-pwr", "EasyPower", L::Zap, t!("EasyPower düğmesi"), t!("EasyBar'da tek tıkla Dengeli <-> Performans düğmesi."), "easybar power balanced performance easypower", |t| t.bar_show_power_cycler, |s, v| s.dock_top_pill.bar_show_power_cycler = v),
+        ("sa-bar-c-cpu", "EasyCPU", L::Activity, t!("EasyCPU ölçeri"), t!("Canlı CPU ölçerini ve EasyStats grafik simgesini göster."), "easybar stats cpu icon easystats", |t| t.bar_show_stats_cpu, |s, v| s.dock_top_pill.bar_show_stats_cpu = v),
+        ("sa-bar-c-mem", "EasyRAM", L::HardDrive, t!("EasyRAM ölçeri"), t!("Canlı RAM doluluk ölçerini ve simgesini göster."), "easybar stats memory ram icon", |t| t.bar_show_stats_mem, |s, v| s.dock_top_pill.bar_show_stats_mem = v),
+        ("sa-bar-c-sens", "EasyTemp", L::Thermometer, t!("EasyTemp simgesi"), t!("Sıcaklık ve fan göstergesi düğmesini göster."), "easybar stats sensors temp icon", |t| t.bar_show_stats_sensors, |s, v| s.dock_top_pill.bar_show_stats_sensors = v),
+        ("sa-bar-c-bat", "EasyBat", L::BatteryCharging, t!("EasyBattery simgesi"), t!("EasyBattery göstergesini, yüzdesini ve durum yazısını göster."), "easybar stats battery power icon easybattery", |t| t.bar_show_stats_battery, |s, v| s.dock_top_pill.bar_show_stats_battery = v),
+        ("sa-bar-stats-num", "Stats#", L::Gauge, t!("Sayısal değerler"), t!("Ölçerlerin yanında % / W / ° sayılarını göster."), "easybar live stats numbers", |t| t.bar_show_stats_numbers, |s, v| s.dock_top_pill.bar_show_stats_numbers = v),
+        ("sa-bar-weather", "EasyWeather", L::Sun, t!("EasyWeather hapı"), t!("Çubukta sıcaklık ve tahmin hapı."), "easybar weather temperature chip easyweather", |t| t.bar_show_weather, |s, v| s.dock_top_pill.bar_show_weather = v),
+        ("sa-bar-privacy", "EasyPrivacy", L::Mic, t!("EasyPrivacy noktası"), t!("Mikrofon veya kamera kayıttayken uyarı noktası."), "easybar privacy mic camera indicator easyprivacy", |t| t.bar_show_privacy, |s, v| s.dock_top_pill.bar_show_privacy = v),
+        ("sa-bar-c-snip", "EasySnip", L::Scissors, "EasySnip", t!("Tek tıkla EasySnip ekran görüntüsü, OCR ve damlalık."), "easybar quick snip screenshot easysnip", |t| t.bar_show_quick_snip, |s, v| s.dock_top_pill.bar_show_quick_snip = v),
+        ("sa-bar-c-clip", "EasyClip", L::Copy, "EasyClip", t!("Kopyaladıklarınız: arayın, sabitleyin, yeniden kopyalayın. Yalnız bellekte tutulur."), "easybar clipboard history win+v easyclip", |t| t.bar_show_quick_clip, |s, v| s.dock_top_pill.bar_show_quick_clip = v),
+        ("sa-bar-c-pocket", "EasyPocket", L::FolderOpen, "EasyPocket", t!("Tek tıkla açılan sürükle bırak rafı."), "easybar pocket drop shelf easypocket", |t| t.bar_show_quick_pocket, |s, v| s.dock_top_pill.bar_show_quick_pocket = v),
+        ("sa-bar-c-spaces", "EasySpaces", L::Monitor, "EasySpaces", t!("Sanal masaüstü değiştirici (birden çok masaüstü varsa)."), "easybar virtual desktop spaces easyspaces", |t| t.bar_show_quick_spaces, |s, v| s.dock_top_pill.bar_show_quick_spaces = v),
+        ("sa-bar-c-note", "EasyNote", L::StickyNote, "EasyNote", t!("Tek tıkla açılan hızlı not defteri."), "easybar note scratchpad easynote", |t| t.bar_show_quick_note, |s, v| s.dock_top_pill.bar_show_quick_note = v),
+        ("sa-bar-c-dark", "EasyTheme", L::Moon, t!("EasyTheme anahtarı"), t!("Çubuktan tek tıkla Windows koyu/açık tema."), "easybar quick dark light toggle easytheme", |t| t.bar_show_quick_dark, |s, v| s.dock_top_pill.bar_show_quick_dark = v),
+        ("sa-bar-c-awake", "EasyAwake", L::Coffee, "EasyAwake", t!("Ekranı uyanık tutma (kahve) düğmesini göster."), "easybar easyawake coffee icon", |t| t.bar_show_awake, |s, v| s.dock_top_pill.bar_show_awake = v),
+        ("sa-bar-c-tray", "EasyTray", L::ChevronUp, "EasyTray", t!("Windows tepsi simgelerini ve taşma okunu göster."), "easybar system tray icons easytray", |t| t.bar_show_tray, |s, v| s.dock_top_pill.bar_show_tray = v),
+        ("sa-bar-c-status", "EasyStatus", L::Wifi, t!("EasyStatus simgeleri"), t!("Wi-Fi, Bluetooth, ses, dil ve Denetim Merkezi."), "easybar wifi volume battery status easystatus", |t| t.bar_show_status_icons, |s, v| s.dock_top_pill.bar_show_status_icons = v),
+        ("sa-bar-c-clock", "EasyClock", L::Clock, "EasyClock", t!("Sabit genişlikte tarih ve saat."), "easybar clock time date easyclock", |t| t.bar_show_clock, |s, v| s.dock_top_pill.bar_show_clock = v),
+        ("sa-bar-c-bell", "EasyBell", L::Bell, "EasyNotifications", t!("Bildirim Merkezi çekmecesi ve EasyWidgets."), "easybar bell notifications dnd easybell", |t| t.bar_show_bell, |s, v| s.dock_top_pill.bar_show_bell = v),
     ]
 }
 
 fn swatch_colors(t: Option<ThemePref>) -> (u32, u32, u32, &'static str, &'static str) {
     match t {
-        None => (0x252B3B, 0x38BDF8, 0x64748B, "Follow Shell", "Inherits Dock theme & surface"),
-        Some(ThemePref::System) => (0x2A3244, 0x60CDFF, 0x94A3B8, "System", "Adaptive Liquid Glass"),
-        Some(ThemePref::Light) => (0xF5F5F7, 0x0066CC, 0xCBD5E1, "Light", "Crisp bright daylight tint"),
-        Some(ThemePref::Dark) => (0x18181E, 0x60CDFF, 0x3F3F46, "Dark", "Deep slate smoked glass"),
-        Some(ThemePref::Black) => (0x000000, 0xFFFFFF, 0x27272A, "Black (OLED)", "Pure #000000 contrast"),
-        Some(ThemePref::Translucent) => (0x161B26, 0x7DD3FC, 0x94A3B8, "Translucent", "Flat see-through tint"),
-        Some(ThemePref::Acrylic) => (0x1E2430, 0xA5B4FC, 0x64748B, "Acrylic", "Dense frosted blur"),
-        Some(ThemePref::Emperor) => (0xFFFFFF, 0xD4AF37, 0xD4AF37, "Emperor", "Pure White & Royal Gold"),
-        Some(ThemePref::EmperorDark) => (0x09090B, 0xD4AF37, 0xD4AF37, "Emperor Dark", "Obsidian & Royal Gold"),
+        None => (0x252B3B, 0x38BDF8, 0x64748B, t!("Kabuğu izle"), t!("Dock'un temasını ve malzemesini alır")),
+        Some(ThemePref::System) => (0x2A3244, 0x60CDFF, 0x94A3B8, t!("Sistem"), t!("Uyarlanan sıvı cam")),
+        Some(ThemePref::Light) => (0xF5F5F7, 0x0066CC, 0xCBD5E1, t!("Açık tema"), t!("Parlak gün ışığı tonu")),
+        Some(ThemePref::Dark) => (0x18181E, 0x60CDFF, 0x3F3F46, t!("Koyu"), t!("Koyu füme cam")),
+        Some(ThemePref::Black) => (0x000000, 0xFFFFFF, 0x27272A, t!("Siyah (OLED)"), t!("Saf #000000 karşıtlığı")),
+        Some(ThemePref::Translucent) => (0x161B26, 0x7DD3FC, 0x94A3B8, t!("Yarı saydam"), t!("Düz, arkayı gösteren ton")),
+        Some(ThemePref::Acrylic) => (0x1E2430, 0xA5B4FC, 0x64748B, t!("Akrilik"), t!("Yoğun buzlu bulanıklık")),
+        Some(ThemePref::Emperor) => (0xFFFFFF, 0xD4AF37, 0xD4AF37, "Emperor", t!("Saf beyaz ve kraliyet altını")),
+        Some(ThemePref::EmperorDark) => (0x09090B, 0xD4AF37, 0xD4AF37, "Emperor Dark", t!("Obsidyen ve kraliyet altını")),
     }
 }
 
@@ -783,12 +783,12 @@ fn surface_preset_row(id_prefix: &'static str, p: &Palette, s: &Settings) -> Any
         Surface::Glass
     };
     let pills = [
-        (Surface::Glass, "Liquid Glass"),
-        (Surface::Translucent, "Translucent"),
-        (Surface::Acrylic, "Acrylic"),
-        (Surface::Solid, "Solid"),
-        (Surface::Emperor, "Emperor Gold"),
-        (Surface::EmperorDark, "Obsidian Gold"),
+        (Surface::Glass, t!("Sıvı cam")),
+        (Surface::Translucent, t!("Yarı saydam")),
+        (Surface::Acrylic, t!("Akrilik")),
+        (Surface::Solid, t!("Opak yüzey")),
+        (Surface::Emperor, t!("Emperor altını")),
+        (Surface::EmperorDark, t!("Obsidyen altını")),
     ];
     let row = h_flex().gap_1p5().flex_wrap().children(pills.into_iter().enumerate().map(|(ix, (mode, label))| {
         let on = mode == active;

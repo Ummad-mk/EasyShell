@@ -314,7 +314,7 @@ impl NoteView {
     }
 
     fn make_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let editor = cx.new(|cx| TextareaState::new(window, cx).placeholder("Start typing or click + Task…"));
+        let editor = cx.new(|cx| TextareaState::new(window, cx).placeholder(t!("Yazmaya başlayın veya + Görev'e tıklayın…")));
         self._editor_events = Some(cx.subscribe_in(&editor, window, |me, editor, ev: &InputEvent, window, cx| {
             if let InputEvent::Change = ev {
                 me.typed(editor.clone(), window, cx);
@@ -415,7 +415,7 @@ impl NoteView {
         }
         if ks.modifiers.control && ks.key.eq_ignore_ascii_case("c") {
             rf_win::sysstatus::clipboard::copy_text_to_clipboard(&self.data.text);
-            super::osd::show(super::osd::OsdKind::Done(L::Copy, "Copied EasyNote", true));
+            super::osd::show(super::osd::OsdKind::Done(L::Copy, t!("EasyNote kopyalandı"), true));
             return;
         }
         let added = if ks.modifiers.control && ks.key.eq_ignore_ascii_case("v") {
@@ -634,7 +634,7 @@ impl Render for NoteView {
                                     .hover(move |s| s.bg(btn_hover))
                                     .on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, _| {
                                         rf_win::sysstatus::clipboard::copy_text_to_clipboard(&me.data.text);
-                                        super::osd::show(super::osd::OsdKind::Done(L::Copy, "Copied EasyNote", true));
+                                        super::osd::show(super::osd::OsdKind::Done(L::Copy, t!("EasyNote kopyalandı"), true));
                                     }))
                                     .child(Icon::new(L::Copy).size(px(12.0)).text_color(secondary)),
                             )
@@ -734,19 +734,19 @@ impl Render for NoteView {
                             .gap(px(2.0))
                             .items_center()
                             .when(many, |d| {
-                                d.child(turner("note-prev", L::ChevronLeft, "Previous note (Ctrl+PgUp)").on_mouse_down(MouseButton::Left, cx.listener(|me, _, window, cx| {
+                                d.child(turner("note-prev", L::ChevronLeft, t!("Önceki not (Ctrl+PgUp)")).on_mouse_down(MouseButton::Left, cx.listener(|me, _, window, cx| {
                                     cx.stop_propagation();
                                     me.data.turn(-1);
                                     me.turned(window, cx);
                                 })))
                                 .child(div().text_size(px(11.0)).text_color(secondary).child(format!("{}/{}", self.data.before.len() + 1, self.data.count())))
-                                .child(turner("note-next", L::ChevronRight, "Next note (Ctrl+PgDn)").on_mouse_down(MouseButton::Left, cx.listener(|me, _, window, cx| {
+                                .child(turner("note-next", L::ChevronRight, t!("Sonraki not (Ctrl+PgDn)")).on_mouse_down(MouseButton::Left, cx.listener(|me, _, window, cx| {
                                     cx.stop_propagation();
                                     me.data.turn(1);
                                     me.turned(window, cx);
                                 })))
                             })
-                            .child(turner("note-new", L::Plus, "New note (Ctrl+N)").on_mouse_down(MouseButton::Left, cx.listener(|me, _, window, cx| {
+                            .child(turner("note-new", L::Plus, t!("Yeni not (Ctrl+N)")).on_mouse_down(MouseButton::Left, cx.listener(|me, _, window, cx| {
                                 cx.stop_propagation();
                                 me.data.add();
                                 me.turned(window, cx);
@@ -780,7 +780,7 @@ impl Render for NoteView {
                     .text_size(px(11.0))
                     .text_color(secondary)
                     .child(footer_left)
-                    .child("Auto-saved · Esc"),
+                    .child(t!("Kendiliğinden kaydedildi · Esc")),
             )
             .map(|el| card::appear::<NoteView>(el, cx))
     }
