@@ -54,6 +54,7 @@ mod easybattery_view;
 mod sysmon_panel;
 mod bin_feed;
 mod cal_feed;
+mod card;
 mod cal_view;
 mod cc_model;
 pub mod control;

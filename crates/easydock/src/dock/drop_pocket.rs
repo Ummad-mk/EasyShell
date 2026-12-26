@@ -12,11 +12,10 @@ use gpui_kit::assets::IconName as L;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use rf_win::dock::layout::Rect;
 
+use super::card::{self, Card};
 use super::backdrop::IslandGlass;
-use super::host::{self, Kind, MonId};
-use super::popup_win;
+use super::host::{self, MonId};
 use crate::glass_watch::{self, PopupGlass};
 
 const CARD_W: f32 = 332.0;
@@ -158,13 +157,6 @@ pub fn stage(paths: &[PathBuf], cx: &mut App) -> bool {
     }
     !over
 }
-
-struct PocketHost {
-    handle: WindowHandle<PocketView>,
-    shown: bool,
-}
-
-impl Global for PocketHost {}
 
 struct PocketPress {
     id: Option<u64>,
@@ -328,8 +320,7 @@ impl Render for PocketView {
         let text = pal.text().hsla();
         let secondary = pal.text_secondary().hsla();
         let field: Hsla = if dark { rgba(0xFFFFFF12).into() } else { rgba(0x00000009).into() };
-        let btn_bg: Hsla = if dark { rgba(0xFFFFFF18).into() } else { rgba(0x0000000E).into() };
-        let btn_hover: Hsla = if dark { rgba(0xFFFFFF30).into() } else { rgba(0x0000001C).into() };
+        let (btn_bg, btn_hover) = card::buttons(dark);
         let row_hover: Hsla = if dark { rgba(0xFFFFFF22).into() } else { rgba(0x00000014).into() };
         let drop_hover: Hsla = if dark { rgba(0xFFFFFF1E).into() } else { rgba(0x00000010).into() };
         let sep = if emperor { Hsla { a: 0.45, ..gold } } else { pal.separator().hsla() };
@@ -621,95 +612,43 @@ impl Render for PocketView {
                         ),
                 )
             })
-            .into_any_element()
+            .map(|el| card::appear::<PocketView>(el, cx))
     }
 }
 
 pub fn is_open(cx: &App) -> bool {
-    cx.try_global::<PocketHost>().is_some_and(|s| s.shown)
+    card::shown::<PocketView>(cx)
 }
 
 pub fn toggle(mon: MonId, cx: &mut App) {
-    if cx.try_global::<PocketHost>().is_some_and(|s| s.shown) {
-        dismiss(cx);
-        return;
-    }
-    let Some(near) = host::visible_glass_rect_on(mon, Kind::Right, cx) else { return };
-    let Some((scale, work)) = host::monitor_work(cx) else { return };
-    let dark = host::is_dark(cx);
-    let edge = host::dock_edge(cx);
-    let cw = (CARD_W * scale).round() as i32;
-    let ch = (CARD_H * scale).round() as i32;
-    let gap = (8.0 * scale).round() as i32;
-    let left = (near.right - cw).clamp(work.left + gap, (work.right - gap - cw).max(work.left));
-    let top = match edge {
-        rf_win::dock::layout::DockEdge::Top => (near.bottom + gap).min((work.bottom - gap - ch).max(work.top)),
-        _ => (near.top - gap - ch).clamp(work.top + gap, (work.bottom - gap - ch).max(work.top)),
-    };
-    let r = Rect::from_xywh(left, top, cw.max(1), ch.max(1));
-
-    if !cx.has_global::<PocketHost>() {
-        let Some(island) = host::island_glass(Kind::Right, cx) else { return };
-        let Some(handle) = popup_win::open_hidden(
-            (CARD_W, CARD_H),
-            cx.primary_display().map(|d| d.id()),
-            r,
-            scale,
-            dismiss,
-            free,
-            move |window, cx| PocketView::new(crate::look::window::hwnd_of(window), island, cx),
-            cx,
-        ) else {
-            return;
-        };
-        cx.set_global(PocketHost { handle, shown: false });
-    }
-    let handle = cx.global::<PocketHost>().handle;
-    let _ = handle.update(cx, |v, window, cx| {
-        v.open(dark, cx);
-        window.focus(&v.focus, cx);
-    });
-    cx.global_mut::<PocketHost>().shown = true;
-    cx.refresh_windows();
-    let hwnd = handle.update(cx, |_, window, _| crate::look::window::hwnd_of(window)).unwrap_or(0);
-    if hwnd != 0 {
-        host::on_message_loop(cx, move || {
-            let _ = rf_win::dock::island::place(hwnd, r);
-            rf_win::dock::island::set_visible(hwnd, true);
-        });
-    }
+    card::toggle::<PocketView>(mon, cx);
 }
 
 pub fn dismiss(cx: &mut App) {
-    if !cx.try_global::<PocketHost>().is_some_and(|s| s.shown) {
-        return;
-    }
-    let handle = cx.global::<PocketHost>().handle;
-    let _ = handle.update(cx, |v, _, cx| v.close(cx));
-    cx.global_mut::<PocketHost>().shown = false;
-    cx.refresh_windows();
-    let hwnd = handle.update(cx, |_, window, _| crate::look::window::hwnd_of(window)).unwrap_or(0);
-    if hwnd != 0 {
-        host::on_message_loop(cx, move || rf_win::dock::island::set_visible(hwnd, false));
-    }
-}
-
-/// Unused for a while (`popup_win`): the window goes until the next click.
-fn free(_: isize, cx: &mut App) {
-    if !cx.try_global::<PocketHost>().is_some_and(|s| s.shown) {
-        stop(cx);
-    }
+    card::dismiss::<PocketView>(cx);
 }
 
 pub fn stop(cx: &mut App) {
-    if cx.has_global::<PocketHost>() {
-        let s = cx.remove_global::<PocketHost>();
-        let _ = s.handle.update(cx, |_, window, _| window.remove_window());
-    }
+    card::stop::<PocketView>(cx);
 }
 
 pub fn window_ids(cx: &App) -> Vec<WindowId> {
-    cx.try_global::<PocketHost>().map(|s| vec![s.handle.window_id()]).unwrap_or_default()
+    card::window_ids::<PocketView>(cx)
+}
+
+impl Card for PocketView {
+    const SIZE: (f32, f32) = (CARD_W, CARD_H);
+    const TYPES: bool = false;
+    fn make(hwnd: isize, island: Rc<RefCell<IslandGlass>>, _window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::new(hwnd, island, cx)
+    }
+    fn opened(&mut self, dark: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.open(dark, cx);
+        window.focus(&self.focus, cx);
+    }
+    fn closed(&mut self, cx: &mut Context<Self>) {
+        self.close(cx);
+    }
 }
 
 #[cfg(test)]

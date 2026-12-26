@@ -13,9 +13,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use rf_win::sysstatus::clipboard::{self, ClipEntry};
 
+use super::card::{self, Card};
 use super::backdrop::IslandGlass;
-use super::host::{self, Kind, MonId};
-use super::popup_win;
+use super::host::{self, MonId};
 use crate::glass_watch::{self, PopupGlass};
 use crate::t;
 
@@ -63,13 +63,6 @@ pub fn sync(cx: &mut App) {
     });
     clipboard::set_recording(on);
 }
-
-struct ClipState {
-    handle: WindowHandle<ClipView>,
-    shown: bool,
-}
-
-impl Global for ClipState {}
 
 struct ClipView {
     hwnd: isize,
@@ -188,7 +181,7 @@ impl Render for ClipView {
         let fill = glass_watch::dock_panel_fill(dark, fallback);
         let text = pal.text().hsla();
         let secondary = pal.text_secondary().hsla();
-        let hover: Hsla = if dark { rgba(0xFFFFFF2E).into() } else { rgba(0x00000018).into() };
+        let hover = card::buttons(dark).1;
         let field = if dark { rgba(0xFFFFFF12).into() } else { pal.field_fill().hsla() };
         let sep = pal.separator().hsla();
         let accent = if emperor { rgb(super::look::EMPEROR_GOLD).into() } else { theme.accent };
@@ -391,91 +384,39 @@ impl Render for ClipView {
                     })),
             )
             .child(div().text_size(px(11.0)).text_color(secondary).child("↑↓  ·  Enter  ·  Ctrl+P  ·  Shift+Del"))
-            .into_any_element()
+            .map(|el| card::appear::<ClipView>(el, cx))
     }
 }
 
 pub fn toggle(mon: MonId, cx: &mut App) {
     rf_win::sysstatus::clipboard::start();
-    if cx.try_global::<ClipState>().is_some_and(|s| s.shown) {
-        dismiss(cx);
-        return;
-    }
-    let Some(near) = host::visible_glass_rect_on(mon, Kind::Right, cx) else { return };
-    let Some((scale, work)) = host::monitor_work(cx) else { return };
-    let dark = host::is_dark(cx);
-    let edge = host::dock_edge(cx);
-    let cw = (CARD_W * scale).round() as i32;
-    let ch = (CARD_H * scale).round() as i32;
-    let gap = (8.0 * scale).round() as i32;
-    let left = (near.right - cw).clamp(work.left + gap, (work.right - gap - cw).max(work.left));
-    let top = match edge {
-        rf_win::dock::layout::DockEdge::Top => (near.bottom + gap).min((work.bottom - gap - ch).max(work.top)),
-        _ => (near.top - gap - ch).clamp(work.top + gap, (work.bottom - gap - ch).max(work.top)),
-    };
-    let r = rf_win::dock::layout::Rect::from_xywh(left, top, cw.max(1), ch.max(1));
-
-    if !cx.has_global::<ClipState>() {
-        let Some(island) = host::island_glass(Kind::Right, cx) else { return };
-        let Some(handle) = popup_win::open_hidden(
-            (CARD_W, CARD_H),
-            cx.primary_display().map(|d| d.id()),
-            r,
-            scale,
-            dismiss,
-            free,
-            move |window, cx| ClipView::new(crate::look::window::hwnd_of(window), island, window, cx),
-            cx,
-        ) else {
-            return;
-        };
-        cx.set_global(ClipState { handle, shown: false });
-    }
-    let handle = cx.global::<ClipState>().handle;
-    let _ = handle.update(cx, |v, window, cx| v.open(dark, window, cx));
-    cx.global_mut::<ClipState>().shown = true;
-    let hwnd = handle.update(cx, |_, window, _| crate::look::window::hwnd_of(window)).unwrap_or(0);
-    if hwnd != 0 {
-        host::on_message_loop(cx, move || {
-            let _ = rf_win::dock::island::place(hwnd, r);
-            rf_win::dock::island::set_visible(hwnd, true);
-            // (without the keyboard the search box takes no typing)
-            rf_win::dock::launch::activate(hwnd);
-        });
-    }
+    card::toggle::<ClipView>(mon, cx);
 }
 
 pub fn dismiss(cx: &mut App) {
-    if !cx.try_global::<ClipState>().is_some_and(|s| s.shown) {
-        return;
-    }
-    let handle = cx.global::<ClipState>().handle;
-    let _ = handle.update(cx, |v, _, cx| v.close(cx));
-    cx.global_mut::<ClipState>().shown = false;
-    let hwnd = handle.update(cx, |_, window, _| crate::look::window::hwnd_of(window)).unwrap_or(0);
-    if hwnd != 0 {
-        host::on_message_loop(cx, move || {
-            rf_win::dock::island::set_visible(hwnd, false);
-        });
-    }
-}
-
-/// Unused for a while (`popup_win`): the window goes until the next click.
-fn free(_: isize, cx: &mut App) {
-    if !cx.try_global::<ClipState>().is_some_and(|s| s.shown) {
-        stop(cx);
-    }
+    card::dismiss::<ClipView>(cx);
 }
 
 pub fn stop(cx: &mut App) {
-    if cx.has_global::<ClipState>() {
-        let s = cx.remove_global::<ClipState>();
-        let _ = s.handle.update(cx, |_, window, _| window.remove_window());
-    }
+    card::stop::<ClipView>(cx);
 }
 
 pub fn window_ids(cx: &App) -> Vec<WindowId> {
-    cx.try_global::<ClipState>().map(|s| vec![s.handle.window_id()]).unwrap_or_default()
+    card::window_ids::<ClipView>(cx)
+}
+
+impl Card for ClipView {
+    const SIZE: (f32, f32) = (CARD_W, CARD_H);
+    const TYPES: bool = true;
+    fn make(hwnd: isize, island: Rc<RefCell<IslandGlass>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::new(hwnd, island, window, cx)
+    }
+    fn opened(&mut self, dark: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.open(dark, window, cx);
+    }
+    fn closed(&mut self, cx: &mut Context<Self>) {
+        self.close(cx);
+    }
 }
 
 #[cfg(test)]

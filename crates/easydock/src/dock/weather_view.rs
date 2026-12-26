@@ -6,23 +6,16 @@ use std::rc::Rc;
 
 use gpui_kit::assets::IconName as L;
 use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use rf_win::dock::layout::Rect;
 
+use super::card::{self, Card};
 use super::backdrop::IslandGlass;
-use super::host::{self, Kind, MonId};
-use super::popup_win;
+use super::host::{self, MonId};
 use crate::glass_watch::{self, PopupGlass};
 
 const CARD_W: f32 = 316.0;
 const CARD_H: f32 = 348.0;
-
-struct WeatherHost {
-    handle: WindowHandle<WeatherView>,
-    shown: bool,
-}
-
-impl Global for WeatherHost {}
 
 struct WeatherView {
     hwnd: isize,
@@ -115,8 +108,7 @@ impl Render for WeatherView {
         let secondary = pal.text_secondary().hsla();
         let sep = if emperor { Hsla { a: 0.45, ..gold } } else { pal.separator().hsla() };
         let pill_bg: Hsla = if dark { rgba(0xFFFFFF12).into() } else { rgba(0x00000009).into() };
-        let btn_bg: Hsla = if dark { rgba(0xFFFFFF18).into() } else { rgba(0x0000000E).into() };
-        let btn_hover: Hsla = if dark { rgba(0xFFFFFF2C).into() } else { rgba(0x00000018).into() };
+        let (btn_bg, btn_hover) = card::buttons(dark);
         let accent: Hsla = if emperor { gold } else { rgb(0x38BDF8).into() };
 
         let temp_f = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.temp_unit_fahrenheit);
@@ -318,78 +310,33 @@ impl Render for WeatherView {
             .children(daily)
             .child(div().flex_1())
             .child(footer)
-            .into_any_element()
-    }
-}
-
-/// Unused for a while (`popup_win`): the window goes until the next click.
-fn free(_: isize, cx: &mut App) {
-    if cx.try_global::<WeatherHost>().is_some_and(|s| !s.shown) {
-        let s = cx.remove_global::<WeatherHost>();
-        let _ = s.handle.update(cx, |_, window, _| window.remove_window());
+            .map(|el| card::appear::<WeatherView>(el, cx))
     }
 }
 
 pub fn toggle(mon: MonId, cx: &mut App) {
-    if cx.try_global::<WeatherHost>().is_some_and(|s| s.shown) {
-        dismiss(cx);
-        return;
-    }
-    let Some(near) = host::visible_glass_rect_on(mon, Kind::Right, cx) else { return };
-    let Some((scale, work)) = host::work_on(mon, cx) else { return };
-    let dark = host::is_dark(cx);
-    let edge = host::dock_edge(cx);
-    let cw = (CARD_W * scale).round() as i32;
-    let ch = (CARD_H * scale).round() as i32;
-    let gap = (8.0 * scale).round() as i32;
-    let left = (near.right - cw).clamp(work.left + gap, (work.right - gap - cw).max(work.left));
-    let top = match edge {
-        rf_win::dock::layout::DockEdge::Top => (near.bottom + gap).min((work.bottom - gap - ch).max(work.top)),
-        _ => (near.top - gap - ch).clamp(work.top + gap, (work.bottom - gap - ch).max(work.top)),
-    };
-    let r = Rect::from_xywh(left, top, cw.max(1), ch.max(1));
-
-    if !cx.has_global::<WeatherHost>() {
-        let Some(island) = host::island_glass(Kind::Right, cx) else { return };
-        let Some(handle) = popup_win::open_hidden(
-            (CARD_W, CARD_H),
-            cx.primary_display().map(|d| d.id()),
-            r,
-            scale,
-            dismiss,
-            free,
-            move |window, _| WeatherView::new(crate::look::window::hwnd_of(window), island),
-            cx,
-        ) else {
-            return;
-        };
-        cx.set_global(WeatherHost { handle, shown: false });
-    }
-    let handle = cx.global::<WeatherHost>().handle;
-    let _ = handle.update(cx, |v, _, cx| v.open(dark, cx));
-    cx.global_mut::<WeatherHost>().shown = true;
-    super::weather_state::refresh_extended(cx);
-    cx.refresh_windows();
-    let hwnd = handle.update(cx, |_, window, _| crate::look::window::hwnd_of(window)).unwrap_or(0);
-    if hwnd != 0 {
-        host::on_message_loop(cx, move || {
-            let _ = rf_win::dock::island::place(hwnd, r);
-            rf_win::dock::island::set_visible(hwnd, true);
-        });
+    let was = card::shown::<WeatherView>(cx);
+    card::toggle::<WeatherView>(mon, cx);
+    if !was && card::shown::<WeatherView>(cx) {
+        super::weather_state::refresh_extended(cx);
     }
 }
 
 pub fn dismiss(cx: &mut App) {
-    if !cx.try_global::<WeatherHost>().is_some_and(|s| s.shown) {
-        return;
+    card::dismiss::<WeatherView>(cx);
+}
+
+impl Card for WeatherView {
+    const SIZE: (f32, f32) = (CARD_W, CARD_H);
+    const TYPES: bool = false;
+    fn make(hwnd: isize, island: Rc<RefCell<IslandGlass>>, _window: &mut Window, _cx: &mut Context<Self>) -> Self {
+        Self::new(hwnd, island)
     }
-    let handle = cx.global::<WeatherHost>().handle;
-    let _ = handle.update(cx, |v, _, cx| v.close(cx));
-    cx.global_mut::<WeatherHost>().shown = false;
-    cx.refresh_windows();
-    let hwnd = handle.update(cx, |_, window, _| crate::look::window::hwnd_of(window)).unwrap_or(0);
-    if hwnd != 0 {
-        host::on_message_loop(cx, move || rf_win::dock::island::set_visible(hwnd, false));
+    fn opened(&mut self, dark: bool, _window: &mut Window, cx: &mut Context<Self>) {
+        self.open(dark, cx);
+    }
+    fn closed(&mut self, cx: &mut Context<Self>) {
+        self.close(cx);
     }
 }
 
