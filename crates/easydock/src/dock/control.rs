@@ -38,6 +38,8 @@ pub enum Command {
     ToggleNotifications,
     /// A test run only (as `ToggleNotifications`): open or close the clock's panel, which follows the real pointer too.
     ToggleCalendar,
+    /// The Hub's EasyAwake switch.
+    Awake(bool),
     /// "ping", the hello of a second `--dock` launch, or anything unknown: nothing to do.
     Nothing,
 }
@@ -48,6 +50,8 @@ pub fn parse_command(line: &str) -> Command {
         "restart" => Command::Restart,
         "reload" => Command::Reload,
         "settings" => Command::OpenSettings,
+        "awake on" => Command::Awake(true),
+        "awake off" => Command::Awake(false),
         "notifications" if rf_win::toasts::fake_from_env().is_some() => Command::ToggleNotifications,
         "calendar" if rf_win::toasts::fake_from_env().is_some() => Command::ToggleCalendar,
         other => rf_win::dock::size_live::parse_message(other).map_or(Command::Nothing, Command::Size),
