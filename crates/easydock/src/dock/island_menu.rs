@@ -390,6 +390,13 @@ pub fn window_ids(cx: &App) -> Vec<WindowId> {
 }
 
 /// The dock ends: the window goes with it.
+/// Unused for a while (`popup_win`): the window goes until the next right click.
+fn free(_: isize, cx: &mut App) {
+    if !cx.try_global::<MenuHost>().is_some_and(|h| h.open) {
+        shutdown(cx);
+    }
+}
+
 pub fn shutdown(cx: &mut App) {
     if !cx.has_global::<MenuHost>() {
         return;
@@ -443,7 +450,7 @@ fn open_now(req: MenuRequest, cx: &mut App) {
             let Some((_, _, near)) = popup_win::anchor_basis(cx) else { return };
             let display = cx.primary_display().map(|d| d.id());
             let isl = req.glass.clone();
-            let Some(handle) = popup_win::open_hidden((WIDTH, 200.0), display, near, scale, on_window_close, move |window, cx| MenuView::new(isl, window, cx), cx) else {
+            let Some(handle) = popup_win::open_hidden((WIDTH, 200.0), display, near, scale, on_window_close, free, move |window, cx| MenuView::new(isl, window, cx), cx) else {
                 log::warn!("dock: cannot make the right island's menu window");
                 return;
             };

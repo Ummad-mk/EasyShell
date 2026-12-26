@@ -322,6 +322,14 @@ impl Render for WeatherView {
     }
 }
 
+/// Unused for a while (`popup_win`): the window goes until the next click.
+fn free(_: isize, cx: &mut App) {
+    if cx.try_global::<WeatherHost>().is_some_and(|s| !s.shown) {
+        let s = cx.remove_global::<WeatherHost>();
+        let _ = s.handle.update(cx, |_, window, _| window.remove_window());
+    }
+}
+
 pub fn toggle(mon: MonId, cx: &mut App) {
     if cx.try_global::<WeatherHost>().is_some_and(|s| s.shown) {
         dismiss(cx);
@@ -349,6 +357,7 @@ pub fn toggle(mon: MonId, cx: &mut App) {
             r,
             scale,
             dismiss,
+            free,
             move |window, _| WeatherView::new(crate::look::window::hwnd_of(window), island),
             cx,
         ) else {

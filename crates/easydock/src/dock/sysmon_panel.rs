@@ -309,6 +309,18 @@ pub fn hide(cx: &mut App) {
     }
 }
 
+/// Unused for a while (`popup_win`): the window goes until the next click. (What the panel watches lives in its host.)
+fn free(_: isize, cx: &mut App) {
+    if !cx.try_global::<SysMonHost>().is_some_and(|h| !h.shown) {
+        return;
+    }
+    let host = host_mut(cx);
+    host.hwnd = 0;
+    if let Some(handle) = host.handle.take() {
+        let _ = handle.update(cx, |_, window, _| window.remove_window());
+    }
+}
+
 fn show(mon: MonId, select_tab: Option<Tab>, cx: &mut App) {
     let Some(glass_rect) = host::visible_glass_rect_on(mon, Kind::Right, cx) else { return };
     let Some((scale, work)) = host::work_on(mon, cx) else { return };
@@ -346,6 +358,7 @@ fn show(mon: MonId, select_tab: Option<Tab>, cx: &mut App) {
                 target,
                 scale,
                 hide,
+                free,
                 move |window, _cx| {
                     let hwnd = crate::look::window::hwnd_of(window);
                     let _ = island::make_popup(hwnd);

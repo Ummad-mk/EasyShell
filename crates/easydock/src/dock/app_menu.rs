@@ -75,6 +75,13 @@ pub fn window_ids(cx: &App) -> Vec<WindowId> {
     cx.try_global::<MenuHost>().and_then(|h| h.made.as_ref().map(|m| m.window)).into_iter().collect()
 }
 
+/// Unused for a while (`popup_win`): the window goes until the next right click.
+fn free(_: isize, cx: &mut App) {
+    if !is_open(cx) {
+        shutdown(cx);
+    }
+}
+
 /// The dock ends: the window goes with it.
 pub fn shutdown(cx: &mut App) {
     if !cx.has_global::<MenuHost>() {
@@ -142,7 +149,7 @@ fn ensure_window(island: &Rc<RefCell<IslandGlass>>, cx: &mut App) -> Option<(Win
     let (scale, _, glass) = popup_win::anchor_basis(cx)?;
     let display = cx.primary_display().map(|d| d.id());
     let isl = island.clone();
-    let handle = popup_win::open_hidden((model::WIDTH, 160.0), display, glass, scale, on_window_close, move |window, cx| MenuView::new(isl, window, cx), cx)?;
+    let handle = popup_win::open_hidden((model::WIDTH, 160.0), display, glass, scale, on_window_close, free, move |window, cx| MenuView::new(isl, window, cx), cx)?;
     let hwnd = handle.update(cx, |_, window, _| crate::look::window::hwnd_of(window)).ok().filter(|h| *h != 0)?;
     host_g(cx).made = Some(Made { handle, hwnd, window: handle.window_id() });
     Some((handle, hwnd, true))

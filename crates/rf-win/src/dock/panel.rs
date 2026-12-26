@@ -379,6 +379,11 @@ pub fn cursor() -> Option<(i32, i32)> {
     Some((p.x, p.y))
 }
 
+/// Whether the window is shown.
+pub fn is_visible(hwnd: isize) -> bool {
+    hwnd != 0 && unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(HWND(hwnd as *mut _)).as_bool() }
+}
+
 /// Whether the window still exists.
 pub fn exists(hwnd: isize) -> bool {
     hwnd != 0 && unsafe { IsWindow(Some(HWND(hwnd as *mut _))).as_bool() }

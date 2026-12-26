@@ -216,7 +216,7 @@ fn ensure_window(island_glass: &Rc<RefCell<IslandGlass>>, cx: &mut App) -> Optio
     let display = cx.primary_display().map(|d| d.id());
     let isl = island_glass.clone();
     let initial = rules::size(0.0, 1);
-    let handle = popup_win::open_hidden(initial, display, glass, scale, on_window_close, move |_, _| TipView::new(isl), cx)?;
+    let handle = popup_win::open_hidden(initial, display, glass, scale, on_window_close, |_, cx| shutdown(cx), move |_, _| TipView::new(isl), cx)?;
     let hwnd = handle
         .update(cx, |v, window, _| {
             let h = crate::look::window::hwnd_of(window);

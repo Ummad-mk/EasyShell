@@ -423,6 +423,7 @@ pub fn toggle(mon: MonId, cx: &mut App) {
             r,
             scale,
             dismiss,
+            free,
             move |window, cx| ClipView::new(crate::look::window::hwnd_of(window), island, window, cx),
             cx,
         ) else {
@@ -456,6 +457,13 @@ pub fn dismiss(cx: &mut App) {
         host::on_message_loop(cx, move || {
             rf_win::dock::island::set_visible(hwnd, false);
         });
+    }
+}
+
+/// Unused for a while (`popup_win`): the window goes until the next click.
+fn free(_: isize, cx: &mut App) {
+    if !cx.try_global::<ClipState>().is_some_and(|s| s.shown) {
+        stop(cx);
     }
 }
 
