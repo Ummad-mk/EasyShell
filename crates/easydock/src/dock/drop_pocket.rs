@@ -469,7 +469,7 @@ impl Render for PocketView {
                                         .text_color(secondary)
                                         .cursor_pointer()
                                         .hover(move |s| s.bg(btn_hover).border_color(sep).text_color(text))
-                                        .on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| {
+                                        .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| {
                                             cx.stop_propagation();
                                             let gone = change(cx, PocketStore::clear);
                                             super::osd::offer_undo(cx, L::Trash, t!("Cep boşaltıldı"), move |cx| {
