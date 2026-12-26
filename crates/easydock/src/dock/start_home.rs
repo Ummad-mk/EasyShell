@@ -235,10 +235,35 @@ impl StartView {
         Some(self.pin_tile(i, &app, pal, theme, cx))
     }
 
+    /// In place of the apps: they are still being read, or they could not be, with a button that tries again.
+    fn apps_missing(&self, pal: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let failed = self.apps_failed && !self.loading;
+        let text = if failed { t!("Uygulama listesi okunamadı.") } else { t!("Uygulamalar yükleniyor…") };
+        let retry = failed.then(|| {
+            let hover = pal.hover_fill().hsla();
+            div()
+                .id("start-retry")
+                .px(px(12.))
+                .h(px(28.))
+                .flex()
+                .items_center()
+                .rounded(px(8.))
+                .cursor_pointer()
+                .bg(pal.field_fill().hsla())
+                .text_color(pal.text().hsla())
+                .hover(move |s| s.bg(hover))
+                .child(t!("Yeniden dene"))
+                .on_click(cx.listener(|me, _, _, cx| {
+                    me.load_data(cx);
+                    cx.notify();
+                }))
+        });
+        v_flex().px(px(PAD)).gap(px(8.)).items_start().text_color(pal.text_secondary().hsla()).child(text).children(retry).into_any_element()
+    }
+
     pub(super) fn render_home(&mut self, pal: Palette, theme: ThemePalette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if !self.apps_ready {
-            let text = if self.apps_failed && !self.loading { t!("Uygulama listesi okunamadı. Yeniden denemek için paneli kapatıp açın.") } else { t!("Uygulamalar yükleniyor…") };
-            return div().px(px(PAD)).text_color(pal.text_secondary().hsla()).child(text).into_any_element();
+            return self.apps_missing(pal, cx);
         }
         let secondary = pal.text_secondary().hsla();
         let text = pal.text().hsla();
@@ -448,8 +473,7 @@ impl StartView {
 
     pub(super) fn render_all(&mut self, pal: Palette, theme: ThemePalette, cx: &mut Context<Self>) -> AnyElement {
         if !self.apps_ready {
-            let text = if self.apps_failed && !self.loading { t!("Uygulama listesi okunamadı. Yeniden denemek için paneli kapatıp açın.") } else { t!("Uygulamalar yükleniyor…") };
-            return div().px(px(PAD)).text_color(pal.text_secondary().hsla()).child(text).into_any_element();
+            return self.apps_missing(pal, cx);
         }
         let n = self.rows.len();
         let list = uniform_list(

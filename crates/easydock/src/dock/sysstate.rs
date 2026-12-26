@@ -119,7 +119,7 @@ pub fn start(right: Entity<RightIsland>, cx: &mut App) {
     cx.spawn(async move |cx| {
         let mut sampler: Option<rf_win::dock::sysmon::Sampler> = None;
         loop {
-            if rf_win::power_lifecycle::is_suspended() || rf_win::power_lifecycle::in_wake_window(1_500) {
+            if rf_win::power_lifecycle::is_suspended() || rf_win::power_lifecycle::in_wake_window(rf_win::power_lifecycle::Wake::Status.ms()) {
                 rf_win::power_lifecycle::resumed().await;
                 cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
                 continue;
@@ -236,6 +236,9 @@ pub fn start(right: Entity<RightIsland>, cx: &mut App) {
         .detach();
     }
     let _ = right;
+    if laptop {
+        follow_power_source(cx);
+    }
     cx.spawn(async move |cx| {
         while let Some(ev) = rx.next().await {
             let _ = cx.update(|cx| {
@@ -257,6 +260,53 @@ pub fn start(right: Entity<RightIsland>, cx: &mut App) {
         }
     })
     .detach();
+}
+
+use rf_win::sysstatus::toggles::PowerMode;
+
+/// 11.2: what to ask Windows for when the PC is now `on_ac` and `was` (`None`: the first look). `kept` is the mode that was on
+/// before the switch to efficiency: it comes back with mains, and nothing is touched that was not changed here.
+fn profile_step(on_ac: bool, was: Option<bool>, now: Option<PowerMode>, kept: &mut Option<PowerMode>) -> Option<PowerMode> {
+    if was == Some(on_ac) {
+        return None;
+    }
+    if on_ac {
+        return kept.take();
+    }
+    if now.is_none() || now == Some(PowerMode::Efficiency) {
+        return None;
+    }
+    *kept = now;
+    Some(PowerMode::Efficiency)
+}
+
+/// The automatic battery profile: looks when the battery's state or the settings change.
+fn follow_power_source(cx: &mut App) {
+    let state = std::rc::Rc::new(std::cell::RefCell::new((None::<bool>, None::<PowerMode>)));
+    let step = move |cx: &mut App| {
+        let wanted = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_auto_battery);
+        let Some(battery) = cx.try_global::<SysState>().map(|s| s.battery) else { return };
+        let mut st = state.borrow_mut();
+        if !wanted || !battery.present {
+            *st = (None, None);
+            return;
+        }
+        let was = st.0.replace(battery.on_ac);
+        if was == Some(battery.on_ac) {
+            return;
+        }
+        let (on_ac, mut kept) = (battery.on_ac, st.1);
+        let now = rf_win::sysstatus::toggles::power_mode();
+        let ask = profile_step(on_ac, was, now, &mut kept);
+        st.1 = kept;
+        if let Some(mode) = ask {
+            cx.background_executor().spawn(async move { rf_win::sysstatus::toggles::set_power_mode(mode) }).detach();
+        }
+    };
+    let step = std::rc::Rc::new(step);
+    let again = step.clone();
+    cx.observe_global::<SysState>(move |cx| step(cx)).detach();
+    cx.observe_global::<crate::settings::Settings>(move |cx| again(cx)).detach();
 }
 
 pub fn media_transport(t: media::Transport, cx: &App) {
@@ -392,5 +442,21 @@ mod shown_tests {
         assert!(a.shown() == b.shown());
         assert!(a.shown() != BarStatsSummary { cpu_pct: 6, ..a }.shown());
         assert!(a.shown() != BarStatsSummary { uptime_secs: 120, ..a }.shown());
+    }
+}
+
+#[cfg(test)]
+mod profile_tests {
+    use super::{PowerMode, profile_step};
+
+    #[test]
+    fn battery_means_efficiency_and_mains_brings_the_mode_back() {
+        let mut kept = None;
+        assert_eq!(profile_step(false, Some(true), Some(PowerMode::Performance), &mut kept), Some(PowerMode::Efficiency));
+        assert_eq!(profile_step(false, Some(false), Some(PowerMode::Efficiency), &mut kept), None);
+        assert_eq!(profile_step(true, Some(false), Some(PowerMode::Efficiency), &mut kept), Some(PowerMode::Performance));
+        // already efficient: nothing to do, and nothing to bring back
+        assert_eq!(profile_step(false, None, Some(PowerMode::Efficiency), &mut kept), None);
+        assert_eq!(profile_step(true, Some(false), Some(PowerMode::Efficiency), &mut kept), None);
     }
 }

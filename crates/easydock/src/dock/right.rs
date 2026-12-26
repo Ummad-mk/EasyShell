@@ -34,6 +34,7 @@ use rf_win::dock::status_order::{self, Status};
 use rf_win::dock::tray_strip::{self as ts, PointerButton, Press, Step};
 
 use super::backdrop::IslandGlass;
+use crate::t;
 use super::host::{Kind, MonId};
 use super::look::Palette;
 use super::plan;
@@ -129,7 +130,7 @@ impl RightIsland {
             cx.spawn(async move |this, cx| {
                 loop {
                     rf_win::power_lifecycle::resumed().await;
-                    if !rf_win::power_lifecycle::in_wake_window(2_500) {
+                    if !rf_win::power_lifecycle::in_wake_window(rf_win::power_lifecycle::Wake::Bar.ms()) {
                         let drives = cx.background_executor().spawn(async { super::eject_view::read_drives() }).await;
                         if this.update(cx, |me, cx| me.set_drives(drives, cx)).is_err() {
                             break;
@@ -155,7 +156,7 @@ impl RightIsland {
                         .spawn(async move {
                             let (began, mut empty) = (std::time::Instant::now(), 0);
                             loop {
-                                if rf_win::power_lifecycle::is_suspended() || rf_win::power_lifecycle::in_wake_window(2_500) {
+                                if rf_win::power_lifecycle::is_suspended() || rf_win::power_lifecycle::in_wake_window(rf_win::power_lifecycle::Wake::Bar.ms()) {
                                     rf_win::power_lifecycle::resumed().await;
                                     timers.timer(Duration::from_secs(1)).await;
                                     continue;
@@ -496,7 +497,16 @@ impl RightIsland {
 
     /// Reads the time and the user's formats again (a minute or a second went by, or the system time or zone changed).
     pub fn refresh_clock(&mut self, cx: &mut Context<Self>) {
-        let lines = clock::system_lines(self.seconds);
+        let mut lines = clock::system_lines(self.seconds);
+        // 11.3: an event within the hour takes the date's place
+        if self.mon.is_home() && !super::host::vertical(cx) && cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_bar_next_event) {
+            use chrono::Datelike as _;
+            let now = chrono::Local::now().naive_local();
+            let today = rf_win::dock::calendar::Date { year: now.year(), month: now.month() as _, day: now.day() as _ };
+            if let Some(next) = next_event(&super::cal_feed::events(today, today), now) {
+                lines.date = next;
+            }
+        }
         if lines != self.lines {
             self.lines = lines;
             let w = self.wanted_width(cx);
@@ -528,7 +538,11 @@ impl RightIsland {
     /// devices: nothing here.
     fn right_click(&mut self, at: Point<Pixels>, shift: bool, cx: &mut Context<Self>) {
         let spot = if shift {
-            super::island_menu::Spot::Glass
+            // (on a tray icon the menu also offers to hide it)
+            match self.spot_hit(at, cx) {
+                Some(hit) if self.mon.is_home() => super::tray_strip::visible_key(hit, cx).map_or(super::island_menu::Spot::Glass, super::island_menu::Spot::TrayIcon),
+                _ => super::island_menu::Spot::Glass,
+            }
         } else {
             let Some(spot) = self.spot_at(at, true, cx) else { return };
             if spot == super::island_menu::Spot::Status(Status::Volume) {
@@ -615,23 +629,35 @@ impl RightIsland {
     /// What is at `at` (the window's logical px): the empty glass (the "Show desktop" strip counts as glass, and for a right click
     /// `for_menu = true` the tray overflow chevron counts as glass too), one of the island's own symbols, the clock or the bell.
     /// `None` off the glass and on a tray icon (and on the chevron for a left double click, so double-clicking it never minimizes windows).
-    fn spot_at(&self, at: Point<Pixels>, for_menu: bool, cx: &App) -> Option<super::island_menu::Spot> {
-        use super::island_menu::Spot;
+    /// The control under `at`, by its place in [`Self::controls`] (tray cells first).
+    fn spot_hit(&self, at: Point<Pixels>, cx: &App) -> Option<usize> {
+        let (point, height) = self.glass_point(at, cx);
+        let down = (height - rf_win::dock::layout::SIDE_HEIGHT) / 2.0;
+        self.controls(cx).iter().position(|b| point.0 >= b[0] && point.0 < b[0] + b[2] && point.1 >= b[1] + down && point.1 < b[1] + down + b[3])
+    }
+
+    /// `at` (the window's logical px) in dock units from the glass's corner, and the glass's height in them.
+    fn glass_point(&self, at: Point<Pixels>, cx: &App) -> ((f32, f32), f32) {
         let k = super::host::side_size_on(self.mon, cx);
         let [ml, mt, ..] = super::host::insets_on(self.mon, Kind::Right, cx).margins;
         let left_off = if super::host::split_mode(cx) { super::host::split_top_left_width(self.mon, cx) } else { 0.0 };
         let point = ((f32::from(at.x) - ml) / k - left_off, (f32::from(at.y) - mt) / k);
         let point = if super::host::vertical(cx) { (point.1, point.0) } else { point };
+        (point, super::host::side_height_on(self.mon, cx))
+    }
+
+    fn spot_at(&self, at: Point<Pixels>, for_menu: bool, cx: &App) -> Option<super::island_menu::Spot> {
+        use super::island_menu::Spot;
+        let (point, height) = self.glass_point(at, cx);
         if point.0 < 0.0 {
             return Some(Spot::Glass);
         }
-        let (width, height) = (self.wanted_width(cx), super::host::side_height_on(self.mon, cx));
+        let width = self.wanted_width(cx);
         let controls = self.controls(cx);
         if super::empty::side_is_empty(width, height, &controls, point) {
             return Some(Spot::Glass);
         }
-        let down = (height - rf_win::dock::layout::SIDE_HEIGHT) / 2.0;
-        let hit = controls.iter().position(|b| point.0 >= b[0] && point.0 < b[0] + b[2] && point.1 >= b[1] + down && point.1 < b[1] + down + b[3])?;
+        let hit = self.spot_hit(at, cx)?;
         if !self.mon.is_home() {
             return Some(if hit == 0 { Spot::Clock } else { Spot::Bell });
         }
@@ -1253,7 +1279,7 @@ const BUTTON_NAMES: &[(&str, &str)] = &[
     ("easybar-media-play", "Oynat veya duraklat"),
     ("easybar-media-next", "Sonraki parça"),
     ("menubar-brand-btn", "EasyShell ayarları"),
-    ("menubar-fg-app", "Pencereyi küçült veya geri getir"),
+    ("menubar-fg-app", "Pencere menüsü"),
     ("menubar-snap-l", "Sola yasla"),
     ("menubar-snap-r", "Sağa yasla"),
     ("menubar-snap-t", "Üst yarıya yasla"),
@@ -1263,6 +1289,33 @@ const BUTTON_NAMES: &[(&str, &str)] = &[
     ("menubar-snap-pin", "Her zaman üstte"),
     ("dock-awake", "EasyAwake"),
 ];
+
+/// The menu of the program named on the bar: what can be done with the window in front.
+fn window_menu(hwnd: isize, at: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    use crate::fluent_menu::{Item, Menu, MenuIcon};
+    use rf_win::dock::winops::{self, SnapSide};
+    let snap = |label: &'static str, icon: L, side: SnapSide| Item::action(label, MenuIcon::Lucide(icon), move |_, _| winops::snap_window(hwnd, side));
+    let items = vec![
+        Item::action(t!("Simge durumuna küçült"), MenuIcon::Lucide(L::Minus), move |_, _| winops::toggle_minimize_hwnd(hwnd)),
+        snap(t!("Ekranı kapla"), L::Maximize2, SnapSide::Maximize),
+        snap(t!("Sola yasla"), L::PanelLeft, SnapSide::Left),
+        snap(t!("Sağa yasla"), L::PanelRight, SnapSide::Right),
+        snap(t!("Ortala"), L::Square, SnapSide::Center),
+        Item::action(t!("Her zaman üstte"), MenuIcon::Lucide(L::Pin), move |_, cx| {
+            let on = winops::toggle_always_on_top(hwnd);
+            super::osd::show(super::osd::OsdKind::Toggle(L::Pin, "Always on Top", on));
+            cx.refresh_windows();
+        })
+        .checked(winops::is_always_on_top(hwnd)),
+        Item::Separator,
+        Item::action(t!("Kapat"), MenuIcon::Lucide(L::X), move |_, _| {
+            if let Some(w) = winops::WinRef::of(hwnd) {
+                winops::close_window(w);
+            }
+        }),
+    ];
+    crate::fluent_menu::show(Menu { quick: Vec::new(), items }, at, window, cx);
+}
 
 fn button_name(id: u64) -> Option<&'static str> {
     BUTTON_NAMES.iter().find(|(tag, _)| super::hover_anim::key(tag) == id).map(|(_, name)| crate::i18n::t(name))
@@ -2209,8 +2262,7 @@ impl Render for RightIsland {
                         )
                         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                             cx.stop_propagation();
-                            // EasyClip opens Windows' native Clipboard History (Win+V).
-                            rf_win::dock::triggers::clipboard_history();
+                            super::clipboard::toggle(mon, cx);
                         })
                         .child(Icon::new(L::Copy).size(px(13.5)).text_color(bar_icon_col)),
                 );
@@ -2237,6 +2289,13 @@ impl Render for RightIsland {
                         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                             cx.stop_propagation();
                             super::drop_pocket::toggle(mon, cx);
+                        })
+                        // files dragged onto the button are staged without opening the card
+                        .drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(hover))
+                        .on_drop(|paths: &ExternalPaths, _, cx: &mut App| {
+                            if super::drop_pocket::stage(paths.paths(), cx) {
+                                super::osd::show(super::osd::OsdKind::Done(L::FolderOpen, crate::t!("EasyPocket'e eklendi"), true));
+                            }
                         })
                         .child(Icon::new(L::FolderOpen).size(px(13.5)).text_color(if pocket_open {
                             if bar_emperor { rgb(super::look::EMPEROR_GOLD).into() } else { bar_icon_col }
@@ -2652,9 +2711,9 @@ impl Render for RightIsland {
                             .text_size(px(11.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(brand_fg)
-                            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                            .on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, window, cx| {
                                 cx.stop_propagation();
-                                rf_win::dock::winops::toggle_minimize_hwnd(hwnd);
+                                window_menu(hwnd, ev.position, window, cx);
                             })
                             .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(title)),
                     )
@@ -2950,6 +3009,20 @@ impl RightIsland {
     }
 }
 
+/// What the bar says of the event that runs or starts within the hour: "14:30 Standup", short enough for the clock's place.
+fn next_event(events: &[rf_core::ical::Occurrence], now: chrono::NaiveDateTime) -> Option<String> {
+    let (start, event) = events
+        .iter()
+        .filter_map(|e| Some((e.day.and_time(e.time?), e)))
+        .filter(|(start, _)| (-10..=60).contains(&(*start - now).num_minutes()))
+        .min_by_key(|(start, _)| *start)?;
+    let mut name: String = event.summary.trim().chars().take(18).collect();
+    if name.len() < event.summary.trim().len() {
+        name.push('…');
+    }
+    Some(format!("{} {name}", start.format("%H:%M")))
+}
+
 /// Classifies a hit control index on the home right island into its menu spot.
 /// The tray overflow chevron opens the full glass menu on right-click (`for_menu = true`) since it has no right-click action of its
 /// own, while returning `None` for left double-clicks (`for_menu = false`) so rapidly toggling the overflow panel never triggers Show desktop.
@@ -2968,6 +3041,16 @@ fn classify_home_hit(hit: usize, visible_tray: usize, has_chevron: bool, buttons
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_bar_names_the_event_within_the_hour() {
+        let day = chrono::NaiveDate::from_ymd_opt(2026, 12, 26).unwrap();
+        let at = |h, m| chrono::NaiveTime::from_hms_opt(h, m, 0).unwrap();
+        let event = |time, summary: &str| rf_core::ical::Occurrence { day, time, summary: summary.into(), location: String::new() };
+        let list = [event(None, "Holiday"), event(Some(at(17, 0)), "Later"), event(Some(at(14, 30)), "Standup")];
+        assert_eq!(super::next_event(&list, day.and_time(at(14, 0))).as_deref(), Some("14:30 Standup"));
+        assert_eq!(super::next_event(&list, day.and_time(at(12, 0))), None);
+    }
+
     #[test]
     fn a_wheel_notch_over_the_volume_symbol_is_two_percent() {
         assert_eq!(super::volume_after_notches(0.40, 1), 0.42);

@@ -131,6 +131,18 @@ pub fn hide(cx: &mut App) {
     }
 }
 
+/// Unused for a while (`popup_win`): the window goes until the next click.
+fn free(_: isize, cx: &mut App) {
+    if !cx.try_global::<NpHost>().is_some_and(|h| !h.shown) {
+        return;
+    }
+    let host = host_mut(cx);
+    host.hwnd = 0;
+    if let Some(handle) = host.handle.take() {
+        let _ = handle.update(cx, |_, window, _| window.remove_window());
+    }
+}
+
 /// Opens the card at the right end of this monitor's bar (also asked for from the control centre).
 pub(super) fn show(mon: MonId, cx: &mut App) {
     let Some(glass) = host::visible_glass_rect_on(mon, Kind::Right, cx) else { return };
@@ -163,6 +175,7 @@ pub(super) fn show(mon: MonId, cx: &mut App) {
                 card,
                 scale,
                 hide,
+                free,
                 move |window, cx| {
                     let hwnd = crate::look::window::hwnd_of(window);
                     let _ = island::make_popup(hwnd);

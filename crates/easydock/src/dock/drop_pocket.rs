@@ -12,16 +12,16 @@ use gpui_kit::assets::IconName as L;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use rf_win::dock::layout::Rect;
 
+use super::card::{self, Card};
 use super::backdrop::IslandGlass;
-use super::host::{self, Kind, MonId};
-use super::popup_win;
+use super::host::{self, MonId};
 use crate::glass_watch::{self, PopupGlass};
 
 const CARD_W: f32 = 332.0;
 const CARD_H: f32 = 368.0;
 const DRAG_THRESHOLD_PX: f32 = 5.0;
+const MAX_ITEMS: usize = 24;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StagedItem {
@@ -38,7 +38,8 @@ pub struct PocketStore {
 }
 
 impl PocketStore {
-    pub fn add_paths(&mut self, paths: &[PathBuf]) {
+    /// Stages `paths`, newest first. Says whether the limit pushed older items out.
+    pub fn add_paths(&mut self, paths: &[PathBuf]) -> bool {
         for p in paths {
             if self.items.iter().any(|i| i.path.as_ref() == Some(p)) {
                 continue;
@@ -48,7 +49,29 @@ impl PocketStore {
             let detail = p.parent().map(|d| d.display().to_string()).unwrap_or_default();
             self.items.insert(0, StagedItem { id: self.next_id, title, detail, path: Some(p.clone()) });
         }
-        self.items.truncate(24);
+        let over = self.items.len() > MAX_ITEMS;
+        self.items.truncate(MAX_ITEMS);
+        over
+    }
+
+    /// The staged files, one path each, to be kept for the next start.
+    fn save(&self, file: &std::path::Path) {
+        let written = serde_json::to_string(&self.file_paths())
+            .map_err(std::io::Error::from)
+            .and_then(|raw| rf_core::write_atomic(file, raw.as_bytes()));
+        if let Err(e) = written {
+            log::warn!("easypocket: could not be saved: {e}");
+        }
+    }
+
+    fn load(file: &std::path::Path) -> PocketStore {
+        let paths: Vec<PathBuf> = rf_core::read_config(file).ok().and_then(|raw| serde_json::from_str(&raw).ok()).unwrap_or_default();
+        let mut store = PocketStore::default();
+        // (added one by one from the oldest, so that they stand in the order they were in)
+        for p in paths.into_iter().rev() {
+            store.add_paths(&[p]);
+        }
+        store
     }
 
     pub fn add_text(&mut self, text: String) {
@@ -64,7 +87,7 @@ impl PocketStore {
             detail: format!("Text · {} chars", trimmed.chars().count()),
             path: None,
         });
-        self.items.truncate(24);
+        self.items.truncate(MAX_ITEMS);
     }
 
     pub fn remove(&mut self, id: u64) {
@@ -78,7 +101,7 @@ impl PocketStore {
     /// Puts cleared items back, after what was dropped in since.
     pub fn restore(&mut self, gone: Vec<StagedItem>) {
         self.items.extend(gone);
-        self.items.truncate(24);
+        self.items.truncate(MAX_ITEMS);
     }
 
     pub fn items(&self) -> &[StagedItem] {
@@ -97,12 +120,43 @@ pub(crate) fn drag_crossed(from: (f32, f32), to: (f32, f32)) -> bool {
     (dx * dx + dy * dy).sqrt() >= DRAG_THRESHOLD_PX
 }
 
-struct PocketHost {
-    handle: WindowHandle<PocketView>,
-    shown: bool,
+/// What is staged: kept while EasyShell runs and written to a file at every change.
+struct Pocket(PocketStore);
+
+impl Global for Pocket {}
+
+fn pocket_file() -> Option<PathBuf> {
+    let dir = dirs::config_dir()?.join("rustyfiles");
+    let _ = std::fs::create_dir_all(&dir);
+    Some(dir.join("pocket.json"))
 }
 
-impl Global for PocketHost {}
+fn pocket(cx: &mut App) -> &PocketStore {
+    if !cx.has_global::<Pocket>() {
+        cx.set_global(Pocket(pocket_file().map(|f| PocketStore::load(&f)).unwrap_or_default()));
+    }
+    &cx.global::<Pocket>().0
+}
+
+fn change<R>(cx: &mut App, f: impl FnOnce(&mut PocketStore) -> R) -> R {
+    pocket(cx);
+    let store = &mut cx.global_mut::<Pocket>().0;
+    let out = f(store);
+    if let Some(file) = pocket_file() {
+        store.save(&file);
+    }
+    cx.refresh_windows();
+    out
+}
+
+/// Stages dropped files (on the card or on the bar's button), and says so when the limit pushed some out.
+pub fn stage(paths: &[PathBuf], cx: &mut App) -> bool {
+    let over = change(cx, |s| s.add_paths(paths));
+    if over {
+        super::osd::failed(t!("EasyPocket dolu"), t!("en eskiler çıkarıldı (en çok 24)"));
+    }
+    !over
+}
 
 struct PocketPress {
     id: Option<u64>,
@@ -117,7 +171,6 @@ struct PocketView {
     popup: Option<PopupGlass>,
     _watch: Option<Task<()>>,
     open: bool,
-    store: PocketStore,
     press: Option<PocketPress>,
     dragging: bool,
     focus: FocusHandle,
@@ -132,7 +185,6 @@ impl PocketView {
             popup: None,
             _watch: None,
             open: false,
-            store: PocketStore::default(),
             press: None,
             dragging: false,
             focus: cx.focus_handle(),
@@ -182,7 +234,7 @@ impl PocketView {
         }
         let existing: Vec<PathBuf> = files.into_iter().filter(|p| p.exists()).collect();
         if existing.is_empty() {
-            super::osd::show(super::osd::OsdKind::Done(L::Copy, "File Not Found", false));
+            super::osd::show(super::osd::OsdKind::Done(L::Copy, t!("Dosya bulunamadı"), false));
             return;
         }
         self.dragging = true;
@@ -206,15 +258,15 @@ impl PocketView {
                 if let Ok(Ok(effect)) = res {
                     if (effect & 1) != 0 {
                         let msg = if count == 1 {
-                            "Copied from EasyPocket"
+                            t!("EasyPocket'ten kopyalandı")
                         } else {
-                            "Copied Files from EasyPocket"
+                            t!("Dosyalar EasyPocket'ten kopyalandı")
                         };
                         super::osd::show(super::osd::OsdKind::Done(L::Copy, msg, true));
                     }
                 } else if let Ok(Err(e)) = res {
                     log::warn!("easypocket copy drag failed: {e}");
-                    super::osd::show(super::osd::OsdKind::Done(L::Copy, "Copy Drag Failed", false));
+                    super::osd::show(super::osd::OsdKind::Done(L::Copy, t!("Sürükleyerek kopyalanamadı"), false));
                 }
                 cx.notify();
             });
@@ -268,8 +320,7 @@ impl Render for PocketView {
         let text = pal.text().hsla();
         let secondary = pal.text_secondary().hsla();
         let field: Hsla = if dark { rgba(0xFFFFFF12).into() } else { rgba(0x00000009).into() };
-        let btn_bg: Hsla = if dark { rgba(0xFFFFFF18).into() } else { rgba(0x0000000E).into() };
-        let btn_hover: Hsla = if dark { rgba(0xFFFFFF30).into() } else { rgba(0x0000001C).into() };
+        let (btn_bg, btn_hover) = card::buttons(dark);
         let row_hover: Hsla = if dark { rgba(0xFFFFFF22).into() } else { rgba(0x00000014).into() };
         let drop_hover: Hsla = if dark { rgba(0xFFFFFF1E).into() } else { rgba(0x00000010).into() };
         let sep = if emperor { Hsla { a: 0.45, ..gold } } else { pal.separator().hsla() };
@@ -278,8 +329,9 @@ impl Render for PocketView {
         let del_hover_bg: Hsla = rgba(0xEF444434).into();
         let del_hover_fg: Hsla = rgb(0xF87171).into();
 
-        let items = self.store.items().to_vec();
-        let all_files = self.store.file_paths();
+        let store = pocket(cx);
+        let items = store.items().to_vec();
+        let all_files = store.file_paths();
         let file_count = all_files.len();
         let dragging = self.dragging;
 
@@ -301,8 +353,8 @@ impl Render for PocketView {
             .border_color(if emperor { gold } else { sep })
             .text_color(text)
             .drag_over::<ExternalPaths>(move |s, _, _, _| s.border_color(accent).bg(drop_hover))
-            .on_drop(cx.listener(|me, paths: &ExternalPaths, _, cx| {
-                me.store.add_paths(paths.paths());
+            .on_drop(cx.listener(|_, paths: &ExternalPaths, _, cx| {
+                stage(paths.paths(), cx);
                 cx.notify();
             }))
             .on_mouse_move(cx.listener(|me, ev: &MouseMoveEvent, _, cx| {
@@ -328,7 +380,7 @@ impl Render for PocketView {
                                 super::actions::open_in_explorer(first, true);
                             } else if let Some(txt) = p.fallback_text {
                                 rf_win::sysstatus::clipboard::copy_text_to_clipboard(&txt);
-                                super::osd::show(super::osd::OsdKind::Done(L::Copy, "Copied from EasyPocket", true));
+                                super::osd::show(super::osd::OsdKind::Done(L::Copy, t!("EasyPocket'ten kopyalandı"), true));
                             }
                         }
                     }
@@ -390,7 +442,7 @@ impl Render for PocketView {
                                             });
                                         }))
                                         .child(Icon::new(L::Copy).size(px(10.0)).text_color(accent))
-                                        .child("Drag All"),
+                                        .child(t!("Tümünü sürükle")),
                                 )
                             })
                             .when(!items.is_empty(), |d| {
@@ -408,19 +460,15 @@ impl Render for PocketView {
                                         .text_color(secondary)
                                         .cursor_pointer()
                                         .hover(move |s| s.bg(btn_hover).border_color(sep).text_color(text))
-                                        .on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| {
+                                        .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| {
                                             cx.stop_propagation();
-                                            let gone = me.store.clear();
-                                            let pocket = cx.weak_entity();
+                                            let gone = change(cx, PocketStore::clear);
                                             super::osd::offer_undo(cx, L::Trash, t!("Cep boşaltıldı"), move |cx| {
-                                                let _ = pocket.update(cx, |me, cx| {
-                                                    me.store.restore(gone);
-                                                    cx.notify();
-                                                });
+                                                change(cx, |s| s.restore(gone));
                                             });
                                             cx.notify();
                                         }))
-                                        .child("Clear"),
+                                        .child(t!("Temizle")),
                                 )
                             }),
                     ),
@@ -447,12 +495,12 @@ impl Render for PocketView {
                                 .border_1()
                                 .border_color(sep_soft)
                                 .child(Icon::new(L::Download).size(px(22.0)).text_color(accent))
-                                .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child("Drop files or folders here"))
+                                .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child(t!("Dosya veya klasörleri buraya bırakın")))
                                 .child(
                                     div()
                                         .text_size(px(11.0))
                                         .text_color(secondary)
-                                        .child("Drag out to any folder to copy — never cuts"),
+                                        .child(t!("Kopyalamak için bir klasöre sürükleyin — asla taşımaz")),
                                 ),
                         )
                     })
@@ -512,7 +560,7 @@ impl Render for PocketView {
                                         .text_size(px(11.0))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(accent)
-                                        .child("COPY"),
+                                        .child(t!("KOPYA")),
                                 )
                             })
                             .child(
@@ -530,7 +578,7 @@ impl Render for PocketView {
                                     .on_mouse_down(MouseButton::Left, cx.listener(move |me, _, _, cx| {
                                         cx.stop_propagation();
                                         me.press = None;
-                                        me.store.remove(id);
+                                        change(cx, |s| s.remove(id));
                                         cx.notify();
                                     }))
                                     .child(Icon::new(L::X).size(px(11.0))),
@@ -556,100 +604,69 @@ impl Render for PocketView {
                                         .text_size(px(11.0))
                                         .text_color(secondary)
                                         .child(if dragging {
-                                            "Drop into any folder to copy..."
+                                            t!("Kopyalamak için bir klasöre bırakın...")
                                         } else {
-                                            "Drag to any folder to copy · click to reveal"
+                                            t!("Kopyalamak için sürükleyin · göstermek için tıklayın")
                                         }),
                                 ),
                         ),
                 )
             })
-            .into_any_element()
+            .map(|el| card::appear::<PocketView>(el, cx))
     }
 }
 
 pub fn is_open(cx: &App) -> bool {
-    cx.try_global::<PocketHost>().is_some_and(|s| s.shown)
+    card::shown::<PocketView>(cx)
 }
 
 pub fn toggle(mon: MonId, cx: &mut App) {
-    if cx.try_global::<PocketHost>().is_some_and(|s| s.shown) {
-        dismiss(cx);
-        return;
-    }
-    let Some(near) = host::visible_glass_rect_on(mon, Kind::Right, cx) else { return };
-    let Some((scale, work)) = host::monitor_work(cx) else { return };
-    let dark = host::is_dark(cx);
-    let edge = host::dock_edge(cx);
-    let cw = (CARD_W * scale).round() as i32;
-    let ch = (CARD_H * scale).round() as i32;
-    let gap = (8.0 * scale).round() as i32;
-    let left = (near.right - cw).clamp(work.left + gap, (work.right - gap - cw).max(work.left));
-    let top = match edge {
-        rf_win::dock::layout::DockEdge::Top => (near.bottom + gap).min((work.bottom - gap - ch).max(work.top)),
-        _ => (near.top - gap - ch).clamp(work.top + gap, (work.bottom - gap - ch).max(work.top)),
-    };
-    let r = Rect::from_xywh(left, top, cw.max(1), ch.max(1));
-
-    if !cx.has_global::<PocketHost>() {
-        let Some(island) = host::island_glass(Kind::Right, cx) else { return };
-        let Some(handle) = popup_win::open_hidden(
-            (CARD_W, CARD_H),
-            cx.primary_display().map(|d| d.id()),
-            r,
-            scale,
-            dismiss,
-            move |window, cx| PocketView::new(crate::look::window::hwnd_of(window), island, cx),
-            cx,
-        ) else {
-            return;
-        };
-        cx.set_global(PocketHost { handle, shown: false });
-    }
-    let handle = cx.global::<PocketHost>().handle;
-    let _ = handle.update(cx, |v, window, cx| {
-        v.open(dark, cx);
-        window.focus(&v.focus, cx);
-    });
-    cx.global_mut::<PocketHost>().shown = true;
-    cx.refresh_windows();
-    let hwnd = handle.update(cx, |_, window, _| crate::look::window::hwnd_of(window)).unwrap_or(0);
-    if hwnd != 0 {
-        host::on_message_loop(cx, move || {
-            let _ = rf_win::dock::island::place(hwnd, r);
-            rf_win::dock::island::set_visible(hwnd, true);
-        });
-    }
+    card::toggle::<PocketView>(mon, cx);
 }
 
 pub fn dismiss(cx: &mut App) {
-    if !cx.try_global::<PocketHost>().is_some_and(|s| s.shown) {
-        return;
-    }
-    let handle = cx.global::<PocketHost>().handle;
-    let _ = handle.update(cx, |v, _, cx| v.close(cx));
-    cx.global_mut::<PocketHost>().shown = false;
-    cx.refresh_windows();
-    let hwnd = handle.update(cx, |_, window, _| crate::look::window::hwnd_of(window)).unwrap_or(0);
-    if hwnd != 0 {
-        host::on_message_loop(cx, move || rf_win::dock::island::set_visible(hwnd, false));
-    }
+    card::dismiss::<PocketView>(cx);
 }
 
 pub fn stop(cx: &mut App) {
-    if cx.has_global::<PocketHost>() {
-        let s = cx.remove_global::<PocketHost>();
-        let _ = s.handle.update(cx, |_, window, _| window.remove_window());
-    }
+    card::stop::<PocketView>(cx);
 }
 
 pub fn window_ids(cx: &App) -> Vec<WindowId> {
-    cx.try_global::<PocketHost>().map(|s| vec![s.handle.window_id()]).unwrap_or_default()
+    card::window_ids::<PocketView>(cx)
+}
+
+impl Card for PocketView {
+    const SIZE: (f32, f32) = (CARD_W, CARD_H);
+    const TYPES: bool = false;
+    fn make(hwnd: isize, island: Rc<RefCell<IslandGlass>>, _window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::new(hwnd, island, cx)
+    }
+    fn opened(&mut self, dark: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.open(dark, cx);
+        window.focus(&self.focus, cx);
+    }
+    fn closed(&mut self, cx: &mut Context<Self>) {
+        self.close(cx);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{PocketStore, drag_crossed};
+
+    #[test]
+    fn staged_files_are_kept_in_order_and_the_limit_is_said() {
+        let file = std::env::temp_dir().join(format!("easyshell-pocket-{}.json", std::process::id()));
+        let mut s = PocketStore::default();
+        let paths: Vec<std::path::PathBuf> = (0..24).map(|i| format!(r"C:\x\{i}.txt").into()).collect();
+        assert!(!s.add_paths(&paths), "24 fit");
+        assert!(s.add_paths(&[r"C:\x\new.txt".into()]), "one more pushes the oldest out");
+        s.save(&file);
+        assert_eq!(PocketStore::load(&file).file_paths(), s.file_paths());
+        let _ = std::fs::remove_file(&file);
+        assert!(PocketStore::load(&file).items().is_empty());
+    }
     use std::path::PathBuf;
 
     #[test]

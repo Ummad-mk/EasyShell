@@ -19572,5 +19572,2435 @@
   "key": "{n} dk",
   "tr": "{n} dk",
   "en": "{n} min"
+ },
+ {
+  "id": "d19039c6",
+  "key": "Wi-Fi bağlantısı kurulamadı",
+  "tr": "Wi-Fi bağlantısı kurulamadı",
+  "en": "Could not connect to Wi-Fi"
+ },
+ {
+  "id": "b069f1c1",
+  "key": "Wi-Fi bağlantısı kesilemedi",
+  "tr": "Wi-Fi bağlantısı kesilemedi",
+  "en": "Could not disconnect from Wi-Fi"
+ },
+ {
+  "id": "367a0563",
+  "key": "Kopyalamak için Enter",
+  "tr": "Kopyalamak için Enter",
+  "en": "Press Enter to copy"
+ },
+ {
+  "id": "f6f5654c",
+  "key": "Uygulama, ayar ya da web'de ara",
+  "tr": "Uygulama, ayar ya da web'de ara",
+  "en": "Search apps, settings or the web"
+ },
+ {
+  "id": "aa7b36c0",
+  "key": "Uygulama listesi okunamadı.",
+  "tr": "Uygulama listesi okunamadı.",
+  "en": "The list of apps could not be read."
+ },
+ {
+  "id": "88a3000f",
+  "key": "Küçültülmüş",
+  "tr": "Küçültülmüş",
+  "en": "Minimised"
+ },
+ {
+  "id": "04f937bc",
+  "key": "+{n} pencere daha",
+  "tr": "+{n} pencere daha",
+  "en": "+{n} more"
+ },
+ {
+  "id": "d223cd39",
+  "key": "Görüntü kaydedildi",
+  "tr": "Görüntü kaydedildi",
+  "en": "Image saved"
+ },
+ {
+  "id": "6bdfade1",
+  "key": "Klasörü aç",
+  "tr": "Klasörü aç",
+  "en": "Open folder"
+ },
+ {
+  "id": "d5986c83",
+  "key": "az önce",
+  "tr": "az önce",
+  "en": "just now"
+ },
+ {
+  "id": "153f349d",
+  "key": "{n} sa",
+  "tr": "{n} sa",
+  "en": "{n} h"
+ },
+ {
+  "id": "2bea7c8a",
+  "key": "{n} g",
+  "tr": "{n} g",
+  "en": "{n} d"
+ },
+ {
+  "id": "886f2d2a",
+  "key": "Geçmişten kopyalandı",
+  "tr": "Geçmişten kopyalandı",
+  "en": "Copied from history"
+ },
+ {
+  "id": "5dcee2c0",
+  "key": "Geçmişte ara",
+  "tr": "Geçmişte ara",
+  "en": "Search history"
+ },
+ {
+  "id": "d15a6379",
+  "key": "Pano geçmişi boş",
+  "tr": "Pano geçmişi boş",
+  "en": "Clipboard history is empty"
+ },
+ {
+  "id": "7d42b9fd",
+  "key": "Eşleşen yok",
+  "tr": "Eşleşen yok",
+  "en": "No matches"
+ },
+ {
+  "id": "2cc07862",
+  "key": "Gizlilik korumalı geçmiş",
+  "tr": "Gizlilik korumalı geçmiş",
+  "en": "Privacy-safe history"
+ },
+ {
+  "id": "8362b0af",
+  "key": "Sabitler",
+  "tr": "Sabitler",
+  "en": "Pins"
+ },
+ {
+  "id": "dfc02ec4",
+  "key": "Kopyalanan metin",
+  "tr": "Kopyalanan metin",
+  "en": "Copied text"
+ },
+ {
+  "id": "3a88a3e9",
+  "key": "EasyPocket dolu",
+  "tr": "EasyPocket dolu",
+  "en": "EasyPocket is full"
+ },
+ {
+  "id": "d95bec2c",
+  "key": "en eskiler çıkarıldı (en çok 24)",
+  "tr": "en eskiler çıkarıldı (en çok 24)",
+  "en": "the oldest were removed (24 at most)"
+ },
+ {
+  "id": "2ce17b35",
+  "key": "EasyPocket'e eklendi",
+  "tr": "EasyPocket'e eklendi",
+  "en": "Added to EasyPocket"
+ },
+ {
+  "id": "dcbc0884",
+  "key": "Daha az",
+  "tr": "Daha az",
+  "en": "Show less"
+ },
+ {
+  "id": "9f5921ef",
+  "key": "Daha fazla",
+  "tr": "Daha fazla",
+  "en": "Show more"
+ },
+ {
+  "id": "98b74fb1",
+  "key": "Bu programın bildirimlerini kaldır",
+  "tr": "Bu programın bildirimlerini kaldır",
+  "en": "Clear this app's notifications"
+ },
+ {
+  "id": "6e13d67c",
+  "key": "Pencere menüsü",
+  "tr": "Pencere menüsü",
+  "en": "Window menu"
+ },
+ {
+  "id": "1b9751ca",
+  "key": "Simge durumuna küçült",
+  "tr": "Simge durumuna küçült",
+  "en": "Minimise"
+ },
+ {
+  "id": "f40f4a3b",
+  "key": "Üzerindeki dosyalar hâlâ açık",
+  "tr": "Üzerindeki dosyalar hâlâ açık",
+  "en": "Files on it are still open"
+ },
+ {
+  "id": "7379afd4",
+  "key": "Bir program kullanıyor",
+  "tr": "Bir program kullanıyor",
+  "en": "A program is using it"
+ },
+ {
+  "id": "d561d1eb",
+  "key": "Bir Windows hizmeti kullanıyor",
+  "tr": "Bir Windows hizmeti kullanıyor",
+  "en": "A Windows service is using it"
+ },
+ {
+  "id": "8dfe8a12",
+  "key": "Sürücü yazılımı izin vermedi",
+  "tr": "Sürücü yazılımı izin vermedi",
+  "en": "A driver did not allow it"
+ },
+ {
+  "id": "df57f84c",
+  "key": "Çıkarmak için izin yok",
+  "tr": "Çıkarmak için izin yok",
+  "en": "No permission to remove it"
+ },
+ {
+  "id": "2b7b9cfc",
+  "key": "Aygıtı şimdi çıkarabilirsiniz",
+  "tr": "Aygıtı şimdi çıkarabilirsiniz",
+  "en": "It is safe to remove the drive"
+ },
+ {
+  "id": "69e608ed",
+  "key": "Hızlı ayarlar",
+  "tr": "Hızlı ayarlar",
+  "en": "Quick Settings"
+ },
+ {
+  "id": "bf68cb63",
+  "key": "Ekranı kilitle",
+  "tr": "Ekranı kilitle",
+  "en": "Lock Screen"
+ },
+ {
+  "id": "92c2dbf0",
+  "key": "Ekranı uyut",
+  "tr": "Ekranı uyut",
+  "en": "Sleep Display"
+ },
+ {
+  "id": "85e07018",
+  "key": "Sıfırlamak için yine tıklayın",
+  "tr": "Sıfırlamak için yine tıklayın",
+  "en": "Click again to reset"
+ },
+ {
+  "id": "ee844bec",
+  "key": "Varsayılanlara dön",
+  "tr": "Varsayılanlara dön",
+  "en": "Reset Defaults"
+ },
+ {
+  "id": "5d6c8db9",
+  "key": "Son sıfırlamayı geri al",
+  "tr": "Son sıfırlamayı geri al",
+  "en": "Undo Last Reset"
+ },
+ {
+  "id": "e441cb41",
+  "key": "EasyShell ayarlarını sıfırla",
+  "tr": "EasyShell ayarlarını sıfırla",
+  "en": "Reset EasyShell Settings"
+ },
+ {
+  "id": "a981ca9f",
+  "key": "Tema, düzen, araçlar, köşeler ve hareket varsayılana döner. Hava durumu şehri, takvim bağlantısı ve sabitlenenler kalır.",
+  "tr": "Tema, düzen, araçlar, köşeler ve hareket varsayılana döner. Hava durumu şehri, takvim bağlantısı ve sabitlenenler kalır.",
+  "en": "Theme, layout, widgets, corners and motion go back to defaults. Weather city, calendar link and pins stay."
+ },
+ {
+  "id": "85867f65",
+  "key": "Dock çalışıyor",
+  "tr": "Dock çalışıyor",
+  "en": "The dock is running"
+ },
+ {
+  "id": "27cfc02c",
+  "key": "Dock çalışmıyor",
+  "tr": "Dock çalışmıyor",
+  "en": "The dock is not running"
+ },
+ {
+  "id": "829eebdf",
+  "key": "Kayıtta yok",
+  "tr": "Kayıtta yok",
+  "en": "Not in the log"
+ },
+ {
+  "id": "db9626bb",
+  "key": "hava durumu şehri",
+  "tr": "hava durumu şehri",
+  "en": "weather city"
+ },
+ {
+  "id": "270f4a51",
+  "key": "takvim bağlantısı",
+  "tr": "takvim bağlantısı",
+  "en": "calendar link"
+ },
+ {
+  "id": "629e9dc2",
+  "key": "Windows ile başlatma",
+  "tr": "Windows ile başlatma",
+  "en": "start with Windows"
+ },
+ {
+  "id": "d1cb6eb7",
+  "key": "Eksik yok",
+  "tr": "Eksik yok",
+  "en": "Nothing left"
+ },
+ {
+  "id": "cfcd55a6",
+  "key": "Son uyanma",
+  "tr": "Son uyanma",
+  "en": "Last wake"
+ },
+ {
+  "id": "259bdb05",
+  "key": "Son çökme",
+  "tr": "Son çökme",
+  "en": "Last crash"
+ },
+ {
+  "id": "473c841e",
+  "key": "Kurulumda kalan",
+  "tr": "Kurulumda kalan",
+  "en": "Setup left"
+ },
+ {
+  "id": "a6ca45ee",
+  "key": "Etkin",
+  "tr": "Etkin",
+  "en": "Active"
+ },
+ {
+  "id": "d20fa1f9",
+  "key": "Masaüstünde",
+  "tr": "Masaüstünde",
+  "en": "On the desktop"
+ },
+ {
+  "id": "5c6fd474",
+  "key": "Bildirim çekmecesinde",
+  "tr": "Bildirim çekmecesinde",
+  "en": "In the notification drawer"
+ },
+ {
+  "id": "4bb9762f",
+  "key": "Bu bilgisayarda yok",
+  "tr": "Bu bilgisayarda yok",
+  "en": "Not on this PC"
+ },
+ {
+  "id": "2c40f782",
+  "key": "Kabuğun durumu",
+  "tr": "Kabuğun durumu",
+  "en": "State of the shell"
+ },
+ {
+  "id": "4bb5e9cc",
+  "key": "Dock, son uyanma, son çökme ve kalan kurulum",
+  "tr": "Dock, son uyanma, son çökme ve kalan kurulum",
+  "en": "Dock, last wake, last crash and setup left"
+ },
+ {
+  "id": "b4c8be2f",
+  "key": "Canlı önizleme",
+  "tr": "Canlı önizleme",
+  "en": "Live preview"
+ },
+ {
+  "id": "0f10a288",
+  "key": "Masaüstünün küçük bir görünümü",
+  "tr": "Masaüstünün küçük bir görünümü",
+  "en": "A small picture of the desktop"
+ },
+ {
+  "id": "167d5d24",
+  "key": "Hazır düzenler",
+  "tr": "Hazır düzenler",
+  "en": "Presets"
+ },
+ {
+  "id": "172c72e6",
+  "key": "Tek tıkla masaüstü düzeni (preset, minimal, pil)",
+  "tr": "Tek tıkla masaüstü düzeni (preset, minimal, pil)",
+  "en": "One click desktop layout (preset, minimal, battery saver)"
+ },
+ {
+  "id": "877d2c8e",
+  "key": "Malzeme",
+  "tr": "Malzeme",
+  "en": "Material"
+ },
+ {
+  "id": "420ecf11",
+  "key": "Cam, akrilik, düz veya altın yüzey",
+  "tr": "Cam, akrilik, düz veya altın yüzey",
+  "en": "Liquid glass, acrylic, solid or gold surface"
+ },
+ {
+  "id": "eba098b8",
+  "key": "Kabuk teması",
+  "tr": "Kabuk teması",
+  "en": "Shell theme"
+ },
+ {
+  "id": "7a77af58",
+  "key": "Dock ve açılır pencereler için renk teması",
+  "tr": "Dock ve açılır pencereler için renk teması",
+  "en": "Colour theme of the dock and pop-ups"
+ },
+ {
+  "id": "6cc27879",
+  "key": "Hub teması",
+  "tr": "Hub teması",
+  "en": "Hub window theme"
+ },
+ {
+  "id": "929e7d17",
+  "key": "Yalnız bu pencere",
+  "tr": "Yalnız bu pencere",
+  "en": "This window only"
+ },
+ {
+  "id": "ff584686",
+  "key": "Arayüzün dili",
+  "tr": "Arayüzün dili",
+  "en": "Language of the interface"
+ },
+ {
+  "id": "b2327b40",
+  "key": "Cam saydamlığı",
+  "tr": "Cam saydamlığı",
+  "en": "Glass opacity"
+ },
+ {
+  "id": "2734023b",
+  "key": "Saydam ve akrilik yüzeylerin yoğunluğu",
+  "tr": "Saydam ve akrilik yüzeylerin yoğunluğu",
+  "en": "Tint of translucent and acrylic surfaces"
+ },
+ {
+  "id": "256160bb",
+  "key": "Üzerine gelince simgeler ne kadar büyür",
+  "tr": "Üzerine gelince simgeler ne kadar büyür",
+  "en": "How much icons grow under the pointer"
+ },
+ {
+  "id": "eb18c987",
+  "key": "Uyarlanan karşıtlık",
+  "tr": "Uyarlanan karşıtlık",
+  "en": "Adaptive contrast"
+ },
+ {
+  "id": "8ac856ac",
+  "key": "Yazı rengi arkadaki görüntüye uyar",
+  "tr": "Yazı rengi arkadaki görüntüye uyar",
+  "en": "Text follows the brightness behind it"
+ },
+ {
+  "id": "d8ba3b12",
+  "key": "Düz yüzey",
+  "tr": "Düz yüzey",
+  "en": "Solid surfaces"
+ },
+ {
+  "id": "2b8a57dc",
+  "key": "Canlı bulanıklık olmadan düz dolgu",
+  "tr": "Canlı bulanıklık olmadan düz dolgu",
+  "en": "No live blur, a plain fill"
+ },
+ {
+  "id": "cce42d0d",
+  "key": "Hareket",
+  "tr": "Hareket",
+  "en": "Motion"
+ },
+ {
+  "id": "5422cf79",
+  "key": "Tüm hareketler (yay, geçiş)",
+  "tr": "Tüm hareketler (yay, geçiş)",
+  "en": "All motion (springs, fades)"
+ },
+ {
+  "id": "f859e072",
+  "key": "Açılma süresi",
+  "tr": "Açılma süresi",
+  "en": "Opening time"
+ },
+ {
+  "id": "474bf236",
+  "key": "Panellerin açılma hareketi (yay)",
+  "tr": "Panellerin açılma hareketi (yay)",
+  "en": "How long panels take to open (spring)"
+ },
+ {
+  "id": "a8cb9635",
+  "key": "Kapanma süresi",
+  "tr": "Kapanma süresi",
+  "en": "Closing time"
+ },
+ {
+  "id": "28ccf0eb",
+  "key": "Panellerin kapanma hareketi (yay)",
+  "tr": "Panellerin kapanma hareketi (yay)",
+  "en": "How long panels take to close (spring)"
+ },
+ {
+  "id": "b151030e",
+  "key": "Yay zıplaması",
+  "tr": "Yay zıplaması",
+  "en": "Spring bounce"
+ },
+ {
+  "id": "35e6837a",
+  "key": "0 düz hareket, 25 en çok zıplama",
+  "tr": "0 düz hareket, 25 en çok zıplama",
+  "en": "0 is smooth, 25 bounces most"
+ },
+ {
+  "id": "520b12f3",
+  "key": "Üzerine gelme hızı",
+  "tr": "Üzerine gelme hızı",
+  "en": "Hover speed"
+ },
+ {
+  "id": "a6ac2ef1",
+  "key": "Simge büyümesinin süresi",
+  "tr": "Simge büyümesinin süresi",
+  "en": "How long an icon takes to grow"
+ },
+ {
+  "id": "86d83288",
+  "key": "Çalışma düzeni",
+  "tr": "Çalışma düzeni",
+  "en": "Layout"
+ },
+ {
+  "id": "512b3b3e",
+  "key": "EasyBar ve kenar paneli veya klasik dock",
+  "tr": "EasyBar ve kenar paneli veya klasik dock",
+  "en": "EasyBar with edge panel, or the classic dock"
+ },
+ {
+  "id": "f05c19dc",
+  "key": "EasyBar (tam genişlik)",
+  "tr": "EasyBar (tam genişlik)",
+  "en": "EasyBar (full width)"
+ },
+ {
+  "id": "f2127424",
+  "key": "Yüzen hap yerine ekranın üstünde çubuk",
+  "tr": "Yüzen hap yerine ekranın üstünde çubuk",
+  "en": "A bar along the top instead of the floating pill"
+ },
+ {
+  "id": "46726fc0",
+  "key": "Çubuktaki parçalar",
+  "tr": "Çubuktaki parçalar",
+  "en": "What is on the bar"
+ },
+ {
+  "id": "3be8f670",
+  "key": "Açıp kapatmak için tıklayın",
+  "tr": "Açıp kapatmak için tıklayın",
+  "en": "Click a part to show or hide it"
+ },
+ {
+  "id": "c194212e",
+  "key": "Çubuk boyutu",
+  "tr": "Çubuk boyutu",
+  "en": "Bar size"
+ },
+ {
+  "id": "55395d48",
+  "key": "%50 ile %150 arası",
+  "tr": "%50 ile %150 arası",
+  "en": "From 50% to 150%"
+ },
+ {
+  "id": "b67df775",
+  "key": "Çubuk teması",
+  "tr": "Çubuk teması",
+  "en": "Bar theme"
+ },
+ {
+  "id": "1fa6d9e9",
+  "key": "Çubuğa ayrı tema, veya kabuğu izle",
+  "tr": "Çubuğa ayrı tema, veya kabuğu izle",
+  "en": "Its own theme, or follow the shell"
+ },
+ {
+  "id": "eac170f4",
+  "key": "Çubuk saydamlığı",
+  "tr": "Çubuk saydamlığı",
+  "en": "Bar opacity"
+ },
+ {
+  "id": "54c467e6",
+  "key": "Yalnız çubuğun saydamlığı",
+  "tr": "Yalnız çubuğun saydamlığı",
+  "en": "The bar's own opacity"
+ },
+ {
+  "id": "0c5482c5",
+  "key": "Hapın boştaki hali",
+  "tr": "Hapın boştaki hali",
+  "en": "Idle pill"
+ },
+ {
+  "id": "e25ff616",
+  "key": "Uyarlanır",
+  "tr": "Uyarlanır",
+  "en": "Adaptive"
+ },
+ {
+  "id": "8cbd8e16",
+  "key": "Saat hapı",
+  "tr": "Saat hapı",
+  "en": "Clock pill"
+ },
+ {
+  "id": "2e9bcee7",
+  "key": "Kenar şeridi",
+  "tr": "Kenar şeridi",
+  "en": "Edge strip"
+ },
+ {
+  "id": "9c368150",
+  "key": "Hap genişliği",
+  "tr": "Hap genişliği",
+  "en": "Pill width"
+ },
+ {
+  "id": "5385bdf0",
+  "key": "Üstteki hapın boştaki genişliği",
+  "tr": "Üstteki hapın boştaki genişliği",
+  "en": "Width of the top pill when idle"
+ },
+ {
+  "id": "61e96f89",
+  "key": "Hap yüksekliği",
+  "tr": "Hap yüksekliği",
+  "en": "Pill height"
+ },
+ {
+  "id": "95900569",
+  "key": "Üstteki hapın boştaki yüksekliği",
+  "tr": "Üstteki hapın boştaki yüksekliği",
+  "en": "Height of the top pill when idle"
+ },
+ {
+  "id": "5bb9d894",
+  "key": "Saniyeyi göster",
+  "tr": "Saniyeyi göster",
+  "en": "Show clock seconds"
+ },
+ {
+  "id": "94d2e09a",
+  "key": "Boştaki hapta EasyStats",
+  "tr": "Boştaki hapta EasyStats",
+  "en": "EasyStats in the idle pill"
+ },
+ {
+  "id": "5b131515",
+  "key": "Çubuğun ucunda tıklama alanı",
+  "tr": "Çubuğun ucunda tıklama alanı",
+  "en": "A click zone at the end of the bar"
+ },
+ {
+  "id": "ee709be4",
+  "key": "Simgeler ve aralıklar, %50 ile %150 arası",
+  "tr": "Simgeler ve aralıklar, %50 ile %150 arası",
+  "en": "Icons and spacing, from 50% to 150%"
+ },
+ {
+  "id": "8726da53",
+  "key": "Klasik dock kenarı",
+  "tr": "Klasik dock kenarı",
+  "en": "Classic dock edge"
+ },
+ {
+  "id": "7dafeffc",
+  "key": "Alt",
+  "tr": "Alt",
+  "en": "Bottom"
+ },
+ {
+  "id": "58db52c8",
+  "key": "Sağ",
+  "tr": "Sağ",
+  "en": "Right"
+ },
+ {
+  "id": "a3bc2d73",
+  "key": "Kenar panelinin yanı",
+  "tr": "Kenar panelinin yanı",
+  "en": "Edge panel side"
+ },
+ {
+  "id": "44c0d541",
+  "key": "Sol",
+  "tr": "Sol",
+  "en": "Left"
+ },
+ {
+  "id": "aac76874",
+  "key": "Açık uygulamalar",
+  "tr": "Açık uygulamalar",
+  "en": "Running apps"
+ },
+ {
+  "id": "3601b24b",
+  "key": "Hangi dock hangi pencereleri gösterir",
+  "tr": "Hangi dock hangi pencereleri gösterir",
+  "en": "Which dock shows which windows"
+ },
+ {
+  "id": "5a75318d",
+  "key": "Tüm docklar",
+  "tr": "Tüm docklar",
+  "en": "All docks"
+ },
+ {
+  "id": "2b7b3604",
+  "key": "Pencerenin ekranı",
+  "tr": "Pencerenin ekranı",
+  "en": "The window's screen"
+ },
+ {
+  "id": "f8aa1310",
+  "key": "Ana ekran hepsini",
+  "tr": "Ana ekran hepsini",
+  "en": "Main shows all"
+ },
+ {
+  "id": "1c59957d",
+  "key": "Uygulama adları",
+  "tr": "Uygulama adları",
+  "en": "App names"
+ },
+ {
+  "id": "a0549ca0",
+  "key": "Pencere önizlemeleri",
+  "tr": "Pencere önizlemeleri",
+  "en": "Window previews"
+ },
+ {
+  "id": "63a84287",
+  "key": "Yaslama komutları",
+  "tr": "Yaslama komutları",
+  "en": "Snap commands"
+ },
+ {
+  "id": "e2c0e774",
+  "key": "Uygulama menüsünde sola, sağa, kapla",
+  "tr": "Uygulama menüsünde sola, sağa, kapla",
+  "en": "Left, right, maximise in an app's menu"
+ },
+ {
+  "id": "b75c6d82",
+  "key": "Açık uygulama ayracı",
+  "tr": "Açık uygulama ayracı",
+  "en": "Running apps divider"
+ },
+ {
+  "id": "172ac9da",
+  "key": "Sırayı kilitle",
+  "tr": "Sırayı kilitle",
+  "en": "Lock app order"
+ },
+ {
+  "id": "0205f0f5",
+  "key": "Küçültme uçuşu",
+  "tr": "Küçültme uçuşu",
+  "en": "Minimise flight"
+ },
+ {
+  "id": "b79c7466",
+  "key": "Küçülen pencere görev çubuğuna doğru uçar",
+  "tr": "Küçülen pencere görev çubuğuna doğru uçar",
+  "en": "A minimised window flies to the hidden taskbar"
+ },
+ {
+  "id": "08e1dbcb",
+  "key": "Kaplı pencerede daralt",
+  "tr": "Kaplı pencerede daralt",
+  "en": "Compact when maximised"
+ },
+ {
+  "id": "89fdc350",
+  "key": "Otomatik gizle (klasik)",
+  "tr": "Otomatik gizle (klasik)",
+  "en": "Auto-hide (classic)"
+ },
+ {
+  "id": "7d02d31e",
+  "key": "Yalnız pencere değince gizle",
+  "tr": "Yalnız pencere değince gizle",
+  "en": "Hide only when a window touches it"
+ },
+ {
+  "id": "6c7949ee",
+  "key": "Ekranda yer ayır (klasik)",
+  "tr": "Ekranda yer ayır (klasik)",
+  "en": "Reserve screen space (classic)"
+ },
+ {
+  "id": "7f02a152",
+  "key": "Tüm ekranlarda göster",
+  "tr": "Tüm ekranlarda göster",
+  "en": "Show on all screens"
+ },
+ {
+  "id": "5367e6f7",
+  "key": "Kenar tutamacını göster",
+  "tr": "Kenar tutamacını göster",
+  "en": "Show the edge handle"
+ },
+ {
+  "id": "2794bcbe",
+  "key": "Kapalıyken panel en dış pikselden açılır",
+  "tr": "Kapalıyken panel en dış pikselden açılır",
+  "en": "When off the panel opens at the outermost pixel"
+ },
+ {
+  "id": "fb9ac97f",
+  "key": "Tutamaç genişliği",
+  "tr": "Tutamaç genişliği",
+  "en": "Handle width"
+ },
+ {
+  "id": "8b886f5e",
+  "key": "1 ile 24 px",
+  "tr": "1 ile 24 px",
+  "en": "1 to 24 px"
+ },
+ {
+  "id": "00a4b5e8",
+  "key": "Tutamaç yüksekliği",
+  "tr": "Tutamaç yüksekliği",
+  "en": "Handle height"
+ },
+ {
+  "id": "57d22060",
+  "key": "60 ile 900 px",
+  "tr": "60 ile 900 px",
+  "en": "60 to 900 px"
+ },
+ {
+  "id": "210ea886",
+  "key": "Tutamacın yeri",
+  "tr": "Tutamacın yeri",
+  "en": "Handle position"
+ },
+ {
+  "id": "c6796513",
+  "key": "Yukarıdan %10 ile %90",
+  "tr": "Yukarıdan %10 ile %90",
+  "en": "10% to 90% from the top"
+ },
+ {
+  "id": "b59a8cf8",
+  "key": "Gizli kenar bölgesi",
+  "tr": "Gizli kenar bölgesi",
+  "en": "Hidden edge zone"
+ },
+ {
+  "id": "3ac5da7c",
+  "key": "Tutamaç kapalıyken duyarlılık",
+  "tr": "Tutamaç kapalıyken duyarlılık",
+  "en": "Sensitivity when the handle is off"
+ },
+ {
+  "id": "3b20437a",
+  "key": "Açılma gecikmesi",
+  "tr": "Açılma gecikmesi",
+  "en": "Open delay"
+ },
+ {
+  "id": "0efc60c9",
+  "key": "Kenar paneli açılmadan önce",
+  "tr": "Kenar paneli açılmadan önce",
+  "en": "Before the edge panel opens"
+ },
+ {
+  "id": "5337fb5d",
+  "key": "Kapanma gecikmesi",
+  "tr": "Kapanma gecikmesi",
+  "en": "Close delay"
+ },
+ {
+  "id": "62e0b4f0",
+  "key": "Kenar paneli kapanmadan önce",
+  "tr": "Kenar paneli kapanmadan önce",
+  "en": "Before the edge panel closes"
+ },
+ {
+  "id": "ff232fc5",
+  "key": "Başlat görünümü",
+  "tr": "Başlat görünümü",
+  "en": "Start style"
+ },
+ {
+  "id": "abb8c066",
+  "key": "Önerilen dosyalar",
+  "tr": "Önerilen dosyalar",
+  "en": "Recommended files"
+ },
+ {
+  "id": "2a785385",
+  "key": "Başlat ve aramada son belgeler",
+  "tr": "Başlat ve aramada son belgeler",
+  "en": "Recent documents in Start and search"
+ },
+ {
+  "id": "19189e4a",
+  "key": "Windows tuşu EasyStart'ı açar",
+  "tr": "Windows tuşu EasyStart'ı açar",
+  "en": "The Windows key opens EasyStart"
+ },
+ {
+  "id": "b5cb30e7",
+  "key": "Araç galerisi",
+  "tr": "Araç galerisi",
+  "en": "Widget gallery"
+ },
+ {
+  "id": "83d50e99",
+  "key": "Masaüstü araçları: saat, takvim, pil, hava durumu, müzik, sistem",
+  "tr": "Masaüstü araçları: saat, takvim, pil, hava durumu, müzik, sistem",
+  "en": "Desktop widgets: clock, calendar, batteries, weather, music, system"
+ },
+ {
+  "id": "754d7cbb",
+  "key": "Yazıp Enter'a basın",
+  "tr": "Yazıp Enter'a basın",
+  "en": "Type it and press Enter"
+ },
+ {
+  "id": "ee1ab4b1",
+  "key": "Windows konumunu kullan",
+  "tr": "Windows konumunu kullan",
+  "en": "Use Windows location"
+ },
+ {
+  "id": "0674c6d4",
+  "key": "Hava durumu için şehri kendisi bulur",
+  "tr": "Hava durumu için şehri kendisi bulur",
+  "en": "Finds the weather city by itself"
+ },
+ {
+  "id": "b7946371",
+  "key": "Takvim bağlantısı",
+  "tr": "Takvim bağlantısı",
+  "en": "Calendar link"
+ },
+ {
+  "id": "9c9ee0b2",
+  "key": "Takviminizin gizli iCal (.ics) adresi",
+  "tr": "Takviminizin gizli iCal (.ics) adresi",
+  "en": "The private iCal (.ics) address of your calendar"
+ },
+ {
+  "id": "e139a569",
+  "key": "Takvimde odak sayacı",
+  "tr": "Takvimde odak sayacı",
+  "en": "Focus timer in the calendar"
+ },
+ {
+  "id": "60b744cc",
+  "key": "Dünya saati şehirleri",
+  "tr": "Dünya saati şehirleri",
+  "en": "World clock cities"
+ },
+ {
+  "id": "5e069acc",
+  "key": "1. şehir",
+  "tr": "1. şehir",
+  "en": "City 1"
+ },
+ {
+  "id": "81410dd1",
+  "key": "2. şehir",
+  "tr": "2. şehir",
+  "en": "City 2"
+ },
+ {
+  "id": "9aa5db96",
+  "key": "3. şehir",
+  "tr": "3. şehir",
+  "en": "City 3"
+ },
+ {
+  "id": "fbe1387b",
+  "key": "4. şehir",
+  "tr": "4. şehir",
+  "en": "City 4"
+ },
+ {
+  "id": "6af03090",
+  "key": "Araç yerlerini sıfırla",
+  "tr": "Araç yerlerini sıfırla",
+  "en": "Reset widget positions"
+ },
+ {
+  "id": "9df0ec93",
+  "key": "Alt+Tab için EasySwitcher",
+  "tr": "Alt+Tab için EasySwitcher",
+  "en": "EasySwitcher for Alt+Tab"
+ },
+ {
+  "id": "c8c9c0aa",
+  "key": "Canlı küçük resimli pencere değiştirici",
+  "tr": "Canlı küçük resimli pencere değiştirici",
+  "en": "Window switcher with live thumbnails"
+ },
+ {
+  "id": "182a296c",
+  "key": "Etkin köşeler",
+  "tr": "Etkin köşeler",
+  "en": "Hot corners"
+ },
+ {
+  "id": "9b303988",
+  "key": "İmleci köşeye götürünce iş yapar",
+  "tr": "İmleci köşeye götürünce iş yapar",
+  "en": "Do something when the pointer goes to a corner"
+ },
+ {
+  "id": "5b031a4b",
+  "key": "Köşe için tuş",
+  "tr": "Köşe için tuş",
+  "en": "Key to hold"
+ },
+ {
+  "id": "a40ccbb4",
+  "key": "Yanlışlıkla açılmasın diye",
+  "tr": "Yanlışlıkla açılmasın diye",
+  "en": "So a corner is not set off by accident"
+ },
+ {
+  "id": "a3d86f7d",
+  "key": "Köşe gecikmesi",
+  "tr": "Köşe gecikmesi",
+  "en": "Corner delay"
+ },
+ {
+  "id": "8f783046",
+  "key": "Tam ekran programlara dokunulmaz",
+  "tr": "Tam ekran programlara dokunulmaz",
+  "en": "Full-screen programs are left alone"
+ },
+ {
+  "id": "5ba6e9be",
+  "key": "Sol üst köşe",
+  "tr": "Sol üst köşe",
+  "en": "Top-left corner"
+ },
+ {
+  "id": "3fa472c7",
+  "key": "Sağ üst köşe",
+  "tr": "Sağ üst köşe",
+  "en": "Top-right corner"
+ },
+ {
+  "id": "0d0a8501",
+  "key": "Sol alt köşe",
+  "tr": "Sol alt köşe",
+  "en": "Bottom-left corner"
+ },
+ {
+  "id": "eeb0353e",
+  "key": "Sağ alt köşe",
+  "tr": "Sağ alt köşe",
+  "en": "Bottom-right corner"
+ },
+ {
+  "id": "ec92e914",
+  "key": "Rahatsız etme",
+  "tr": "Rahatsız etme",
+  "en": "Do not disturb"
+ },
+ {
+  "id": "641e9e7b",
+  "key": "Bildirim rozetlerini susturur",
+  "tr": "Bildirim rozetlerini susturur",
+  "en": "Silences notification badges"
+ },
+ {
+  "id": "ff6896ed",
+  "key": "Uygulama başına susturma",
+  "tr": "Uygulama başına susturma",
+  "en": "Mute per app"
+ },
+ {
+  "id": "29ece787",
+  "key": "Denetim merkezindeki ses karıştırıcı",
+  "tr": "Denetim merkezindeki ses karıştırıcı",
+  "en": "In the Control Centre's mixer"
+ },
+ {
+  "id": "2bc6af36",
+  "key": "Simge üzerinde kaydırınca ses",
+  "tr": "Simge üzerinde kaydırınca ses",
+  "en": "Scroll over an app for its volume"
+ },
+ {
+  "id": "f7919a14",
+  "key": "Çalan parçada zaman çizgisi",
+  "tr": "Çalan parçada zaman çizgisi",
+  "en": "Track line in Now Playing"
+ },
+ {
+  "id": "60cfdef3",
+  "key": "Çubukta güç düğmesi",
+  "tr": "Çubukta güç düğmesi",
+  "en": "Power button on the bar"
+ },
+ {
+  "id": "99886326",
+  "key": "Dengeli ve performans arasında tek tık",
+  "tr": "Dengeli ve performans arasında tek tık",
+  "en": "One click between balanced and performance"
+ },
+ {
+  "id": "1f47a055",
+  "key": "Pil koruma (%80)",
+  "tr": "Pil koruma (%80)",
+  "en": "Battery conservation (80%)"
+ },
+ {
+  "id": "30bf7a0d",
+  "key": "Prizdeyken şarjı yaklaşık %80'de tutar (Lenovo)",
+  "tr": "Prizdeyken şarjı yaklaşık %80'de tutar (Lenovo)",
+  "en": "Keeps the charge near 80% on mains (Lenovo)"
+ },
+ {
+  "id": "31660f5a",
+  "key": "Hızlı şarj",
+  "tr": "Hızlı şarj",
+  "en": "Rapid charge"
+ },
+ {
+  "id": "c1c95295",
+  "key": "Pil koruma kapalıyken daha hızlı doldurur (Lenovo)",
+  "tr": "Pil koruma kapalıyken daha hızlı doldurur (Lenovo)",
+  "en": "Charges faster while conservation is off (Lenovo)"
+ },
+ {
+  "id": "89839e77",
+  "key": "EasyAwake (uyanık tut)",
+  "tr": "EasyAwake (uyanık tut)",
+  "en": "EasyAwake (keep awake)"
+ },
+ {
+  "id": "7589b39a",
+  "key": "Açıkken bilgisayar uyumaz, ekran kapanmaz",
+  "tr": "Açıkken bilgisayar uyumaz, ekran kapanmaz",
+  "en": "The PC does not sleep and the screen stays on"
+ },
+ {
+  "id": "97cf1410",
+  "key": "Sıcaklık birimi",
+  "tr": "Sıcaklık birimi",
+  "en": "Temperature unit"
+ },
+ {
+  "id": "1da6808a",
+  "key": "Algılayıcılar, pil ve hava durumu",
+  "tr": "Algılayıcılar, pil ve hava durumu",
+  "en": "Sensors, battery and weather"
+ },
+ {
+  "id": "afed14b5",
+  "key": "Ekran kartı fanı",
+  "tr": "Ekran kartı fanı",
+  "en": "Graphics card fan"
+ },
+ {
+  "id": "efa766d2",
+  "key": "EasyStats'ta NVIDIA fan hızı",
+  "tr": "EasyStats'ta NVIDIA fan hızı",
+  "en": "NVIDIA fan speed in EasyStats"
+ },
+ {
+  "id": "7b3ed769",
+  "key": "Görevi sonlandır düğmesi",
+  "tr": "Görevi sonlandır düğmesi",
+  "en": "End Task button"
+ },
+ {
+  "id": "8912e1a3",
+  "key": "Ağ hızı",
+  "tr": "Ağ hızı",
+  "en": "Network speed"
+ },
+ {
+  "id": "10834c44",
+  "key": "Oturum açılır açılmaz başlar",
+  "tr": "Oturum açılır açılmaz başlar",
+  "en": "Starts as soon as you sign in"
+ },
+ {
+  "id": "3aebb36a",
+  "key": "EasyShell açık",
+  "tr": "EasyShell açık",
+  "en": "EasyShell on"
+ },
+ {
+  "id": "e6494f29",
+  "key": "Dock sürecini başlatır veya durdurur",
+  "tr": "Dock sürecini başlatır veya durdurur",
+  "en": "Starts or stops the dock"
+ },
+ {
+  "id": "59de90e9",
+  "key": "Windows görev çubuğunu gizle",
+  "tr": "Windows görev çubuğunu gizle",
+  "en": "Hide the Windows taskbar"
+ },
+ {
+  "id": "5f298087",
+  "key": "Bildirim alanını EasyShell göstersin",
+  "tr": "Bildirim alanını EasyShell göstersin",
+  "en": "EasyShell shows the tray icons"
+ },
+ {
+  "id": "3da0a439",
+  "key": "Görev çubuğunu geri getir",
+  "tr": "Görev çubuğunu geri getir",
+  "en": "Restore the Windows taskbar"
+ },
+ {
+  "id": "090af1eb",
+  "key": "Görev çubuğunu hemen gösterir",
+  "tr": "Görev çubuğunu hemen gösterir",
+  "en": "Shows the taskbar again at once"
+ },
+ {
+  "id": "67a7307f",
+  "key": "Geri getir",
+  "tr": "Geri getir",
+  "en": "Restore"
+ },
+ {
+  "id": "665f6670",
+  "key": "Varsayılanlar, geri alınabilir",
+  "tr": "Varsayılanlar, geri alınabilir",
+  "en": "Defaults, can be undone"
+ },
+ {
+  "id": "c738d48c",
+  "key": "GÖRÜNÜM",
+  "tr": "GÖRÜNÜM",
+  "en": "LOOK AND LAYOUT"
+ },
+ {
+  "id": "f56ec91b",
+  "key": "DAVRANIŞ",
+  "tr": "DAVRANIŞ",
+  "en": "BEHAVIOUR"
+ },
+ {
+  "id": "8cf65738",
+  "key": "GÜÇ VE SİSTEM",
+  "tr": "GÜÇ VE SİSTEM",
+  "en": "POWER AND SYSTEM"
+ },
+ {
+  "id": "4cd4fbb8",
+  "key": "Çubuk",
+  "tr": "Çubuk",
+  "en": "Bar"
+ },
+ {
+  "id": "6b842703",
+  "key": "Dock ve kenar paneli",
+  "tr": "Dock ve kenar paneli",
+  "en": "Dock and edge panel"
+ },
+ {
+  "id": "6bded84e",
+  "key": "Başlat ve arama",
+  "tr": "Başlat ve arama",
+  "en": "Start and search"
+ },
+ {
+  "id": "2a42a142",
+  "key": "Araçlar",
+  "tr": "Araçlar",
+  "en": "Widgets"
+ },
+ {
+  "id": "5ace91a9",
+  "key": "Kısayollar ve köşeler",
+  "tr": "Kısayollar ve köşeler",
+  "en": "Shortcuts and corners"
+ },
+ {
+  "id": "593cc790",
+  "key": "Bildirimler ve ses",
+  "tr": "Bildirimler ve ses",
+  "en": "Notifications and sound"
+ },
+ {
+  "id": "c5bbc116",
+  "key": "Güç ve istatistikler",
+  "tr": "Güç ve istatistikler",
+  "en": "Power and stats"
+ },
+ {
+  "id": "fd1a4bdc",
+  "key": "Kabuğun durumu ve hazır düzenler",
+  "tr": "Kabuğun durumu ve hazır düzenler",
+  "en": "State of the shell and presets"
+ },
+ {
+  "id": "8593b3c9",
+  "key": "Tema, malzeme, dil ve hareket",
+  "tr": "Tema, malzeme, dil ve hareket",
+  "en": "Theme, material, language and motion"
+ },
+ {
+  "id": "602e4789",
+  "key": "EasyBar ve üstteki hap",
+  "tr": "EasyBar ve üstteki hap",
+  "en": "EasyBar and the top pill"
+ },
+ {
+  "id": "46877f0d",
+  "key": "Dock ve kenardaki uygulama paneli",
+  "tr": "Dock ve kenardaki uygulama paneli",
+  "en": "The dock and the app panel at the edge"
+ },
+ {
+  "id": "8e47e072",
+  "key": "EasyStart ve arama",
+  "tr": "EasyStart ve arama",
+  "en": "EasyStart and search"
+ },
+ {
+  "id": "1ad42d71",
+  "key": "Masaüstü araçları, hava durumu ve takvim",
+  "tr": "Masaüstü araçları, hava durumu ve takvim",
+  "en": "Desktop widgets, weather and calendar"
+ },
+ {
+  "id": "5349bac2",
+  "key": "Alt+Tab, Windows tuşu ve ekran köşeleri",
+  "tr": "Alt+Tab, Windows tuşu ve ekran köşeleri",
+  "en": "Alt+Tab, the Windows key and screen corners"
+ },
+ {
+  "id": "d1502f04",
+  "key": "Rahatsız etme ve ses",
+  "tr": "Rahatsız etme ve ses",
+  "en": "Do not disturb and sound"
+ },
+ {
+  "id": "77522f0a",
+  "key": "Pil, uyanık tutma ve EasyStats",
+  "tr": "Pil, uyanık tutma ve EasyStats",
+  "en": "Battery, keep awake and EasyStats"
+ },
+ {
+  "id": "426d3dfb",
+  "key": "Başlangıç, görev çubuğu ve sıfırlama",
+  "tr": "Başlangıç, görev çubuğu ve sıfırlama",
+  "en": "Startup, taskbar and reset"
+ },
+ {
+  "id": "49a6aee6",
+  "key": "Şehir adı",
+  "tr": "Şehir adı",
+  "en": "City name"
+ },
+ {
+  "id": "29b906e7",
+  "key": "{n} ayar bulundu",
+  "tr": "{n} ayar bulundu",
+  "en": "{n} settings found"
+ },
+ {
+  "id": "d4ecb89c",
+  "key": "Arama: {q}",
+  "tr": "Arama: {q}",
+  "en": "Search: {q}"
+ },
+ {
+  "id": "0de526c1",
+  "key": "Kopyalandı",
+  "tr": "Kopyalandı",
+  "en": "Copied"
+ },
+ {
+  "id": "7a5b7e1d",
+  "key": "Tanılamayı kopyala",
+  "tr": "Tanılamayı kopyala",
+  "en": "Copy diagnostics"
+ },
+ {
+  "id": "4f3753ef",
+  "key": "Kabuğu başlat / yeniden başlat",
+  "tr": "Kabuğu başlat / yeniden başlat",
+  "en": "Launch / Restart Shell"
+ },
+ {
+  "id": "0b39a57c",
+  "key": "Kayıt noktası",
+  "tr": "Kayıt noktası",
+  "en": "Save Point"
+ },
+ {
+  "id": "e77d1579",
+  "key": "Görev çubuğu gizli",
+  "tr": "Görev çubuğu gizli",
+  "en": "Taskbar Hidden"
+ },
+ {
+  "id": "c973222f",
+  "key": "Görev çubuğu açık",
+  "tr": "Görev çubuğu açık",
+  "en": "Taskbar On"
+ },
+ {
+  "id": "25563857",
+  "key": "Pil koruma",
+  "tr": "Pil koruma",
+  "en": "Conservation"
+ },
+ {
+  "id": "396e2a09",
+  "key": "Son değişiklik kaydedilemedi. AppData içindeki EasyDock klasörünün salt okunur olmadığını denetleyin; sonraki değişiklikte yeniden denenir.",
+  "tr": "Son değişiklik kaydedilemedi. AppData içindeki EasyDock klasörünün salt okunur olmadığını denetleyin; sonraki değişiklikte yeniden denenir.",
+  "en": "The last change could not be saved. Check that the EasyDock folder in AppData is not read-only; it is tried again with your next change."
+ },
+ {
+  "id": "000f3472",
+  "key": "Pildeyken verimlilik",
+  "tr": "Pildeyken verimlilik",
+  "en": "Efficiency on battery"
+ },
+ {
+  "id": "834bc97d",
+  "key": "Pilde güç modu verimliliğe geçer, prizde geri döner",
+  "tr": "Pilde güç modu verimliliğe geçer, prizde geri döner",
+  "en": "On battery the power mode goes to efficiency, and back on mains"
+ },
+ {
+  "id": "069cdd1a",
+  "key": "Çubukta sıradaki toplantı",
+  "tr": "Çubukta sıradaki toplantı",
+  "en": "Next meeting on the bar"
+ },
+ {
+  "id": "8b4c022e",
+  "key": "Bir saat içinde başlayan etkinlik tarihin yerinde görünür",
+  "tr": "Bir saat içinde başlayan etkinlik tarihin yerinde görünür",
+  "en": "An event within the hour takes the date's place"
+ },
+ {
+  "id": "b2954ed4",
+  "key": "Ayarlar dışa aktarıldı",
+  "tr": "Ayarlar dışa aktarıldı",
+  "en": "Settings exported"
+ },
+ {
+  "id": "a9affe46",
+  "key": "Ayarlar içe aktarıldı",
+  "tr": "Ayarlar içe aktarıldı",
+  "en": "Settings imported"
+ },
+ {
+  "id": "1f69330e",
+  "key": "Dosya okunamadı: {why}",
+  "tr": "Dosya okunamadı: {why}",
+  "en": "The file could not be read: {why}"
+ },
+ {
+  "id": "2426e146",
+  "key": "EasyShell'i kurun",
+  "tr": "EasyShell'i kurun",
+  "en": "Set up EasyShell"
+ },
+ {
+  "id": "f77eb525",
+  "key": "Düzen, tema, hava durumu şehri, başlangıç ve kısayollar. Hepsi sonradan değiştirilebilir.",
+  "tr": "Düzen, tema, hava durumu şehri, başlangıç ve kısayollar. Hepsi sonradan değiştirilebilir.",
+  "en": "Layout, theme, weather city, startup and shortcuts. All can be changed later."
+ },
+ {
+  "id": "dfda9763",
+  "key": "En son sürüm kullanılıyor",
+  "tr": "En son sürüm kullanılıyor",
+  "en": "You have the latest version"
+ },
+ {
+  "id": "8c0c9041",
+  "key": "Yeni sürüm var: {v}",
+  "tr": "Yeni sürüm var: {v}",
+  "en": "A new version is available: {v}"
+ },
+ {
+  "id": "8814027e",
+  "key": "Denetlenemedi",
+  "tr": "Denetlenemedi",
+  "en": "Could not check"
+ },
+ {
+  "id": "0c630d2e",
+  "key": "İndirme sayfası",
+  "tr": "İndirme sayfası",
+  "en": "Download page"
+ },
+ {
+  "id": "1ef3e46a",
+  "key": "Denetle",
+  "tr": "Denetle",
+  "en": "Check"
+ },
+ {
+  "id": "c9a3285c",
+  "key": "Dışa aktar",
+  "tr": "Dışa aktar",
+  "en": "Export"
+ },
+ {
+  "id": "8d810241",
+  "key": "İçe aktar",
+  "tr": "İçe aktar",
+  "en": "Import"
+ },
+ {
+  "id": "8c5e26d1",
+  "key": "İlk kurulum: düzen, tema, şehir, başlangıç, kısayollar",
+  "tr": "İlk kurulum: düzen, tema, şehir, başlangıç, kısayollar",
+  "en": "First setup: layout, theme, city, startup, shortcuts"
+ },
+ {
+  "id": "e27b29e4",
+  "key": "Ayarları taşı",
+  "tr": "Ayarları taşı",
+  "en": "Move your settings"
+ },
+ {
+  "id": "e1407824",
+  "key": "Ayarları dosyaya yaz veya dosyadan al. Takvim bağlantısı dosyaya yazılmaz.",
+  "tr": "Ayarları dosyaya yaz veya dosyadan al. Takvim bağlantısı dosyaya yazılmaz.",
+  "en": "Write the settings to a file or read them from one. The calendar link is not written."
+ },
+ {
+  "id": "6dc91667",
+  "key": "Yalnız düğmeye basınca GitHub'a bakar",
+  "tr": "Yalnız düğmeye basınca GitHub'a bakar",
+  "en": "Asks GitHub only when you press the button"
+ },
+ {
+  "id": "8fee09b5",
+  "key": "Pencere düzenini kaydet",
+  "tr": "Pencere düzenini kaydet",
+  "en": "Save window layout"
+ },
+ {
+  "id": "464d66b2",
+  "key": "Pencere düzenini geri yükle",
+  "tr": "Pencere düzenini geri yükle",
+  "en": "Restore window layout"
+ },
+ {
+  "id": "84a3da3c",
+  "key": "Pencere düzeni kaydedildi",
+  "tr": "Pencere düzeni kaydedildi",
+  "en": "Window layout saved"
+ },
+ {
+  "id": "baa6f13f",
+  "key": "Pencere düzeni kaydedilemedi",
+  "tr": "Pencere düzeni kaydedilemedi",
+  "en": "The window layout could not be saved"
+ },
+ {
+  "id": "9cf046fc",
+  "key": "Pencere düzeni geri yüklendi",
+  "tr": "Pencere düzeni geri yüklendi",
+  "en": "Window layout restored"
+ },
+ {
+  "id": "b8281bfa",
+  "key": "Bu ekranlar için kayıtlı düzen yok",
+  "tr": "Bu ekranlar için kayıtlı düzen yok",
+  "en": "No saved layout for these screens"
+ },
+ {
+  "id": "165dfb17",
+  "key": "Açık tema",
+  "tr": "Açık tema",
+  "en": "Light"
+ },
+ {
+  "id": "2ad4c4b6",
+  "key": "Emperor (beyaz ve altın)",
+  "tr": "Emperor (beyaz ve altın)",
+  "en": "Emperor (White & Gold)"
+ },
+ {
+  "id": "885ed5f4",
+  "key": "Emperor Dark (obsidyen ve altın)",
+  "tr": "Emperor Dark (obsidyen ve altın)",
+  "en": "Emperor Dark (Obsidian & Gold)"
+ },
+ {
+  "id": "fc38d5e8",
+  "key": "Yarı saydam cam",
+  "tr": "Yarı saydam cam",
+  "en": "Translucent Glass"
+ },
+ {
+  "id": "f596590e",
+  "key": "Buzlu akrilik",
+  "tr": "Buzlu akrilik",
+  "en": "Acrylic Frosted"
+ },
+ {
+  "id": "e52e0da7",
+  "key": "Kabuk temasını izle",
+  "tr": "Kabuk temasını izle",
+  "en": "Follow Shell Theme"
+ },
+ {
+  "id": "ac307d00",
+  "key": "Kabuğu izle",
+  "tr": "Kabuğu izle",
+  "en": "Follow Shell"
+ },
+ {
+  "id": "82481ea7",
+  "key": "Dock'un temasını ve malzemesini alır",
+  "tr": "Dock'un temasını ve malzemesini alır",
+  "en": "Inherits Dock theme & surface"
+ },
+ {
+  "id": "bb748d4c",
+  "key": "Uyarlanan sıvı cam",
+  "tr": "Uyarlanan sıvı cam",
+  "en": "Adaptive Liquid Glass"
+ },
+ {
+  "id": "4ee70042",
+  "key": "Parlak gün ışığı tonu",
+  "tr": "Parlak gün ışığı tonu",
+  "en": "Crisp bright daylight tint"
+ },
+ {
+  "id": "873fd125",
+  "key": "Koyu füme cam",
+  "tr": "Koyu füme cam",
+  "en": "Deep slate smoked glass"
+ },
+ {
+  "id": "0251a014",
+  "key": "Saf #000000 karşıtlığı",
+  "tr": "Saf #000000 karşıtlığı",
+  "en": "Pure #000000 contrast"
+ },
+ {
+  "id": "853aa1cb",
+  "key": "Yarı saydam",
+  "tr": "Yarı saydam",
+  "en": "Translucent"
+ },
+ {
+  "id": "3056ea99",
+  "key": "Düz, arkayı gösteren ton",
+  "tr": "Düz, arkayı gösteren ton",
+  "en": "Flat see-through tint"
+ },
+ {
+  "id": "c00223af",
+  "key": "Yoğun buzlu bulanıklık",
+  "tr": "Yoğun buzlu bulanıklık",
+  "en": "Dense frosted blur"
+ },
+ {
+  "id": "5823ad93",
+  "key": "Saf beyaz ve kraliyet altını",
+  "tr": "Saf beyaz ve kraliyet altını",
+  "en": "Pure White & Royal Gold"
+ },
+ {
+  "id": "2c148d41",
+  "key": "Obsidyen ve kraliyet altını",
+  "tr": "Obsidyen ve kraliyet altını",
+  "en": "Obsidian & Royal Gold"
+ },
+ {
+  "id": "7d1d2199",
+  "key": "Sıvı cam",
+  "tr": "Sıvı cam",
+  "en": "Liquid Glass"
+ },
+ {
+  "id": "22f44b6e",
+  "key": "Opak yüzey",
+  "tr": "Opak yüzey",
+  "en": "Solid"
+ },
+ {
+  "id": "ade4b324",
+  "key": "Emperor altını",
+  "tr": "Emperor altını",
+  "en": "Emperor Gold"
+ },
+ {
+  "id": "a4506fc9",
+  "key": "Obsidyen altını",
+  "tr": "Obsidyen altını",
+  "en": "Obsidian Gold"
+ },
+ {
+  "id": "52c126dc",
+  "key": "Cam · EasyBar",
+  "tr": "Cam · EasyBar",
+  "en": "Glass · EasyBar"
+ },
+ {
+  "id": "4dd2bf18",
+  "key": "3 adalı klasik",
+  "tr": "3 adalı klasik",
+  "en": "3-Island Classic"
+ },
+ {
+  "id": "e48c1b5f",
+  "key": "EasyStats · Koyu",
+  "tr": "EasyStats · Koyu",
+  "en": "EasyStats · Dark"
+ },
+ {
+  "id": "8415f832",
+  "key": "Az güç · Net",
+  "tr": "Az güç · Net",
+  "en": "Low Draw · Crisp"
+ },
+ {
+  "id": "aa3c6ed4",
+  "key": "Kenardan kenara sıvı cam EasyBar, canlı EasyPlay hapı, EasyWeather ve 6 EasyWidgets'in tümü.",
+  "tr": "Kenardan kenara sıvı cam EasyBar, canlı EasyPlay hapı, EasyWeather ve 6 EasyWidgets'in tümü.",
+  "en": "Edge-to-edge Liquid Glass EasyBar, live EasyPlay pill, EasyWeather & all 6 EasyWidgets."
+ },
+ {
+  "id": "564a0512",
+  "key": "Altta sade, yüzen akrilik EasyDock; hafif büyütme efekti ve derli toplu durum simgeleri.",
+  "tr": "Altta sade, yüzen akrilik EasyDock; hafif büyütme efekti ve derli toplu durum simgeleri.",
+  "en": "Clean floating bottom Acrylic EasyDock with subtle zoom magnification and uncluttered status icons."
+ },
+ {
+  "id": "82bb1d8d",
+  "key": "EasyStats ölçerleri, sayısal CPU/RAM/sıcaklık/watt değerleri, GPU fanı ve yerleştirme araçları olan koyu çalışma alanı.",
+  "tr": "EasyStats ölçerleri, sayısal CPU/RAM/sıcaklık/watt değerleri, GPU fanı ve yerleştirme araçları olan koyu çalışma alanı.",
+  "en": "Dark workspace with EasyStats bar meters, numeric CPU/RAM/Temp/Watt readouts, GPU fan & snap tools."
+ },
+ {
+  "id": "7b8e41bd",
+  "key": "Saydamlık yükü yok, net karşıtlık; en uzun pil için animasyonlar ve kar efekti kapalı.",
+  "tr": "Saydamlık yükü yok, net karşıtlık; en uzun pil için animasyonlar ve kar efekti kapalı.",
+  "en": "Zero transparency overhead, crisp solid contrast, disabled animations & paused snow FX for max runtime."
+ },
+ {
+  "id": "aa303437",
+  "key": "EasyStart ızgarası",
+  "tr": "EasyStart ızgarası",
+  "en": "EasyStart Grid"
+ },
+ {
+  "id": "2b0c31b4",
+  "key": "EasyBar'ın solunda EasyStart menü düğmesini göster.",
+  "tr": "EasyBar'ın solunda EasyStart menü düğmesini göster.",
+  "en": "Show the EasyStart menu grid trigger on left of EasyBar."
+ },
+ {
+  "id": "47ad1934",
+  "key": "EasyBar'da kalın EasyShell Hub kısayolunu göster.",
+  "tr": "EasyBar'da kalın EasyShell Hub kısayolunu göster.",
+  "en": "Show the bold EasyShell Hub shortcut on EasyBar."
+ },
+ {
+  "id": "48ffe803",
+  "key": "EasySearch düğmesi",
+  "tr": "EasySearch düğmesi",
+  "en": "EasySearch Trigger"
+ },
+ {
+  "id": "7dd5e377",
+  "key": "EasyBar'ın solunda hızlı EasySearch düğmesini göster.",
+  "tr": "EasyBar'ın solunda hızlı EasySearch düğmesini göster.",
+  "en": "Show the quick EasySearch button on left of EasyBar."
+ },
+ {
+  "id": "34fc8d48",
+  "key": "EasyApp başlığı",
+  "tr": "EasyApp başlığı",
+  "en": "EasyApp Title"
+ },
+ {
+  "id": "bf15429e",
+  "key": "Etkin uygulamanın adını ve hızlı pencere yerleştirme menüsünü göster.",
+  "tr": "Etkin uygulamanın adını ve hızlı pencere yerleştirme menüsünü göster.",
+  "en": "Show focused app title & quick window snap menu."
+ },
+ {
+  "id": "9172ba25",
+  "key": "EasyPlay medya",
+  "tr": "EasyPlay medya",
+  "en": "EasyPlay Media"
+ },
+ {
+  "id": "a7d83f96",
+  "key": "Yalnız bir şey çalarken ortada EasyPlay hapı ve kartı.",
+  "tr": "Yalnız bir şey çalarken ortada EasyPlay hapı ve kartı.",
+  "en": "Active-playback-only centered EasyPlay pill & deck."
+ },
+ {
+  "id": "61995e30",
+  "key": "EasyPower düğmesi",
+  "tr": "EasyPower düğmesi",
+  "en": "EasyPower Button"
+ },
+ {
+  "id": "7f67026d",
+  "key": "EasyBar'da tek tıkla Dengeli <-> Performans düğmesi.",
+  "tr": "EasyBar'da tek tıkla Dengeli <-> Performans düğmesi.",
+  "en": "1-click Balanced <-> Performance button on EasyBar."
+ },
+ {
+  "id": "acfea54c",
+  "key": "EasyCPU ölçeri",
+  "tr": "EasyCPU ölçeri",
+  "en": "EasyCPU Meter"
+ },
+ {
+  "id": "75a63678",
+  "key": "Canlı CPU ölçerini ve EasyStats grafik simgesini göster.",
+  "tr": "Canlı CPU ölçerini ve EasyStats grafik simgesini göster.",
+  "en": "Show live CPU meter & EasyStats graph icon."
+ },
+ {
+  "id": "433c6f16",
+  "key": "EasyRAM ölçeri",
+  "tr": "EasyRAM ölçeri",
+  "en": "EasyRAM Meter"
+ },
+ {
+  "id": "0c33b91d",
+  "key": "Canlı RAM doluluk ölçerini ve simgesini göster.",
+  "tr": "Canlı RAM doluluk ölçerini ve simgesini göster.",
+  "en": "Show live RAM pressure meter & icon."
+ },
+ {
+  "id": "40aac57e",
+  "key": "EasyTemp simgesi",
+  "tr": "EasyTemp simgesi",
+  "en": "EasyTemp Icon"
+ },
+ {
+  "id": "de489367",
+  "key": "Sıcaklık ve fan göstergesi düğmesini göster.",
+  "tr": "Sıcaklık ve fan göstergesi düğmesini göster.",
+  "en": "Show thermal & fan readout trigger."
+ },
+ {
+  "id": "57942967",
+  "key": "EasyBattery simgesi",
+  "tr": "EasyBattery simgesi",
+  "en": "EasyBattery Icon"
+ },
+ {
+  "id": "4012bed3",
+  "key": "EasyBattery göstergesini, yüzdesini ve durum yazısını göster.",
+  "tr": "EasyBattery göstergesini, yüzdesini ve durum yazısını göster.",
+  "en": "Show EasyBattery gauge, % & status text."
+ },
+ {
+  "id": "f915c71d",
+  "key": "Sayısal değerler",
+  "tr": "Sayısal değerler",
+  "en": "Numeric Readouts"
+ },
+ {
+  "id": "40c734a8",
+  "key": "Ölçerlerin yanında % / W / ° sayılarını göster.",
+  "tr": "Ölçerlerin yanında % / W / ° sayılarını göster.",
+  "en": "Display % / W / ° numbers beside meters."
+ },
+ {
+  "id": "50194f0b",
+  "key": "EasyWeather hapı",
+  "tr": "EasyWeather hapı",
+  "en": "EasyWeather Chip"
+ },
+ {
+  "id": "61176f16",
+  "key": "Çubukta sıcaklık ve tahmin hapı.",
+  "tr": "Çubukta sıcaklık ve tahmin hapı.",
+  "en": "Inline weather temperature & forecast chip."
+ },
+ {
+  "id": "e8fdeae8",
+  "key": "EasyPrivacy noktası",
+  "tr": "EasyPrivacy noktası",
+  "en": "EasyPrivacy Dot"
+ },
+ {
+  "id": "cbfafff9",
+  "key": "Mikrofon veya kamera kayıttayken uyarı noktası.",
+  "tr": "Mikrofon veya kamera kayıttayken uyarı noktası.",
+  "en": "Indicator when mic or camera is capturing."
+ },
+ {
+  "id": "44a647ff",
+  "key": "Tek tıkla EasySnip ekran görüntüsü, OCR ve damlalık.",
+  "tr": "Tek tıkla EasySnip ekran görüntüsü, OCR ve damlalık.",
+  "en": "1-click EasySnip screenshot, OCR & Eyedropper."
+ },
+ {
+  "id": "f6ab2d20",
+  "key": "Kopyaladıklarınız: arayın, sabitleyin, yeniden kopyalayın. Yalnız bellekte tutulur.",
+  "tr": "Kopyaladıklarınız: arayın, sabitleyin, yeniden kopyalayın. Yalnız bellekte tutulur.",
+  "en": "What you copied: search, pin, copy again. Kept in memory only."
+ },
+ {
+  "id": "074449bb",
+  "key": "Tek tıkla açılan sürükle bırak rafı.",
+  "tr": "Tek tıkla açılan sürükle bırak rafı.",
+  "en": "1-click floating drag-and-drop staging shelf."
+ },
+ {
+  "id": "54f769b9",
+  "key": "Sanal masaüstü değiştirici (birden çok masaüstü varsa).",
+  "tr": "Sanal masaüstü değiştirici (birden çok masaüstü varsa).",
+  "en": "Virtual Desktop switcher pill (when >1 desktop)."
+ },
+ {
+  "id": "40db16f9",
+  "key": "Tek tıkla açılan hızlı not defteri.",
+  "tr": "Tek tıkla açılan hızlı not defteri.",
+  "en": "1-click floating quick-note scratchpad."
+ },
+ {
+  "id": "3629e24a",
+  "key": "EasyTheme anahtarı",
+  "tr": "EasyTheme anahtarı",
+  "en": "EasyTheme Switch"
+ },
+ {
+  "id": "15d30734",
+  "key": "Çubuktan tek tıkla Windows koyu/açık tema.",
+  "tr": "Çubuktan tek tıkla Windows koyu/açık tema.",
+  "en": "1-click Windows Dark/Light switch on bar."
+ },
+ {
+  "id": "8fee3bb2",
+  "key": "Ekranı uyanık tutma (kahve) düğmesini göster.",
+  "tr": "Ekranı uyanık tutma (kahve) düğmesini göster.",
+  "en": "Show Keep-Screen-Awake Coffee button."
+ },
+ {
+  "id": "06de41c9",
+  "key": "Windows tepsi simgelerini ve taşma okunu göster.",
+  "tr": "Windows tepsi simgelerini ve taşma okunu göster.",
+  "en": "Show Windows tray icons & overflow chevron."
+ },
+ {
+  "id": "ebd3a74c",
+  "key": "EasyStatus simgeleri",
+  "tr": "EasyStatus simgeleri",
+  "en": "EasyStatus Icons"
+ },
+ {
+  "id": "0b0442cd",
+  "key": "Wi-Fi, Bluetooth, ses, dil ve Denetim Merkezi.",
+  "tr": "Wi-Fi, Bluetooth, ses, dil ve Denetim Merkezi.",
+  "en": "Wi-Fi, Bluetooth, Volume, Language & CC."
+ },
+ {
+  "id": "8727f4ee",
+  "key": "Sabit genişlikte tarih ve saat.",
+  "tr": "Sabit genişlikte tarih ve saat.",
+  "en": "Fixed-width inline Date & Time readout."
+ },
+ {
+  "id": "7a32d12c",
+  "key": "Bildirim Merkezi çekmecesi ve EasyWidgets.",
+  "tr": "Bildirim Merkezi çekmecesi ve EasyWidgets.",
+  "en": "Notification Center drawer & EasyWidgets deck."
+ },
+ {
+  "id": "b0f2f31d",
+  "key": "Saat (çizgili)",
+  "tr": "Saat (çizgili)",
+  "en": "Clock (Ticks)"
+ },
+ {
+  "id": "724ee379",
+  "key": "Takvim",
+  "tr": "Takvim",
+  "en": "Calendar"
+ },
+ {
+  "id": "5d666af5",
+  "key": "Piller",
+  "tr": "Piller",
+  "en": "Batteries"
+ },
+ {
+  "id": "363173c0",
+  "key": "Dünya saati",
+  "tr": "Dünya saati",
+  "en": "World Clock"
+ },
+ {
+  "id": "dfa9804d",
+  "key": "Ekran süresi",
+  "tr": "Ekran süresi",
+  "en": "Screen Time"
+ },
+ {
+  "id": "d6cdeaa1",
+  "key": "Şimdi çalan",
+  "tr": "Şimdi çalan",
+  "en": "Now Playing"
+ },
+ {
+  "id": "7e8e9d2d",
+  "key": "Sıradaki etkinlikler",
+  "tr": "Sıradaki etkinlikler",
+  "en": "Up Next"
+ },
+ {
+  "id": "f3858914",
+  "key": "Yapılacak işler",
+  "tr": "Yapılacak işler",
+  "en": "To Do"
+ },
+ {
+  "id": "c96b1600",
+  "key": "Hızlı denetimler",
+  "tr": "Hızlı denetimler",
+  "en": "Quick Controls"
+ },
+ {
+  "id": "bd1b446a",
+  "key": "Odak sayacı",
+  "tr": "Odak sayacı",
+  "en": "Focus Timer"
+ },
+ {
+  "id": "19bcde3f",
+  "key": "Fotoğraf",
+  "tr": "Fotoğraf",
+  "en": "Photo"
+ },
+ {
+  "id": "8ca6f8d5",
+  "key": "Çevresinde 60 çizgi olan dijital saat",
+  "tr": "Çevresinde 60 çizgi olan dijital saat",
+  "en": "Digital time inside 60 perimeter tick dashes"
+ },
+ {
+  "id": "374fb35e",
+  "key": "Bugünü işaretli sade aylık takvim",
+  "tr": "Bugünü işaretli sade aylık takvim",
+  "en": "Clean monthly grid with active day pill"
+ },
+ {
+  "id": "2732b028",
+  "key": "Bilgisayar ve Bluetooth aygıtları için 4 halka gösterge",
+  "tr": "Bilgisayar ve Bluetooth aygıtları için 4 halka gösterge",
+  "en": "4 circular gauges for PC & Bluetooth gear"
+ },
+ {
+  "id": "f6eb5239",
+  "key": "Gece/gündüz kadranlı 4 şehir saati",
+  "tr": "Gece/gündüz kadranlı 4 şehir saati",
+  "en": "4 analog city dials with day/night faces"
+ },
+ {
+  "id": "d77f719e",
+  "key": "Günlük ekran süresi, 24 saatlik grafik ve en çok kullanılanlar",
+  "tr": "Günlük ekran süresi, 24 saatlik grafik ve en çok kullanılanlar",
+  "en": "Daily screen hours, 24h histogram & top apps"
+ },
+ {
+  "id": "4b52270a",
+  "key": "Şu anki durum ve 6 saatlik tahmin",
+  "tr": "Şu anki durum ve 6 saatlik tahmin",
+  "en": "Current condition & 6-hour forecast strip"
+ },
+ {
+  "id": "599f7f02",
+  "key": "Kapak, başlık ve çalma düğmeleri",
+  "tr": "Kapak, başlık ve çalma düğmeleri",
+  "en": "Cover, title and playback buttons"
+ },
+ {
+  "id": "389d95b9",
+  "key": "Takviminizdeki sonraki etkinlikler",
+  "tr": "Takviminizdeki sonraki etkinlikler",
+  "en": "The next events of your calendar"
+ },
+ {
+  "id": "9ed2814b",
+  "key": "CPU, bellek ve GPU yükü",
+  "tr": "CPU, bellek ve GPU yükü",
+  "en": "CPU, memory and GPU load"
+ },
+ {
+  "id": "7da61c1c",
+  "key": "EasyNote görevleri, buradan işaretlenir",
+  "tr": "EasyNote görevleri, buradan işaretlenir",
+  "en": "The tasks of EasyNote, ticked from here"
+ },
+ {
+  "id": "174a054b",
+  "key": "Wi-Fi, Bluetooth, Rahatsız Etme, güç modu",
+  "tr": "Wi-Fi, Bluetooth, Rahatsız Etme, güç modu",
+  "en": "Wi-Fi, Bluetooth, Do Not Disturb, power mode"
+ },
+ {
+  "id": "683eaab8",
+  "key": "Bitince çalan odak sayacı",
+  "tr": "Bitince çalan odak sayacı",
+  "en": "A focus timer that rings when done"
+ },
+ {
+  "id": "109223db",
+  "key": "İndirme ve yükleme hızı",
+  "tr": "İndirme ve yükleme hızı",
+  "en": "Download and upload speed"
+ },
+ {
+  "id": "587e42d7",
+  "key": "Her sürücüdeki boş alan",
+  "tr": "Her sürücüdeki boş alan",
+  "en": "Free space on each drive"
+ },
+ {
+  "id": "ccd0dac7",
+  "key": "Kendi seçtiğiniz bir resim",
+  "tr": "Kendi seçtiğiniz bir resim",
+  "en": "A picture of your own"
+ },
+ {
+  "id": "5c9f6a8c",
+  "key": "EasySnip rengi kopyalandı",
+  "tr": "EasySnip rengi kopyalandı",
+  "en": "EasySnip Color Copied"
+ },
+ {
+  "id": "c1bed21a",
+  "key": "Kopyalanamadı",
+  "tr": "Kopyalanamadı",
+  "en": "Copy Failed"
+ },
+ {
+  "id": "8abdeb15",
+  "key": "EasySnip kopyalandı",
+  "tr": "EasySnip kopyalandı",
+  "en": "EasySnip Copied"
+ },
+ {
+  "id": "33eb0c95",
+  "key": "Hex kopyala",
+  "tr": "Hex kopyala",
+  "en": "Copy Hex"
+ },
+ {
+  "id": "094b58e3",
+  "key": "Bir pencereye tıklayın · Esc",
+  "tr": "Bir pencereye tıklayın · Esc",
+  "en": "Click a window · Esc"
+ },
+ {
+  "id": "2be11eee",
+  "key": "Sürükleyin · W pencere · C renk · Esc",
+  "tr": "Sürükleyin · W pencere · C renk · Esc",
+  "en": "Drag · W window · C colour · Esc"
+ },
+ {
+  "id": "f76a49fe",
+  "key": "Metni oku (OCR)",
+  "tr": "Metni oku (OCR)",
+  "en": "OCR Text"
+ },
+ {
+  "id": "97eca1b2",
+  "key": "EasySnip metni kopyalandı",
+  "tr": "EasySnip metni kopyalandı",
+  "en": "EasySnip OCR Copied"
+ },
+ {
+  "id": "4f71bc12",
+  "key": "Metin bulunamadı",
+  "tr": "Metin bulunamadı",
+  "en": "No Text Detected"
+ },
+ {
+  "id": "55c6f959",
+  "key": "Ok (A)",
+  "tr": "Ok (A)",
+  "en": "Arrow (A)"
+ },
+ {
+  "id": "5dd60298",
+  "key": "Bulanıklaştır (B)",
+  "tr": "Bulanıklaştır (B)",
+  "en": "Blur (B)"
+ },
+ {
+  "id": "c2b256e0",
+  "key": "PNG kaydet",
+  "tr": "PNG kaydet",
+  "en": "Save PNG"
+ },
+ {
+  "id": "957c8616",
+  "key": "Bu bilgisayarda pil yok",
+  "tr": "Bu bilgisayarda pil yok",
+  "en": "This PC has no battery"
+ },
+ {
+  "id": "f6bd822e",
+  "key": "Şebekeden çalıştığı için gösterilecek şarj, sağlık veya şarj sınırı yok.",
+  "tr": "Şebekeden çalıştığı için gösterilecek şarj, sağlık veya şarj sınırı yok.",
+  "en": "It runs from the mains, so there is no charge, health or charge limit to show."
+ },
+ {
+  "id": "7b826fa0",
+  "key": "Şebeke gücü",
+  "tr": "Şebeke gücü",
+  "en": "AC Power"
+ },
+ {
+  "id": "6c3bca07",
+  "key": "Şebeke → Sistem",
+  "tr": "Şebeke → Sistem",
+  "en": "AC → Sys"
+ },
+ {
+  "id": "acd6db3f",
+  "key": "Pil yok",
+  "tr": "Pil yok",
+  "en": "No Battery"
+ },
+ {
+  "id": "424bf5bb",
+  "key": "Zorla şarj ediliyor",
+  "tr": "Zorla şarj ediliyor",
+  "en": "Force Charging"
+ },
+ {
+  "id": "9814a330",
+  "key": "Bypass açık",
+  "tr": "Bypass açık",
+  "en": "Bypass Active"
+ },
+ {
+  "id": "113f4f36",
+  "key": "Pilden çalışıyor",
+  "tr": "Pilden çalışıyor",
+  "en": "Discharging"
+ },
+ {
+  "id": "59de6739",
+  "key": "Sınır: %80",
+  "tr": "Sınır: %80",
+  "en": "Limit: 80%"
+ },
+ {
+  "id": "7a6b7ef8",
+  "key": "Sınır: %100",
+  "tr": "Sınır: %100",
+  "en": "Limit: 100%"
+ },
+ {
+  "id": "e3dceed1",
+  "key": "Tam doldur",
+  "tr": "Tam doldur",
+  "en": "Top Up"
+ },
+ {
+  "id": "a14b6040",
+  "key": "Sağlık",
+  "tr": "Sağlık",
+  "en": "Health"
+ },
+ {
+  "id": "5d4eb3a6",
+  "key": "Döngü",
+  "tr": "Döngü",
+  "en": "Cycles"
+ },
+ {
+  "id": "a474be56",
+  "key": "Gerilim",
+  "tr": "Gerilim",
+  "en": "Voltage"
+ },
+ {
+  "id": "2efc8635",
+  "key": "Çok enerji kullananlar",
+  "tr": "Çok enerji kullananlar",
+  "en": "Using Significant Energy"
+ },
+ {
+  "id": "6b1ae245",
+  "key": "Az önce güncellendi",
+  "tr": "Az önce güncellendi",
+  "en": "Updated just now"
+ },
+ {
+  "id": "6762fa89",
+  "key": "{} dk önce güncellendi",
+  "tr": "{} dk önce güncellendi",
+  "en": "Updated {} min ago"
+ },
+ {
+  "id": "5b7ffd42",
+  "key": "{} sa önce güncellendi",
+  "tr": "{} sa önce güncellendi",
+  "en": "Updated {} h ago"
+ },
+ {
+  "id": "0b763f1d",
+  "key": "Bulunduğunuz yer",
+  "tr": "Bulunduğunuz yer",
+  "en": "Current Location"
+ },
+ {
+  "id": "7a307177",
+  "key": "Henüz hava durumu yok — bir şehir ayarlayın veya konumu açın.",
+  "tr": "Henüz hava durumu yok — bir şehir ayarlayın veya konumu açın.",
+  "en": "No weather data yet — configure a city or enable location."
+ },
+ {
+  "id": "362c0ec6",
+  "key": "Yağmur",
+  "tr": "Yağmur",
+  "en": "Rain"
+ },
+ {
+  "id": "8ffb9b9a",
+  "key": "Hava durumu ayarları",
+  "tr": "Hava durumu ayarları",
+  "en": "Weather Settings"
+ },
+ {
+  "id": "ffdabb05",
+  "key": "Hissedilen {}",
+  "tr": "Hissedilen {}",
+  "en": "Feels like {}"
+ },
+ {
+  "id": "a589509f",
+  "key": "EasyPocket'ten kopyalandı",
+  "tr": "EasyPocket'ten kopyalandı",
+  "en": "Copied from EasyPocket"
+ },
+ {
+  "id": "9504ad98",
+  "key": "Dosyalar EasyPocket'ten kopyalandı",
+  "tr": "Dosyalar EasyPocket'ten kopyalandı",
+  "en": "Copied Files from EasyPocket"
+ },
+ {
+  "id": "67476d63",
+  "key": "Sürükleyerek kopyalanamadı",
+  "tr": "Sürükleyerek kopyalanamadı",
+  "en": "Copy Drag Failed"
+ },
+ {
+  "id": "b4e0246e",
+  "key": "Tümünü sürükle",
+  "tr": "Tümünü sürükle",
+  "en": "Drag All"
+ },
+ {
+  "id": "5d1d030e",
+  "key": "Dosya veya klasörleri buraya bırakın",
+  "tr": "Dosya veya klasörleri buraya bırakın",
+  "en": "Drop files or folders here"
+ },
+ {
+  "id": "ffd0fe29",
+  "key": "Kopyalamak için bir klasöre sürükleyin — asla taşımaz",
+  "tr": "Kopyalamak için bir klasöre sürükleyin — asla taşımaz",
+  "en": "Drag out to any folder to copy — never cuts"
+ },
+ {
+  "id": "b3b79a77",
+  "key": "KOPYA",
+  "tr": "KOPYA",
+  "en": "COPY"
+ },
+ {
+  "id": "f4844aeb",
+  "key": "Kopyalamak için bir klasöre bırakın...",
+  "tr": "Kopyalamak için bir klasöre bırakın...",
+  "en": "Drop into any folder to copy..."
+ },
+ {
+  "id": "5b4d1057",
+  "key": "Kopyalamak için sürükleyin · göstermek için tıklayın",
+  "tr": "Kopyalamak için sürükleyin · göstermek için tıklayın",
+  "en": "Drag to any folder to copy · click to reveal"
+ },
+ {
+  "id": "0bb86e99",
+  "key": "Yazmaya başlayın veya + Görev'e tıklayın…",
+  "tr": "Yazmaya başlayın veya + Görev'e tıklayın…",
+  "en": "Start typing or click + Task…"
+ },
+ {
+  "id": "069b520d",
+  "key": "EasyNote kopyalandı",
+  "tr": "EasyNote kopyalandı",
+  "en": "Copied EasyNote"
+ },
+ {
+  "id": "b520a6f2",
+  "key": "Önceki not (Ctrl+PgUp)",
+  "tr": "Önceki not (Ctrl+PgUp)",
+  "en": "Previous note (Ctrl+PgUp)"
+ },
+ {
+  "id": "bab92547",
+  "key": "Sonraki not (Ctrl+PgDn)",
+  "tr": "Sonraki not (Ctrl+PgDn)",
+  "en": "Next note (Ctrl+PgDn)"
+ },
+ {
+  "id": "891a155a",
+  "key": "Yeni not (Ctrl+N)",
+  "tr": "Yeni not (Ctrl+N)",
+  "en": "New note (Ctrl+N)"
+ },
+ {
+  "id": "4ef29cb2",
+  "key": "Kendiliğinden kaydedildi · Esc",
+  "tr": "Kendiliğinden kaydedildi · Esc",
+  "en": "Auto-saved · Esc"
  }
 ]

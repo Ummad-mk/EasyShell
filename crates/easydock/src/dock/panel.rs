@@ -246,7 +246,20 @@ fn open_hidden<V: Render + 'static>(
     build: impl FnOnce(&mut Window, &mut Context<V>) -> V + 'static,
     cx: &mut App,
 ) -> Option<WindowHandle<V>> {
-    super::popup_win::open_hidden(initial, display, near, scale, |cx| close(CloseCause::WindowClose, cx), build, cx)
+    super::popup_win::open_hidden(initial, display, near, scale, |cx| close(CloseCause::WindowClose, cx), free_unused, build, cx)
+}
+
+/// Unused for a while (`popup_win`): a panel's window goes until it is asked for again. Not the Start panel's: it stays ready for
+/// the Windows key.
+fn free_unused(hwnd: isize, cx: &mut App) {
+    let Some(p) = panel(cx) else { return };
+    let Some(slot) = p.slots.iter().find(|s| s.hwnd == hwnd) else { return };
+    if slot.id == PanelId::START || p.open == Some(slot.id) || p.after.is_some() {
+        return;
+    }
+    let hooks = slot.hooks.clone();
+    cx.global_mut::<PanelHost>().slots.retain(|s| s.hwnd != hwnd);
+    hooks.remove(cx);
 }
 
 // ---------------------------------------------------------------- the Start panel

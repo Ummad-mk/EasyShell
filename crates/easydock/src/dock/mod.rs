@@ -54,6 +54,7 @@ mod easybattery_view;
 mod sysmon_panel;
 mod bin_feed;
 mod cal_feed;
+mod card;
 mod cal_view;
 mod cc_model;
 pub mod control;
@@ -112,6 +113,7 @@ mod tray_source;
 mod tray_strip;
 mod tray_tip;
 mod weather_state;
+mod window_layout;
 mod weather_text;
 mod widgets;
 mod mac_widgets;
@@ -177,8 +179,8 @@ pub fn open_app_number(n: usize, cx: &mut App) {
 }
 
 /// Moves the keyboard into the right island's tray strip (the arrows walk its icons, Enter and Shift+F10 click them, Escape leaves).
-/// False: there is no strip to walk (no tray source, no icons) or a full-screen program is in front. Nothing calls this by itself: a key
-/// is wired to it when the tray host is (`RUSTYFILES_TRAY_FAKE_FOCUS_MS` tries it with the made-up source).
+/// False: there is no strip to walk (no tray source, no icons) or a full-screen program is in front. Win+B calls it when EasyShell is
+/// the shell (`RUSTYFILES_TRAY_FAKE_FOCUS_MS` tries it with the made-up source).
 pub fn focus_tray_strip(cx: &mut App) -> bool {
     tray_strip::focus_strip(cx)
 }

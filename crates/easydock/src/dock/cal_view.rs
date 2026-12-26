@@ -273,6 +273,8 @@ pub struct CalView {
     /// The day under the pointer (cell index in the grid). The hover look comes from this state and a repaint at once: a style-only
     /// hover waited for the next tick of the seconds (up to a second or two) before it showed.
     hot_day: Option<usize>,
+    /// The day whose events are all listed (after "+N more"), in place of the first few.
+    agenda_all: Option<Date>,
 }
 
 impl CalView {
@@ -287,6 +289,7 @@ impl CalView {
             anim: None,
             focus: cx.focus_handle(),
             hot_day: None,
+            agenda_all: None,
             stops: RefCell::new(HashMap::new()),
             model: CalModel::new(calendar::today()),
             first_dow: 0,
@@ -557,22 +560,26 @@ impl CalView {
     }
 
     /// The chosen day's events (only with a calendar's address): "Tüm gün" or the time, the title, the place in grey.
-    fn render_agenda(&self, look: &Look) -> Option<AnyElement> {
+    fn render_agenda(&self, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !super::cal_feed::has_feed() {
             return None;
         }
         let secondary = look.pal.text_secondary().hsla();
         let day = super::cal_feed::events(self.model.chosen, self.model.chosen);
-        let mut col = v_flex().h(px(AGENDA_H)).flex_shrink_0().overflow_hidden();
+        // the same room either way: the full list scrolls in it
+        let all = self.agenda_all == Some(self.model.chosen);
+        let shown = if all { day.len() } else { AGENDA_LINES };
+        let mut col = v_flex().id("cal-agenda").h(px(AGENDA_H)).flex_shrink_0().overflow_y_scroll();
         if day.is_empty() {
             let none = if super::cal_feed::broken() { t!("Takvim bağlantısı okunamadı") } else { t!("Etkinlik yok") };
             col = col.child(div().h(px(AGENDA_LINE_H)).flex().items_center().text_color(secondary).child(none));
         }
-        for o in day.iter().take(AGENDA_LINES) {
+        for o in day.iter().take(shown) {
             let when = o.time.map_or_else(|| t!("Tüm gün").to_string(), |t| t.format("%H:%M").to_string());
             col = col.child(
                 h_flex()
                     .h(px(AGENDA_LINE_H))
+                    .flex_shrink_0()
                     .gap_2()
                     .min_w_0()
                     .child(div().w(px(52.)).flex_shrink_0().text_color(secondary).child(when))
@@ -582,8 +589,23 @@ impl CalView {
                     }),
             );
         }
-        if day.len() > AGENDA_LINES {
-            col = col.child(div().h(px(AGENDA_LINE_H)).flex().items_center().text_color(secondary).child(t!("+{n} daha").replace("{n}", &(day.len() - AGENDA_LINES).to_string())));
+        if day.len() > shown {
+            let (date, hover) = (self.model.chosen, look.pal.text().hsla());
+            col = col.child(
+                div()
+                    .id("cal-agenda-more")
+                    .h(px(AGENDA_LINE_H))
+                    .flex()
+                    .items_center()
+                    .cursor_pointer()
+                    .text_color(secondary)
+                    .hover(move |s| s.text_color(hover))
+                    .child(t!("+{n} daha").replace("{n}", &(day.len() - shown).to_string()))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.agenda_all = Some(date);
+                        cx.notify();
+                    })),
+            );
         }
         Some(col.into_any_element())
     }
@@ -748,7 +770,7 @@ impl Render for CalView {
             .child(div().h(px(DATE_H)).flex_shrink_0().flex().items_center().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(calendar::long_date(self.model.today, lang)))
             .child(self.render_nav(&look, lang, cx))
             .child(self.render_grid(&look, lang, cx))
-            .children(self.render_agenda(&look))
+            .children(self.render_agenda(&look, cx))
             .child(
                 div()
                     .h(px(TIME_H))

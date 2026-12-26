@@ -25,6 +25,9 @@ pub enum Act {
     /// Windows Terminal with administrator rights (Windows shows its consent prompt: the user asked with this click).
     TerminalAdmin,
     TaskManager,
+    /// Keep where the windows are now, and put them back there (PLAN.md 11.7).
+    SaveLayout,
+    RestoreLayout,
     /// rustyfiles' own Settings window.
     OwnSettings,
     /// A rustyfiles window.
@@ -61,6 +64,8 @@ pub fn rows() -> Vec<Row> {
         r(t!("Denetim Masası"), L::SlidersHorizontal, Act::Open("control.exe"), 1),
         r(t!("Windows Ayarları"), L::Settings, Act::Uri("ms-settings:"), 1),
         r("EasyDock Hub", L::Settings2, Act::OwnSettings, 1),
+        r(t!("Pencere düzenini kaydet"), L::LayoutGrid, Act::SaveLayout, 2),
+        r(t!("Pencere düzenini geri yükle"), L::RotateCcw, Act::RestoreLayout, 2),
         r(t!("Dosya yöneticisi"), L::Folder, Act::Files, 2),
         // (the shell's own Run dialog)
         r(t!("Çalıştır"), L::Play, Act::Open("shell:::{2559a1f3-21d7-11d4-bdaf-00c04f60b9f0}"), 2),

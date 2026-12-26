@@ -25,6 +25,7 @@
 
 use std::ffi::c_void;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::time::Duration;
 
@@ -526,7 +527,31 @@ fn connect_blocking(ssid: &str) -> Result<(), String> {
             unsafe { WlanConnect(wlan.0, &guid, &p, None) }
         }
     };
-    if code == 0 { Ok(()) } else { Err(format!("Windows refused the connection ({code})")) }
+    if code != 0 {
+        return Err(format!("Windows refused the connection ({code})"));
+    }
+    let asked = CHOICE.load(Ordering::SeqCst);
+    // (a network chosen after this one replaces it: then there is nothing to say about this one)
+    if connected_within(&wlan, &guid, ssid) || CHOICE.load(Ordering::SeqCst) != asked {
+        Ok(())
+    } else {
+        Err("Windows could not connect to it".to_string())
+    }
+}
+
+/// Counts the networks the user has chosen.
+static CHOICE: AtomicU32 = AtomicU32::new(0);
+
+/// Waits up to [`JOIN_WAIT`] for the network to be the connected one.
+fn connected_within(wlan: &Wlan, guid: &GUID, ssid: &str) -> bool {
+    let until = std::time::Instant::now() + JOIN_WAIT;
+    while std::time::Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(700));
+        if wlan.networks(guid).is_ok_and(|raw| merged(raw).iter().any(|n| n.ssid == ssid && n.connected)) {
+            return true;
+        }
+    }
+    false
 }
 
 // ------------------------------------------------------------------ a password the user types
@@ -597,12 +622,8 @@ fn connect_with_password_blocking(ssid: &str, password: &str, auto: bool) -> Res
         return Err(format!("Windows refused the connection ({code})"));
     }
     // connected within the wait: the network stays saved. Not connected (the password was wrong, the network went): it does not.
-    let until = std::time::Instant::now() + JOIN_WAIT;
-    while std::time::Instant::now() < until {
-        std::thread::sleep(Duration::from_millis(700));
-        if wlan.networks(&guid).is_ok_and(|raw| merged(raw).iter().any(|n| n.ssid == ssid && n.connected)) {
-            return Ok(());
-        }
+    if connected_within(&wlan, &guid, ssid) {
+        return Ok(());
     }
     forget();
     Err("not connected with that password; the network was not saved".to_string())
@@ -610,15 +631,18 @@ fn connect_with_password_blocking(ssid: &str, password: &str, auto: bool) -> Res
 
 /// The user typed a network's password in the panel: see the module docs. Returns at once; the list that follows tells whether it
 /// is connected. `auto`: Windows connects to the network by itself from now on (else only when asked, here or in Windows).
-pub fn connect_with_password(ssid: &str, password: &str, auto: bool) {
+/// `failed` is called, on a thread of its own, with the reason.
+pub fn connect_with_password(ssid: &str, password: &str, auto: bool, failed: impl FnOnce(String) + Send + 'static) {
     let (ssid, password) = (ssid.to_string(), password.to_string());
-    on_a_thread("connect with a password", move || connect_with_password_blocking(&ssid, &password, auto));
+    CHOICE.fetch_add(1, Ordering::SeqCst);
+    on_a_thread("connect with a password", move || connect_with_password_blocking(&ssid, &password, auto), failed);
 }
 
-fn on_a_thread(what: &'static str, work: impl FnOnce() -> Result<(), String> + Send + 'static) {
+fn on_a_thread(what: &'static str, work: impl FnOnce() -> Result<(), String> + Send + 'static, failed: impl FnOnce(String) + Send + 'static) {
     let spawned = std::thread::Builder::new().name("rf-wifi-do".into()).spawn(move || {
         if let Err(e) = work() {
             log::warn!("wifi: {what}: {e}");
+            failed(e);
         }
     });
     if let Err(e) = spawned {
@@ -628,19 +652,21 @@ fn on_a_thread(what: &'static str, work: impl FnOnce() -> Result<(), String> + S
 
 /// The user chose a network of the list: asks Windows to connect to it (see the module docs for which ones). Returns at once; the
 /// list that follows tells whether it is connected.
-pub fn connect(ssid: &str) {
+pub fn connect(ssid: &str, failed: impl FnOnce(String) + Send + 'static) {
     let ssid = ssid.to_string();
-    on_a_thread("connect", move || connect_blocking(&ssid));
+    CHOICE.fetch_add(1, Ordering::SeqCst);
+    on_a_thread("connect", move || connect_blocking(&ssid), failed);
 }
 
 /// The user chose the connected network: asks Windows to leave it.
-pub fn disconnect() {
+pub fn disconnect(failed: impl FnOnce(String) + Send + 'static) {
+    CHOICE.fetch_add(1, Ordering::SeqCst);
     on_a_thread("disconnect", || {
         let wlan = Wlan::open().ok_or("the Wi-Fi service did not answer")?;
         let guid = wlan.interface().ok_or("no Wi-Fi interface")?;
         let code = unsafe { WlanDisconnect(wlan.0, &guid, None) };
         if code == 0 { Ok(()) } else { Err(format!("Windows refused ({code})")) }
-    });
+    }, failed);
 }
 
 #[cfg(test)]

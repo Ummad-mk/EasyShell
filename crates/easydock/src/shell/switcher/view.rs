@@ -93,6 +93,8 @@ pub struct SwitcherView {
     /// The side, in px, the icons are asked for (part of their key: another monitor's scale is another bitmap).
     icon_px: u32,
     icons: HashMap<String, Arc<RenderImage>>,
+    /// What each window's program is called, for the line under the cards.
+    names: HashMap<isize, String>,
     _tasks: Vec<Task<()>>,
     focus: FocusHandle,
     /// The window has been the active one at least once (losing the activation closes it only after that).
@@ -194,6 +196,7 @@ impl SwitcherView {
             moving_until: None,
             icon_px,
             icons: HashMap::new(),
+            names: HashMap::new(),
             _tasks: Vec::new(),
             focus: cx.focus_handle(),
             been_active: false,
@@ -233,6 +236,7 @@ impl SwitcherView {
         self.show_pictures();
         window.focus(&self.focus, cx);
         self.load_icons(cx);
+        self.load_names(cx);
         self.start_guard(cx);
         cx.notify();
     }
@@ -288,6 +292,32 @@ impl SwitcherView {
     }
 
     /// Asks for the icon of every distinct app that is not known yet, on worker threads (the shell answers them one at a time).
+    /// Asks what each window's program is called (on the shell thread, which reading a program's description needs).
+    fn load_names(&mut self, cx: &mut Context<Self>) {
+        let wanted: Vec<(isize, rf_win::dock::IconSource)> = self
+            .session
+            .items()
+            .iter()
+            .filter(|it| !self.names.contains_key(&it.hwnd))
+            .filter_map(|it| {
+                let packaged = it.app_id.clone().map(rf_win::dock::IconSource::Packaged);
+                packaged.or_else(|| it.exe.clone().map(rf_win::dock::IconSource::File)).map(|src| (it.hwnd, src))
+            })
+            .collect();
+        let work = cx.background_executor().spawn(async move {
+            rf_win::sta::call(Duration::from_secs(5), move || {
+                wanted.into_iter().filter_map(|(hwnd, src)| rf_win::dock::launch::friendly_name(&src).map(|name| (hwnd, name))).collect::<Vec<_>>()
+            })
+        });
+        self._tasks.push(cx.spawn(async move |this, cx| {
+            let Some(names) = work.await else { return };
+            let _ = this.update(cx, |me, cx| {
+                me.names.extend(names);
+                cx.notify();
+            });
+        }));
+    }
+
     fn load_icons(&mut self, cx: &mut Context<Self>) {
         let side = self.icon_px;
         let mut wanted: Vec<(String, bool, Vec<rf_win::dock::IconSource>)> = Vec::new();
@@ -579,7 +609,8 @@ impl Render for SwitcherView {
                 .items_center()
                 .justify_center()
                 // (a live picture is drawn over this box by DWM; the large icon is for the windows that have none)
-                .when(!live, |d| d.when_some(icon.clone(), |d, img| d.child(gpui_kit::img(img).size(lg(big)))));
+                .when(!live, |d| d.flex_col().gap(px(4.)).when_some(icon.clone(), |d, img| d.child(gpui_kit::img(img).size(lg(big)))))
+                .when(!live && item.minimized, |d| d.child(div().text_size(px(11.)).text_color(theme.text_secondary).child(t!("Küçültülmüş"))));
             let row = div()
                 .absolute()
                 .left(lg(label.left - card.left))
@@ -644,7 +675,26 @@ impl Render for SwitcherView {
                     .child(div().absolute().top_0().left_0().size_full().rounded(px(12.)).border_2().border_color(if is_selected { theme.accent } else { transparent_black() })),
             );
         }
-        root.into_any_element()
+        // the space under the cards: which program the selected window is, and how many windows have no card
+        let name = selected.and_then(|i| self.session.items().get(i)).and_then(|it| self.names.get(&it.hwnd)).cloned();
+        let hidden = self.session.items().len().saturating_sub(self.layout.visible);
+        let more = (hidden > 0).then(|| t!("+{n} pencere daha").replace("{n}", &hidden.to_string()));
+        let foot: Vec<String> = name.into_iter().chain(more).collect();
+        root.child(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .h(px(rf_win::switcher::layout::PAD))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(11.))
+                .text_color(theme.text_secondary)
+                .child(foot.join("  ·  ")),
+        )
+        .into_any_element()
     }
 }
 

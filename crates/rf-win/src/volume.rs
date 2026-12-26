@@ -132,9 +132,9 @@ pub fn bitlocker_unlock_prompt(letter: char) -> std::io::Result<()> {
     std::process::Command::new(system.join("System32").join("bdeunlock.exe")).arg(format!("{letter}:")).status().map(|_| ())
 }
 
-/// The removable drives that hold a volume now (a USB stick, a card in a reader): letter and label, in letter order. An empty card
+/// The drives that can be removed and hold a volume now (a USB stick, a card in a reader, a USB hard disk): letter and label, in letter order. An empty card
 /// reader is left out. Blocks briefly (one call for each drive letter in use, one more for each removable one): off the UI thread.
-/// (A USB hard disk reports itself as a fixed drive and is not in this list yet.)
+/// (A USB hard disk reports itself as a fixed drive: it is listed when its disk is on an outside bus.)
 pub fn removable_drives() -> Vec<(char, String)> {
     let mask = unsafe { windows::Win32::Storage::FileSystem::GetLogicalDrives() };
     (0..26u32)
@@ -143,7 +143,10 @@ pub fn removable_drives() -> Vec<(char, String)> {
             let letter = (b'A' + i as u8) as char;
             let root = format!("{letter}:\\");
             let rw = wide(&root);
-            if unsafe { GetDriveTypeW(PCWSTR(rw.as_ptr())) } != 2 {
+            let t = unsafe { GetDriveTypeW(PCWSTR(rw.as_ptr())) };
+            // (not the drive Windows runs from, even on an outside bus)
+            let system = std::env::var("SystemDrive").is_ok_and(|s| s.starts_with(letter));
+            if !(t == 2 || t == 3 && !system && crate::drives::external_bus(letter)) {
                 return None;
             }
             volume_info(Path::new(&root)).ok().map(|v| (letter, v.label))

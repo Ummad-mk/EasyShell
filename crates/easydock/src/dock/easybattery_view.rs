@@ -2,11 +2,12 @@
 //! Top Up Force Charging, 40°C Heat Protection, true separated curved Sankey Power Flow
 //! ribbons, expandable Grid details drawer, and Using Significant Energy card.
 
+use crate::t;
 use gpui_kit::assets::IconName as L;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use rf_win::dock::sysmon::{ConservationState, Snapshot};
+use rf_win::dock::sysmon::{BatteryDetail, ConservationState, Snapshot};
 
 use super::sysmon_panel::{AMBER_RGB, CYAN_RGB, GREEN_RGB, HEAT_LIMIT_C, RED_RGB, SysMonView, Tab, format_temp, ring_gauge, toggle_pill};
 
@@ -19,6 +20,64 @@ pub struct BatteryViewState<'a> {
     pub heat_tripped: bool,
     pub top_up_force: bool,
     pub fahrenheit: bool,
+}
+
+/// How long is left: on the battery, until it is empty (Windows' own estimate); charging, until full, or until the 80 % limit,
+/// worked out from the power going in.
+fn time_left(b: &BatteryDetail, minutes_left: Option<u32>, limit_on: bool) -> Option<String> {
+    let span = |m: u32| if m >= 60 { format!("{} h {} min", m / 60, m % 60) } else { format!("{m} min") };
+    if b.discharging {
+        return minutes_left.filter(|&m| m > 0).map(|m| format!("{} left", span(m)));
+    }
+    let goal = b.full_charged_wh * if limit_on { 0.8 } else { 1.0 };
+    let minutes = (goal - b.remaining_wh) / b.power_w * 60.0;
+    (b.charging && b.power_w > 0.5 && minutes >= 1.0)
+        .then(|| format!("About {} to {}", span(minutes.round() as u32), if limit_on { "80 %" } else { "full" }))
+}
+
+/// A machine without a battery: there is nothing to draw but that, and what it is doing.
+fn no_battery(s: &Snapshot, fg: Hsla, chip_bg: Hsla) -> AnyElement {
+    let row = |label: &'static str, value: String| {
+        h_flex()
+            .w_full()
+            .justify_between()
+            .text_size(px(12.0))
+            .child(div().text_color(Hsla { a: 0.72, ..fg }).child(label))
+            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(fg).child(value))
+    };
+    v_flex()
+        .w_full()
+        .gap(px(12.0))
+        .child(
+            v_flex()
+                .w_full()
+                .p(px(16.0))
+                .gap(px(6.0))
+                .items_center()
+                .rounded(px(14.0))
+                .bg(chip_bg)
+                .child(Icon::new(L::Plug).size(px(28.0)).text_color(fg))
+                .child(div().text_size(px(14.0)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(t!("Bu bilgisayarda pil yok")))
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .text_center()
+                        .text_color(Hsla { a: 0.72, ..fg })
+                        .child(t!("Şebekeden çalıştığı için gösterilecek şarj, sağlık veya şarj sınırı yok.")),
+                ),
+        )
+        .child(
+            v_flex()
+                .w_full()
+                .p(px(14.0))
+                .gap(px(6.0))
+                .rounded(px(14.0))
+                .bg(chip_bg)
+                .child(row("Processor", format!("{}%", s.cpu_pct)))
+                .child(row("Graphics", s.gpu_power_w.map_or_else(|| format!("{}%", s.gpu_util_pct.unwrap_or(s.gpu_pct)), |w| format!("{w:.1} W"))))
+                .child(row("Memory", format!("{}%", s.ram_pct))),
+        )
+        .into_any_element()
 }
 
 /// Three genuinely separated curved glass Sankey ribbons fanning from the Laptop node into
@@ -130,6 +189,10 @@ pub fn render(
     let b = &s.battery;
     let c: ConservationState = s.conservation;
     let cons_on = c.conservation_on;
+    if !b.present {
+        return no_battery(s, fg, chip_bg);
+    }
+    let time = time_left(b, rf_win::sysstatus::power::read().minutes_left, cons_on);
 
     // Calm frosted AlDente glass surface tokens
     let glass_bg: Hsla = if dark { rgba(0xFFFFFF16).into() } else { rgba(0x0000000E).into() };
@@ -150,33 +213,33 @@ pub fn render(
     let total_w = b.power_w.abs();
     let on_ac_bypass = b.present && b.on_ac && total_w < 0.1;
     let flow_main: String = if !b.present {
-        "AC Power".into()
+        t!("Şebeke gücü").into()
     } else if on_ac_bypass {
-        "AC → Sys".into()
+        t!("Şebeke → Sistem").into()
     } else {
         format!("{total_w:.1} W")
     };
     let heat_limit_str = format_temp(HEAT_LIMIT_C, st.fahrenheit, true);
-    let oem_tip = if c.supported {
-        format!("{} · Hardware 80% Limit Active", c.vendor.label())
-    } else {
-        format!("{} · {}", c.vendor.label(), c.vendor.charge_tip())
-    };
+    // what the charge controls cannot do here is said, instead of buttons that do nothing
+    let unsupported = (!c.supported).then(|| {
+        let how = c.vendor.charge_tip();
+        format!("Bypass, Top Up and Heat Guard need charge control, which EasyShell has on Lenovo only. {}.", how.trim_end_matches('.'))
+    });
 
     let flow_sub: String = if !b.present {
-        "No Battery".into()
+        t!("Pil yok").into()
     } else if st.heat_tripped {
         format!("Heat Guard ≥{heat_limit_str}")
     } else if st.top_up_force {
-        "Force Charging".into()
+        t!("Zorla şarj ediliyor").into()
     } else if cons_on && b.on_ac && !b.charging && !b.discharging {
-        "Bypass Active".into()
+        t!("Bypass açık").into()
     } else if b.charging {
-        "Charging".into()
+        t!("Şarj oluyor").into()
     } else if b.discharging {
-        "Discharging".into()
+        t!("Pilden çalışıyor").into()
     } else {
-        "AC Power".into()
+        t!("Şebeke gücü").into()
     };
 
     let (ribbon_top, ribbon_mid, ribbon_bot) = if on_ac_bypass {
@@ -232,7 +295,7 @@ pub fn render(
                         .text_size(px(11.5))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(fg)
-                        .child(if cons_on { "Limit: 80%" } else { "Limit: 100%" }),
+                        .child(if cons_on { t!("Sınır: %80") } else { t!("Sınır: %100") }),
                 )
                 .child(div().flex_1())
                 .child(
@@ -246,14 +309,16 @@ pub fn render(
                         .border_1()
                         .border_color(bypass_rim)
                         .items_center()
-                        .cursor_pointer()
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|me, _, _, cx| {
-                                cx.stop_propagation();
-                                me.toggle_bypass(cx);
-                            }),
-                        )
+                        .when(!c.supported, |d| d.opacity(0.4))
+                        .when(c.supported, |d| {
+                            d.cursor_pointer().on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|me, _, _, cx| {
+                                    cx.stop_propagation();
+                                    me.toggle_bypass(cx);
+                                }),
+                            )
+                        })
                         .child(div().text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).text_color(bypass_fg).child("Bypass"))
                         .child(
                             div()
@@ -282,15 +347,17 @@ pub fn render(
                         .border_1()
                         .border_color(topup_rim)
                         .items_center()
-                        .cursor_pointer()
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|me, _, _, cx| {
-                                cx.stop_propagation();
-                                me.toggle_top_up(cx);
-                            }),
-                        )
-                        .child(div().text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).text_color(topup_fg).child("Top Up"))
+                        .when(!c.supported, |d| d.opacity(0.4))
+                        .when(c.supported, |d| {
+                            d.cursor_pointer().on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|me, _, _, cx| {
+                                    cx.stop_propagation();
+                                    me.toggle_top_up(cx);
+                                }),
+                            )
+                        })
+                        .child(div().text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).text_color(topup_fg).child(t!("Tam doldur")))
                         .child(
                             div()
                                 .w(px(17.0))
@@ -331,6 +398,8 @@ pub fn render(
                         .child(Icon::new(L::LayoutGrid).size(px(14.5)).text_color(if st.details_open { rgb(CYAN_RGB).into() } else { fg })),
                 ),
         )
+        .when_some(time, |d, t| d.child(div().text_size(px(12.0)).font_weight(FontWeight::MEDIUM).text_color(fg).child(t)))
+        .when_some(unsupported, |d, why| d.child(div().text_size(px(11.0)).text_color(Hsla { a: 0.72, ..fg }).child(why)))
         // 2. Clean AlDente Charge Slider Bar with tall white 80% handle
         .child(
             div()
@@ -600,23 +669,23 @@ pub fn render(
                                     ))
                                     .child(
                                         v_flex()
-                                            .child(div().text_size(px(11.0)).text_color(Hsla { a: 0.65, ..fg }).child("Health"))
+                                            .child(div().text_size(px(11.0)).text_color(Hsla { a: 0.65, ..fg }).child(t!("Sağlık")))
                                             .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(format!("{}%", b.health_pct))),
                                     ),
                             )
                             .child(
                                 v_flex()
-                                    .child(div().text_size(px(11.0)).text_color(Hsla { a: 0.65, ..fg }).child("Cycles"))
+                                    .child(div().text_size(px(11.0)).text_color(Hsla { a: 0.65, ..fg }).child(t!("Döngü")))
                                     .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(b.cycle_count.map_or_else(|| "--".into(), |n| n.to_string()))),
                             )
                             .child(
                                 v_flex()
-                                    .child(div().text_size(px(11.0)).text_color(Hsla { a: 0.65, ..fg }).child("Capacity"))
+                                    .child(div().text_size(px(11.0)).text_color(Hsla { a: 0.65, ..fg }).child(t!("Kapasite")))
                                     .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(if b.full_charged_wh > 0.0 { format!("{:.0}/{:.0} Wh", b.remaining_wh, b.full_charged_wh) } else { "--".into() })),
                             )
                             .child(
                                 v_flex()
-                                    .child(div().text_size(px(11.0)).text_color(Hsla { a: 0.65, ..fg }).child("Voltage"))
+                                    .child(div().text_size(px(11.0)).text_color(Hsla { a: 0.65, ..fg }).child(t!("Gerilim")))
                                     .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(if b.voltage_v > 0.0 { format!("{:.2} V", b.voltage_v) } else { "--".into() })),
                             ),
                     )
@@ -629,14 +698,16 @@ pub fn render(
                             .border_color(sep)
                             .items_center()
                             .justify_between()
-                            .cursor_pointer()
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|me, _, _, cx| {
-                                    cx.stop_propagation();
-                                    me.toggle_heat_protection(cx);
-                                }),
-                            )
+                            .when(!c.supported, |d| d.opacity(0.4))
+                            .when(c.supported, |d| {
+                                d.cursor_pointer().on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|me, _, _, cx| {
+                                        cx.stop_propagation();
+                                        me.toggle_heat_protection(cx);
+                                    }),
+                                )
+                            })
                             .child(
                                 h_flex()
                                     .gap(px(6.0))
@@ -674,12 +745,11 @@ pub fn render(
                                     .child(Icon::new(L::Coffee).size(px(13.0)).text_color(if st.awake_on { rgb(AMBER_RGB).into() } else { fg }))
                                     .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child("EasyAwake")),
                             )
-                            .child(div().text_size(px(11.0)).text_color(Hsla { a: 0.65, ..fg }).child(oem_tip))
                             .child(toggle_pill(st.awake_on, AMBER_RGB, track)),
                     ),
             )
         })
-        // 5. Spacious AlDente "Using Significant Energy" Glass Card
+        // 5. Spacious AlDente t!("Çok enerji kullananlar") Glass Card
         .child(
             v_flex()
                 .w_full()
@@ -695,7 +765,7 @@ pub fn render(
                         .text_size(px(11.5))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(Hsla { a: 0.72, ..fg })
-                        .child("Using Significant Energy"),
+                        .child(t!("Çok enerji kullananlar")),
                 )
                 .children(s.top_cpu_procs.iter().take(if st.details_open { 2 } else { 4 }).map(|p| {
                     h_flex()
@@ -733,4 +803,23 @@ pub fn render(
                 })),
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[::core::prelude::v1::test]
+    fn the_time_left_is_told_both_ways_and_left_out_when_unknown() {
+        let b = BatteryDetail { present: true, full_charged_wh: 60.0, remaining_wh: 30.0, power_w: 30.0, ..Default::default() };
+        let charging = BatteryDetail { charging: true, ..b.clone() };
+        assert_eq!(time_left(&charging, None, false).as_deref(), Some("About 1 h 0 min to full"));
+        assert_eq!(time_left(&charging, None, true).as_deref(), Some("About 36 min to 80 %"));
+        let on_battery = BatteryDetail { discharging: true, ..b.clone() };
+        assert_eq!(time_left(&on_battery, Some(135), false).as_deref(), Some("2 h 15 min left"));
+        assert_eq!(time_left(&on_battery, None, false), None);
+        assert_eq!(time_left(&b, Some(135), false), None, "neither charging nor discharging");
+        let past = BatteryDetail { remaining_wh: 55.0, ..charging };
+        assert_eq!(time_left(&past, None, true), None, "already past the limit");
+    }
 }

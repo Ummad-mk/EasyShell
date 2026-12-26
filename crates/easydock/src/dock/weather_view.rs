@@ -1,39 +1,35 @@
 //! EasyWeather Forecast Popover (`weather_view.rs`): floating HyperGlass card triggered from
 //! EasyBar's weather chip showing current conditions, metrics, hourly strip, and daily forecast.
 
+use crate::t;
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName as L;
 use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use rf_win::dock::layout::Rect;
 
+use super::card::{self, Card};
 use super::backdrop::IslandGlass;
-use super::host::{self, Kind, MonId};
-use super::popup_win;
+use super::host::{self, MonId};
 use crate::glass_watch::{self, PopupGlass};
 
 const CARD_W: f32 = 316.0;
 const CARD_H: f32 = 348.0;
-
-struct WeatherHost {
-    handle: WindowHandle<WeatherView>,
-    shown: bool,
-}
-
-impl Global for WeatherHost {}
 
 struct WeatherView {
     hwnd: isize,
     island: Rc<RefCell<IslandGlass>>,
     popup: Option<PopupGlass>,
     dark: bool,
+    /// Draws again when a new reading arrives while it is open.
+    watch: Option<Subscription>,
 }
 
 impl WeatherView {
     fn new(hwnd: isize, island: Rc<RefCell<IslandGlass>>) -> Self {
-        Self { hwnd, island, popup: None, dark: true }
+        Self { hwnd, island, popup: None, dark: true, watch: None }
     }
 
     fn open(&mut self, dark: bool, cx: &mut Context<Self>) {
@@ -41,11 +37,13 @@ impl WeatherView {
         if self.hwnd != 0 {
             self.popup = Some(PopupGlass::start(self.hwnd, dark));
         }
+        self.watch = Some(cx.observe_global::<super::weather_state::WeatherState>(|_, cx| cx.notify()));
         cx.notify();
     }
 
     fn close(&mut self, cx: &mut Context<Self>) {
         self.popup = None;
+        self.watch = None;
         cx.notify();
     }
 }
@@ -63,6 +61,15 @@ fn weather_icon(code: u8, is_day: bool) -> L {
         super::plan::WeatherPicture::Snow => L::CloudSnow,
         super::plan::WeatherPicture::Thunder => L::CloudLightning,
         super::plan::WeatherPicture::Hail => L::CloudHail,
+    }
+}
+
+/// "Updated 5 min ago", for the pop-up's last line.
+fn updated_text(secs: u64) -> String {
+    match secs {
+        0..60 => t!("Az önce güncellendi").to_string(),
+        60..3600 => t!("{} dk önce güncellendi").replace("{}", &(secs / 60).to_string()),
+        _ => t!("{} sa önce güncellendi").replace("{}", &(secs / 3600).to_string()),
     }
 }
 
@@ -102,8 +109,7 @@ impl Render for WeatherView {
         let secondary = pal.text_secondary().hsla();
         let sep = if emperor { Hsla { a: 0.45, ..gold } } else { pal.separator().hsla() };
         let pill_bg: Hsla = if dark { rgba(0xFFFFFF12).into() } else { rgba(0x00000009).into() };
-        let btn_bg: Hsla = if dark { rgba(0xFFFFFF18).into() } else { rgba(0x0000000E).into() };
-        let btn_hover: Hsla = if dark { rgba(0xFFFFFF2C).into() } else { rgba(0x00000018).into() };
+        let (btn_bg, btn_hover) = card::buttons(dark);
         let accent: Hsla = if emperor { gold } else { rgb(0x38BDF8).into() };
 
         let temp_f = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.temp_unit_fahrenheit);
@@ -113,7 +119,7 @@ impl Render for WeatherView {
         let city = wstate
             .map(|w| w.city.clone())
             .filter(|c| !c.trim().is_empty())
-            .unwrap_or_else(|| "Current Location".to_string());
+            .unwrap_or_else(|| t!("Bulunduğunuz yer").to_string());
 
         let header = h_flex()
             .w_full()
@@ -160,14 +166,15 @@ impl Render for WeatherView {
                         .gap(px(10.0))
                         .items_center()
                         .child(Icon::new(weather_icon(o.code, o.is_day)).size(px(36.0)).text_color(accent))
-                        .child(div().text_size(px(34.0)).font_weight(FontWeight::BOLD).text_color(text).child(fmt_temp(o.temp_c, temp_f))),
+                        .child(div().text_size(px(34.0)).font_weight(FontWeight::BOLD).text_color(text).child(format!("{}{}", fmt_temp(o.temp_c, temp_f), if temp_f { "F" } else { "C" })))
+                        .children(super::weather_text::code_label(o.code).map(|c| div().max_w(px(90.0)).text_size(px(12.0)).text_color(text).child(c))),
                 )
                 .child(
                     v_flex()
                         .items_end()
                         .gap(px(2.0))
                         .children(ext.as_ref().and_then(|e| e.feels_like_c).map(|fl| {
-                            div().text_size(px(11.0)).text_color(secondary).child(format!("Feels like {}", fmt_temp(fl, temp_f)))
+                            div().text_size(px(11.0)).text_color(secondary).child(t!("Hissedilen {}").replace("{}", &fmt_temp(fl, temp_f)))
                         }))
                         .children(hl.map(|s| div().text_size(px(11.0)).font_weight(FontWeight::MEDIUM).text_color(text).child(s))),
                 )
@@ -179,20 +186,22 @@ impl Render for WeatherView {
                 .text_center()
                 .text_size(px(12.0))
                 .text_color(secondary)
-                .child("No weather data yet — configure a city or enable location.")
+                .child(t!("Henüz hava durumu yok — bir şehir ayarlayın veya konumu açın."))
                 .into_any_element()
         };
 
         let metrics = ext.as_ref().map(|e| {
             let mut items: Vec<(String, String)> = Vec::new();
             if let Some(h) = e.humidity_pct {
-                items.push(("Humidity".into(), format!("{h}%")));
+                items.push((t!("Nem").into(), format!("{h}%")));
             }
             if let Some(w) = e.wind_kph {
-                items.push(("Wind".into(), format!("{w:.0} km/h")));
+                // (miles with Fahrenheit, as the places that use it measure)
+                let wind = if temp_f { format!("{:.0} mph", w * 0.621_371) } else { format!("{w:.0} km/h") };
+                items.push((t!("Rüzgar").into(), wind));
             }
             if let Some(p) = e.precip_prob {
-                items.push(("Rain".into(), format!("{p}%")));
+                items.push((t!("Yağmur").into(), format!("{p}%")));
             }
             if let Some(uv) = e.uv_index {
                 items.push(("UV".into(), format!("{uv:.0}")));
@@ -261,7 +270,10 @@ impl Render for WeatherView {
             .border_color(sep)
             .justify_between()
             .items_center()
-            .child(div().text_size(px(11.0)).text_color(secondary).child("Open-Meteo"))
+            .child(div().text_size(px(11.0)).text_color(secondary).child(match wstate.and_then(|w| w.updated_at) {
+                Some(at) => format!("Open-Meteo  ·  {}", updated_text(at.elapsed().as_secs())),
+                None => "Open-Meteo".to_string(),
+            }))
             .child(
                 div()
                     .id("weather-pop-settings")
@@ -278,7 +290,7 @@ impl Render for WeatherView {
                         cx.defer(dismiss);
                         super::actions::open_dock_settings_app(cx);
                     })
-                    .child("Weather Settings"),
+                    .child(t!("Hava durumu ayarları")),
             );
 
         v_flex()
@@ -299,67 +311,44 @@ impl Render for WeatherView {
             .children(daily)
             .child(div().flex_1())
             .child(footer)
-            .into_any_element()
+            .map(|el| card::appear::<WeatherView>(el, cx))
     }
 }
 
 pub fn toggle(mon: MonId, cx: &mut App) {
-    if cx.try_global::<WeatherHost>().is_some_and(|s| s.shown) {
-        dismiss(cx);
-        return;
-    }
-    let Some(near) = host::visible_glass_rect_on(mon, Kind::Right, cx) else { return };
-    let Some((scale, work)) = host::work_on(mon, cx) else { return };
-    let dark = host::is_dark(cx);
-    let edge = host::dock_edge(cx);
-    let cw = (CARD_W * scale).round() as i32;
-    let ch = (CARD_H * scale).round() as i32;
-    let gap = (8.0 * scale).round() as i32;
-    let left = (near.right - cw).clamp(work.left + gap, (work.right - gap - cw).max(work.left));
-    let top = match edge {
-        rf_win::dock::layout::DockEdge::Top => (near.bottom + gap).min((work.bottom - gap - ch).max(work.top)),
-        _ => (near.top - gap - ch).clamp(work.top + gap, (work.bottom - gap - ch).max(work.top)),
-    };
-    let r = Rect::from_xywh(left, top, cw.max(1), ch.max(1));
-
-    if !cx.has_global::<WeatherHost>() {
-        let Some(island) = host::island_glass(Kind::Right, cx) else { return };
-        let Some(handle) = popup_win::open_hidden(
-            (CARD_W, CARD_H),
-            cx.primary_display().map(|d| d.id()),
-            r,
-            scale,
-            dismiss,
-            move |window, _| WeatherView::new(crate::look::window::hwnd_of(window), island),
-            cx,
-        ) else {
-            return;
-        };
-        cx.set_global(WeatherHost { handle, shown: false });
-    }
-    let handle = cx.global::<WeatherHost>().handle;
-    let _ = handle.update(cx, |v, _, cx| v.open(dark, cx));
-    cx.global_mut::<WeatherHost>().shown = true;
-    cx.refresh_windows();
-    let hwnd = handle.update(cx, |_, window, _| crate::look::window::hwnd_of(window)).unwrap_or(0);
-    if hwnd != 0 {
-        host::on_message_loop(cx, move || {
-            let _ = rf_win::dock::island::place(hwnd, r);
-            rf_win::dock::island::set_visible(hwnd, true);
-        });
+    let was = card::shown::<WeatherView>(cx);
+    card::toggle::<WeatherView>(mon, cx);
+    if !was && card::shown::<WeatherView>(cx) {
+        super::weather_state::refresh_extended(cx);
     }
 }
 
 pub fn dismiss(cx: &mut App) {
-    if !cx.try_global::<WeatherHost>().is_some_and(|s| s.shown) {
-        return;
+    card::dismiss::<WeatherView>(cx);
+}
+
+impl Card for WeatherView {
+    const SIZE: (f32, f32) = (CARD_W, CARD_H);
+    const TYPES: bool = false;
+    fn make(hwnd: isize, island: Rc<RefCell<IslandGlass>>, _window: &mut Window, _cx: &mut Context<Self>) -> Self {
+        Self::new(hwnd, island)
     }
-    let handle = cx.global::<WeatherHost>().handle;
-    let _ = handle.update(cx, |v, _, cx| v.close(cx));
-    cx.global_mut::<WeatherHost>().shown = false;
-    cx.refresh_windows();
-    let hwnd = handle.update(cx, |_, window, _| crate::look::window::hwnd_of(window)).unwrap_or(0);
-    if hwnd != 0 {
-        host::on_message_loop(cx, move || rf_win::dock::island::set_visible(hwnd, false));
+    fn opened(&mut self, dark: bool, _window: &mut Window, cx: &mut Context<Self>) {
+        self.open(dark, cx);
+    }
+    fn closed(&mut self, cx: &mut Context<Self>) {
+        self.close(cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::updated_text;
+
+    #[test]
+    fn the_age_of_the_reading_is_said_in_minutes_then_hours() {
+        assert_eq!(updated_text(5), crate::t!("Az önce güncellendi"));
+        assert_eq!(updated_text(61), crate::t!("{} dk önce güncellendi").replace("{}", "1"));
+        assert_eq!(updated_text(7_300), crate::t!("{} sa önce güncellendi").replace("{}", "2"));
     }
 }

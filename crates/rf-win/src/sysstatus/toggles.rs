@@ -121,6 +121,7 @@ struct Session {
     span: AwakeSpan,
     epoch: u64,
     until: Option<Instant>,
+    _flag: Option<Flag>,
 }
 
 /// The thread that holds the PC awake is told to let go by this sender being dropped.
@@ -128,6 +129,28 @@ static AWAKE: Mutex<Option<Session>> = Mutex::new(None);
 /// What a plain click starts. The menu writes it; it is not saved.
 static PREFERRED: Mutex<AwakeSpan> = Mutex::new(AwakeSpan::Indefinite);
 static AWAKE_GEN: AtomicU64 = AtomicU64::new(0);
+
+/// Exists while a session runs in any EasyShell process, so that the Hub shows what the dock holds.
+struct Flag(isize);
+
+impl Drop for Flag {
+    fn drop(&mut self) {
+        // SAFETY: the handle is this flag's own
+        let _ = unsafe { windows::Win32::Foundation::CloseHandle(windows::Win32::Foundation::HANDLE(self.0 as *mut _)) };
+    }
+}
+
+const FLAG: windows::core::PCWSTR = windows::core::w!("Local\\EasyShellAwake");
+
+fn raise_flag() -> Option<Flag> {
+    // SAFETY: a named event nothing waits on; the name is a constant
+    unsafe { windows::Win32::System::Threading::CreateEventW(None, true, false, FLAG) }.ok().map(|h| Flag(h.0 as isize))
+}
+
+pub fn awake_anywhere() -> bool {
+    // SAFETY: opened and closed here
+    unsafe { windows::Win32::System::Threading::OpenEventW(windows::Win32::System::Threading::SYNCHRONIZATION_SYNCHRONIZE, false, FLAG) }.map(|h| drop(Flag(h.0 as isize))).is_ok()
+}
 
 pub fn is_awake() -> bool {
     AWAKE.lock().map(|h| h.is_some()).unwrap_or(false)
@@ -174,7 +197,7 @@ pub fn activate(span: AwakeSpan) {
     let until = span.minutes().map(|m| Instant::now() + Duration::from_secs(u64::from(m) * 60));
     {
         let Ok(mut hold) = AWAKE.lock() else { return };
-        *hold = Some(Session { tx, span, epoch, until });
+        *hold = Some(Session { tx, span, epoch, until, _flag: raise_flag() });
     }
     let wait = span.minutes().map(|m| Duration::from_secs(u64::from(m) * 60));
     let spawned = std::thread::Builder::new().name("rf-awake".into()).spawn(move || unsafe {

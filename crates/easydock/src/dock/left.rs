@@ -332,7 +332,7 @@ impl LeftIsland {
                         .await;
                     continue;
                 }
-                if let Some(wait) = rf_win::power_lifecycle::post_wake_remaining(3_500) {
+                if let Some(wait) = rf_win::power_lifecycle::post_wake_remaining(rf_win::power_lifecycle::Wake::Web.ms()) {
                     cx.background_executor().timer(wait).await;
                     continue;
                 }

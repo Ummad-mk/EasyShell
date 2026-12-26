@@ -140,15 +140,27 @@ fn reason(why: &str) -> String {
     short
 }
 
-/// What "Undo" on the message does. Only the newest one is kept: a later message replaces it.
+/// What the button on the message does ("Undo", or what [`offer_action`] names). Only the newest one is kept: a later message
+/// replaces it.
 #[derive(Default)]
-struct Undo(Option<Box<dyn FnOnce(&mut App)>>);
+struct Undo {
+    act: Option<Box<dyn FnOnce(&mut App)>>,
+    button: &'static str,
+    /// The button takes something back, and that is said afterwards.
+    undoes: bool,
+}
 
 impl Global for Undo {}
 
 /// Says that `title` happened and offers "Undo" for a few seconds.
 pub fn offer_undo(cx: &mut App, icon: L, title: &'static str, undo: impl FnOnce(&mut App) + 'static) {
-    cx.set_global(Undo(Some(Box::new(undo))));
+    cx.set_global(Undo { act: Some(Box::new(undo)), button: t!("Geri al"), undoes: true });
+    show(OsdKind::Undoable(icon, title));
+}
+
+/// Says that `title` happened and offers one thing to do about it for a few seconds.
+pub fn offer_action(cx: &mut App, icon: L, title: &'static str, button: &'static str, act: impl FnOnce(&mut App) + 'static) {
+    cx.set_global(Undo { act: Some(Box::new(act)), button, undoes: false });
     show(OsdKind::Undoable(icon, title));
 }
 
@@ -156,10 +168,13 @@ fn take_undo(cx: &mut App) {
     if !cx.has_global::<Undo>() {
         return;
     }
-    let undo = cx.global_mut::<Undo>().0.take();
-    if let Some(undo) = undo {
-        undo(cx);
-        show(OsdKind::Done(L::Undo2, t!("Geri alındı"), true));
+    let undoes = cx.global::<Undo>().undoes;
+    let act = cx.global_mut::<Undo>().act.take();
+    if let Some(act) = act {
+        act(cx);
+        if undoes {
+            show(OsdKind::Done(L::Undo2, t!("Geri alındı"), true));
+        }
     }
 }
 
@@ -456,6 +471,7 @@ impl Render for OsdView {
             _ => None,
         };
 
+        let button = cx.try_global::<Undo>().map_or("", |u| u.button);
         let body: AnyElement = if matches!(kind, OsdKind::Undoable(..)) {
             h_flex()
                 .items_center()
@@ -473,7 +489,7 @@ impl Render for OsdView {
                         .text_color(st.fg)
                         .cursor_pointer()
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.defer(take_undo))
-                        .child(t!("Geri al")),
+                        .child(button),
                 )
                 .into_any_element()
         } else if let Some((b_txt, b_on)) = badge {
@@ -670,7 +686,7 @@ pub(super) fn start(cx: &mut App) {
                 }
             }
             while wake_rx.try_recv().is_ok() {}
-            if rf_win::power_lifecycle::is_suspended() || rf_win::power_lifecycle::in_wake_window(1_200) {
+            if rf_win::power_lifecycle::is_suspended() || rf_win::power_lifecycle::in_wake_window(rf_win::power_lifecycle::Wake::Volume.ms()) {
                 rf_win::power_lifecycle::resumed().await;
                 // (a visible pill past its time has nothing else to wait for: without this wait the loop took a whole core)
                 cx.background_executor().timer(Duration::from_millis(250)).await;

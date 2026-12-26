@@ -105,7 +105,8 @@ pub(super) fn kind_of(entry: &Entry) -> Kind {
             Target::Path { .. } => Kind::File,
             Target::Url { .. } => Kind::Link,
             Target::Web { .. } => Kind::Web,
-            Target::Setting { .. } | Target::Calc { .. } => Kind::Setting,
+            Target::Setting { .. } => Kind::Setting,
+            Target::Calc { .. } => Kind::Calc,
         },
     }
 }
@@ -116,6 +117,7 @@ fn face(act: Act, kind: Kind) -> (L, &'static str) {
         Act::Open => match kind {
             Kind::Web => (L::Search, t!("Webde ara")),
             Kind::StartMain => (L::Play, t!("Başlat")),
+            Kind::Calc => (L::Copy, t!("Kopyala")),
             _ => (L::SquareArrowOutUpRight, t!("Aç")),
         },
         Act::Admin => (L::ShieldCheck, t!("Yönetici olarak çalıştır")),
@@ -368,7 +370,8 @@ impl StartView {
                     glyph(L::Search),
                     Some(web_engine_name(cx.global::<Settings>().web_search).to_string()),
                 ),
-                Target::Setting { .. } | Target::Calc { .. } => (item.title.clone().into(), glyph(L::Settings), (!item.detail.is_empty()).then(|| item.detail.clone())),
+                Target::Setting { .. } => (item.title.clone().into(), glyph(L::Settings), (!item.detail.is_empty()).then(|| item.detail.clone())),
+                Target::Calc { .. } => (item.title.clone().into(), glyph(L::Copy), None),
             }
         }
     }

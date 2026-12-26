@@ -40,6 +40,8 @@ pub enum Fixed {
     CloseAll(usize),
     /// End the app's processes without asking them (Windows' "End task"): for a program that does not answer its close button.
     EndTask,
+    /// One of the app's windows, by its place in the list (see [`with_window_list`]).
+    Window(u8),
 }
 
 /// Which fixed rows an app gets. `can_start`: the app can be started (it has a launch command); `can_pin`: it can be put on the dock's
@@ -107,6 +109,17 @@ pub fn with_window_rows(mut rows: Vec<Fixed>, monitors: &[u32]) -> Vec<Fixed> {
         None => {}
     }
     rows
+}
+
+/// Most windows listed by name.
+pub const MAX_WINDOWS: usize = 8;
+
+/// An app with several windows gets a line for each, above everything else in the fixed part.
+pub fn with_window_list(rows: Vec<Fixed>, windows: usize) -> Vec<Fixed> {
+    if windows < 2 {
+        return rows;
+    }
+    (0..windows.min(MAX_WINDOWS) as u8).map(Fixed::Window).chain(rows).collect()
 }
 
 /// One row of the menu.
@@ -224,7 +237,13 @@ impl Menu {
         if !self.shapes.is_empty() && !self.fixed.is_empty() {
             items.push(Item::Separator);
         }
-        items.extend(self.fixed.iter().map(|f| Item::Row(RowId::Fixed(*f))));
+        for (i, f) in self.fixed.iter().enumerate() {
+            // (a line between the list of windows and the rest)
+            if i > 0 && matches!(self.fixed[i - 1], Fixed::Window(_)) && !matches!(f, Fixed::Window(_)) {
+                items.push(Item::Separator);
+            }
+            items.push(Item::Row(RowId::Fixed(*f)));
+        }
         items
     }
 
@@ -304,6 +323,15 @@ mod tests {
     /// "End task" is offered for a running app that has a process of its own to end, after the close rows, and for nothing else.
     /// An app that is started from a file gets the three rows of the file, in Windows' order; a packaged app gets none of them.
     /// The window's rows: before the close rows, one per other monitor and "fit", and none for an app with no window.
+    #[test]
+    fn several_windows_are_listed_first_with_a_line_under_them() {
+        assert_eq!(with_window_list(vec![Fixed::Open], 1), vec![Fixed::Open]);
+        assert_eq!(with_window_list(vec![Fixed::Open], 2), vec![Fixed::Window(0), Fixed::Window(1), Fixed::Open]);
+        assert_eq!(with_window_list(vec![Fixed::Open], 30).len(), MAX_WINDOWS + 1);
+        let items = Menu::new(with_window_list(vec![Fixed::Open], 2)).items();
+        assert_eq!(items, vec![Item::Row(RowId::Fixed(Fixed::Window(0))), Item::Row(RowId::Fixed(Fixed::Window(1))), Item::Separator, Item::Row(RowId::Fixed(Fixed::Open))]);
+    }
+
     #[test]
     fn a_window_can_be_sent_to_another_monitor_and_fitted_from_the_menu() {
         let two = with_window_rows(fixed_rows(true, false, true, true, 1, true), &[2]);

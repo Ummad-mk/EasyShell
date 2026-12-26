@@ -33,6 +33,8 @@ pub enum Kind {
     Web,
     /// A page of Windows' Settings or a Control Panel tool.
     Setting,
+    /// The answer to a typed sum: opening it copies it.
+    Calc,
     /// The row that starts the main app in the background (the file index lives there).
     StartMain,
 }
@@ -84,7 +86,7 @@ pub fn actions(kind: Kind, f: Facts) -> Vec<Act> {
         Kind::File => vec![Act::Open, Act::OpenWith, Act::Location, Act::CopyPath],
         Kind::Folder => vec![Act::Open, Act::Location, Act::CopyPath],
         Kind::Link => vec![Act::Open, Act::CopyLink],
-        Kind::Web | Kind::Setting | Kind::StartMain => vec![Act::Open],
+        Kind::Web | Kind::Setting | Kind::Calc | Kind::StartMain => vec![Act::Open],
     }
 }
 

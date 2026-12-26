@@ -53,7 +53,7 @@ pub(super) fn open_widget_settings(cx: &mut gpui_kit::App) {
     open_hub(Some(crate::settings_app::WIDGETS_PAGE), cx);
 }
 
-fn open_hub(page: Option<&'static str>, cx: &mut gpui_kit::App) {
+pub(crate) fn open_hub(page: Option<&'static str>, cx: &mut gpui_kit::App) {
     if rf_win::single_instance::send_to(crate::settings_app::SETTINGS_APP, page.unwrap_or("focus")) {
         return;
     }

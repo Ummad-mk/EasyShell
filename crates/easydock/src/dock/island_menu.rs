@@ -67,6 +67,8 @@ pub enum Spot {
     Downloads,
     /// The keep-awake coffee button: the duration list, and nothing else.
     Awake,
+    /// A tray icon with Shift held (without it the right click is its program's).
+    TrayIcon(u64),
 }
 
 /// A page of Windows' Settings (or Windows Security) a row opens.
@@ -104,6 +106,8 @@ pub enum Row {
     DesktopStrip,
     TrayCompact,
     TrayTwoRows,
+    /// A tray icon goes behind the arrow.
+    HideTrayIcon(u64),
     /// The dock's quick switches, ticked while on: hide it until the pointer comes, keep the icons where they are (no drag moves
     /// them), the apps' names under their icons.
     AutoHide,
@@ -192,6 +196,7 @@ pub fn items(spot: Spot, right: bool, home: bool, offered: &[Status], tray: bool
         }
         Spot::Clock => v.push(Item::Row(Row::Page(Page::DateTime))),
         Spot::Bell => v.push(Item::Row(Row::Page(Page::Notifications))),
+        Spot::TrayIcon(key) => v.push(Item::Row(Row::HideTrayIcon(key))),
         Spot::RecycleBin => {
             v.push(Item::Row(Row::OpenBin));
             v.push(Item::Separator);
@@ -385,6 +390,13 @@ pub fn window_ids(cx: &App) -> Vec<WindowId> {
 }
 
 /// The dock ends: the window goes with it.
+/// Unused for a while (`popup_win`): the window goes until the next right click.
+fn free(_: isize, cx: &mut App) {
+    if !cx.try_global::<MenuHost>().is_some_and(|h| h.open) {
+        shutdown(cx);
+    }
+}
+
 pub fn shutdown(cx: &mut App) {
     if !cx.has_global::<MenuHost>() {
         return;
@@ -438,7 +450,7 @@ fn open_now(req: MenuRequest, cx: &mut App) {
             let Some((_, _, near)) = popup_win::anchor_basis(cx) else { return };
             let display = cx.primary_display().map(|d| d.id());
             let isl = req.glass.clone();
-            let Some(handle) = popup_win::open_hidden((WIDTH, 200.0), display, near, scale, on_window_close, move |window, cx| MenuView::new(isl, window, cx), cx) else {
+            let Some(handle) = popup_win::open_hidden((WIDTH, 200.0), display, near, scale, on_window_close, free, move |window, cx| MenuView::new(isl, window, cx), cx) else {
                 log::warn!("dock: cannot make the right island's menu window");
                 return;
             };
@@ -700,6 +712,7 @@ impl MenuView {
             Row::DesktopStrip => crate::settings::update(cx, |st| st.dock_show_desktop = !st.dock_show_desktop),
             Row::TrayCompact => crate::settings::update(cx, |st| st.dock_tray_compact = !st.dock_tray_compact),
             Row::TrayTwoRows => crate::settings::update(cx, |st| st.dock_tray_two_rows = !st.dock_tray_two_rows),
+            Row::HideTrayIcon(key) => super::tray_strip::hide_icon(key, cx),
             Row::AutoHide => crate::settings::update(cx, |st| st.dock_autohide = !st.dock_autohide),
             Row::LockIcons => crate::settings::update(cx, |st| st.dock_lock_icons = !st.dock_lock_icons),
             Row::Labels => crate::settings::update(cx, |st| st.dock_labels = !st.dock_labels),
@@ -859,7 +872,7 @@ fn label(row: Row) -> (Option<L>, String, Option<&'static str>) {
         Row::Page(Page::Security) => (Some(L::ShieldCheck), t!("Windows Güvenliği'ni aç").to_string(), None),
         Row::Page(Page::DateTime) => (Some(L::Clock), t!("Tarih ve saat ayarları").to_string(), None),
         Row::Page(Page::Notifications) => (Some(L::Bell), t!("Bildirim ayarları").to_string(), None),
-        Row::Hide(_) => (Some(L::EyeOff), t!("Bu simgeyi gizle").to_string(), None),
+        Row::Hide(_) | Row::HideTrayIcon(_) => (Some(L::EyeOff), t!("Bu simgeyi gizle").to_string(), None),
         Row::Quit => (Some(L::LogOut), t!("Çıkış").to_string(), None),
         Row::OpenBin => (Some(L::SquareArrowOutUpRight), t!("Aç").to_string(), None),
         Row::RestoreLastDeleted => (Some(L::Undo2), t!("Son silineni geri yükle").to_string(), None),

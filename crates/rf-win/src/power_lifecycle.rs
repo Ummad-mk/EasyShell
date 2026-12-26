@@ -326,6 +326,59 @@ pub fn has_internet() -> bool {
     }
 }
 
+/// What comes back after a wake, and when (PLAN.md 3.7). One table, so that the heavy things start one after another instead of all
+/// asking Windows at once. A loop that waits asks `in_wake_window(Wake::X.ms())`. (The glass engine, in `rf-glass`, opens its
+/// screen capture at 1.5 s, before `Glass` draws from it.)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wake {
+    /// The brightness behind the glass.
+    Tone,
+    /// Monitors, work areas, clock: the one layout pass.
+    Layout,
+    /// The volume pop-up's watch.
+    Volume,
+    /// Network, sound, battery.
+    Status,
+    /// The islands' glass.
+    Glass,
+    /// Processor, memory, sound bars.
+    Meters,
+    /// The bar's and the dock's own contents.
+    Bar,
+    /// Desktop widgets and the drawer.
+    Widgets,
+    /// Recycle Bin, Bluetooth.
+    Places,
+    /// What asks the internet.
+    Web,
+    /// The keyboard hooks' check.
+    Keys,
+    /// The other programs' tray icons.
+    Tray,
+}
+
+impl Wake {
+    pub const ORDER: [Wake; 12] = [Wake::Tone, Wake::Layout, Wake::Volume, Wake::Status, Wake::Glass, Wake::Meters, Wake::Bar, Wake::Widgets, Wake::Places, Wake::Web, Wake::Keys, Wake::Tray];
+
+    /// Milliseconds after the wake.
+    pub const fn ms(self) -> u64 {
+        match self {
+            Wake::Tone => 700,
+            Wake::Layout => 800,
+            Wake::Volume => 1_200,
+            Wake::Status => 1_500,
+            Wake::Glass => 1_800,
+            Wake::Meters => 2_100,
+            Wake::Bar => 2_500,
+            Wake::Widgets => 2_800,
+            Wake::Places => 3_100,
+            Wake::Web => 3_500,
+            Wake::Keys => 4_000,
+            Wake::Tray => 8_000,
+        }
+    }
+}
+
 /// Recommended post-wake settle delay before touching heavy subsystems.
 pub fn post_wake_remaining(target_ms: u64) -> Option<Duration> {
     if is_suspended() {
@@ -338,6 +391,11 @@ pub fn post_wake_remaining(target_ms: u64) -> Option<Duration> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_things_that_come_back_after_a_wake_come_one_after_another() {
+        assert!(Wake::ORDER.windows(2).all(|w| w[0].ms() + 100 <= w[1].ms()));
+    }
 
     static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 

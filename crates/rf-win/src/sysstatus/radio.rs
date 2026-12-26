@@ -71,12 +71,14 @@ pub fn set_blocking(kind: Kind, on: bool) -> Result<(), String> {
     allowed(answer, "the switch")
 }
 
-/// The user pressed a radio's button: switches it on a thread of its own and returns at once.
-pub fn set(kind: Kind, on: bool) {
+/// The user pressed a radio's button: switches it on a thread of its own and returns at once. `failed` is called there with the
+/// reason when Windows does not switch it.
+pub fn set(kind: Kind, on: bool, failed: impl FnOnce(String) + Send + 'static) {
     let spawned = std::thread::Builder::new().name("rf-radio".into()).spawn(move || {
         init_mta();
         if let Err(e) = set_blocking(kind, on) {
             log::warn!("radio: {kind:?} was not switched {}: {e}", if on { "on" } else { "off" });
+            failed(e);
         }
     });
     if let Err(e) = spawned {
