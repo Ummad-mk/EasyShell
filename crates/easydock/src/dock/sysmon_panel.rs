@@ -1573,6 +1573,7 @@ impl Render for SysMonView {
             Tab::EasyBattery => super::easybattery_view::render(
                 super::easybattery_view::BatteryViewState {
                     snap: s,
+                    cpu_history: &self.cpu_history,
                     expanded: self.battery_flow_expanded,
                     details_open: self.battery_details_open,
                     awake_on: self.awake_on,

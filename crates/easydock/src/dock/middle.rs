@@ -1930,6 +1930,7 @@ impl Render for MiddleIsland {
                             if ev.modifiers.shift {
                                 return;
                             }
+                            cx.stop_propagation();
                             me.right_click(ix, cx);
                         }))
                         .on_mouse_up(MouseButton::Middle, cx.listener(move |me, _, _, _| me.middle_click(ix)))

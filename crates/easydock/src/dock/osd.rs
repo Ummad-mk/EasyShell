@@ -18,8 +18,8 @@ use super::host;
 use crate::settings::ThemePref;
 use crate::t;
 
-const OSD_W: f32 = 380.0;
-const OSD_H: f32 = 58.0;
+const OSD_W: f32 = 400.0;
+const OSD_H: f32 = 66.0;
 const HOLD_MS: u64 = 1450;
 /// A failure has a reason to read; an "Undo" has to be reached with the pointer.
 const FAILED_HOLD_MS: u64 = 4_000;
@@ -217,14 +217,24 @@ struct ThemeStyle {
 
 fn style_for(theme: ThemePref, dark: bool, op: f32, kind: &OsdKind, sys_accent: Hsla) -> ThemeStyle {
     let gold: Hsla = rgb(super::look::EMPEROR_GOLD).into();
-    let semantic_dark = match kind {
+    let semantic_dark: Option<Hsla> = match kind {
         OsdKind::PowerMode(m) if m.contains("Efficiency") => Some(rgb(0x34D399).into()),
-        OsdKind::PowerMode(m) if m.contains("Performance") => Some(rgb(0xF59E0B).into()),
+        OsdKind::PowerMode(m) if m.contains("Balanced") => Some(rgb(0x22D3EE).into()),
+        OsdKind::PowerMode(_) => Some(rgb(0xF59E0B).into()),
+        OsdKind::Failed(..) | OsdKind::Done(_, _, false) => Some(rgb(0xF43F5E).into()),
+        OsdKind::Done(_, _, true) => Some(rgb(0x22C55E).into()),
+        OsdKind::Undoable(..) => Some(rgb(0x38BDF8).into()),
+        OsdKind::Toggle(_, _, true) => Some(rgb(0x34D399).into()),
         _ => None,
     };
-    let semantic_light = match kind {
+    let semantic_light: Option<Hsla> = match kind {
         OsdKind::PowerMode(m) if m.contains("Efficiency") => Some(rgb(0x16A34A).into()),
-        OsdKind::PowerMode(m) if m.contains("Performance") => Some(rgb(0xD97706).into()),
+        OsdKind::PowerMode(m) if m.contains("Balanced") => Some(rgb(0x0284C7).into()),
+        OsdKind::PowerMode(_) => Some(rgb(0xD97706).into()),
+        OsdKind::Failed(..) | OsdKind::Done(_, _, false) => Some(rgb(0xE11D48).into()),
+        OsdKind::Done(_, _, true) => Some(rgb(0x16A34A).into()),
+        OsdKind::Undoable(..) => Some(rgb(0x0284C7).into()),
+        OsdKind::Toggle(_, _, true) => Some(rgb(0x16A34A).into()),
         _ => None,
     };
 
@@ -232,7 +242,7 @@ fn style_for(theme: ThemePref, dark: bool, op: f32, kind: &OsdKind, sys_accent: 
         ThemePref::Emperor => ThemeStyle {
             bg: rgb(0xFFFFFF).into(),
             border: gold,
-            inner_rim: rgba(0xD4AF3728).into(),
+            inner_rim: rgba(0xD4AF3732).into(),
             fg: rgb(0x1A1A1A).into(),
             muted: rgb(0x6E5D38).into(),
             accent: semantic_light.unwrap_or(rgb(0xC59B27).into()),
@@ -244,7 +254,7 @@ fn style_for(theme: ThemePref, dark: bool, op: f32, kind: &OsdKind, sys_accent: 
         ThemePref::EmperorDark => ThemeStyle {
             bg: rgb(0x09090B).into(),
             border: gold,
-            inner_rim: rgba(0xD4AF3730).into(),
+            inner_rim: rgba(0xD4AF3738).into(),
             fg: rgb(0xFFFFFF).into(),
             muted: rgb(0xD4C59A).into(),
             accent: semantic_dark.unwrap_or(gold),
@@ -255,8 +265,8 @@ fn style_for(theme: ThemePref, dark: bool, op: f32, kind: &OsdKind, sys_accent: 
         },
         ThemePref::Black => ThemeStyle {
             bg: rgb(0x000000).into(),
-            border: rgba(0xFFFFFF2E).into(),
-            inner_rim: rgba(0xFFFFFF12).into(),
+            border: rgba(0xFFFFFF32).into(),
+            inner_rim: rgba(0xFFFFFF14).into(),
             fg: rgb(0xFFFFFF).into(),
             muted: rgba(0xFFFFFFA8).into(),
             accent: semantic_dark.unwrap_or(sys_accent),
@@ -267,14 +277,14 @@ fn style_for(theme: ThemePref, dark: bool, op: f32, kind: &OsdKind, sys_accent: 
         },
         ThemePref::Translucent => {
             let mut bg = super::look::fallback_fill_for(dark, ThemePref::Translucent, op, false).hsla();
-            bg.a = (bg.a + 0.34).clamp(0.55, 0.90);
+            bg.a = (op + 0.20).clamp(0.42, 0.80);
             if dark {
                 ThemeStyle {
                     bg,
-                    border: rgba(0xFFFFFF30).into(),
-                    inner_rim: rgba(0xFFFFFF16).into(),
+                    border: rgba(0xFFFFFF38).into(),
+                    inner_rim: rgba(0xFFFFFF1C).into(),
                     fg: rgb(0xF8FAFC).into(),
-                    muted: rgba(0xFFFFFF9C).into(),
+                    muted: rgba(0xFFFFFFA6).into(),
                     accent: semantic_dark.unwrap_or(sys_accent),
                     track: rgba(0xFFFFFF22).into(),
                     badge_on_bg: rgba(0x22C55E30).into(),
@@ -284,8 +294,8 @@ fn style_for(theme: ThemePref, dark: bool, op: f32, kind: &OsdKind, sys_accent: 
             } else {
                 ThemeStyle {
                     bg,
-                    border: rgba(0x0F172A24).into(),
-                    inner_rim: rgba(0xFFFFFF70).into(),
+                    border: rgba(0x0F172A26).into(),
+                    inner_rim: rgba(0xFFFFFF82).into(),
                     fg: rgb(0x0F172A).into(),
                     muted: rgba(0x0F172A94).into(),
                     accent: semantic_light.unwrap_or(sys_accent),
@@ -298,14 +308,14 @@ fn style_for(theme: ThemePref, dark: bool, op: f32, kind: &OsdKind, sys_accent: 
         }
         ThemePref::Acrylic => {
             let mut bg = super::look::fallback_fill_for(dark, ThemePref::Acrylic, op, false).hsla();
-            bg.a = (bg.a + 0.38).clamp(0.62, 0.93);
+            bg.a = (op + 0.28).clamp(0.52, 0.86);
             if dark {
                 ThemeStyle {
                     bg,
-                    border: rgba(0xFFFFFF34).into(),
-                    inner_rim: rgba(0xFFFFFF1C).into(),
+                    border: rgba(0xFFFFFF3C).into(),
+                    inner_rim: rgba(0xFFFFFF22).into(),
                     fg: rgb(0xF8FAFC).into(),
-                    muted: rgba(0xFFFFFF9C).into(),
+                    muted: rgba(0xFFFFFFA6).into(),
                     accent: semantic_dark.unwrap_or(sys_accent),
                     track: rgba(0xFFFFFF24).into(),
                     badge_on_bg: rgba(0x22C55E30).into(),
@@ -315,8 +325,8 @@ fn style_for(theme: ThemePref, dark: bool, op: f32, kind: &OsdKind, sys_accent: 
             } else {
                 ThemeStyle {
                     bg,
-                    border: rgba(0x0F172A28).into(),
-                    inner_rim: rgba(0xFFFFFF85).into(),
+                    border: rgba(0x0F172A2A).into(),
+                    inner_rim: rgba(0xFFFFFF90).into(),
                     fg: rgb(0x0F172A).into(),
                     muted: rgba(0x0F172A94).into(),
                     accent: semantic_light.unwrap_or(sys_accent),
@@ -335,11 +345,11 @@ fn style_for(theme: ThemePref, dark: bool, op: f32, kind: &OsdKind, sys_accent: 
             };
             if is_dark {
                 ThemeStyle {
-                    bg: rgba(0x1C1E26EB).into(),
-                    border: rgba(0xFFFFFF2A).into(),
-                    inner_rim: rgba(0xFFFFFF14).into(),
+                    bg: rgba(0x181A20DC).into(),
+                    border: rgba(0xFFFFFF34).into(),
+                    inner_rim: rgba(0xFFFFFF18).into(),
                     fg: rgb(0xF8FAFC).into(),
-                    muted: rgba(0xFFFFFF98).into(),
+                    muted: rgba(0xFFFFFFA2).into(),
                     accent: semantic_dark.unwrap_or(sys_accent),
                     track: rgba(0xFFFFFF22).into(),
                     badge_on_bg: rgba(0x22C55E30).into(),
@@ -348,9 +358,9 @@ fn style_for(theme: ThemePref, dark: bool, op: f32, kind: &OsdKind, sys_accent: 
                 }
             } else {
                 ThemeStyle {
-                    bg: rgba(0xF8FAFCF2).into(),
-                    border: rgba(0x0F172A22).into(),
-                    inner_rim: rgba(0xFFFFFF88).into(),
+                    bg: rgba(0xF8FAFCE6).into(),
+                    border: rgba(0x0F172A24).into(),
+                    inner_rim: rgba(0xFFFFFF90).into(),
                     fg: rgb(0x0F172A).into(),
                     muted: rgba(0x0F172A8F).into(),
                     accent: semantic_light.unwrap_or(sys_accent),
@@ -362,6 +372,47 @@ fn style_for(theme: ThemePref, dark: bool, op: f32, kind: &OsdKind, sys_accent: 
             }
         }
     }
+}
+
+/// Top & bottom tapered luminous specular rim highlights on the OSD pill (matching the reference glow).
+fn pill_specular_sheen(accent: Hsla) -> impl IntoElement {
+    canvas(
+        move |_, _, _| {},
+        move |bounds, _, window, _| {
+            let x0 = f32::from(bounds.origin.x);
+            let y0 = f32::from(bounds.origin.y);
+            let w = f32::from(bounds.size.width).max(1.0);
+            let h = f32::from(bounds.size.height).max(1.0);
+            let start = x0 + w * 0.16;
+            let span = w * 0.68;
+            let segs = 22usize;
+            for i in 0..segs {
+                let t0 = i as f32 / segs as f32;
+                let t1 = (i + 1) as f32 / segs as f32;
+                let mid = (t0 + t1) * 0.5;
+                let env = (mid * std::f32::consts::PI).sin().powf(1.6);
+                let top_col = Hsla { a: 0.72 * env, ..accent };
+                let bot_col = Hsla { a: 0.42 * env, ..accent };
+                let sx0 = start + span * t0;
+                let sx1 = start + span * t1 + 0.5;
+
+                let mut top = PathBuilder::stroke(px(1.6));
+                top.move_to(point(px(sx0), px(y0 + 0.8)));
+                top.line_to(point(px(sx1), px(y0 + 0.8)));
+                if let Ok(p) = top.build() {
+                    window.paint_path(p, top_col);
+                }
+
+                let mut bot = PathBuilder::stroke(px(1.3));
+                bot.move_to(point(px(sx0), px(y0 + h - 0.8)));
+                bot.line_to(point(px(sx1), px(y0 + h - 0.8)));
+                if let Ok(p) = bot.build() {
+                    window.paint_path(p, bot_col);
+                }
+            }
+        },
+    )
+    .size_full()
 }
 
 struct OsdState {
@@ -461,7 +512,7 @@ impl Render for OsdView {
             OsdKind::Volume(_, false) => (None, "Volume".into(), None),
             OsdKind::Brightness(_) => (None, "Brightness".into(), None),
             OsdKind::Info(_, text) => (Some("INFO"), text.clone(), None),
-            OsdKind::Done(_, name, worked) => ((!*worked).then_some("FAILED"), (*name).to_string(), None),
+            OsdKind::Done(_, name, worked) => (Some(if *worked { "DONE" } else { "FAILED" }), (*name).to_string(), None),
             OsdKind::Failed(what, why) => (Some(*what), why.clone(), None),
             OsdKind::Undoable(_, name) => (None, (*name).to_string(), None),
         };
@@ -470,20 +521,24 @@ impl Render for OsdView {
             OsdKind::Volume(p, false) | OsdKind::Brightness(p) => Some(format!("{p}%")),
             _ => None,
         };
+        let status_dot_col = if failed { rgb(0xF43F5E).into() } else { st.accent };
+        let show_status_dot = !matches!(kind, OsdKind::Undoable(..) | OsdKind::Toggle(..) | OsdKind::LockKey(..)) && frac.is_none();
 
         let button = cx.try_global::<Undo>().map_or("", |u| u.button);
         let body: AnyElement = if matches!(kind, OsdKind::Undoable(..)) {
             h_flex()
                 .items_center()
                 .gap(px(14.0))
-                .child(div().text_size(px(13.0)).font_weight(FontWeight::SEMIBOLD).text_color(st.fg).whitespace_nowrap().child(title))
+                .child(div().text_size(px(13.5)).font_weight(FontWeight::BOLD).text_color(st.fg).whitespace_nowrap().child(title))
                 .child(
                     div()
                         .id("osd-undo")
                         .px(px(12.0))
                         .py(px(5.0))
                         .rounded_full()
-                        .bg(Hsla { a: 0.18, ..st.accent })
+                        .bg(Hsla { a: 0.22, ..st.accent })
+                        .border_1()
+                        .border_color(Hsla { a: 0.55, ..st.accent })
                         .text_size(px(12.0))
                         .font_weight(FontWeight::BOLD)
                         .text_color(st.fg)
@@ -501,49 +556,55 @@ impl Render for OsdView {
                     v_flex()
                         .gap(px(1.0))
                         .when_some(kicker, |d, k| {
-                            d.child(div().text_size(px(11.0)).line_height(px(13.0)).font_weight(FontWeight::BOLD).text_color(st.muted).child(k))
+                            d.child(div().text_size(px(10.5)).line_height(px(12.5)).font_weight(FontWeight::BOLD).text_color(st.muted).child(k))
                         })
-                        .child(div().text_size(px(13.0)).line_height(px(15.5)).font_weight(FontWeight::SEMIBOLD).text_color(st.fg).whitespace_nowrap().child(title)),
+                        .child(div().text_size(px(14.0)).line_height(px(17.0)).font_weight(FontWeight::BOLD).text_color(st.fg).whitespace_nowrap().child(title)),
                 )
                 .child(
-                    div()
+                    h_flex()
                         .px(px(9.0))
-                        .py(px(3.0))
+                        .py(px(3.5))
+                        .gap(px(5.0))
                         .rounded_full()
                         .bg(if b_on { st.badge_on_bg } else { st.badge_off_bg })
                         .border_1()
-                        .border_color(if b_on { Hsla { a: 0.35, ..st.badge_on_fg } } else { st.border })
-                        .text_size(px(11.0))
-                        .line_height(px(13.0))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(if b_on { st.badge_on_fg } else { st.muted })
-                        .child(b_txt),
+                        .border_color(if b_on { Hsla { a: 0.45, ..st.badge_on_fg } } else { st.border })
+                        .items_center()
+                        .child(div().w(px(5.5)).h(px(5.5)).rounded_full().bg(if b_on { st.badge_on_fg } else { st.muted }))
+                        .child(
+                            div()
+                                .text_size(px(10.5))
+                                .line_height(px(12.5))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(if b_on { st.badge_on_fg } else { st.muted })
+                                .child(b_txt),
+                        ),
                 )
                 .into_any_element()
         } else if let Some(k) = kicker {
             v_flex()
                 .min_w_0()
                 .gap(px(1.5))
-                .child(div().text_size(px(11.0)).line_height(px(13.0)).font_weight(FontWeight::BOLD).text_color(if failed { rgb(0xEF4444).into() } else { st.muted }).truncate().child(k))
-                .child(div().text_size(px(13.0)).line_height(px(15.5)).font_weight(FontWeight::SEMIBOLD).text_color(st.fg).truncate().child(title))
+                .child(div().text_size(px(10.5)).line_height(px(12.5)).font_weight(FontWeight::BOLD).text_color(if failed { rgb(0xF43F5E).into() } else { st.muted }).truncate().child(k))
+                .child(div().text_size(px(14.5)).line_height(px(17.5)).font_weight(FontWeight::BOLD).text_color(st.fg).truncate().child(title))
                 .into_any_element()
         } else if let Some(f) = frac {
             v_flex()
-                .w(px(184.0))
+                .w(px(188.0))
                 .gap(px(5.5))
                 .child(
                     h_flex()
                         .w_full()
                         .justify_between()
                         .items_center()
-                        .child(div().text_size(px(12.5)).line_height(px(14.0)).font_weight(FontWeight::SEMIBOLD).text_color(st.fg).child(title))
+                        .child(div().text_size(px(13.0)).line_height(px(15.0)).font_weight(FontWeight::BOLD).text_color(st.fg).child(title))
                         .when_some(pct_text, |d, t| {
                             d.child(
                                 div()
                                     .px(px(6.0))
                                     .py(px(1.0))
                                     .rounded_full()
-                                    .bg(Hsla { a: 0.14, ..st.accent })
+                                    .bg(Hsla { a: 0.16, ..st.accent })
                                     .text_size(px(11.0))
                                     .line_height(px(13.0))
                                     .font_weight(FontWeight::BOLD)
@@ -555,7 +616,7 @@ impl Render for OsdView {
                 .child(
                     div()
                         .w_full()
-                        .h(px(5.5))
+                        .h(px(6.0))
                         .rounded_full()
                         .bg(st.track)
                         .overflow_hidden()
@@ -563,7 +624,7 @@ impl Render for OsdView {
                 )
                 .into_any_element()
         } else {
-            div().text_size(px(13.0)).font_weight(FontWeight::SEMIBOLD).text_color(st.fg).whitespace_nowrap().child(title).into_any_element()
+            div().text_size(px(14.0)).font_weight(FontWeight::BOLD).text_color(st.fg).whitespace_nowrap().child(title).into_any_element()
         };
 
         div()
@@ -573,40 +634,72 @@ impl Render for OsdView {
             .items_center()
             .justify_center()
             .child(
-                h_flex()
-                    .h(px(46.0))
-                    .min_w(px(182.0))
-                    .max_w(px(OSD_W - 4.0))
+                div()
+                    .relative()
+                    .h(px(54.0))
+                    .min_w(px(204.0))
+                    .max_w(px(OSD_W - 6.0))
                     .rounded_full()
                     .bg(bg)
                     .border_1()
                     .border_color(st.border)
                     .opacity(alpha)
+                    .overflow_hidden()
+                    // Luminous top & bottom specular accent sheen
+                    .child(div().absolute().inset_0().child(pill_specular_sheen(status_dot_col)))
                     .child(
                         h_flex()
                             .size_full()
-                            .pl(px(9.0))
+                            .pl(px(8.0))
                             .pr(px(16.0))
-                            .gap(px(11.0))
+                            .gap(px(12.0))
                             .items_center()
                             .rounded_full()
                             .border_1()
                             .border_color(st.inner_rim)
+                            // Glowing double-ring circular accent orb
                             .child(
                                 div()
-                                    .w(px(30.0))
-                                    .h(px(30.0))
+                                    .w(px(38.0))
+                                    .h(px(38.0))
                                     .rounded_full()
-                                    .bg(Hsla { a: 0.18, ..st.accent })
+                                    .bg(Hsla { a: 0.16, ..status_dot_col })
                                     .border_1()
-                                    .border_color(Hsla { a: 0.42, ..st.accent })
+                                    .border_color(Hsla { a: 0.50, ..status_dot_col })
                                     .flex()
                                     .items_center()
                                     .justify_center()
                                     .flex_shrink_0()
-                                    .child(Icon::new(icon).size(px(14.5)).text_color(st.accent)),
+                                    .child(
+                                        div()
+                                            .w(px(30.0))
+                                            .h(px(30.0))
+                                            .rounded_full()
+                                            .bg(status_dot_col)
+                                            .border_1()
+                                            .border_color(rgba(0xFFFFFF68))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .child(Icon::new(icon).size(px(15.5)).text_color(gpui_kit::white())),
+                                    ),
                             )
-                            .child(body),
+                            .child(body)
+                            // Glowing right status dot
+                            .when(show_status_dot, |d| {
+                                d.child(
+                                    div()
+                                        .w(px(12.0))
+                                        .h(px(12.0))
+                                        .rounded_full()
+                                        .bg(Hsla { a: 0.24, ..status_dot_col })
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .flex_shrink_0()
+                                        .child(div().w(px(6.5)).h(px(6.5)).rounded_full().bg(status_dot_col)),
+                                )
+                            }),
                     ),
             )
             .into_any_element()

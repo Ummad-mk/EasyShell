@@ -201,8 +201,9 @@ fn open_now(req: MenuRequest, started: Instant, cx: &mut App) {
         p.anchor_x = anchor_x;
         p.serial
     };
-    // the previews step aside while a menu is open
+    // the previews and any open island menu step aside while an app menu is open
     super::hover_preview::block(true, cx);
+    super::island_menu::close(CloseCause::ClickOutside, cx);
     let jump = JumpApp::of(&req.app);
     let size = handle
         .update(cx, |v, window, cx| {
@@ -442,8 +443,14 @@ impl MenuView {
     }
 
     /// About to be shown for this app: the fixed part, easing in.
-    fn on_open(&mut self, app: DockApp, icon: Option<Arc<RenderImage>>, jump: JumpApp, _serial: u64, _window: &mut Window, cx: &mut Context<Self>) {
+    fn on_open(&mut self, mut app: DockApp, icon: Option<Arc<RenderImage>>, jump: JumpApp, _serial: u64, _window: &mut Window, cx: &mut Context<Self>) {
         let windows = winops::refs(&app.windows);
+        // Ensure running apps without a pre-resolved launch target can still spawn another copy, run as admin, or open location.
+        if app.launch.is_none()
+            && let Some(path) = windows.first().and_then(|w| rf_win::dock::launch::program_of_window(w.hwnd))
+        {
+            app.launch = Some(rf_win::dock::Launch::Exe { path, args: String::new() });
+        }
         // (whether there is a process of the app's own to end: a few fast questions about its windows, none of which waits for it)
         let can_end = !winops::end_task_processes(&windows).is_empty();
         let on_disk = app.launch.as_ref().is_some_and(|l| l.file().is_some());
@@ -785,8 +792,10 @@ impl MenuView {
 
     fn render_row(&self, id: RowId, hot: bool, pal: Palette, cx: &mut Context<Self>) -> AnyElement {
         let (hover, text) = (pal.hover_fill().hsla(), pal.text().hsla());
+        let secondary = pal.text_secondary().hsla();
         let (image, glyph, label) = self.row_content(id);
         let name_row = id == RowId::Fixed(Fixed::Open);
+        let running_new_copy = name_row && self.active.as_ref().is_some_and(|a| !a.windows.is_empty());
         let text = if id == RowId::Fixed(Fixed::EndTask) { Hsla::from(rgb(if pal.mix < 0.5 { 0xFF6B6B } else { 0xC42B1C })) } else { text };
         let lead: AnyElement = match (image, glyph) {
             (Some(img), _) => gpui_kit::img(img).size(px(18.)).into_any_element(),
@@ -811,6 +820,16 @@ impl MenuView {
             .when(hot, move |d| d.bg(hover))
             .child(div().size(px(18.)).flex_shrink_0().flex().items_center().justify_center().child(lead))
             .child(div().flex_1().min_w_0().truncate().child(label))
+            .when(running_new_copy, |d| {
+                d.child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(px(11.))
+                        .font_weight(FontWeight::NORMAL)
+                        .text_color(secondary)
+                        .child("New window"),
+                )
+            })
             .on_hover(cx.listener(move |this, on: &bool, _, cx| this.hover(id, *on, cx)))
             .on_click(cx.listener(move |this, _, _, cx| this.choose(id, cx)))
             .into_any_element()

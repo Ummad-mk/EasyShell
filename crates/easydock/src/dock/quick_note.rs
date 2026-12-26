@@ -253,6 +253,7 @@ struct NoteView {
     hwnd: isize,
     island: Rc<RefCell<IslandGlass>>,
     popup: Option<PopupGlass>,
+    _watch: Option<Task<()>>,
     focus: FocusHandle,
     data: NoteData,
     /// The text box; made when the note is first opened.
@@ -272,6 +273,7 @@ impl NoteView {
             hwnd,
             island,
             popup: None,
+            _watch: None,
             focus: cx.focus_handle(),
             data: load_data(),
             editor: None,
@@ -301,10 +303,30 @@ impl NoteView {
     }
 
     fn open(&mut self, dark: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.dark = dark;
+        let theme_pref = host::effective_panel_theme(cx);
+        let (emperor, emp_dark) = host::effective_panel_emperor(cx);
+        let eff_dark = match theme_pref {
+            crate::settings::ThemePref::Light | crate::settings::ThemePref::Emperor => false,
+            crate::settings::ThemePref::Dark | crate::settings::ThemePref::Black | crate::settings::ThemePref::EmperorDark => true,
+            _ => if emperor { emp_dark } else { dark },
+        };
+        self.dark = eff_dark;
         self.data = load_data();
         if self.hwnd != 0 {
-            self.popup = Some(PopupGlass::start(self.hwnd, dark));
+            let opaque_theme = matches!(
+                theme_pref,
+                crate::settings::ThemePref::Black | crate::settings::ThemePref::Emperor | crate::settings::ThemePref::EmperorDark
+            );
+            if opaque_theme {
+                self.popup = None;
+                self._watch = None;
+                rf_win::window::set_dark_mode(self.hwnd, eff_dark);
+                rf_win::window::set_round_corners(self.hwnd);
+            } else {
+                rf_win::window::set_dark_mode(self.hwnd, eff_dark);
+                self.popup = Some(PopupGlass::start_dock_panel(self.hwnd, eff_dark));
+                self._watch = Some(glass_watch::watch(cx, |this: &mut Self| this.popup.as_mut()));
+            }
         }
         if self.editor.is_none() {
             self.make_editor(window, cx);
@@ -345,6 +367,7 @@ impl NoteView {
     fn close(&mut self, cx: &mut Context<Self>) {
         save_data(&self.data);
         self._escape = None;
+        self._watch = None;
         self.popup = None;
         cx.notify();
     }
@@ -466,19 +489,57 @@ impl Render for NoteView {
             _ => if emperor { emp_dark } else { pal.mix < 0.5 },
         };
         let fallback = self.popup.as_ref().is_none_or(|g| g.fallback());
+        let op = host::effective_panel_opacity(cx);
         let fill: Hsla = match theme_pref {
             crate::settings::ThemePref::Black => rgb(0x000000).into(),
             crate::settings::ThemePref::Emperor => rgb(0xFFFFFF).into(),
             crate::settings::ThemePref::EmperorDark => rgb(0x09090B).into(),
+            crate::settings::ThemePref::Translucent => {
+                let (c, a) = match (dark, fallback) {
+                    (true, true) => (0x16181D, (op + 0.25).clamp(0.42, 0.85)),
+                    (false, true) => (0xF4F6FA, (op + 0.28).clamp(0.46, 0.88)),
+                    (true, false) => (0x121418, (op * 0.52).clamp(0.08, 0.42)),
+                    (false, false) => (0xFFFFFF, (op * 0.68).clamp(0.14, 0.55)),
+                };
+                Hsla { a, ..rgb(c).into() }
+            }
+            crate::settings::ThemePref::Acrylic => {
+                let (c, a) = match (dark, fallback) {
+                    (true, true) => (0x1C1F26, (op + 0.38).clamp(0.55, 0.90)),
+                    (false, true) => (0xF6F8FC, (op + 0.42).clamp(0.60, 0.92)),
+                    (true, false) => (0x14161C, (op * 0.62).clamp(0.12, 0.50)),
+                    (false, false) => (0xFFFFFF, (op * 0.85).clamp(0.20, 0.65)),
+                };
+                Hsla { a, ..rgb(c).into() }
+            }
             _ => glass_watch::dock_panel_fill(dark, fallback),
         };
         let gold: Hsla = rgb(super::look::EMPEROR_GOLD).into();
         let text_col = pal.text().hsla();
         let secondary = pal.text_secondary().hsla();
         let sep = if emperor { Hsla { a: 0.45, ..gold } } else { pal.separator().hsla() };
-        let field_bg: Hsla = if dark { rgba(0xFFFFFF0E).into() } else { rgba(0x00000007).into() };
-        let (btn_bg, btn_hover) = card::buttons(dark);
+        let is_glassy = matches!(
+            theme_pref,
+            crate::settings::ThemePref::System | crate::settings::ThemePref::Light | crate::settings::ThemePref::Dark | crate::settings::ThemePref::Translucent | crate::settings::ThemePref::Acrylic
+        ) && !emperor;
+        let field_bg: Hsla = if is_glassy && !fallback {
+            if dark { rgba(0xFFFFFF0B).into() } else { rgba(0x00000006).into() }
+        } else if dark {
+            rgba(0xFFFFFF0F).into()
+        } else {
+            rgba(0x00000008).into()
+        };
         let accent: Hsla = rgb(self.data.tag.hex()).into();
+        let card_border: Hsla = if emperor {
+            gold
+        } else if theme_pref == crate::settings::ThemePref::Black {
+            rgba(0xFFFFFF24).into()
+        } else if is_glassy {
+            if dark { rgba(0xFFFFFF2E).into() } else { rgba(0x0000001C).into() }
+        } else {
+            Hsla { a: 0.40, ..accent }
+        };
+        let (btn_bg, btn_hover) = card::buttons(dark);
         if std::mem::take(&mut self.stale)
             && let Some(editor) = self.editor.clone()
         {
@@ -601,7 +662,7 @@ impl Render for NoteView {
             .rounded(crate::theme::RADIUS)
             .bg(fill)
             .border_1()
-            .border_color(if emperor { gold } else { Hsla { a: 0.40, ..accent } })
+            .border_color(card_border)
             .text_color(text_col)
             .child(div().w_full().h(px(2.5)).rounded_full().bg(accent))
             .child(
