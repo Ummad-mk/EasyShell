@@ -6,8 +6,7 @@
 //! off the UI thread) and kept in [`Removables`]; this view draws them and ejects one the way the file manager does
 //! (`rf_win::volume::eject`: the shell's own verb, on the shell thread).
 //!
-//! NOT COVERED YET: a USB hard disk reports itself as a fixed drive and the other hot-plug devices Windows' own list has are not
-//! drives at all; only what `rf_win::volume::removable_drives` gives is here.
+//! NOT COVERED: the hot-plug devices of Windows' own list that are not drives at all.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -41,7 +40,7 @@ pub struct Removables {
     /// The drive being removed now.
     pub busy: Option<char>,
     /// A drive that could not be removed a moment ago (it is in use).
-    pub failed: Option<(char, Instant)>,
+    pub failed: Option<(char, String, Instant)>,
 }
 
 impl Global for Removables {}
@@ -55,7 +54,7 @@ pub fn set_drives(drives: Vec<(char, String)>, cx: &mut App) -> bool {
     if !cx.has_global::<Removables>() {
         cx.set_global(Removables::default());
     }
-    let failed_over = cx.global::<Removables>().failed.is_some_and(|(_, at)| at.elapsed() >= FAILED_FOR);
+    let failed_over = cx.global::<Removables>().failed.as_ref().is_some_and(|(.., at)| at.elapsed() >= FAILED_FOR);
     if cx.global::<Removables>().drives == drives && !failed_over {
         return false;
     }
@@ -75,6 +74,22 @@ pub fn read_drives() -> Vec<(char, String)> {
         return vec![('Z', "DENEME".to_string())];
     }
     rf_win::volume::removable_drives()
+}
+
+/// Why a removal was refused, for the drive's row. `error` is what `rf_win` answered ("E: a program refused: name"); empty or
+/// unknown means the drive is in use. Who refused is kept when Windows names them.
+pub fn refusal(error: &str) -> String {
+    let said = error.split_once(": ").map_or(error, |(_, rest)| rest);
+    let (what, who) = said.split_once(": ").map_or((said, ""), |(a, b)| (a, b));
+    let text = match what {
+        "files or folders on it are still open" => t!("Üzerindeki dosyalar hâlâ açık"),
+        "a program still has it open, waiting to close" | "a program refused" => t!("Bir program kullanıyor"),
+        "a Windows service refused" => t!("Bir Windows hizmeti kullanıyor"),
+        "a driver refused" | "a device on it refused" => t!("Sürücü yazılımı izin vermedi"),
+        "the rights to remove it are missing" => t!("Çıkarmak için izin yok"),
+        _ => t!("Kullanımda: açık dosyaları kapatıp yeniden deneyin"),
+    };
+    if who.is_empty() { text.to_string() } else { format!("{text}: {who}") }
 }
 
 /// The panel's size for this many drives.
@@ -204,6 +219,10 @@ impl EjectView {
                 .spawn(async move { rf_win::sta::call(Duration::from_secs(30), move || rf_win::volume::eject(letter).map_err(|e| e.to_string())) })
                 .await;
             let failed = !matches!(done, Some(Ok(())));
+            let why = match &done {
+                Some(Err(e)) => e.clone(),
+                _ => String::new(),
+            };
             if failed {
                 log::warn!("dock: a drive could not be removed safely: {done:?}");
                 crate::log_drive_holders(letter);
@@ -227,9 +246,12 @@ impl EjectView {
                 let left = now.len();
                 cx.update_global::<Removables, _>(|r, _| {
                     r.busy = None;
-                    r.failed = (failed || still).then(|| (letter, Instant::now()));
+                    r.failed = (failed || still).then(|| (letter, refusal(&why), Instant::now()));
                     r.drives = now;
                 });
+                if !failed && !still {
+                    super::osd::show(super::osd::OsdKind::Done(L::HardDrive, t!("Aygıtı şimdi çıkarabilirsiniz"), true));
+                }
                 // the island's button follows (it goes when the last drive went), and the panel closes when nothing is left
                 for island in super::host::right_islands(cx) {
                     island.update(cx, |me, cx| me.drives_changed(cx));
@@ -261,7 +283,7 @@ impl Render for EjectView {
             window.request_animation_frame();
         }
         let state = cx.global::<Removables>();
-        let (busy, failed) = (state.busy, state.failed.filter(|(_, at)| at.elapsed() < FAILED_FOR).map(|(l, _)| l));
+        let (busy, failed) = (state.busy, state.failed.clone().filter(|(.., at)| at.elapsed() < FAILED_FOR));
         let list = state.drives.clone();
         let (text, secondary) = (look.pal.text().hsla(), look.pal.text_secondary().hsla());
         let (hover, pressed, field) = (look.pal.hover_fill().hsla(), look.pal.press_plate().hsla(), look.pal.field_fill().hsla());
@@ -273,13 +295,12 @@ impl Render for EjectView {
         }
         for (letter, label) in list {
             let is_busy = busy == Some(letter);
-            let is_failed = failed == Some(letter);
-            let under = if is_busy {
-                t!("Çıkarılıyor…")
-            } else if is_failed {
-                t!("Kullanımda: açık dosyaları kapatıp yeniden deneyin")
-            } else {
-                t!("Çıkarılabilir sürücü")
+            let why = failed.as_ref().filter(|(l, ..)| *l == letter).map(|(_, why, _)| why.clone());
+            let is_failed = why.is_some();
+            let under: SharedString = match why {
+                _ if is_busy => t!("Çıkarılıyor…").into(),
+                Some(why) => why.into(),
+                None => t!("Çıkarılabilir sürücü").into(),
             };
             let button = div()
                 .id(("eject", letter as usize))
@@ -338,7 +359,14 @@ impl Render for EjectView {
 #[cfg(test)]
 mod tests {
     // (explicit names: `super::*` would bring the toolkit's own `test` attribute along and shadow the standard one)
-    use super::{EMPTY_H, PAD, ROW_H, WIDTH, row_title, size_for};
+    use super::{EMPTY_H, PAD, ROW_H, WIDTH, refusal, row_title, size_for};
+
+    #[test]
+    fn a_refusal_names_who_when_windows_does() {
+        assert!(refusal("E: a program refused: notepad.exe").ends_with(": notepad.exe"));
+        assert_ne!(refusal("E: files or folders on it are still open"), refusal(""));
+        assert_ne!(refusal("E: a Windows service refused"), refusal(""));
+    }
 
     #[test]
     fn the_panel_is_as_high_as_its_rows_and_a_row_names_its_drive() {

@@ -3275,4 +3275,10 @@ pub const EN: &[(&str, &str)] = &[
     ("Bu programın bildirimlerini kaldır", "Clear this app's notifications"),
     ("Pencere menüsü", "Window menu"),
     ("Simge durumuna küçült", "Minimise"),
+    ("Üzerindeki dosyalar hâlâ açık", "Files on it are still open"),
+    ("Bir program kullanıyor", "A program is using it"),
+    ("Bir Windows hizmeti kullanıyor", "A Windows service is using it"),
+    ("Sürücü yazılımı izin vermedi", "A driver did not allow it"),
+    ("Çıkarmak için izin yok", "No permission to remove it"),
+    ("Aygıtı şimdi çıkarabilirsiniz", "It is safe to remove the drive"),
 ];

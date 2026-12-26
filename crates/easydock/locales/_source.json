@@ -19734,5 +19734,41 @@
   "key": "Simge durumuna küçült",
   "tr": "Simge durumuna küçült",
   "en": "Minimise"
+ },
+ {
+  "id": "f40f4a3b",
+  "key": "Üzerindeki dosyalar hâlâ açık",
+  "tr": "Üzerindeki dosyalar hâlâ açık",
+  "en": "Files on it are still open"
+ },
+ {
+  "id": "7379afd4",
+  "key": "Bir program kullanıyor",
+  "tr": "Bir program kullanıyor",
+  "en": "A program is using it"
+ },
+ {
+  "id": "d561d1eb",
+  "key": "Bir Windows hizmeti kullanıyor",
+  "tr": "Bir Windows hizmeti kullanıyor",
+  "en": "A Windows service is using it"
+ },
+ {
+  "id": "8dfe8a12",
+  "key": "Sürücü yazılımı izin vermedi",
+  "tr": "Sürücü yazılımı izin vermedi",
+  "en": "A driver did not allow it"
+ },
+ {
+  "id": "df57f84c",
+  "key": "Çıkarmak için izin yok",
+  "tr": "Çıkarmak için izin yok",
+  "en": "No permission to remove it"
+ },
+ {
+  "id": "2b7b9cfc",
+  "key": "Aygıtı şimdi çıkarabilirsiniz",
+  "tr": "Aygıtı şimdi çıkarabilirsiniz",
+  "en": "It is safe to remove the drive"
  }
 ]
