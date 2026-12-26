@@ -258,6 +258,8 @@ pub struct Keys {
     pub preview_size: u8,
     /// Transparent desktop cover + shell-mode wallpaper host (issues #1310, #961, #332): must reach the running cover immediately.
     pub desktop_live_wallpaper: bool,
+    pub desktop_video_path: String,
+    pub desktop_video_paused: bool,
     pub theme: crate::settings::ThemePref,
     pub translucent_opacity_pct: u8,
     pub opaque: bool,
@@ -353,6 +355,8 @@ impl Keys {
             corner_radius: s.dock_corner_radius,
             preview_size: s.dock_preview_size,
             desktop_live_wallpaper: s.desktop_live_wallpaper,
+            desktop_video_path: s.desktop_video_path.clone(),
+            desktop_video_paused: s.desktop_video_paused,
             theme: s.dock_theme,
             translucent_opacity_pct: (s.translucent_opacity.clamp(0.15, 0.85) * 100.0).round() as u8,
             opaque: s.dock_opaque || s.dock_performance,

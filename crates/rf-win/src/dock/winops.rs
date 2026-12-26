@@ -6,8 +6,8 @@
 //! was taken; acting on a bare handle could then close a window of another program. An action therefore checks, at the moment it is
 //! asked for, that the handle still belongs to the same process (and is still a visible window) before it does anything.
 
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WPARAM};
-use windows::Win32::System::Threading::{GetCurrentProcessId, OpenProcess, PROCESS_TERMINATE, TerminateProcess};
+use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, HWND, LPARAM, WPARAM};
+use windows::Win32::System::Threading::{GetCurrentProcessId, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, TerminateProcess};
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowExW, GetClassNameW, GetShellWindow, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, PostMessageW, SC_CLOSE, WM_SYSCOMMAND,
 };
@@ -306,15 +306,29 @@ pub fn snap_window(hwnd: isize, side: SnapSide) {
     }
 }
 
-/// Ends a single process by `pid` (ignoring system/own/shell PIDs).
-pub fn end_pid(pid: u32) -> bool {
+/// Identifies a process by creation time in addition to its Windows PID.
+pub fn process_created_at(pid: u32) -> Option<u64> {
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
+    let created = creation_time(handle);
+    unsafe { let _ = CloseHandle(handle); }
+    created
+}
+
+fn creation_time(handle: HANDLE) -> Option<u64> {
+    let [mut created, mut exited, mut kernel, mut user] = [FILETIME::default(); 4];
+    unsafe { GetProcessTimes(handle, &mut created, &mut exited, &mut kernel, &mut user) }.ok()?;
+    Some((u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime))
+}
+
+/// Ends a process only if the handle being terminated still refers to the confirmed instance.
+pub fn end_pid(pid: u32, created_at: u64) -> bool {
     if pid <= 4 || pid == unsafe { GetCurrentProcessId() } || Some(pid) == shell_pid() {
         return false;
     }
     unsafe {
-        match OpenProcess(PROCESS_TERMINATE, false, pid) {
+        match OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
             Ok(handle) => {
-                let ok = TerminateProcess(handle, 1).is_ok();
+                let ok = creation_time(handle) == Some(created_at) && TerminateProcess(handle, 1).is_ok();
                 let _ = CloseHandle(handle);
                 ok
             }

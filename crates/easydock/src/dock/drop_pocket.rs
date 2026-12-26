@@ -616,6 +616,10 @@ impl Render for PocketView {
     }
 }
 
+pub fn is_open_on(mon: MonId, cx: &App) -> bool {
+    card::shown_on::<PocketView>(mon, cx)
+}
+
 pub fn is_open(cx: &App) -> bool {
     card::shown::<PocketView>(cx)
 }

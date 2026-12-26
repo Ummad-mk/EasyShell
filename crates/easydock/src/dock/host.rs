@@ -2218,6 +2218,8 @@ fn on_system_event(ev: SystemEvent, cx: &mut App) {
         SystemEvent::Resumed => {
             static RESUME_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
             let resume_seq = RESUME_GEN.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
+            let wake_start = Instant::now();
+            cx.set_global(WakeTimings { id: resume_seq, ..Default::default() });
             log::info!("dock: OS wake received — scheduling staggered recovery");
             WAKE_PASS_DUE.store(true, std::sync::atomic::Ordering::Release);
             // Stage 1: the one layout pass, when the display driver has finished waking (`Wake`).
@@ -2228,18 +2230,24 @@ fn on_system_event(ev: SystemEvent, cx: &mut App) {
                     return;
                 }
                 let _ = cx.update(|cx| {
+                    let start = Instant::now();
                     WAKE_PASS_DUE.store(false, std::sync::atomic::Ordering::Release);
                     layout_pass(cx);
                     for right in right_islands(cx) {
                         right.update(cx, |v, cx| v.refresh_clock(cx));
                     }
+                    let runtime = start.elapsed();
+                    let since_wake = wake_start.elapsed();
+                    cx.global_mut::<WakeTimings>().layout = Some((since_wake, runtime));
+                    log::info!("dock: wake {resume_seq} layout completed at {} ms ({} ms on UI thread)", since_wake.as_millis(), runtime.as_millis());
                 });
                 // Stage 2: the glass comes back after Explorer's and the compositor's own rush.
-                cx.background_executor().timer(Duration::from_millis(Wake::Glass.ms() - Wake::Layout.ms())).await;
+                cx.background_executor().timer(Duration::from_millis(Wake::Glass.ms()).saturating_sub(wake_start.elapsed())).await;
                 if RESUME_GEN.load(std::sync::atomic::Ordering::Acquire) != resume_seq || rf_win::power_lifecycle::is_suspended() {
                     return;
                 }
                 let _ = cx.update(|cx| {
+                    let start = Instant::now();
                     let now_ms = cx.try_global::<Host>().map_or(0, |h| h.now_ms());
                     if let Some(host) = cx.try_global::<Host>() {
                         for p in host.docks.iter().flat_map(|d| &d.placed) {
@@ -2249,12 +2257,25 @@ fn on_system_event(ev: SystemEvent, cx: &mut App) {
                     super::band_backdrop::refresh(cx);
                     crate::shell::cover::refresh_dock_windows(cx);
                     cx.refresh_windows();
+                    let runtime = start.elapsed();
+                    let since_wake = wake_start.elapsed();
+                    cx.global_mut::<WakeTimings>().glass = Some((since_wake, runtime));
+                    log::info!("dock: wake {resume_seq} glass completed at {} ms ({} ms on UI thread)", since_wake.as_millis(), runtime.as_millis());
                 });
             })
             .detach();
         }
     }
 }
+
+#[derive(Default)]
+pub(super) struct WakeTimings {
+    pub id: u64,
+    pub layout: Option<(Duration, Duration)>,
+    pub glass: Option<(Duration, Duration)>,
+}
+
+impl Global for WakeTimings {}
 
 /// Set from a wake until its layout pass has run: display changes reported meanwhile are left to that pass. (A wake that is cut
 /// short by another sleep leaves it set, and the next wake's pass clears it.)
@@ -4504,7 +4525,7 @@ mod tests {
         assert_eq!(g.placement(Kind::Left).window, Rect::new(8, 976, 346, 1032), "the window is 4 px larger on every side");
         let (start, cc) = panels(&g, work);
         // 8 px above the glass's top edge (980), lined up with its left edge (12)
-        assert_eq!(start, Rect::new(12, 252, 654, 972));
+        assert_eq!(start, Rect::new(12, 504, 654, 972));
         assert_eq!(start.bottom, g.glass(Kind::Left).top - 8);
         // 8 px above the right glass (top 980), its right edge (1908)
         assert_eq!(g.glass(Kind::Right), Rect::new(1628, 980, 1908, 1028));
@@ -4522,8 +4543,8 @@ mod tests {
         assert_eq!(g.glass(Kind::Left), Rect::new(18, 1470, 513, 1542));
         assert_eq!(g.placement(Kind::Left).window, Rect::new(12, 1464, 519, 1548), "the window is 6 px (4 logical) larger on every side");
         let (start, cc) = panels(&g, work);
-        // 12 px (8 logical) above the glass, 963 x 1080 (642 x 720 logical)
-        assert_eq!(start, Rect::new(18, 378, 981, 1458));
+        // 12 px (8 logical) above the glass, 963 x 702 (642 x 468 logical)
+        assert_eq!(start, Rect::new(18, 756, 981, 1458));
         assert_eq!(start.bottom, g.glass(Kind::Left).top - 12);
         assert_eq!(g.glass(Kind::Right), Rect::new(2442, 1470, 2862, 1542));
         assert_eq!(cc, Rect::new(2322, 858, 2862, 1458));
@@ -4543,7 +4564,7 @@ mod tests {
         assert_eq!(g.placement(Kind::Left).window, Rect::new(8, 1336, 346, 1392));
         let (start, cc) = panels(&g, work);
         // 8 px above the glass's top (1340), lined up with its left edge (12)
-        assert_eq!(start, Rect::new(12, 612, 654, 1332));
+        assert_eq!(start, Rect::new(12, 864, 654, 1332));
         assert_eq!(g.glass(Kind::Right), Rect::new(2268, 1340, 2548, 1388));
         assert_eq!(cc, Rect::new(2188, 932, 2548, 1332), "lined up with the right glass's right edge");
 
@@ -4551,7 +4572,7 @@ mod tests {
         assert_eq!(g.glass(Kind::Left), Rect::new(12, 1388, 342, 1436));
         assert_eq!(g.placement(Kind::Left).window, Rect::new(8, 1384, 346, 1440));
         let (start, cc) = panels(&g, monitor);
-        assert_eq!(start, Rect::new(12, 660, 654, 1380));
+        assert_eq!(start, Rect::new(12, 912, 654, 1380));
         assert_eq!(cc, Rect::new(2188, 980, 2548, 1380));
     }
 
@@ -4567,7 +4588,7 @@ mod tests {
         assert!(!outside(100, 1000), "on the logo or the field: the island's button toggles the panel itself");
         assert!(outside(9, 1000), "on the margin, outside the glass (the window is there, the glass is not)");
         assert!(outside(1500, 100), "elsewhere");
-        assert!(!outside(300, 500), "on the panel");
+        assert!(!outside(300, 510), "on the panel");
     }
 
     #[test]

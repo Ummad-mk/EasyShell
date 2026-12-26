@@ -921,6 +921,7 @@ pub struct TopPillSettings {
     pub bar_show_clock: bool,
     #[serde(default = "default_true")]
     pub bar_show_bell: bool,
+    pub bar_show_widgets: bool,
 }
 
 fn default_true() -> bool {
@@ -1073,6 +1074,7 @@ impl Default for TopPillSettings {
             bar_show_status_icons: true,
             bar_show_clock: true,
             bar_show_bell: true,
+            bar_show_widgets: true,
         }
     }
 }
@@ -2515,6 +2517,8 @@ pub struct Settings {
     /// Leaves rustyfiles' desktop cover transparent so live wallpaper / widget apps (Wallpaper Engine, Lively, Rainmeter) show
     /// behind the icons, and starts the shell-mode `Progman` / `WorkerW` host when Explorer is not running (issues #1310, #961, #332).
     pub desktop_live_wallpaper: bool,
+    pub desktop_video_path: String,
+    pub desktop_video_paused: bool,
     /// A request, taken once: the next time rustyfiles' own desktop starts, it takes the icon positions of Windows' desktop again (as the
     /// first start does) and clears this. Off by itself afterwards.
     pub desktop_copy_windows: bool,
@@ -2961,6 +2965,8 @@ impl Default for Settings {
             desktop_show_icons: Default::default(),
             desktop_corner_radius: 0,
             desktop_live_wallpaper: false,
+            desktop_video_path: String::new(),
+            desktop_video_paused: false,
             desktop_copy_windows: false,
             ferry_enabled: false,
             ferry_visibility: FerryVisibility::Trusted,

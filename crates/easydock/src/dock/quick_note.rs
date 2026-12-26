@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::assets::IconName as L;
-use gpui_kit::component::input::{InputEvent, Position, TextareaState};
+use gpui_kit::component::input::{InputEvent, InputState, Position, TextareaState};
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -160,44 +160,87 @@ fn load_data() -> NoteData {
 /// The note in `path`, else the old plain text note. A file that cannot be understood is moved aside before anything can be saved
 /// over it; one that cannot be read now (locked) gives a note that is not saved (`read_only`), so the file stays as it is.
 fn load_from(path: &std::path::Path, legacy: Option<&std::path::Path>) -> NoteData {
+    let pending = path.with_extension("json.pending");
+    let recover_pending = || {
+        let raw = rf_core::read_config(&pending).ok()?;
+        let notes = serde_json::from_str::<NoteData>(&raw).ok()?;
+        if let Err(error) = std::fs::rename(&pending, path) {
+            log::warn!("note: recovered changes are pending: {error}");
+        }
+        Some(notes)
+    };
     match rf_core::read_config(path) {
         Ok(raw) => match serde_json::from_str::<NoteData>(&raw) {
-            Ok(d) => return d,
+            Ok(d) => return recover_pending().unwrap_or(d),
             Err(e) => {
                 log::warn!("note: the file cannot be understood, it is kept aside: {e}");
                 rf_core::backup_corrupt(path);
+                if path.exists() {
+                    return NoteData { read_only: true, ..Default::default() };
+                }
             }
         },
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
             log::warn!("note: the file is not text, it is kept aside: {e}");
             rf_core::backup_corrupt(path);
+            if path.exists() {
+                return NoteData { read_only: true, ..Default::default() };
+            }
         }
         Err(e) => {
             log::warn!("note: the file cannot be read now: {e}");
             return NoteData { read_only: true, ..Default::default() };
         }
     }
+    if let Some(data) = recover_pending() {
+        return data;
+    }
+    if let Ok(raw) = rf_core::read_config(&path.with_extension("json.bak"))
+        && let Ok(data) = serde_json::from_str::<NoteData>(&raw)
+    {
+        return data;
+    }
     let text = legacy.and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
     NoteData { text, ..Default::default() }
 }
 
-fn save_data(data: &NoteData) {
-    if let Some(p) = data_path() {
-        save_to(&p, data);
-    }
-}
-
-fn save_to(path: &std::path::Path, data: &NoteData) {
-    if data.read_only {
-        return;
-    }
-    if let Ok(raw) = serde_json::to_string_pretty(data)
-        && let Err(e) = rf_core::write_atomic(path, raw.as_bytes())
-    {
+fn save_data(data: &NoteData) -> bool {
+    let result = data_path().ok_or_else(|| std::io::Error::other("No note storage folder"))
+        .and_then(|path| save_to(&path, data));
+    if let Err(e) = &result {
         log::warn!("note: could not be saved: {e}");
         super::osd::failed(t!("Not kaydedilemedi"), e);
     }
+    result.is_ok()
+}
+
+fn save_to(path: &std::path::Path, data: &NoteData) -> std::io::Result<()> {
+    if data.read_only {
+        return Err(std::io::Error::other("Notes are read-only"));
+    }
+    let pending = path.with_extension("json.pending");
+    let raw = serde_json::to_vec_pretty(data)?;
+    match std::fs::read(path) {
+        Ok(previous) => {
+            let Ok(old) = serde_json::from_slice::<NoteData>(&previous) else {
+                return Err(std::io::Error::other("The current notes file needs recovery"));
+            };
+            if old.text == data.text && old.tag == data.tag && old.before == data.before && old.after == data.after {
+                // Publish the current revision even when a previous failed edit left a journal.
+                if !pending.exists() {
+                    return Ok(());
+                }
+            }
+            rf_core::write_atomic(&pending, &raw)?;
+            rf_core::write_atomic(&path.with_extension("json.bak"), &previous)?;
+            return std::fs::rename(pending, path);
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => return Err(err),
+    }
+    rf_core::write_atomic(&pending, &raw)?;
+    std::fs::rename(pending, path)
 }
 
 /// Parses a line into `(is_task, checked, body)`.
@@ -225,7 +268,17 @@ fn toggle_task_line(text: &str, idx: usize) -> String {
 
 /// The note's task lines as `(line number, ticked, text)`, for the To do widget. Reads the file.
 pub(super) fn tasks() -> Vec<(usize, bool, String)> {
-    tasks_of(&load_data().text)
+    if let Some(path) = data_path() {
+        for file in [path.with_extension("json.pending"), path.clone(), path.with_extension("json.bak")] {
+            if let Ok(raw) = std::fs::read(file)
+                && let Ok(data) = serde_json::from_slice::<NoteData>(&raw)
+            {
+                return tasks_of(&data.text);
+            }
+        }
+    }
+    let legacy = legacy_path().and_then(|path| std::fs::read_to_string(path).ok()).unwrap_or_default();
+    tasks_of(&legacy)
 }
 
 fn tasks_of(text: &str) -> Vec<(usize, bool, String)> {
@@ -240,12 +293,25 @@ fn tasks_of(text: &str) -> Vec<(usize, bool, String)> {
 
 /// The To do widget ticked a line. It is checked again: the note may have changed since the card read it.
 pub(super) fn toggle_task(line: usize, expected: &str, cx: &mut App) {
-    // (the open note would write its own copy over this one)
-    dismiss(cx);
-    let mut data = load_data();
-    if tasks_of(&data.text).iter().any(|(n, _, body)| *n == line && body == expected) {
-        data.text = toggle_task_line(&data.text, line);
-        save_data(&data);
+    if let Some(handle) = card::handle::<NoteView>(cx) {
+        let visible = card::shown::<NoteView>(cx);
+        let _ = handle.update(cx, |note, _, cx| {
+            if !visible && !note.unsaved {
+                note.data = load_data();
+            }
+            if !note.data.read_only && tasks_of(&note.data.text).iter().any(|(n, _, body)| *n == line && body == expected) {
+                note.data.text = toggle_task_line(&note.data.text, line);
+                note.stale = true;
+                note.save();
+                cx.notify();
+            }
+        });
+    } else {
+        let mut data = load_data();
+        if !data.read_only && tasks_of(&data.text).iter().any(|(n, _, body)| *n == line && body == expected) {
+            data.text = toggle_task_line(&data.text, line);
+            save_data(&data);
+        }
     }
 }
 
@@ -256,6 +322,12 @@ struct NoteView {
     _watch: Option<Task<()>>,
     focus: FocusHandle,
     data: NoteData,
+    unsaved: bool,
+    search: Option<Entity<InputState>>,
+    _search_events: Option<Subscription>,
+    search_colors: [bool; 5],
+    task_filter: Option<bool>,
+    row_undo: Option<(String, String)>,
     /// The text box; made when the note is first opened.
     editor: Option<Entity<TextareaState>>,
     _editor_events: Option<Subscription>,
@@ -276,6 +348,12 @@ impl NoteView {
             _watch: None,
             focus: cx.focus_handle(),
             data: load_data(),
+            unsaved: false,
+            search: None,
+            _search_events: None,
+            search_colors: [false; 5],
+            task_filter: None,
+            row_undo: None,
             editor: None,
             _editor_events: None,
             editing: false,
@@ -295,6 +373,11 @@ impl NoteView {
                     (GetAsyncKeyState(VK_ESCAPE.0 as i32) as u16 & 0x8000) != 0
                 };
                 if esc {
+                    let searching = cx.update(|cx| card::handle::<NoteView>(cx)
+                        .and_then(|h| h.update(cx, |v, _, _| v.search.is_some()).ok()).unwrap_or(false));
+                    if searching {
+                        continue;
+                    }
                     cx.update(dismiss);
                     break;
                 }
@@ -311,7 +394,11 @@ impl NoteView {
             _ => if emperor { emp_dark } else { dark },
         };
         self.dark = eff_dark;
-        self.data = load_data();
+        if self.unsaved {
+            self.save();
+        } else {
+            self.data = load_data();
+        }
         if self.hwnd != 0 {
             let opaque_theme = matches!(
                 theme_pref,
@@ -348,6 +435,7 @@ impl NoteView {
     /// The note on the card: a note with tasks opens as a checklist, any other with the cursor in its text.
     fn show_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.stale = true;
+        self.row_undo = None;
         if self.data.text.split('\n').any(|l| parse_line(l).0) {
             self.editing = false;
             window.focus(&self.focus, cx);
@@ -358,14 +446,59 @@ impl NoteView {
     }
 
     /// Another note is now on the card: it gets a text box of its own, so that Ctrl+Z cannot bring the other note's text into it.
+    fn save(&mut self) {
+        if !self.data.read_only {
+            self.unsaved = !save_data(&self.data);
+        }
+    }
+
+    fn toggle_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.search.take().is_some() {
+            self._search_events = None;
+            window.focus(&self.focus, cx);
+        } else {
+            let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search all notes"));
+            input.update(cx, |s, cx| s.focus(window, cx));
+            self._search_events = Some(cx.subscribe_in(&input, window, |_, _, event: &InputEvent, _, cx| {
+                if let InputEvent::Change = event {
+                    cx.notify();
+                }
+            }));
+            self.search = Some(input);
+        }
+        cx.notify();
+    }
+
+    fn change_task(&mut self, line: usize, original: &str, delete: bool, cx: &mut Context<Self>) {
+        let mut lines: Vec<_> = self.data.text.split('\n').collect();
+        let Some(current) = lines.get(line).copied().filter(|s| *s == original) else { return };
+        let (is_task, _, body) = parse_line(current);
+        if !is_task {
+            return;
+        }
+        if delete {
+            lines.remove(line);
+        } else {
+            lines[line] = body;
+        }
+        let next = lines.join("\n");
+        self.row_undo = Some((self.data.text.clone(), next.clone()));
+        self.data.text = next;
+        self.stale = true;
+        self.save();
+        cx.notify();
+    }
+
     fn turned(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        save_data(&self.data);
+        self.save();
         self.make_editor(window, cx);
         self.show_note(window, cx);
     }
 
     fn close(&mut self, cx: &mut Context<Self>) {
-        save_data(&self.data);
+        self.save();
+        self.search = None;
+        self._search_events = None;
         self._escape = None;
         self._watch = None;
         self.popup = None;
@@ -398,7 +531,7 @@ impl NoteView {
         if next_task {
             editor.update(cx, |s, cx| s.insert("[ ] ", window, cx));
         }
-        save_data(&self.data);
+        self.save();
         cx.notify();
     }
 
@@ -408,7 +541,7 @@ impl NoteView {
             self.data.text.push('\n');
         }
         self.data.text.push_str("[ ] ");
-        save_data(&self.data);
+        self.save();
         self.edit(None, window, cx);
     }
 
@@ -416,7 +549,20 @@ impl NoteView {
     fn push_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let ks = &ev.keystroke;
         if ks.key == "escape" {
-            cx.defer(dismiss);
+            if self.search.is_some() {
+                self.toggle_search(window, cx);
+                cx.stop_propagation();
+            } else {
+                cx.defer(dismiss);
+            }
+            return;
+        }
+        if ks.modifiers.control && ks.key.eq_ignore_ascii_case("f") {
+            cx.stop_propagation();
+            self.toggle_search(window, cx);
+            return;
+        }
+        if self.search.is_some() {
             return;
         }
         if ks.modifiers.control && ks.key.eq_ignore_ascii_case("t") {
@@ -453,7 +599,7 @@ impl NoteView {
         if let Some(added) = added {
             cx.stop_propagation();
             self.data.text.push_str(&added);
-            save_data(&self.data);
+            self.save();
             self.edit(None, window, cx);
         }
     }
@@ -551,6 +697,17 @@ impl Render for NoteView {
             });
         }
 
+        if self.data.read_only {
+            return v_flex().w(px(CARD_W)).h(px(CARD_H)).p(px(14.0)).gap(px(12.0)).bg(fill)
+                .text_color(text_col)
+                .child("Notes could not be opened safely.")
+                .child(div().id("retry-notes").cursor_pointer().child("Retry")
+                    .on_click(cx.listener(|me, _, window, cx| {
+                        me.data = load_data();
+                        me.show_note(window, cx);
+                    }))).into_any_element();
+        }
+
         let lines: Vec<String> = self.data.text.split('\n').map(|s| s.to_string()).collect();
         let char_count = self.data.text.chars().count();
         let word_count = self.data.text.split_whitespace().count();
@@ -583,7 +740,7 @@ impl Render for NoteView {
                     .on_mouse_down(MouseButton::Left, cx.listener(move |me, _, _, cx| {
                         cx.stop_propagation();
                         me.data.tag = t;
-                        save_data(&me.data);
+                        me.save();
                         cx.notify();
                     })),
             );
@@ -615,7 +772,7 @@ impl Render for NoteView {
                                 cx.stop_propagation();
                                 me.data.text = toggle_task_line(&me.data.text, i);
                                 me.stale = true;
-                                save_data(&me.data);
+                                me.save();
                                 cx.notify();
                             }))
                             .when(checked, |d| {
@@ -641,9 +798,76 @@ impl Render for NoteView {
                         }))
                         .child(body_str),
                 );
+                if is_task {
+                    for (delete, label, glyph) in [(false, "Remove checkbox", L::X), (true, "Delete task", L::Trash)] {
+                        let original = line.clone();
+                        row = row.child(div().id((label, i)).cursor_pointer().px(px(3.0))
+                            .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(label).build(w, cx))
+                            .on_mouse_down(MouseButton::Left, cx.listener(move |me, _, _, cx| {
+                                cx.stop_propagation();
+                                me.change_task(i, &original, delete, cx);
+                            }))
+                            .child(Icon::new(glyph).size(px(11.0)).text_color(secondary)));
+                    }
+                }
                 editor_lines = editor_lines.child(row);
             }
         }
+
+        let search_results = self.search.as_ref().map(|input| {
+            let query = input.read(cx).value().to_lowercase();
+            let mut filters = h_flex().gap(px(5.0)).flex_wrap();
+            for (index, tag) in NoteTag::ALL.into_iter().enumerate() {
+                let selected = self.search_colors[index];
+                filters = filters.child(div().id(("filter-color", index)).cursor_pointer().px(px(4.0))
+                    .bg(if selected { btn_hover } else { btn_bg })
+                    .child(if selected { format!("? {}", tag.name()) } else { tag.name().into() })
+                    .on_click(cx.listener(move |me, _, _, cx| {
+                        me.search_colors[index] = !me.search_colors[index];
+                        cx.notify();
+                    })));
+            }
+            for (index, (status, label)) in [(None, "All"), (Some(false), "Incomplete"), (Some(true), "Completed")].into_iter().enumerate() {
+                filters = filters.child(div().id(("filter-task", index)).cursor_pointer().px(px(4.0))
+                    .bg(if self.task_filter == status { btn_hover } else { btn_bg })
+                    .child(label).on_click(cx.listener(move |me, _, _, cx| {
+                        me.task_filter = status;
+                        cx.notify();
+                    })));
+            }
+            let mut results = v_flex().id("note-results").gap(px(5.0)).flex_1().min_h_0().overflow_y_scroll();
+            let mut count = 0usize;
+            for (index, page) in self.data.pages().into_iter().enumerate() {
+                let Some(tag_index) = NoteTag::ALL.iter().position(|tag| *tag == page.tag) else { continue };
+                if self.search_colors.iter().any(|v| *v) && !self.search_colors[tag_index] {
+                    continue;
+                }
+                let hit = page.text.split('\n').enumerate().find(|(_, line)| {
+                    let (task, done, _) = parse_line(line);
+                    self.task_filter.is_none_or(|want| task && want == done)
+                        && line.to_lowercase().contains(&query)
+                });
+                if let Some((line, snippet)) = hit {
+                    count += 1;
+                    let preview: String = snippet.chars().take(115).collect();
+                    results = results.child(div().id(("note-hit", index)).cursor_pointer().p(px(5.0)).bg(btn_bg)
+                        .child(format!("{} ? {}", page.tag.name(), if preview.is_empty() { "Empty note" } else { &preview }))
+                        .on_click(cx.listener(move |me, _, window, cx| {
+                            let pages = me.data.pages();
+                            me.data.show(pages, index);
+                            me.search = None;
+                            me._search_events = None;
+                            me.turned(window, cx);
+                            me.edit(Some(line), window, cx);
+                        })));
+                }
+            }
+            v_flex().gap(px(6.0)).flex_1().min_h_0()
+                .child(crate::text_menu::input(input))
+                .child(filters)
+                .child(div().text_xs().child(format!("{count} matching notes")))
+                .child(results).into_any_element()
+        });
 
         let footer_left = if tasks_total > 0 {
             format!("{tasks_done}/{tasks_total} done · {word_count}w · {}", self.data.tag.name())
@@ -734,7 +958,7 @@ impl Render for NoteView {
                                             return;
                                         }
                                         let gone = std::mem::take(&mut me.data.text);
-                                        save_data(&me.data);
+                                        me.save();
                                         (me.stale, me.editing) = (true, true);
                                         let note = cx.weak_entity();
                                         super::osd::offer_undo(cx, L::Trash, t!("Not silindi"), move |cx| {
@@ -742,7 +966,7 @@ impl Render for NoteView {
                                                 // (what was typed since stays, under the text that comes back)
                                                 me.data.text = if me.data.text.is_empty() { gone } else { format!("{gone}\n{}", me.data.text) };
                                                 me.stale = true;
-                                                save_data(&me.data);
+                                                me.save();
                                                 cx.notify();
                                             });
                                         });
@@ -775,6 +999,21 @@ impl Render for NoteView {
                             .child(Icon::new(L::Check).size(px(11.0)).text_color(accent))
                             .child(div().text_size(px(11.0)).font_weight(FontWeight::MEDIUM).child("+ Task")),
                     )
+                    .child(div().id("note-search").cursor_pointer().px(px(5.0)).child("Search")
+                        .on_click(cx.listener(|me, _, window, cx| me.toggle_search(window, cx))))
+                    .when(self.row_undo.as_ref().is_some_and(|(_, after)| *after == self.data.text), |d| {
+                        d.child(div().id("note-task-undo").cursor_pointer().child("Undo")
+                            .on_click(cx.listener(|me, _, _, cx| {
+                                if let Some((before, after)) = me.row_undo.take()
+                                    && after == me.data.text
+                                {
+                                    me.data.text = before;
+                                    me.stale = true;
+                                    me.save();
+                                    cx.notify();
+                                }
+                            })))
+                    })
                     .child(div().flex_1())
                     .child({
                         let turner = |id: &'static str, icon: L, tip: &'static str| {
@@ -814,7 +1053,8 @@ impl Render for NoteView {
                             })))
                     }),
             )
-            .child(
+            .when_some(search_results, |d, results| d.child(results))
+            .when(self.search.is_none(), |d| d.child(
                 div()
                     .id("note-editor-scroll")
                     .flex_1()
@@ -833,7 +1073,13 @@ impl Render for NoteView {
                             .on_mouse_down(MouseButton::Left, cx.listener(|me, _, window, cx| me.edit(None, window, cx)))
                             .child(editor_lines),
                     }),
-            )
+            ))
+            .when(self.unsaved, |d| d.child(div().id("retry-save-note").cursor_pointer()
+                .child("Unsaved changes ? Retry")
+                .on_click(cx.listener(|me, _, _, cx| {
+                    me.save();
+                    cx.notify();
+                }))))
             .child(
                 h_flex()
                     .w_full()
@@ -844,7 +1090,12 @@ impl Render for NoteView {
                     .child(t!("Kendiliğinden kaydedildi · Esc")),
             )
             .map(|el| card::appear::<NoteView>(el, cx))
+        .into_any_element()
     }
+}
+
+pub fn is_open_on(mon: MonId, cx: &App) -> bool {
+    card::shown_on::<NoteView>(mon, cx)
 }
 
 pub fn toggle(mon: MonId, cx: &mut App) {
@@ -926,6 +1177,27 @@ mod storage_tests {
     }
 
     #[test]
+    fn recovery_restores_the_pending_revision_and_keeps_a_backup() {
+        let dir = std::env::temp_dir().join(format!("easynote-recovery-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("notes.json");
+        let first = NoteData { text: "initial".into(), ..Default::default() };
+        save_to(&path, &first).unwrap();
+        let second = NoteData { text: "[x] remains checked".into(), ..Default::default() };
+        save_to(&path, &second).unwrap();
+        let backup = std::fs::read(path.with_extension("json.bak")).unwrap();
+        assert_eq!(serde_json::from_slice::<NoteData>(&backup).unwrap().text, "initial");
+
+        let pending = NoteData { text: "[x] remains checked\nlast edit".into(), ..second };
+        let pending_path = path.with_extension("json.pending");
+        rf_core::write_atomic(&pending_path, &serde_json::to_vec(&pending).unwrap()).unwrap();
+        assert_eq!(load_from(&path, None).text, pending.text);
+        assert!(!pending_path.exists());
+        assert_eq!(load_from(&path, None).text, pending.text);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn a_broken_note_is_kept_aside_and_not_written_over() {
         let dir = std::env::temp_dir().join(format!("easyshell-note-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -934,11 +1206,11 @@ mod storage_tests {
         std::fs::write(&path, "{ half a no").unwrap();
         let note = load_from(&path, None);
         assert!(note.text.is_empty() && !note.read_only);
-        save_to(&path, &NoteData { text: "new".into(), ..Default::default() });
+        save_to(&path, &NoteData { text: "new".into(), ..Default::default() }).unwrap();
         let kept: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         assert!(kept.iter().any(|n| n.starts_with("quick_notes.json.bozuk-")), "{kept:?}");
         assert_eq!(load_from(&path, None).text, "new");
-        save_to(&path, &NoteData { text: "lost".into(), read_only: true, ..Default::default() });
+        assert!(save_to(&path, &NoteData { text: "lost".into(), read_only: true, ..Default::default() }).is_err());
         assert_eq!(load_from(&path, None).text, "new");
         let _ = std::fs::remove_dir_all(&dir);
     }

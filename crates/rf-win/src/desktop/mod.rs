@@ -36,6 +36,7 @@ pub mod showdesktop;
 pub mod themewall;
 pub mod wallcache;
 pub mod wallhost;
+pub mod video_wallpaper;
 pub mod wallpaper;
 pub mod wallwatch;
 

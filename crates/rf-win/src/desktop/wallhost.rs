@@ -234,6 +234,31 @@ pub fn is_running() -> bool {
     anchor_hwnd().is_some()
 }
 
+/// A desktop layer that can host video without covering the desktop icons.
+pub(super) fn video_parent() -> Option<HWND> {
+    let worker = HWND(WORKER_HWND.load(Ordering::Acquire) as *mut _);
+    if !worker.0.is_null() && unsafe { IsWindow(Some(worker)) }.as_bool() {
+        return Some(worker);
+    }
+    if let Some(worker) = explorer_worker_hwnd() {
+        return Some(worker);
+    }
+    let shell = unsafe { GetShellWindow() };
+    let host = anchor_hwnd().map_or(shell, |hwnd| HWND(hwnd as *mut _));
+    if host.0.is_null() || (host == shell && is_shell_app_runtime(&crate::shellhost::mode::owner_of(shell.0 as isize).program)) {
+        return None;
+    }
+    unsafe {
+        let _ = SendMessageTimeoutW(host, WM_SPAWN_WORKER, WPARAM(0xD), LPARAM(1), SMTO_ABORTIFHUNG | SMTO_BLOCK, 500, None);
+    }
+    let worker = HWND(WORKER_HWND.load(Ordering::Acquire) as *mut _);
+    if !worker.0.is_null() && unsafe { IsWindow(Some(worker)) }.as_bool() {
+        Some(worker)
+    } else {
+        explorer_worker_hwnd()
+    }
+}
+
 /// Monotonic counter bumped each time a live wallpaper app sends `0x052C` to our shell-mode `Progman`.
 pub fn spawn_epoch() -> u64 {
     SPAWN_EPOCH.load(Ordering::Acquire)

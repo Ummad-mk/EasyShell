@@ -24,6 +24,7 @@ use gpui_kit::*;
 pub const CALENDAR: PanelId = PanelId("calendar");
 /// The bell's panel.
 pub const NOTIFICATIONS: PanelId = PanelId("notifications");
+pub const WIDGETS: PanelId = PanelId("widgets");
 
 // ---------------------------------------------------------------- the calendar
 
@@ -144,7 +145,8 @@ fn create(id: PanelId, cx: &mut App) -> bool {
         return register(id, island, handle.window_id(), hwnd_of(&handle, cx), Rc::new(CalHooks { handle }), cx);
     }
     let isl = island.clone();
-    let Some(handle) = open_hidden((notif_view::WIDTH, 300.0), display, near, scale, move |window, cx| NotifView::new(isl, window, cx), cx) else { return false };
+    let widgets_only = id == WIDGETS;
+    let Some(handle) = open_hidden((notif_view::WIDTH, 300.0), display, near, scale, move |window, cx| NotifView::new(isl, widgets_only, window, cx), cx) else { return false };
     let Ok(view) = handle.entity(cx) else { return false };
     register(id, island, handle.window_id(), hwnd_of(&handle, cx), Rc::new(NotifHooks { handle, view }), cx)
 }
@@ -175,6 +177,10 @@ pub fn toggle_calendar_on(mon: MonId, cx: &mut App) {
 /// The bell's click on this monitor's dock: opens the notifications there, closes them when they are the open panel there.
 pub fn toggle_notifications_on(mon: MonId, cx: &mut App) {
     toggle_made(NOTIFICATIONS, mon, cx);
+}
+
+pub fn toggle_widgets_on(mon: MonId, cx: &mut App) {
+    toggle_made(WIDGETS, mon, cx);
 }
 
 /// The panels whose window is being made by a task that has not run yet: a second click before it runs must not start a second task

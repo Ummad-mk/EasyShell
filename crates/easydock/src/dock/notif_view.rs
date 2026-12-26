@@ -98,8 +98,8 @@ pub struct NotifView {
     /// The notifications on their way out, each with the moment its own leaving starts (see `leave`). One stays here, out of sight,
     /// until Windows' list no longer has it.
     leaving: Vec<(u32, Instant)>,
+    widgets_only: bool,
     edit_widgets: bool,
-    last_has_widgets: bool,
     widget_feed: Option<super::mac_widgets::MacWidgetFeed>,
 }
 
@@ -127,7 +127,7 @@ fn set_on_desktop(id: MacWidgetId, on: bool, cx: &mut App) {
 }
 
 impl NotifView {
-    pub fn new(island: Rc<RefCell<IslandGlass>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(island: Rc<RefCell<IslandGlass>>, widgets_only: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         NotifView {
             island,
             hwnd: crate::look::window::hwnd_of(window),
@@ -152,8 +152,8 @@ impl NotifView {
             pm: "PM".into(),
             reported: 0.0,
             leaving: Vec::new(),
+            widgets_only,
             edit_widgets: false,
-            last_has_widgets: true,
             widget_feed: None,
         }
     }
@@ -173,13 +173,13 @@ impl NotifView {
         }
     }
 
-    fn has_drawer_widgets(&self, cx: &App) -> bool {
-        self.edit_widgets || cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_widgets.mac_drawer_mask != 0)
+    fn panel_id(&self) -> rf_win::dock::panel::PanelId {
+        if self.widgets_only { super::panel::WIDGETS } else { super::panel::NOTIFICATIONS }
     }
 
     /// The window's height now, logical px.
     pub fn height(&self, cx: &App) -> f32 {
-        notif_model::height_for(self.content(cx), self.has_drawer_widgets(cx))
+        if self.widgets_only { 500.0 } else { notif_model::height_for(self.content(cx), false) }
     }
 
     fn refit(&mut self, cx: &mut Context<Self>) {
@@ -215,7 +215,7 @@ impl NotifView {
         (self.date_pattern, self.am, self.pm) = (f.date, f.am, f.pm);
         self.reported = self.height(cx);
         self.start_live(cx);
-        notif_state::panel_open(true, cx);
+        if !self.widgets_only { notif_state::panel_open(true, cx); }
         cx.notify();
     }
 
@@ -232,7 +232,7 @@ impl NotifView {
     pub fn on_shown(&mut self, dark: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.popup.is_none() && self.shown {
             // an island growing into this panel: its glass is a shape in the window that the growth moves (grow_host.rs)
-            self.popup = Some(match super::grow_host::shape_for_attach(super::panel::NOTIFICATIONS, cx) {
+            self.popup = Some(match super::grow_host::shape_for_attach(self.panel_id(), cx) {
                 Some((shape, radius)) => PopupGlass::start_dock_panel_shaped(self.hwnd, dark, shape, radius),
                 None => PopupGlass::start_dock_panel(self.hwnd, dark),
             });
@@ -263,22 +263,35 @@ impl NotifView {
         self.leaving.clear();
         // (the programs' pictures are small and kept, but not for ever)
         self.icons.retain(|k| k.starts_with("n:"));
-        notif_state::panel_open(false, cx);
+        self.widget_feed = None;
+        if !self.widgets_only { notif_state::panel_open(false, cx); }
         cx.notify();
     }
 
     fn start_live(&mut self, cx: &mut Context<Self>) {
-        let (tx, mut rx) = futures::channel::mpsc::unbounded::<Snapshot>();
-        self.live = Some(listener::watch(toasts::POLL_EVERY, move |s| {
-            let _ = tx.unbounded_send(s.clone());
-        }));
-        let events = cx.spawn(async move |this, cx| {
-            while let Some(s) = rx.next().await {
-                if this.update(cx, |me, cx| me.apply(s, cx)).is_err() {
-                    break;
+        if !self.widgets_only {
+            let (tx, mut rx) = futures::channel::mpsc::unbounded::<Snapshot>();
+            self.live = Some(listener::watch(toasts::POLL_EVERY, move |s| {
+                let _ = tx.unbounded_send(s.clone());
+            }));
+            let events = cx.spawn(async move |this, cx| {
+                while let Some(s) = rx.next().await {
+                    if this.update(cx, |me, cx| me.apply(s, cx)).is_err() {
+                        break;
+                    }
                 }
-            }
-        });
+            });
+            let ages = cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(AGE_EVERY).await;
+                    if this.update(cx, |_, cx| cx.notify()).is_err() {
+                        break;
+                    }
+                }
+            });
+            self._tasks = vec![events, ages];
+            return;
+        }
         // the ages are written again now and then (a reading that finds the same list tells nobody)
         let ages = cx.spawn(async move |this, cx| {
             let mut tick = 0u32;
@@ -352,7 +365,7 @@ impl NotifView {
                 cx.background_executor().timer(step).await;
             }
         });
-        self._tasks = vec![events, ages];
+        self._tasks = vec![ages];
     }
 
     /// A reading arrived. A list that differs in nothing from the one shown redraws nothing.
@@ -780,7 +793,7 @@ impl Render for NotifView {
         let look = Look::of(pal);
         let words = Words::current();
         // The island's glass is growing into this panel (`grow_host.rs`): the motion decides what is seen, the 120 ms easing stays out of it.
-        let grown = super::grow_host::view_frame(super::panel::NOTIFICATIONS, cx);
+        let grown = super::grow_host::view_frame(self.panel_id(), cx);
         let fill = glass_watch::dock_panel_fill(look.dark, grown.map_or_else(|| self.popup.as_ref().is_none_or(|g| g.fallback()), |g| g.plain));
         let frame = match (self.anim, grown) {
             (_, Some(_)) | (None, None) => geo::Frame { opacity: 1.0, drop_px: 0.0, done: true },
@@ -794,19 +807,19 @@ impl Render for NotifView {
 
         let wd_cfg = cx.try_global::<crate::settings::Settings>().map(|s| s.dock_widgets).unwrap_or_default();
         let has_widgets = self.edit_widgets || MacWidgetId::ALL.into_iter().any(|id| wd_cfg.in_drawer(id));
-        if has_widgets != self.last_has_widgets {
-            self.last_has_widgets = has_widgets;
-            cx.spawn(async move |this, cx| {
-                let _ = this.update(cx, |me, cx| me.refit(cx));
-            })
-            .detach();
-        }
         // (the snapshot is taken out for the drawing, which needs `self` for the pictures, and put back)
         let snap = self.snapshot.take();
         // (one answer for the header's "clear all" and every row's x, from the snapshot in hand)
         let removable = snap.as_ref().is_some_and(Snapshot::removal_offered);
-        let header = self.render_header(&look, removable, cx);
-        let notif_section = match &snap {
+        let header = if self.widgets_only {
+            h_flex().gap(px(8.0)).items_center()
+                .child(Icon::new(L::LayoutGrid).size(px(18.0)).text_color(look.accent))
+                .child(div().font_weight(FontWeight::SEMIBOLD).child("Widgets"))
+                .into_any_element()
+        } else {
+            self.render_header(&look, removable, cx)
+        };
+        let notif_section = if self.widgets_only { div().into_any_element() } else { match &snap {
             None => div().h(px(40.0)).into_any_element(),
             Some(s) if !s.access.may_read() => self.render_message(&look, words, Some(s.access), cx),
             Some(s) if s.toasts.is_empty() => h_flex()
@@ -821,7 +834,6 @@ impl Render for NotifView {
                 .child(div().text_xs().text_color(look.pal.text_secondary().hsla()).child(t!("Bildirim yok")))
                 .into_any_element(),
             Some(s) => div()
-                .when(has_widgets, |d| d.max_h(px(280.0)))
                 .w_full()
                 .min_w_0()
                 .overflow_hidden()
@@ -829,123 +841,125 @@ impl Render for NotifView {
                 .flex_col()
                 .child(self.render_list(s, removable, &look, words, cx))
                 .into_any_element(),
-        };
+        }};
         self.snapshot = snap;
 
-        let mut feed = self
-            .widget_feed
-            .clone()
-            .unwrap_or_else(|| super::mac_widgets::cached_fallback_feed(look.dark, cx));
-        feed.local = rf_win::dock::clock::local_time();
-        feed.dark = look.dark;
-        super::more_widgets::live(&mut feed.more, cx);
+        let widgets_stack = if self.widgets_only {
+            let mut feed = self
+                .widget_feed
+                .clone()
+                .unwrap_or_else(|| super::mac_widgets::cached_fallback_feed(look.dark, cx));
+            feed.local = rf_win::dock::clock::local_time();
+            feed.dark = look.dark;
+            super::more_widgets::live(&mut feed.more, cx);
 
-        let show_clk = wd_cfg.in_drawer(MacWidgetId::DigitalClock);
-        let show_cal = wd_cfg.in_drawer(MacWidgetId::MonthCalendar);
-        let widgets_stack = if self.edit_widgets {
-            v_flex()
-                .w_full()
-                .gap(px(8.0))
-                .p(px(10.0))
-                .rounded(px(16.0))
-                .bg(look.pal.field_fill().hsla())
-                .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child("EDIT EASYWIDGETS"))
-                .children(MacWidgetId::ALL.into_iter().map(|id| {
-                    let in_d = wd_cfg.in_drawer(id);
-                    let on_d = wd_cfg.on_desktop(id);
-                    h_flex()
-                        .w_full()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(8.0))
-                        .py(px(4.0))
-                        .child(
-                            v_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(id.title()))
-                                .child(div().text_xs().text_color(look.pal.text_secondary().hsla()).truncate().child(id.subtitle())),
-                        )
-                        .child(
-                            div()
-                                .id(("nc-ed-dr", id.index()))
-                                .px(px(8.0))
-                                .py(px(3.0))
-                                .rounded(px(7.0))
-                                .bg(if in_d { look.accent } else { look.pal.hover_fill().hsla() })
-                                .text_xs()
-                                .text_color(if in_d { look.on_accent } else { look.pal.text().hsla() })
-                                .cursor_pointer()
-                                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                                    cx.stop_propagation();
-                                    crate::settings::update(cx, |st| st.dock_widgets.set_drawer(id, !in_d));
-                                })
-                                .child(if in_d { "In Drawer" } else { "Add Drawer" }),
-                        )
-                        .child(
-                            div()
-                                .id(("nc-ed-dk", id.index()))
-                                .px(px(8.0))
-                                .py(px(3.0))
-                                .rounded(px(7.0))
-                                .bg(if on_d { look.accent } else { look.pal.hover_fill().hsla() })
-                                .text_xs()
-                                .text_color(if on_d { look.on_accent } else { look.pal.text().hsla() })
-                                .cursor_pointer()
-                                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                                    cx.stop_propagation();
-                                    set_on_desktop(id, !on_d, cx);
-                                })
-                                .child(if on_d { "Desktop On" } else { "Pin Desktop" }),
-                        )
-                }))
-                .into_any_element()
-        } else if has_widgets {
-            v_flex()
-                .w_full()
-                .min_w_0()
-                .overflow_x_hidden()
-                .gap(px(10.0))
-                .items_center()
-                .when(show_clk || show_cal, |d| {
-                    d.child(
+            let show_clk = wd_cfg.in_drawer(MacWidgetId::DigitalClock);
+            let show_cal = wd_cfg.in_drawer(MacWidgetId::MonthCalendar);
+            if self.edit_widgets {
+                v_flex()
+                    .w_full()
+                    .gap(px(8.0))
+                    .p(px(10.0))
+                    .rounded(px(16.0))
+                    .bg(look.pal.field_fill().hsla())
+                    .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child("EDIT EASYWIDGETS"))
+                    .children(MacWidgetId::ALL.into_iter().map(|id| {
+                        let in_d = wd_cfg.in_drawer(id);
+                        let on_d = wd_cfg.on_desktop(id);
                         h_flex()
                             .w_full()
-                            .max_w(px(340.0))
-                            .gap(px(12.0))
-                            .justify_center()
-                            .when(show_clk, |r| r.child(super::mac_widgets::render_widget(MacWidgetId::DigitalClock, wd_cfg.size_of(MacWidgetId::DigitalClock), &feed)))
-                            .when(show_cal, |r| r.child(super::mac_widgets::render_widget(MacWidgetId::MonthCalendar, wd_cfg.size_of(MacWidgetId::MonthCalendar), &feed))),
-                    )
-                })
-                .when(wd_cfg.in_drawer(MacWidgetId::Batteries), |d| {
-                    d.child(super::mac_widgets::render_widget(MacWidgetId::Batteries, wd_cfg.size_of(MacWidgetId::Batteries), &feed))
-                })
-                .when(wd_cfg.in_drawer(MacWidgetId::WorldClock), |d| {
-                    d.child(super::mac_widgets::render_widget(MacWidgetId::WorldClock, wd_cfg.size_of(MacWidgetId::WorldClock), &feed))
-                })
-                .when(wd_cfg.in_drawer(MacWidgetId::ScreenTime), |d| {
-                    d.child(super::mac_widgets::render_widget(MacWidgetId::ScreenTime, wd_cfg.size_of(MacWidgetId::ScreenTime), &feed))
-                })
-                .when(wd_cfg.in_drawer(MacWidgetId::Weather), |d| {
-                    d.child(super::mac_widgets::render_widget(MacWidgetId::Weather, wd_cfg.size_of(MacWidgetId::Weather), &feed))
-                })
-                // (the later widgets, in their own order; two small ones share a row)
-                .when(MacWidgetId::ALL.into_iter().skip(6).any(|id| wd_cfg.in_drawer(id)), |d| {
-                    d.child(
-                        h_flex().w_full().max_w(px(340.0)).flex_wrap().gap(px(12.0)).children(
-                            MacWidgetId::ALL
-                                .into_iter()
-                                .skip(6)
-                                .filter(|&id| wd_cfg.in_drawer(id))
-                                .map(|id| super::mac_widgets::render_widget(id, wd_cfg.size_of(id), &feed)),
-                        ),
-                    )
-                })
-                .into_any_element()
-        } else {
-            div().into_any_element()
-        };
+                            .items_center()
+                            .justify_between()
+                            .gap(px(8.0))
+                            .py(px(4.0))
+                            .child(
+                                v_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(id.title()))
+                                    .child(div().text_xs().text_color(look.pal.text_secondary().hsla()).truncate().child(id.subtitle())),
+                            )
+                            .child(
+                                div()
+                                    .id(("nc-ed-dr", id.index()))
+                                    .px(px(8.0))
+                                    .py(px(3.0))
+                                    .rounded(px(7.0))
+                                    .bg(if in_d { look.accent } else { look.pal.hover_fill().hsla() })
+                                    .text_xs()
+                                    .text_color(if in_d { look.on_accent } else { look.pal.text().hsla() })
+                                    .cursor_pointer()
+                                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                        cx.stop_propagation();
+                                        crate::settings::update(cx, |st| st.dock_widgets.set_drawer(id, !in_d));
+                                    })
+                                    .child(if in_d { "In Drawer" } else { "Add Drawer" }),
+                            )
+                            .child(
+                                div()
+                                    .id(("nc-ed-dk", id.index()))
+                                    .px(px(8.0))
+                                    .py(px(3.0))
+                                    .rounded(px(7.0))
+                                    .bg(if on_d { look.accent } else { look.pal.hover_fill().hsla() })
+                                    .text_xs()
+                                    .text_color(if on_d { look.on_accent } else { look.pal.text().hsla() })
+                                    .cursor_pointer()
+                                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                        cx.stop_propagation();
+                                        set_on_desktop(id, !on_d, cx);
+                                    })
+                                    .child(if on_d { "Desktop On" } else { "Pin Desktop" }),
+                            )
+                    }))
+                    .into_any_element()
+            } else if has_widgets {
+                v_flex()
+                    .w_full()
+                    .min_w_0()
+                    .overflow_x_hidden()
+                    .gap(px(10.0))
+                    .items_center()
+                    .when(show_clk || show_cal, |d| {
+                        d.child(
+                            h_flex()
+                                .w_full()
+                                .max_w(px(340.0))
+                                .gap(px(12.0))
+                                .justify_center()
+                                .when(show_clk, |r| r.child(super::mac_widgets::render_widget(MacWidgetId::DigitalClock, wd_cfg.size_of(MacWidgetId::DigitalClock), &feed)))
+                                .when(show_cal, |r| r.child(super::mac_widgets::render_widget(MacWidgetId::MonthCalendar, wd_cfg.size_of(MacWidgetId::MonthCalendar), &feed))),
+                        )
+                    })
+                    .when(wd_cfg.in_drawer(MacWidgetId::Batteries), |d| {
+                        d.child(super::mac_widgets::render_widget(MacWidgetId::Batteries, wd_cfg.size_of(MacWidgetId::Batteries), &feed))
+                    })
+                    .when(wd_cfg.in_drawer(MacWidgetId::WorldClock), |d| {
+                        d.child(super::mac_widgets::render_widget(MacWidgetId::WorldClock, wd_cfg.size_of(MacWidgetId::WorldClock), &feed))
+                    })
+                    .when(wd_cfg.in_drawer(MacWidgetId::ScreenTime), |d| {
+                        d.child(super::mac_widgets::render_widget(MacWidgetId::ScreenTime, wd_cfg.size_of(MacWidgetId::ScreenTime), &feed))
+                    })
+                    .when(wd_cfg.in_drawer(MacWidgetId::Weather), |d| {
+                        d.child(super::mac_widgets::render_widget(MacWidgetId::Weather, wd_cfg.size_of(MacWidgetId::Weather), &feed))
+                    })
+                    // (the later widgets, in their own order; two small ones share a row)
+                    .when(MacWidgetId::ALL.into_iter().skip(6).any(|id| wd_cfg.in_drawer(id)), |d| {
+                        d.child(
+                            h_flex().w_full().max_w(px(340.0)).flex_wrap().gap(px(12.0)).children(
+                                MacWidgetId::ALL
+                                    .into_iter()
+                                    .skip(6)
+                                    .filter(|&id| wd_cfg.in_drawer(id))
+                                    .map(|id| super::mac_widgets::render_widget(id, wd_cfg.size_of(id), &feed)),
+                            ),
+                        )
+                    })
+                    .into_any_element()
+            } else {
+                div().p(px(12.0)).child("No widgets yet").into_any_element()
+            }
+        } else { div().into_any_element() };
 
         let scroll_area = div()
             .id("nc-drawer-scroll")
@@ -955,7 +969,7 @@ impl Render for NotifView {
             .min_h_0()
             .overflow_y_scroll()
             .overflow_x_hidden()
-            .child(v_flex().w_full().min_w_0().gap(px(10.0)).child(notif_section).child(widgets_stack));
+            .child(if self.widgets_only { widgets_stack } else { notif_section });
 
         let edit_btn_bg = if self.edit_widgets { look.accent } else { look.pal.field_fill().hsla() };
         let edit_btn_fg = if self.edit_widgets { look.on_accent } else { look.pal.text().hsla() };
@@ -965,7 +979,7 @@ impl Render for NotifView {
             .pt(px(4.0))
             .justify_center()
             .gap(px(8.0))
-            .child(
+            .when(self.widgets_only, |d| d.child(
                 div()
                     .id("nc-edit-widgets-btn")
                     .px(px(14.0))
@@ -980,8 +994,8 @@ impl Render for NotifView {
                         this.edit_widgets = !this.edit_widgets;
                         cx.notify();
                     }))
-                    .child(if self.edit_widgets { "Done" } else { "Edit Widgets" }),
-            )
+                    .child(if self.edit_widgets { "Done" } else if has_widgets { "Edit Widgets" } else { "Add Widgets" }),
+            ))
             .child(
                 div()
                     .id("nc-close-btn")
@@ -1008,7 +1022,7 @@ impl Render for NotifView {
             .child(scroll_area)
             .child(footer);
         div()
-            .id("notifications-panel")
+            .id(if self.widgets_only { "widgets-panel" } else { "notifications-panel" })
             .relative()
             .size_full()
             .when(grown.is_none(), |d| d.bg(fill))

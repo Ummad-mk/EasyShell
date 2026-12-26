@@ -140,7 +140,7 @@ fn no_battery(s: &Snapshot, fg: Hsla, chip_bg: Hsla) -> AnyElement {
                 .rounded(px(14.0))
                 .bg(chip_bg)
                 .child(row("Processor", format!("{}%", s.cpu_pct)))
-                .child(row("Graphics", s.gpu_power_w.map_or_else(|| format!("{}%", s.gpu_util_pct.unwrap_or(s.gpu_pct)), |w| format!("{w:.1} W"))))
+                .child(row("Graphics", s.gpu_power_w.map_or_else(|| format!("{}%", s.gpu_util_pct.unwrap_or_default()), |w| format!("{w:.1} W"))))
                 .child(row("Memory", format!("{}%", s.ram_pct))),
         )
         .into_any_element()
@@ -673,7 +673,7 @@ pub fn render(
         format!("{total_w:.1} W")
     };
 
-    let gpu_pct = s.gpu_util_pct.unwrap_or(s.gpu_pct);
+    let gpu_pct = s.gpu_util_pct.unwrap_or_default();
     let (ribbon_top, ribbon_mid, ribbon_bot, cpu_frac, gpu_frac, ram_frac) = if on_ac_bypass {
         let mid = s.gpu_power_w.map_or_else(|| format!("{gpu_pct}% GPU"), |w| format!("{w:.1} W"));
         (

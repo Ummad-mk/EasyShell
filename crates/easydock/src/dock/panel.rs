@@ -50,7 +50,7 @@ use super::start::StartView;
 // this module so that it can use the machinery below.
 #[path = "panel_more.rs"]
 mod more;
-pub use more::{CALENDAR, NOTIFICATIONS, init_extra, toggle_calendar_on, toggle_notifications_on};
+pub use more::{CALENDAR, NOTIFICATIONS, WIDGETS, init_extra, toggle_calendar_on, toggle_notifications_on, toggle_widgets_on};
 
 // The overflow panel of the tray strip (its slot and hooks are in `tray_panel.rs`, a child module for the same reason).
 #[path = "tray_panel.rs"]
@@ -427,6 +427,18 @@ pub fn is_open(cx: &App) -> bool {
     panel(cx).is_some_and(|p| p.open.is_some() || p.after.is_some())
 }
 
+pub fn is_open_on(id: PanelId, mon: MonId, cx: &App) -> bool {
+    panel(cx).is_some_and(|p| p.open == Some(id) && host::active(cx) == mon)
+}
+
+fn refresh_notification_buttons(id: PanelId, cx: &mut App) {
+    if matches!(id, WIDGETS | NOTIFICATIONS) {
+        for right in host::right_islands(cx) {
+            right.update(cx, |_, cx| cx.notify());
+        }
+    }
+}
+
 /// The Start panel's view (the file answers from the main app are handed to it).
 pub fn view(cx: &App) -> Option<Entity<StartView>> {
     panel(cx).and_then(|p| p.start.clone())
@@ -689,6 +701,7 @@ fn open_panel(id: PanelId, cx: &mut App) {
         p.serial
     };
     start_state_changed(id, true, cx);
+    refresh_notification_buttons(id, cx);
     if reversal {
         hooks.on_reopen(dark, cx);
     } else {
@@ -1024,6 +1037,7 @@ pub fn close(cause: CloseCause, cx: &mut App) {
         left.update(cx, |l, cx| if id == PanelId::START { l.panel_changed(false, cx) } else { cx.notify() });
     }
     hooks.on_close(cx);
+    refresh_notification_buttons(id, cx);
     let restore = cause.restores_foreground();
     let wait_ms = match wait {
         // (a growth says how long itself: a little over the motion's end and its deadline, which gives the island its glass back, also

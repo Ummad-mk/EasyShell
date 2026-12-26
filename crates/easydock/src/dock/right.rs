@@ -477,13 +477,20 @@ impl RightIsland {
     fn wanted_width(&self, cx: &App) -> f32 {
         let buttons = self.status_buttons(cx).len();
         let awake = plan::awake_block(buttons);
+        let widgets = if self.mon.is_home() && cx.try_global::<crate::settings::Settings>()
+            .is_none_or(|s| s.dock_top_pill.bar_show_widgets)
+        {
+            23.0 + plan::RIGHT_GAP
+        } else {
+            0.0
+        };
         if super::host::vertical(cx) {
             let status = plan::status_block(buttons);
-            return 2.0 * plan::SIDE_PAD + awake + status + plan::CLOCK_H + self.tray_extra + if self.content.bell { plan::RIGHT_GAP + plan::BUTTON } else { 0.0 } + if self.mon.is_home() && show_desktop_on(cx) { plan::SHOW_DESKTOP_EXTRA } else { 0.0 };
+            return 2.0 * plan::SIDE_PAD + awake + widgets + status + plan::CLOCK_H + self.tray_extra + if self.content.bell { plan::RIGHT_GAP + plan::BUTTON } else { 0.0 } + if self.mon.is_home() && show_desktop_on(cx) { plan::SHOW_DESKTOP_EXTRA } else { 0.0 };
         }
         let split_sysmon = if super::host::top_pill_anim(self.mon, cx).is_some() { 2.0 * (plan::BUTTON + plan::RIGHT_GAP) } else { 0.0 };
         if self.mon.is_home() {
-            plan::right_width_for(&self.lines, buttons) + awake + self.tray_extra + split_sysmon + if show_desktop_on(cx) { plan::SHOW_DESKTOP_EXTRA } else { 0.0 }
+            plan::right_width_for(&self.lines, buttons) + awake + widgets + self.tray_extra + split_sysmon + if show_desktop_on(cx) { plan::SHOW_DESKTOP_EXTRA } else { 0.0 }
         } else {
             plan::right_width_secondary(plan::clock_width(&self.lines), self.content.bell) + awake + split_sysmon
         }
@@ -1367,7 +1374,7 @@ pub fn set_dnd(on: bool) {
 
 /// The bell, wearing its badge while there are notifications (suppressed while Do Not Disturb is active).
 /// Right-click toggles Do Not Disturb (`BellOff`) without interfering with Shift+Right-click island menu.
-fn bell_button(pal: Palette, emperor: bool, dnd_pref: bool, badge: Option<usize>, k: f32, hbind: &super::hover_anim::HoverBind, on_click: impl Fn(&mut App) + 'static) -> impl IntoElement {
+fn bell_button(pal: Palette, emperor: bool, dnd_pref: bool, badge: Option<usize>, k: f32, open: bool, hbind: &super::hover_anim::HoverBind, on_click: impl Fn(&mut App) + 'static) -> impl IntoElement {
     let (hover, pressed) = (pal.hover_fill().hsla(), pal.press_plate().hsla());
     let dnd = dnd_pref || is_dnd();
     DND_ACTIVE.store(dnd, std::sync::atomic::Ordering::Relaxed);
@@ -1375,7 +1382,7 @@ fn bell_button(pal: Palette, emperor: bool, dnd_pref: bool, badge: Option<usize>
     // the accent the app wears (Settings > Appearance moves it, and the Windows accent is the default) with the colour that goes on
     // it, as the dock's panels take their pair: `Look`'s two colours.
     let look = super::panel_parts::Look::of(pal);
-    let bell_col: Hsla = if emperor { rgb(0xC59B27).into() } else if dnd { pal.text_secondary().hsla() } else { pal.text().hsla() };
+    let bell_col: Hsla = if emperor { rgb(0xC59B27).into() } else if open { look.accent } else if dnd { pal.text_secondary().hsla() } else { pal.text().hsla() };
     let badge_bg: Hsla = if emperor { rgb(0xC59B27).into() } else { look.accent };
     let badge_fg: Hsla = if emperor { rgb(0xFFFFFF).into() } else { look.on_accent };
     hbind
@@ -1391,7 +1398,7 @@ fn bell_button(pal: Palette, emperor: bool, dnd_pref: bool, badge: Option<usize>
                 .cursor_pointer()
                 .active(move |s| s.bg(pressed)),
             super::hover_anim::key("dock-bell"),
-            None,
+            open.then_some(Hsla { a: 0.18, ..badge_bg }),
             hover,
         )
         .child(Icon::new(if dnd { L::BellOff } else { L::Bell }).size(px(STATUS_GLYPH * k)).text_color(bell_col))
@@ -1563,8 +1570,9 @@ impl Render for RightIsland {
             let mut grip: Hsla = if dark { gpui_kit::rgba(0xFFFFFFB8) } else { gpui_kit::rgba(0x18181BA8) }.into();
             grip.a *= grip_alpha;
             let fg = pal.text().hsla();
-            let unread = badge.filter(|&n| n > 0);
-            let accent: Hsla = gpui_kit::rgb(super::host::env_on(mon, cx).accent).into();
+            let dnd = is_dnd() || cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_dnd);
+            let unread = badge.filter(|&n| n > 0 && !dnd);
+            let notification_open = super::panel::is_open_on(super::panel::NOTIFICATIONS, mon, cx);
             let pill_box = super::host::glass_box_logical_on(mon, Kind::Right, cx);
             let (pill_w, pill_h) = pill_box.map_or((tp.edge_strip_width.clamp(48.0, 200.0) * k, tp.edge_strip_height.clamp(4.0, 20.0) * k), |[_, _, w, h]| (w, h));
             let grip_w = (pill_w * 0.42).clamp(18.0, 56.0).min((pill_w - 10.0).max(12.0));
@@ -1626,8 +1634,26 @@ impl Render for RightIsland {
                             .child(Icon::new(L::Gauge).size(px(13.0)).text_color(fg)),
                     )
                 })
-                .when(tp.show_notif_dot_in_idle && unread.is_some() && clock_alpha > 0.02, |d| {
-                    d.child(div().opacity(clock_alpha).w(px(7.0)).h(px(7.0)).rounded_full().bg(accent))
+                .when(tp.show_notif_dot_in_idle && clock_alpha > 0.02 && (unread.is_some() || dnd || notification_open), |d| {
+                    let look = super::panel_parts::Look::of(pal);
+                    let count = unread.map(badge_text);
+                    let tip = if dnd { "Notifications ? Do Not Disturb".into() }
+                        else { unread.map_or_else(|| "Notifications".into(), |n| format!("{n} notifications")) };
+                    d.child(
+                        h_flex().id("idle-notifications").opacity(clock_alpha).h(px(19.0)).min_w(px(19.0))
+                            .flex_shrink_0().px(px(5.0)).gap(px(4.0)).rounded_full().items_center()
+                            .bg(if notification_open || unread.is_some() { look.accent } else { pal.hover_fill().hsla() })
+                            .text_color(if notification_open || unread.is_some() { look.on_accent } else { fg })
+                            .text_size(px(10.0)).font_weight(FontWeight::SEMIBOLD)
+                            .cursor_pointer()
+                            .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
+                            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                cx.stop_propagation();
+                                open_notifications(mon, cx);
+                            })
+                            .child(Icon::new(if dnd { L::BellOff } else { L::Bell }).size(px(11.0)))
+                            .when_some(count.filter(|_| pill_w >= 125.0), |chip, count| chip.child(count)),
+                    )
                 })
                 .into_any_element();
         }
@@ -2267,9 +2293,15 @@ impl Render for RightIsland {
                         .child(Icon::new(L::Copy).size(px(13.5)).text_color(bar_icon_col)),
                 );
             }
+            let card_accent: Hsla = if bar_emperor {
+                rgb(super::look::EMPEROR_GOLD).into()
+            } else {
+                rgb(if bar_icon_col.l > 0.5 { 0x93C5FD } else { 0x1D4ED8 }).into()
+            };
+            let card_active = Hsla { a: 0.18, ..card_accent };
             if tp_cfg.bar_show_quick_pocket {
                 any = true;
-                let pocket_open = super::drop_pocket::is_open(cx);
+                let pocket_open = super::drop_pocket::is_open_on(mon, cx);
                 row = row.child(
                     hbind
                         .wire(
@@ -2283,7 +2315,7 @@ impl Render for RightIsland {
                                 .justify_center()
                                 .cursor_pointer(),
                             super::hover_anim::key("easybar-pocket-btn"),
-                            pocket_open.then_some(hover),
+                            pocket_open.then_some(card_active),
                             hover,
                         )
                         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
@@ -2298,7 +2330,7 @@ impl Render for RightIsland {
                             }
                         })
                         .child(Icon::new(L::FolderOpen).size(px(13.5)).text_color(if pocket_open {
-                            if bar_emperor { rgb(super::look::EMPEROR_GOLD).into() } else { bar_icon_col }
+                            card_accent
                         } else {
                             bar_icon_col
                         })),
@@ -2343,6 +2375,7 @@ impl Render for RightIsland {
             }
             if tp_cfg.bar_show_quick_note {
                 any = true;
+                let note_open = super::quick_note::is_open_on(mon, cx);
                 row = row.child(
                     hbind
                         .wire(
@@ -2356,14 +2389,14 @@ impl Render for RightIsland {
                                 .justify_center()
                                 .cursor_pointer(),
                             super::hover_anim::key("easybar-note-btn"),
-                            None,
+                            note_open.then_some(card_active),
                             hover,
                         )
                         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                             cx.stop_propagation();
                             super::quick_note::toggle(mon, cx);
                         })
-                        .child(Icon::new(L::StickyNote).size(px(13.5)).text_color(bar_icon_col)),
+                        .child(Icon::new(L::StickyNote).size(px(13.5)).text_color(if note_open { card_accent } else { bar_icon_col })),
                 );
             }
             if tp_cfg.bar_show_quick_dark {
@@ -2825,6 +2858,21 @@ impl Render for RightIsland {
         } else {
             None
         };
+        let widgets_open = super::panel::is_open_on(super::panel::WIDGETS, mon, cx);
+        let notifications_open = super::panel::is_open_on(super::panel::NOTIFICATIONS, mon, cx);
+        let widgets_accent = super::panel_parts::Look::of(pal).accent;
+        let widgets_tile = (home && tp_cfg.bar_show_widgets).then(|| {
+            div().id("dock-widgets").flex().items_center().justify_center()
+                .size(px(23.0 * k)).rounded(px(6.0)).cursor_pointer()
+                .when(widgets_open, |d| d.bg(Hsla { a: 0.18, ..widgets_accent }))
+                .hover(move |d| d.bg(pal.hover_fill().hsla()))
+                .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new("Widgets").build(w, cx))
+                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                    cx.stop_propagation();
+                    super::panel::toggle_widgets_on(mon, cx);
+                })
+                .child(Icon::new(L::LayoutGrid).size(px(14.0 * k)).text_color(if widgets_open { widgets_accent } else { pal.text().hsla() }))
+        });
         let bell_tile = if self.content.bell && (!menu_bar || tp_cfg.bar_show_bell) {
             Some(
                 div()
@@ -2832,7 +2880,7 @@ impl Render for RightIsland {
                     .when(!vertical, |d| d.ml(px(plan::RIGHT_GAP * k))).when(vertical, |d| d.mt(px(plan::RIGHT_GAP * k)))
                     .on_hover(cx.listener(|me, on: &bool, _, cx| me.own_hover(OwnTip::Bell, *on, cx)))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| super::tray_tip::press(cx))
-                    .child(bell_button(pal, bar_emperor, dnd_pref, badge, k, &hbind, move |cx| open_notifications(mon, cx))),
+                    .child(bell_button(pal, bar_emperor, dnd_pref, badge, k, notifications_open, &hbind, move |cx| open_notifications(mon, cx))),
             )
         } else {
             None
@@ -2859,6 +2907,7 @@ impl Render for RightIsland {
                 .children(status_row.filter(|_| !menu_bar || tp_cfg.bar_show_status_icons))
                 .child(div().when(!vertical, |d| d.ml(px(plan::RIGHT_SEP_GAP * k)).w(px(rf_win::dock::layout::SEPARATOR_WIDTH * k)).h(px(plan::RIGHT_SEP_HEIGHT * k))).when(vertical, |d| d.mt(px(plan::RIGHT_SEP_GAP * k)).h(px(rf_win::dock::layout::SEPARATOR_WIDTH * k)).w(px(plan::RIGHT_SEP_HEIGHT * k))).bg(pal.separator().hsla()))
                 .when(!menu_bar || tp_cfg.bar_show_clock, |d| d.child(clock))
+                .children(widgets_tile)
                 .children(bell_tile)
                 .children(show_desktop_tile)
         };

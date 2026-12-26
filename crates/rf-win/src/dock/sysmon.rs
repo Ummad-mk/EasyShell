@@ -222,7 +222,7 @@ impl Snapshot {
     pub fn peak_pct(&self) -> u8 {
         self.cpu_pct
             .max(self.ram_pct)
-            .max(self.gpu_util_pct.unwrap_or(self.gpu_pct))
+            .max(self.gpu_util_pct.unwrap_or(0))
     }
 }
 
@@ -859,10 +859,10 @@ impl NtReader {
             .collect();
 
         all.sort_by(|a, b| b.cpu_pct.partial_cmp(&a.cpu_pct).unwrap_or(std::cmp::Ordering::Equal));
-        let top_cpu = all.iter().take(5).cloned().collect();
+        let top_cpu = all.iter().take(64).cloned().collect();
 
         all.sort_by(|a, b| b.mem_bytes.cmp(&a.mem_bytes));
-        let top_mem = all.iter().take(5).cloned().collect();
+        let top_mem = all.iter().take(64).cloned().collect();
 
         (top_cpu, top_mem)
     }

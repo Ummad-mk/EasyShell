@@ -268,7 +268,7 @@ fn read_system() -> (Option<SystemNow>, NetNow) {
     if history.len() > HISTORY {
         history.remove(0);
     }
-    let system = SystemNow { cpu: s.cpu_pct, ram: s.ram_pct, gpu: s.gpu_util_pct.unwrap_or(s.gpu_pct), uptime_mins: s.uptime_secs / 60 };
+    let system = SystemNow { cpu: s.cpu_pct, ram: s.ram_pct, gpu: s.gpu_util_pct.unwrap_or_default(), uptime_mins: s.uptime_secs / 60 };
     (Some(system), NetNow { down: s.net_down_bps, up: s.net_up_bps, history: history.clone() })
 }
 

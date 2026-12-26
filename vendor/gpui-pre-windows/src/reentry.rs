@@ -17,8 +17,7 @@
 //! and each window whose bounds changed is told to read them once more (`WM_GPUI_REPLAY_BOUNDS`). They arrive from the main
 //! loop, with nothing borrowed. Nothing else is touched: every other message is handled at once, as before.
 //!
-//! A task that calls into Windows OUTSIDE an update (the right way to move a window from a task) gets its size message handled at
-//! once, successfully, and then replayed too: the same size told twice, which changes nothing.
+//! Native geometry and visibility still update immediately. App callbacks run once on replay, after the task releases its borrow.
 
 use std::cell::{Cell, RefCell};
 

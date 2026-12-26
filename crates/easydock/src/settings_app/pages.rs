@@ -408,6 +408,15 @@ pub(super) fn rows() -> Vec<Row> {
         row(C::Appearance, "sa-magnify", L::SlidersHorizontal, t!("Simge büyütme"), t!("Üzerine gelince simgeler ne kadar büyür"), Control(|c, _| dropdown("sa-magnify", c.p, c.s.dock_magnify, vec![(DockMagnify::Off, t!("Kapalı").into()), (DockMagnify::Subtle, t!("Hafif").into()), (DockMagnify::Full, t!("Tam").into())], |st, v| st.dock_magnify = v))),
         row(C::Appearance, "sa-adaptive-tone", L::Sun, t!("Uyarlanan karşıtlık"), t!("Yazı rengi arkadaki görüntüye uyar"), Switch(|s| s.dock_adaptive_tone, |st, v| st.dock_adaptive_tone = v)),
         row(C::Appearance, "sa-opaque", L::Layers, t!("Düz yüzey"), t!("Canlı bulanıklık olmadan düz dolgu"), Switch(|s| s.dock_opaque, |st, v| st.dock_opaque = v)),
+        row(C::Appearance, "sa-video-wallpaper", L::Monitor, "Video wallpaper", "Loop a local MP4 as a silent desktop background", Control(|c, _| {
+            let current = std::path::Path::new(&c.s.desktop_video_path)
+                .file_name().and_then(|name| name.to_str()).unwrap_or("Choose MP4");
+            button("sa-video-choose", c.p, current.to_string(), |_, cx| crate::shell::cover::choose_video(cx))
+        })),
+        row(C::Appearance, "sa-video-pause", L::Pause, "Pause video wallpaper", "", Switch(|s| s.desktop_video_paused, |st, value| st.desktop_video_paused = value)),
+        row(C::Appearance, "sa-video-reset", L::RotateCcw, "Restore static wallpaper", "", Control(|c, _| {
+            button("sa-video-clear", c.p, "Restore", |_, cx| settings::update(cx, |st| st.desktop_video_path.clear()))
+        })),
         row(C::Appearance, "sa-motion-h", L::Zap, t!("Hareket"), "", Heading),
         row(C::Appearance, "sa-anim", L::Zap, t!("Animasyonlar"), t!("Tüm hareketler (yay, geçiş)"), Control(|c, _| dropdown("sa-anim", c.p, c.s.animations, vec![(AnimPref::System, t!("Sistem").into()), (AnimPref::On, t!("Açık").into()), (AnimPref::Off, t!("Kapalı").into())], |st, v| st.animations = v))),
         row(C::Appearance, "sa-expand", L::Zap, t!("Açılma süresi"), t!("Panellerin açılma hareketi (yay)"), Block(|c, cx| slider!(c, cx, 18, Zap, t!("Açılma süresi"), t!("Panellerin açılma hareketi (yay)"), format!("{} ms", c.s.dock_motion.expand_ms), 160, 20, 22, dock_motion.expand_ms))),

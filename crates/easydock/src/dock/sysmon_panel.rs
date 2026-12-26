@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::assets::IconName as L;
 use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use rf_win::dock::island;
@@ -139,7 +140,7 @@ fn host_mut(cx: &mut App) -> &mut SysMonHost {
             poll_task: None,
             sampler: std::sync::Arc::new(std::sync::Mutex::new(None)),
             snap: Snapshot::default(),
-            cpu_history: VecDeque::from(vec![(0u8, 0u8); HISTORY_LEN]),
+            cpu_history: VecDeque::with_capacity(HISTORY_LEN),
             heat_protection: true,
             heat_tripped: false,
             heat_paused: false,
@@ -359,10 +360,10 @@ fn show(mon: MonId, select_tab: Option<Tab>, cx: &mut App) {
                 scale,
                 hide,
                 free,
-                move |window, _cx| {
+                move |window, cx| {
                     let hwnd = crate::look::window::hwnd_of(window);
                     let _ = island::make_popup(hwnd);
-                    SysMonView::new(hwnd, ig, init_snap, init_hist, heat_on, heat_tripped, top_up_force)
+                    SysMonView::new(hwnd, ig, init_snap, init_hist, heat_on, heat_tripped, top_up_force, window, cx)
                 },
                 cx,
             ) else {
@@ -464,16 +465,29 @@ fn show(mon: MonId, select_tab: Option<Tab>, cx: &mut App) {
                 if rf_win::power_lifecycle::is_suspended() || rf_win::power_lifecycle::in_wake_window(rf_win::power_lifecycle::Wake::Meters.ms()) {
                     continue;
                 }
-                let still_open = cx.update(|cx| cx.try_global::<SysMonHost>().is_some_and(|s| s.shown));
-                if !still_open {
-                    break;
-                }
+                let Some(tab) = cx.update(|cx| {
+                    let host = cx.try_global::<SysMonHost>().filter(|s| s.shown)?;
+                    let view = host.handle?.entity(cx).ok()?;
+                    Some(view.read(cx).tab)
+                }) else { break };
+                let mask = sysmon::SampleMask {
+                    want_dgpu: false,
+                    procs: matches!(tab, Tab::Cpu | Tab::Memory),
+                    net_disk_pdh: tab == Tab::Combined,
+                    gpu_vram: matches!(tab, Tab::Cpu | Tab::Sensors),
+                    disk_space: tab == Tab::Combined,
+                    thermals: matches!(tab, Tab::Combined | Tab::Cpu | Tab::Sensors),
+                    battery_detail: true,
+                    nvme_temp: matches!(tab, Tab::Combined | Tab::Sensors),
+                    ext_sensors: tab == Tab::Sensors,
+                    fps: false,
+                };
                 let s_arc = sampler_arc.clone();
                 let mut next_snap = cx
                     .background_executor()
                     .spawn(async move {
                         let mut g = s_arc.lock().unwrap_or_else(|p| p.into_inner());
-                        g.get_or_insert_with(Sampler::new).sample()
+                        g.get_or_insert_with(Sampler::new).sample_masked(mask)
                     })
                     .await;
                 let keep = cx.update(|cx| {
@@ -529,9 +543,11 @@ pub(super) struct SysMonView {
     heat_tripped: bool,
     top_up_force: bool,
     status_note: Option<String>,
+    process_search: Entity<InputState>,
+    _process_search_events: Subscription,
     open_spring: AnimSpring,
     /// The process whose X was clicked once, and when.
-    end_armed: Option<(u32, Instant)>,
+    end_armed: Option<(u32, Instant, u64)>,
 }
 
 /// Whether a click on `pid`'s X at `now` ends it: it was clicked before, lately, and not so lately that it was a double click.
@@ -548,7 +564,15 @@ impl SysMonView {
         heat_protection: bool,
         heat_tripped: bool,
         top_up_force: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> Self {
+        let process_search = cx.new(|cx| InputState::new(window, cx).placeholder("Find a process"));
+        let events = cx.subscribe_in(&process_search, window, |_, _, event: &InputEvent, _, cx| {
+            if let InputEvent::Change = event {
+                cx.notify();
+            }
+        });
         Self {
             hwnd,
             glass: None,
@@ -564,6 +588,8 @@ impl SysMonView {
             heat_tripped,
             top_up_force,
             status_note: None,
+            process_search,
+            _process_search_events: events,
             open_spring: AnimSpring::new(220.0, 0.0),
             end_armed: None,
         }
@@ -927,7 +953,7 @@ fn render_combined_tab(s: &Snapshot, hist: &VecDeque<(u8, u8)>, fahrenheit: bool
                 .justify_around()
                 .items_center()
                 .py(px(2.0))
-                .child(ring_gauge(86.0, 6.0, vec![(f32::from(s.ram_pressure_pct) / 100.0, pressure_col)], track, format!("{}%", s.ram_pressure_pct), Some("PRESSURE".into()), fg, 17.5, 8.0))
+                .child(ring_gauge(86.0, 6.0, vec![(f32::from(s.ram_pressure_pct) / 100.0, pressure_col)], track, format!("{}%", s.ram_pressure_pct), Some("COMMITTED".into()), fg, 17.5, 8.0))
                 .child(ring_gauge(86.0, 6.0, vec![(app_f, CYAN_RGB), (kern_f, RED_RGB), (cache_f, BLUE_RGB)], track, format!("{}%", s.ram_pct), Some("MEMORY".into()), fg, 17.5, 8.0)),
         )
         .child(section_divider(sep))
@@ -1121,7 +1147,7 @@ fn compact_core_rings(cores: &[u8]) -> Vec<u8> {
 // ---------------------------------------------------------------- Tab Views
 
 #[allow(clippy::too_many_arguments)]
-fn render_cpu_tab(s: &Snapshot, hist: &VecDeque<(u8, u8)>, fahrenheit: bool, allow_end: bool, fg: Hsla, track: Hsla, sep: Hsla, armed: Option<(u32, Instant)>, cx: &mut Context<SysMonView>) -> AnyElement {
+fn render_cpu_tab(s: &Snapshot, process_query: &str, hist: &VecDeque<(u8, u8)>, fahrenheit: bool, allow_end: bool, fg: Hsla, track: Hsla, sep: Hsla, armed: Option<(u32, Instant, u64)>, cx: &mut Context<SysMonView>) -> AnyElement {
     let cpu_right = match (s.cpu_ghz, s.cpu_temp_c) {
         (Some(g), Some(t)) => format!("{g:.2} GHz, {}", format_temp(t, fahrenheit, false)),
         (Some(g), None) => format!("{g:.2} GHz"),
@@ -1139,7 +1165,7 @@ fn render_cpu_tab(s: &Snapshot, hist: &VecDeque<(u8, u8)>, fahrenheit: bool, all
         second_slice.iter().map(|&v| u32::from(v)).sum::<u32>() / second_slice.len() as u32
     };
 
-    let gpu_util = s.gpu_util_pct.unwrap_or(s.gpu_pct);
+    let gpu_util = s.gpu_util_pct;
     let gpu_tmp_str = s.gpu_temp_c.map_or_else(|| "--".into(), |t| format_temp(t, fahrenheit, false));
     let gpu_tmp_frac = s.gpu_temp_c.map_or(0.0, |t| (t / 100.0).clamp(0.0, 1.0));
     let (fourth_val, fourth_lbl, fourth_frac) = if let Some(ghz) = s.gpu_ghz {
@@ -1207,9 +1233,9 @@ fn render_cpu_tab(s: &Snapshot, hist: &VecDeque<(u8, u8)>, fahrenheit: bool, all
                 .w_full()
                 .gap(px(3.0))
                 .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.62, ..fg }).child("PROCESSES"))
-                .children(s.top_cpu_procs.iter().take(5).enumerate().map(|(ix, p)| {
+                .children(s.top_cpu_procs.iter().filter(|p| p.name.to_lowercase().contains(process_query)).take(if process_query.is_empty() { 5 } else { 20 }).enumerate().map(|(ix, p)| {
                     let pid = p.pid;
-                    let asking = armed.is_some_and(|(a, at)| a == pid && at.elapsed() < END_CONFIRM);
+                    let asking = armed.is_some_and(|(a, at, _)| a == pid && at.elapsed() < END_CONFIRM);
                     h_flex()
                         .w_full()
                         .gap(px(4.0))
@@ -1231,11 +1257,17 @@ fn render_cpu_tab(s: &Snapshot, hist: &VecDeque<(u8, u8)>, fahrenheit: bool, all
                                     .hover(|st| st.bg(rgba(0xEF444433)))
                                     .on_mouse_down(MouseButton::Left, cx.listener(move |me, _, _, cx| {
                                         cx.stop_propagation();
-                                        if confirms_end(me.end_armed, pid, Instant::now()) {
-                                            me.end_armed = None;
-                                            rf_win::dock::winops::end_pid(pid);
+                                        let now = Instant::now();
+                                        let armed = me.end_armed.map(|(p, at, _)| (p, at));
+                                        if confirms_end(armed, pid, now) {
+                                            if let Some((_, _, created_at)) = me.end_armed.take()
+                                                && !rf_win::dock::winops::end_pid(pid, created_at)
+                                            {
+                                                super::osd::failed("Could not end process", "The process exited or access was denied");
+                                            }
                                         } else {
-                                            me.end_armed = Some((pid, Instant::now()));
+                                            me.end_armed = rf_win::dock::winops::process_created_at(pid)
+                                                .map(|created_at| (pid, now, created_at));
                                         }
                                         cx.notify();
                                     }))
@@ -1273,25 +1305,25 @@ fn render_cpu_tab(s: &Snapshot, hist: &VecDeque<(u8, u8)>, fahrenheit: bool, all
                         .w_full()
                         .justify_between()
                         .items_center()
-                        .child(ring_gauge(62.0, 4.4, vec![(f32::from(gpu_util) / 100.0, CYAN_RGB)], track, format!("{gpu_util}%"), Some("GPU".into()), fg, 12.0, 8.0))
-                        .child(ring_gauge(62.0, 4.4, vec![(f32::from(s.gpu_pct) / 100.0, CYAN_RGB)], track, format!("{}%", s.gpu_pct), Some("MEM".into()), fg, 12.0, 8.0))
+                        .child(ring_gauge(62.0, 4.4, vec![(f32::from(gpu_util.unwrap_or_default()) / 100.0, CYAN_RGB)], track, gpu_util.map_or_else(|| "?".into(), |util| format!("{util}%")), Some("GPU".into()), fg, 12.0, 8.0))
+                        .child(ring_gauge(62.0, 4.4, vec![(f32::from(s.gpu_pct) / 100.0, CYAN_RGB)], track, format!("{}%", s.gpu_pct), Some("APP VRAM".into()), fg, 12.0, 8.0))
                         .child(ring_gauge(62.0, 4.4, vec![(gpu_tmp_frac, CYAN_RGB)], track, gpu_tmp_str, Some("TMP".into()), fg, 12.0, 8.0))
                         .child(ring_gauge(62.0, 4.4, vec![(fourth_frac, CYAN_RGB)], track, fourth_val, Some(fourth_lbl.into()), fg, 11.5, 8.0)),
                 )
-                .when(s.gpu_total_gb > 0.0, |d| d.child(kv_row("GPU memory", format!("{:.1} / {:.1} GB", s.gpu_used_gb, s.gpu_total_gb), fg))),
+                .when(s.gpu_total_gb > 0.0, |d| d.child(kv_row("EasyShell VRAM budget", format!("{:.1} / {:.1} GB", s.gpu_used_gb, s.gpu_total_gb), fg))),
         )
         .child(section_divider(sep))
         .child(
             v_flex()
                 .w_full()
                 .gap(px(2.5))
-                .child(kv_row("LOAD", format!("{:.2}  {:.2}  {:.2}", s.load_avg[0], s.load_avg[1], s.load_avg[2]), fg))
+                .child(kv_row("Busy cores (averages)", format!("{:.2}  {:.2}  {:.2}", s.load_avg[0], s.load_avg[1], s.load_avg[2]), fg))
                 .child(kv_row("UPTIME", sysmon::format_uptime(s.uptime_secs), fg)),
         )
         .into_any_element()
 }
 
-fn render_memory_tab(s: &Snapshot, fg: Hsla, track: Hsla, sep: Hsla) -> AnyElement {
+fn render_memory_tab(s: &Snapshot, process_query: &str, fg: Hsla, track: Hsla, sep: Hsla) -> AnyElement {
     let total = s.ram_total_gb.max(0.1);
     let app_f = (s.ram_app_gb / total).clamp(0.0, 1.0);
     let kern_f = (s.ram_kernel_gb / total).clamp(0.0, 1.0);
@@ -1314,7 +1346,7 @@ fn render_memory_tab(s: &Snapshot, fg: Hsla, track: Hsla, sep: Hsla) -> AnyEleme
                     vec![(f32::from(s.ram_pressure_pct) / 100.0, pressure_col)],
                     track,
                     format!("{}%", s.ram_pressure_pct),
-                    Some("PRESSURE".into()),
+                    Some("COMMITTED".into()),
                     fg,
                     22.0,
                     9.0,
@@ -1347,7 +1379,7 @@ fn render_memory_tab(s: &Snapshot, fg: Hsla, track: Hsla, sep: Hsla) -> AnyEleme
                 .w_full()
                 .gap(px(4.5))
                 .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(Hsla { a: 0.62, ..fg }).child("PROCESSES"))
-                .children(s.top_mem_procs.iter().take(5).map(|p| {
+                .children(s.top_mem_procs.iter().filter(|p| p.name.to_lowercase().contains(process_query)).take(if process_query.is_empty() { 5 } else { 20 }).map(|p| {
                     h_flex()
                         .w_full()
                         .items_center()
@@ -1375,7 +1407,7 @@ fn render_sensors_tab(s: &Snapshot, fahrenheit: bool, show_gpu_fan: bool, fg: Hs
 
     let gpu_t = s.gpu_temp_c.map_or_else(|| "--".into(), |t| format_temp(t, fahrenheit, false));
     let gpu_f = s.gpu_temp_c.map_or(0.0, |t| (t / 100.0).clamp(0.0, 1.0));
-    let gpu_sub = s.gpu_ghz.map_or_else(|| format!("{}% MEM", s.gpu_pct), |g| format!("{g:.2}GHz"));
+    let gpu_sub = s.gpu_ghz.map_or_else(|| format!("{}% app VRAM", s.gpu_pct), |g| format!("{g:.2}GHz"));
     let _fan_top = s.fan_rpms.first().map_or_else(|| "OFF".to_string(), |f| if f.value <= 0.5 { "OFF".into() } else if f.unit == "%" { format!("{:.0}%", f.value) } else { format!("{:.0}", f.value) });
     let _fan_f = s.fan_rpms.first().map_or(0.0, |f| if f.unit == "%" { (f.value / 100.0).clamp(0.0, 1.0) } else { (f.value / 5000.0).clamp(0.0, 1.0) });
 
@@ -1565,10 +1597,27 @@ impl Render for SysMonView {
         badge_bg.a = 0.20;
         let badge_fg: Hsla = rgb(badge_rgb).into();
 
+        let process_query = self.process_search.read(cx).value().trim().to_lowercase();
         let body = match self.tab {
-            Tab::Combined => render_combined_tab(s, &self.cpu_history, fahrenheit, show_net, show_fans, fg, track, sep),
-            Tab::Cpu => render_cpu_tab(s, &self.cpu_history, fahrenheit, allow_end, fg, track, sep, self.end_armed, cx),
-            Tab::Memory => render_memory_tab(s, fg, track, sep),
+            Tab::Combined => {
+                let wake = cx.try_global::<host::WakeTimings>().map(|wake| {
+                    let format_stage = |stage: Option<(Duration, Duration)>| {
+                        stage.map_or_else(|| "pending".into(), |(end, run)| {
+                            format!("{} ms after wake, {} ms UI", end.as_millis(), run.as_millis())
+                        })
+                    };
+                    v_flex().gap(px(4.0)).p(px(8.0)).bg(track).rounded(px(7.0))
+                        .child(div().text_xs().child(format!("Last wake #{}", wake.id)))
+                        .child(kv_row("Layout", format_stage(wake.layout), fg))
+                        .child(kv_row("Glass", format_stage(wake.glass), fg))
+                });
+                v_flex().gap(px(8.0))
+                    .child(render_combined_tab(s, &self.cpu_history, fahrenheit, show_net, show_fans, fg, track, sep))
+                    .children(wake)
+                    .into_any_element()
+            }
+            Tab::Cpu => render_cpu_tab(s, &process_query, &self.cpu_history, fahrenheit, allow_end, fg, track, sep, self.end_armed, cx),
+            Tab::Memory => render_memory_tab(s, &process_query, fg, track, sep),
             Tab::Sensors => render_sensors_tab(s, fahrenheit, show_fans, fg, track, sep),
             Tab::EasyBattery => super::easybattery_view::render(
                 super::easybattery_view::BatteryViewState {
@@ -1728,8 +1777,11 @@ impl Render for SysMonView {
                     .when_some(self.status_note.clone().filter(|_| self.tab == Tab::EasyBattery), |d, note| {
                         d.child(div().w_full().flex_shrink_0().text_size(px(11.0)).text_color(Hsla { a: 0.80, ..fg }).child(note))
                     })
+                    .when(matches!(self.tab, Tab::Cpu | Tab::Memory), |d| {
+                        d.child(crate::text_menu::input(&self.process_search))
+                    })
                     // Active Component View
-                    .child(div().w_full().flex_1().min_h_0().overflow_hidden().flex().flex_col().child(body)),
+                    .child(div().id("stats-content").w_full().flex_1().min_h_0().overflow_y_scroll().child(body)),
             )
     }
 }

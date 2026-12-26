@@ -166,7 +166,7 @@ pub fn start(right: Entity<RightIsland>, cx: &mut App) {
                             Some(BarStatsSummary {
                                 cpu_pct: snap.cpu_pct,
                                 ram_pct: snap.ram_pct,
-                                gpu_pct: snap.gpu_util_pct.unwrap_or(snap.gpu_pct),
+                                gpu_pct: snap.gpu_util_pct.unwrap_or_default(),
                                 disk_pct: snap.disk_pct,
                                 net_up_bps: snap.net_up_bps,
                                 net_down_bps: snap.net_down_bps,

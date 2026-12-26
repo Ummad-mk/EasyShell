@@ -322,7 +322,9 @@ impl WindowsWindowInner {
                 )?);
             }
         }
-        if let Some(mut callback) = self.state.callbacks.moved.take() {
+        if !crate::reentry::in_task()
+            && let Some(mut callback) = self.state.callbacks.moved.take()
+        {
             callback();
             self.state.callbacks.moved.set(Some(callback));
         }
@@ -403,7 +405,9 @@ impl WindowsWindowInner {
                 .invalidate_devices
                 .store(true, std::sync::atomic::Ordering::Release);
         }
-        if let Some(mut callback) = self.state.callbacks.resize.take() {
+        if !crate::reentry::in_task()
+            && let Some(mut callback) = self.state.callbacks.resize.take()
+        {
             callback(new_logical_size, scale_factor);
             self.state.callbacks.resize.set(Some(callback));
         }
@@ -1241,6 +1245,9 @@ impl WindowsWindowInner {
                 // so we manually update the size to ensure proper rendering
                 let device_size = size(DevicePixels(width), DevicePixels(height));
                 self.handle_size_change(device_size, new_scale_factor, true);
+                if crate::reentry::in_task() {
+                    crate::reentry::note_bounds(handle);
+                }
             }
         } else {
             // For non-maximized windows, use the suggested RECT from the system

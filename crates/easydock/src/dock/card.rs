@@ -27,6 +27,7 @@ pub trait Card: Render + Sized + 'static {
 struct Host<V> {
     handle: WindowHandle<V>,
     shown: bool,
+    monitor: MonId,
     /// Openings so far: each one plays the movement anew.
     opens: usize,
 }
@@ -54,6 +55,14 @@ pub fn shown<V: Card>(cx: &App) -> bool {
     cx.try_global::<Host<V>>().is_some_and(|h| h.shown)
 }
 
+pub fn shown_on<V: Card>(mon: MonId, cx: &App) -> bool {
+    cx.try_global::<Host<V>>().is_some_and(|h| h.shown && h.monitor == mon)
+}
+
+pub fn handle<V: Card>(cx: &App) -> Option<WindowHandle<V>> {
+    cx.try_global::<Host<V>>().map(|h| h.handle)
+}
+
 /// Where a card of `size` logical px stands: its right end on the island's, over it (under it for a bar at the top), inside the
 /// work area.
 fn place(island: Rect, work: Rect, scale: f32, edge: DockEdge, size: (f32, f32)) -> Rect {
@@ -69,10 +78,11 @@ fn place(island: Rect, work: Rect, scale: f32, edge: DockEdge, size: (f32, f32))
 }
 
 pub fn toggle<V: Card>(mon: MonId, cx: &mut App) {
-    if shown::<V>(cx) {
+    if shown_on::<V>(mon, cx) {
         dismiss::<V>(cx);
         return;
     }
+    dismiss::<V>(cx);
     let Some(near) = host::visible_glass_rect_on(mon, Kind::Right, cx) else { return };
     let Some((scale, work)) = host::work_on(mon, cx) else { return };
     let dark = host::is_dark(cx);
@@ -91,12 +101,13 @@ pub fn toggle<V: Card>(mon: MonId, cx: &mut App) {
         ) else {
             return;
         };
-        cx.set_global(Host { handle, shown: false, opens: 0 });
+        cx.set_global(Host { handle, shown: false, monitor: mon, opens: 0 });
     }
     let handle = cx.global::<Host<V>>().handle;
     let _ = handle.update(cx, |v, window, cx| v.opened(dark, window, cx));
     let host = cx.global_mut::<Host<V>>();
     host.shown = true;
+    host.monitor = mon;
     host.opens += 1;
     cx.refresh_windows();
     let hwnd = handle.update(cx, |_, window, _| crate::look::window::hwnd_of(window)).unwrap_or(0);

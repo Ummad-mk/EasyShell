@@ -2112,7 +2112,7 @@ mod tests {
 
     #[test]
     fn the_panels_size_is_the_design_size() {
-        assert_eq!((PANEL_W, PANEL_H), (642.0, 720.0));
+        assert_eq!((PANEL_W, PANEL_H), (642.0, 468.0));
         // the grid is six cells wide inside the padding
         assert!((CELL_W * 6.0 + 2.0 * PAD - PANEL_W).abs() < 0.001);
         assert_eq!(PAD, 28.0);
