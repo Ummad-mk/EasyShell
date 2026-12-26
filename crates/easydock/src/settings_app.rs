@@ -1,4 +1,4 @@
-//! EasyShell Hub (`EasyDockHub.exe`): User-first cockpit for presets, interactive live bar/desktop previews,
+//! EasyShell Hub (`EasyShellHub.exe`): User-first cockpit for presets, interactive live bar/desktop previews,
 //! Mac Sonoma/Sequoia widgets, safe restore points, and power telemetry.
 
 use std::rc::Rc;

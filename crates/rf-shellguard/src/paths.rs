@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::statefile::ShellStateFile;
 
-pub const HOST_FILE: &str = "EasyDock.exe";
+pub const HOST_FILE: &str = "EasyShell.exe";
 
 /// The folder holding `shell-state.json`: `--state-dir`, else `EASYDOCK_CONFIG_DIR` (or `RUSTYFILES_CONFIG_DIR`),
 /// else `%APPDATA%\EasyDock`.
@@ -34,7 +34,7 @@ pub fn choose_state_dir(arg: Option<&Path>, test_mode: bool, env: &dyn Fn(&str) 
     }
 }
 
-/// The shell host program: `--host`, else the `host_exe` key the Settings switch wrote, else `rustyfiles.exe`
+/// The shell host program: `--host`, else the `host_exe` key the Settings switch wrote, else the EasyShell executable
 /// in the guard's own folder.
 pub fn host_exe(arg: Option<&Path>, state: &ShellStateFile, current_exe: Option<&Path>) -> PathBuf {
     if let Some(p) = arg {
@@ -43,7 +43,11 @@ pub fn host_exe(arg: Option<&Path>, state: &ShellStateFile, current_exe: Option<
     if let Some(p) = state.host_exe() {
         return PathBuf::from(p);
     }
-    current_exe.and_then(Path::parent).map(|d| d.join(HOST_FILE)).unwrap_or_else(|| PathBuf::from(HOST_FILE))
+    let Some(dir) = current_exe.and_then(Path::parent) else { return PathBuf::from(HOST_FILE) };
+    [HOST_FILE, "EasyDock.exe"].into_iter()
+        .map(|name| dir.join(name))
+        .find(|file| file.is_file())
+        .unwrap_or_else(|| dir.join(HOST_FILE))
 }
 
 #[cfg(test)]

@@ -12,11 +12,11 @@ use std::path::{Path, PathBuf};
 const WINLOGON: &str = r"Software\Microsoft\Windows NT\CurrentVersion\Winlogon";
 
 /// The guard's file name, next to rustyfiles.exe in an installed copy.
-pub const GUARD_FILE: &str = "rustyfiles-shellguard.exe";
+pub use crate::taskbar_hide::GUARD_FILE;
 
 /// The guard next to `exe` (rustyfiles.exe), when there is one: a build without it (a development build) cannot offer the switch.
 pub fn guard_next_to(exe: &Path) -> Option<PathBuf> {
-    Some(exe.parent()?.join(GUARD_FILE)).filter(|g| g.is_file())
+    crate::taskbar_hide::guard_sidecar_in(exe.parent()?)
 }
 
 /// The value written for `guard`: its path in quotes (a path with spaces is one program to Winlogon then).
@@ -48,7 +48,7 @@ pub fn set(guard: &Path, on: bool) -> windows::core::Result<()> {
         key.set_string("Shell", value_for(guard))
     } else {
         match key.get_string("Shell") {
-            Ok(v) if v.to_ascii_lowercase().contains(&GUARD_FILE.to_ascii_lowercase()) => key.remove_value("Shell"),
+            Ok(v) if is_ours(&v) => key.remove_value("Shell"),
             _ => Ok(()),
         }
     }
@@ -56,7 +56,7 @@ pub fn set(guard: &Path, on: bool) -> windows::core::Result<()> {
 
 /// Whether a `Shell` value (as read) is one of ours: it names the guard, wherever that copy was installed. Pure.
 pub fn is_ours(value: &str) -> bool {
-    value.to_ascii_lowercase().contains(&GUARD_FILE.to_ascii_lowercase())
+    Path::new(value.trim().trim_matches('"')).file_name().is_some_and(crate::taskbar_hide::is_guard_filename)
 }
 
 /// Whether Explorer is this session's shell right now: the shell's window is a visible window of an explorer.exe process.
@@ -109,7 +109,7 @@ pub fn guard_running() -> bool {
         let mut more = Process32FirstW(snap, &mut e).is_ok();
         while more {
             let n = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(e.szExeFile.len());
-            if String::from_utf16_lossy(&e.szExeFile[..n]).eq_ignore_ascii_case(GUARD_FILE) {
+            if crate::taskbar_hide::is_guard_filename(std::ffi::OsStr::new(&String::from_utf16_lossy(&e.szExeFile[..n]))) {
                 let mut session = u32::MAX;
                 if ProcessIdToSessionId(e.th32ProcessID, &mut session).is_err() || session == mine {
                     found = true;

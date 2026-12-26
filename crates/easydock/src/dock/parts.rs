@@ -186,7 +186,7 @@ pub fn keyboard_warning() -> &'static str {
 
 #[cfg(test)]
 pub fn taskbar_warning() -> &'static str {
-    t!("Windows'un hiçbir görev çubuğu ayarı değiştirilmez. Görev çubuğu, Dock durunca geri gelir. Dock beklenmedik biçimde ölürse küçük bir yardımcı program (rustyfiles-shellguard.exe) onu bir iki saniye içinde geri getirir; yardımcı çalışmıyorsa görev çubuğu hiç gizlenmez.")
+    t!("Windows'un hiçbir görev çubuğu ayarı değiştirilmez. Görev çubuğu, Dock durunca geri gelir. Dock beklenmedik biçimde ölürse küçük bir yardımcı program (easyshell-shellguard.exe) onu bir iki saniye içinde geri getirir; yardımcı çalışmıyorsa görev çubuğu hiç gizlenmez.")
 }
 
 #[cfg(test)]
@@ -205,7 +205,7 @@ pub fn clear_button() -> &'static str {
 /// hide") is not one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Why {
-    /// `rustyfiles-shellguard.exe` is not next to the program.
+    /// `easyshell-shellguard.exe` is not next to the program.
     GuardMissing,
     /// The guard did not confirm in time.
     GuardNotConfirmed,
@@ -239,9 +239,9 @@ impl Why {
     #[cfg(test)]
     pub fn line(self, part: Part) -> String {
         let what = match (self, part) {
-            (Why::GuardMissing, _) => t!("Görev çubuğu gizlenemedi: rustyfiles-shellguard.exe program dosyasının yanında bulunamadı."),
-            (Why::GuardNotConfirmed, _) => t!("Görev çubuğu gizlenemedi: yardımcı program (rustyfiles-shellguard.exe) çalıştığını bildirmedi."),
-            (Why::GuardLost, _) => t!("Görev çubuğu geri getirildi: yardımcı program (rustyfiles-shellguard.exe) durdu."),
+            (Why::GuardMissing, _) => t!("Görev çubuğu gizlenemedi: easyshell-shellguard.exe program dosyasının yanında bulunamadı."),
+            (Why::GuardNotConfirmed, _) => t!("Görev çubuğu gizlenemedi: yardımcı program (easyshell-shellguard.exe) çalıştığını bildirmedi."),
+            (Why::GuardLost, _) => t!("Görev çubuğu geri getirildi: yardımcı program (easyshell-shellguard.exe) durdu."),
             (Why::RecordNotSaved, _) => t!("Görev çubuğu gizlenemedi: geri getirme kaydı yazılamadığı için hiçbir şey gizlenmez."),
             (Why::HookRefused, _) => t!("Windows tuşu ve Alt+Tab çalışmıyor: Windows klavye kancasını vermedi."),
             (Why::NotStarted, Part::Desktop) => t!("Masaüstü başlatılamadı."),
@@ -519,7 +519,7 @@ mod tests {
             assert!(keyboard_warning().contains("başka hiçbir tuşu saklamaz, kaydetmez ya da başka yere göndermez"));
             assert!(keyboard_warning().contains("rustyfiles durursa ya da takılırsa Windows eski davranışına döner"));
             assert!(taskbar_warning().contains("Dock durunca geri gelir"));
-            assert!(taskbar_warning().contains("rustyfiles-shellguard.exe"));
+            assert!(taskbar_warning().contains("easyshell-shellguard.exe"));
             assert!(taskbar_warning().contains("yardımcı çalışmıyorsa görev çubuğu hiç gizlenmez"));
         });
     }
@@ -551,7 +551,7 @@ mod tests {
     fn a_failure_line_names_the_fault_and_says_the_rest_keep_running() {
         while_turkish(|| {
             let line = Why::GuardMissing.line(Part::Taskbar);
-            assert!(line.contains("rustyfiles-shellguard.exe") && line.ends_with("Diğer parçalar çalışmaya devam ediyor."), "{line}");
+            assert!(line.contains("easyshell-shellguard.exe") && line.ends_with("Diğer parçalar çalışmaya devam ediyor."), "{line}");
             assert!(Why::HookRefused.line(Part::WinKey).contains("klavye kancasını"));
             // the Windows key and Alt+Tab share one hook: one fault, said once
             let lines = failure_lines(&[(Part::WinKey, Why::HookRefused), (Part::Switcher, Why::HookRefused), (Part::Taskbar, Why::GuardMissing)]);

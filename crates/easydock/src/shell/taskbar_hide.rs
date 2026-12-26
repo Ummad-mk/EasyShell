@@ -328,7 +328,7 @@ pub fn emergency_restore_now() {
     let _ = std::thread::Builder::new().name("taskbar-emergency-restore".into()).spawn(move || {
         let _ = rf_win::shellhost::minimized::restore_minimized_bars_metrics();
         // Run shellguard --restore-taskbar when the sidecar exists (unhides live Shell_TrayWnd + restores work areas + clears pending_restore).
-        if guard.is_file() && guard.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(taskbar_hide::GUARD_FILE)) {
+        if guard.is_file() && guard.file_name().is_some_and(taskbar_hide::is_guard_filename) {
             use std::os::windows::process::CommandExt;
             let _ = std::process::Command::new(&guard)
                 .arg("--restore-taskbar")

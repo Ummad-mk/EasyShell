@@ -53,13 +53,13 @@ fn emit_bin_rc(bin: &str, product: &str, description: &str, filename: &str) {
 #[cfg(windows)]
 fn app_resources() {
     emit_bin_rc(
-        "EasyDock",
+        "EasyShell",
         "EasyShell",
         "EasyShell - Modern Dock, Menu Bar & EasyStats for Windows",
         "EasyShell.exe",
     );
     emit_bin_rc(
-        "EasyDockHub",
+        "EasyShellHub",
         "EasyShell Hub",
         "EasyShell Hub - Settings & Control Center",
         "EasyShellHub.exe",

@@ -14,7 +14,7 @@ use super::mode::{Owner, ShellMode};
 use crate::desktop::monitors::MonitorInfo;
 
 /// The watchdog program that the per-user Shell value will point at one day; the host looks for it next to its own exe.
-pub const GUARD_EXE: &str = "rustyfiles-shellguard.exe";
+pub use crate::taskbar_hide::GUARD_FILE as GUARD_EXE;
 
 const WINLOGON: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon";
 const CURRENT_VERSION: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
@@ -91,7 +91,7 @@ impl Report {
             shell_value_machine: nonempty(reg.string(Hive::LocalMachine, WINLOGON, "Shell")),
             override_shell_policy: reg.dword(Hive::LocalMachine, LOGON_POLICY, "OverrideShellProgram"),
             monitors,
-            guard_next_to_exe: exe_dir.is_some_and(|d| guard_exists(&d.join(GUARD_EXE))),
+            guard_next_to_exe: exe_dir.is_some_and(|d| crate::taskbar_hide::GUARD_FILES.iter().any(|name| guard_exists(&d.join(name)))),
             settings_on: inputs.settings_on,
         }
     }

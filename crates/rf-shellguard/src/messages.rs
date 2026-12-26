@@ -13,15 +13,15 @@ pub enum Lang {
     En,
 }
 
-pub const TITLE: &str = "EasyDock";
+pub const TITLE: &str = "EasyShell";
 
 pub fn body(m: Message, lang: Lang) -> String {
     let value = match lang {
         Lang::En => format!(
-            "EasyDock could not remove its Shell setting, so the next sign-in would start it again. To switch it off, open a command prompt and run:\n\n{REPAIR_LINE}\n\nthen sign out."
+            "EasyShell could not remove its Shell setting, so the next sign-in would start it again. To switch it off, open a command prompt and run:\n\n{REPAIR_LINE}\n\nthen sign out."
         ),
         Lang::Tr => format!(
-            "EasyDock Kabuk ayarını kaldıramadı; bir sonraki oturum açışta yeniden başlatılır. Kapatmak için bir komut istemi açıp şunu çalıştırın:\n\n{REPAIR_LINE}\n\nSonra oturumu kapatın."
+            "EasyShell Kabuk ayarını kaldıramadı; bir sonraki oturum açışta yeniden başlatılır. Kapatmak için bir komut istemi açıp şunu çalıştırın:\n\n{REPAIR_LINE}\n\nSonra oturumu kapatın."
         ),
     };
     let explorer = match lang {

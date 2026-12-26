@@ -20,7 +20,7 @@
 //! never start the thread.
 
 use std::ffi::c_void;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
@@ -39,7 +39,12 @@ use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForSingleObj
 use windows::core::{BOOL, PCWSTR};
 
 /// The guard program's file name, next to the host's.
-pub const GUARD_FILE: &str = "easydock-shellguard.exe";
+pub const GUARD_FILE: &str = "easyshell-shellguard.exe";
+pub(crate) const GUARD_FILES: &[&str] = &[GUARD_FILE, "easydock-shellguard.exe", "rustyfiles-shellguard.exe"];
+
+pub fn is_guard_filename(name: &std::ffi::OsStr) -> bool {
+    GUARD_FILES.iter().any(|file| name.eq_ignore_ascii_case(file))
+}
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// Lets the guard leave the host's job object, if the job allows it: a job that is closed with kill-on-close (a launcher, a
 /// terminal, a tool that ends "everything it started") would otherwise end the guard together with the host, and then nobody is
@@ -102,14 +107,17 @@ pub struct Config {
 pub fn guard_next_to_exe() -> PathBuf {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            let sidecar = dir.join(GUARD_FILE);
-            if sidecar.is_file() {
+            if let Some(sidecar) = guard_sidecar_in(dir) {
                 return sidecar;
             }
         }
         return exe;
     }
     PathBuf::from(GUARD_FILE)
+}
+
+pub(crate) fn guard_sidecar_in(dir: &Path) -> Option<PathBuf> {
+    GUARD_FILES.iter().map(|name| dir.join(name)).find(|file| file.is_file())
 }
 
 fn now_ms() -> u64 {
@@ -832,7 +840,7 @@ mod tests {
         let p = guard_next_to_exe();
         let name = p.file_name().and_then(|n| n.to_str());
         let self_name = std::env::current_exe().ok().and_then(|e| e.file_name().and_then(|n| n.to_str().map(str::to_owned)));
-        assert!(name == Some(GUARD_FILE) || name == self_name.as_deref(), "unexpected guard path: {p:?}");
+        assert!(name.is_some_and(|name| is_guard_filename(std::ffi::OsStr::new(name))) || name == self_name.as_deref(), "unexpected guard path: {p:?}");
     }
 
     /// The sources of this file are scanned: the only calls that change a window or the work area go through `rf_shellguard`

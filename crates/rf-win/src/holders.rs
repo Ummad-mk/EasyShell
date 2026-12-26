@@ -48,8 +48,11 @@ struct Entry {
     reserved: u32,
 }
 
-/// The programs that are EasyDock's own (their image names, lower case).
-const OURS: [&str; 3] = ["easydock.exe", "easydockhub.exe", "easydock-shellguard.exe"];
+/// The programs that are EasyShell's own (their image names, lower case).
+const OURS: [&str; 6] = [
+    "easyshell.exe", "easyshellhub.exe", "easyshell-shellguard.exe",
+    "easydock.exe", "easydockhub.exe", "easydock-shellguard.exe",
+];
 
 /// Access masks seen only on pipes and on handles that give nothing (duplicating some of them can wait on the other end).
 fn skipped(access: u32) -> bool {

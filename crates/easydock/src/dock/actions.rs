@@ -13,7 +13,7 @@ pub(crate) fn launch_self(args: Vec<String>) {
         let exe = match std::env::current_exe() {
             Ok(e) => e,
             Err(e) => {
-                log::warn!("dock: cannot find EasyDock.exe: {e}");
+                log::warn!("dock: cannot find the EasyShell executable: {e}");
                 super::osd::failed(t!("EasyDock başlatılamadı"), e);
                 return;
             }
@@ -42,7 +42,7 @@ pub fn open_in_explorer(path: &std::path::Path, select: bool) {
     });
 }
 
-/// Launches or focuses the standalone `EasyDockHub.exe` desktop app, falling back to the
+/// Launches or focuses the standalone `EasyShellHub.exe` desktop app, falling back to the
 /// in-process Hub window if the sibling executable is not present.
 pub fn open_dock_settings_app(cx: &mut gpui_kit::App) {
     open_hub(None, cx);

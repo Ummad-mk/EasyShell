@@ -742,6 +742,46 @@ pub fn render(
         })
     };
 
+    let guard_status = if !c.supported {
+        "Charging control unavailable"
+    } else if c.access_denied {
+        "Charging control access denied"
+    } else if st.top_up_force {
+        "Overridden by Top Up"
+    } else if !b.temp_from_hardware {
+        "Waiting for battery sensor"
+    } else if st.heat_tripped {
+        "Temperature limit reached"
+    } else if st.heat_protection {
+        "Monitoring battery temperature"
+    } else {
+        "Off"
+    };
+    let thermal = |label: &'static str, reading: String| {
+        v_flex().gap(px(3.0)).flex_1().min_w_0()
+            .child(div().text_xs().text_color(Hsla { a: 0.72, ..fg }).child(label))
+            .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(fg).child(reading))
+    };
+    let sensor_text = |temp: Option<f32>| temp
+        .map(|temp| format_temp(temp, st.fahrenheit, true))
+        .unwrap_or_else(|| "Unavailable".into());
+    let thermal_card = v_flex().w_full().gap(px(8.0)).p(px(10.0)).rounded(px(14.0))
+        .bg(chip_bg).border_1().border_color(glass_rim)
+        .child(h_flex().gap(px(8.0))
+            .child(thermal("Battery", if b.temp_c.is_some() && !b.temp_from_hardware { "No sensor".into() } else { bat_temp_str.clone() }))
+            .child(thermal("CPU", sensor_text(s.cpu_temp_c)))
+            .child(thermal("GPU", sensor_text(s.gpu_temp_c))))
+        .child(h_flex().id("easybattery-heat-toggle").gap(px(8.0)).items_center().justify_between()
+            .border_t_1().border_color(sep).pt(px(7.0))
+            .when(c.supported && !c.access_denied, |d| d.cursor_pointer().on_click(cx.listener(|me, _, _, cx| {
+                me.toggle_heat_protection(cx);
+            })))
+            .child(v_flex().gap(px(2.0))
+                .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(fg)
+                    .child(format!("Heat Guard ? {heat_limit_str}")))
+                .child(div().text_xs().text_color(Hsla { a: 0.72, ..fg }).child(guard_status)))
+            .child(toggle_pill(st.heat_protection, heat_col_rgb, track)));
+
     v_flex()
         .w_full()
         .flex_1()
@@ -1209,6 +1249,7 @@ pub fn render(
                     )
                 }),
         )
+        .child(thermal_card)
         // 4. Optional Details Drawer (toggled by Grid icon: Health, Cycles, Capacity, Heat Guard 40°C, EasyAwake)
         .when(st.details_open, |d| {
             d.child(
@@ -1264,38 +1305,6 @@ pub fn render(
                     )
                     .child(
                         h_flex()
-                            .id("easybattery-heat-toggle")
-                            .w_full()
-                            .pt(px(6.0))
-                            .border_t_1()
-                            .border_color(sep)
-                            .items_center()
-                            .justify_between()
-                            .when(!c.supported, |d| d.opacity(0.4))
-                            .when(c.supported, |d| {
-                                d.cursor_pointer().on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|me, _, _, cx| {
-                                        cx.stop_propagation();
-                                        me.toggle_heat_protection(cx);
-                                    }),
-                                )
-                            })
-                            .child(
-                                h_flex()
-                                    .gap(px(6.0))
-                                    .items_center()
-                                    .child(Icon::new(L::Thermometer).size(px(13.0)).text_color(rgb(heat_col_rgb)))
-                                    .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(if b.temp_from_hardware {
-                                        format!("Heat Guard {heat_limit_str} ({bat_temp_str})")
-                                    } else {
-                                        format!("Heat Guard (No Battery Sensor · {bat_temp_str})")
-                                    })),
-                            )
-                            .child(toggle_pill(st.heat_protection, heat_col_rgb, track)),
-                    )
-                    .child(
-                        h_flex()
                             .id("easybattery-awake-toggle")
                             .w_full()
                             .pt(px(6.0))
@@ -1340,7 +1349,11 @@ pub fn render(
                         .text_color(Hsla { a: 0.72, ..fg })
                         .child(t!("Çok enerji kullananlar")),
                 )
-                .children(s.top_cpu_procs.iter().take(if st.details_open { 2 } else { 4 }).map(|p| {
+                .child(div().text_xs().text_color(Hsla { a: 0.62, ..fg }).child("Ranked by recent CPU activity"))
+                .when(s.top_cpu_procs.iter().all(|p| p.cpu_pct < 0.1), |d| {
+                    d.child(div().text_xs().text_color(fg).child("No recent CPU activity reported"))
+                })
+                .children(s.top_cpu_procs.iter().filter(|p| p.cpu_pct >= 0.1).take(4).map(|p| {
                     h_flex()
                         .w_full()
                         .gap(px(8.0))
@@ -1371,7 +1384,7 @@ pub fn render(
                                 .text_size(px(11.0))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(Hsla { a: 0.72, ..fg })
-                                .child(format!("{:.1}%", p.cpu_pct)),
+                                .child(format!("{:.1}% CPU", p.cpu_pct)),
                         )
                 })),
         )

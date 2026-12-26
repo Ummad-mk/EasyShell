@@ -472,11 +472,11 @@ fn show(mon: MonId, select_tab: Option<Tab>, cx: &mut App) {
                 }) else { break };
                 let mask = sysmon::SampleMask {
                     want_dgpu: false,
-                    procs: matches!(tab, Tab::Cpu | Tab::Memory),
+                    procs: matches!(tab, Tab::Cpu | Tab::Memory | Tab::EasyBattery),
                     net_disk_pdh: tab == Tab::Combined,
                     gpu_vram: matches!(tab, Tab::Cpu | Tab::Sensors),
                     disk_space: tab == Tab::Combined,
-                    thermals: matches!(tab, Tab::Combined | Tab::Cpu | Tab::Sensors),
+                    thermals: matches!(tab, Tab::Combined | Tab::Cpu | Tab::Sensors | Tab::EasyBattery),
                     battery_detail: true,
                     nvme_temp: matches!(tab, Tab::Combined | Tab::Sensors),
                     ext_sensors: tab == Tab::Sensors,
@@ -655,20 +655,11 @@ impl SysMonView {
         let next = !self.heat_protection;
         self.heat_protection = next;
         host_mut(cx).heat_protection = next;
-        if next {
-            let mut snap_copy = self.snap.clone();
-            let note = {
-                let st = host_mut(cx);
-                enforce_heat_protection(st, &mut snap_copy)
-            };
-            self.snap = snap_copy;
-            self.heat_tripped = host_mut(cx).heat_tripped;
-            self.status_note = note.or_else(|| Some("Heat Protection ON — pauses charging at ≥ 40°C".into()));
-        } else {
-            self.heat_tripped = false;
-            host_mut(cx).heat_tripped = false;
-            self.status_note = Some("Heat Protection OFF".into());
-        }
+        let mut reading = self.snap.clone();
+        let status = enforce_heat_protection(host_mut(cx), &mut reading);
+        self.snap = reading;
+        self.heat_tripped = host_mut(cx).heat_tripped;
+        self.status_note = status.or_else(|| Some(if next { "Heat Guard on" } else { "Heat Guard off" }.into()));
         cx.notify();
     }
 

@@ -105,8 +105,8 @@ pub fn friendly_app_name(exe_name: &str) -> String {
         "windowsterminal" | "wt" => "Terminal".into(),
         "spotify" => "Spotify".into(),
         "discord" => "Discord".into(),
-        "easydock" => "EasyShell".into(),
-        "easydockhub" => "EasyShell Hub".into(),
+        "easyshell" | "easydock" => "EasyShell".into(),
+        "easyshellhub" | "easydockhub" => "EasyShell Hub".into(),
         _ => {
             let mut ch = stem.chars();
             match ch.next() {

@@ -9,25 +9,24 @@ use std::path::{Path, PathBuf};
 
 use crate::shortcut;
 
-/// The name used for EasyDock shortcuts.
-const LINK: &str = "EasyDock.lnk";
+const LINKS: &[&str] = &["EasyShell.lnk", "EasyDock.lnk"];
 
 /// The places rustyfiles' shortcuts are kept in: the Start menu's programs, the desktop, the taskbar's pins.
 pub fn candidates() -> Vec<PathBuf> {
     let mut out = Vec::new();
     if let Some(appdata) = std::env::var_os("APPDATA").map(PathBuf::from) {
-        out.push(appdata.join(r"Microsoft\Windows\Start Menu\Programs").join(LINK));
-        out.push(appdata.join(r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar").join(LINK));
+        out.extend(LINKS.iter().map(|link| appdata.join(r"Microsoft\Windows\Start Menu\Programs").join(link)));
+        out.extend(LINKS.iter().map(|link| appdata.join(r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar").join(link)));
     }
     if let Some(desktop) = crate::desktop::items::user_desktop_dir() {
-        out.push(desktop.join(LINK));
+        out.extend(LINKS.iter().map(|link| desktop.join(link)));
     }
     out
 }
 
-/// Whether a shortcut's target is EasyDock's program.
+/// Whether a shortcut's target is EasyShell's program.
 fn points_at_us(target: &str) -> bool {
-    Path::new(target).file_name().is_some_and(|n| n.eq_ignore_ascii_case("easydock.exe"))
+    Path::new(target).file_name().is_some_and(|n| n.eq_ignore_ascii_case("easyshell.exe") || n.eq_ignore_ascii_case("easydock.exe"))
 }
 
 /// The icon (`path`, index) a shortcut should have for the choice `wanted` (`None`: the program's own, an empty location).

@@ -10,7 +10,7 @@
 //!   scroll-into-view arithmetic, and it is how Windows 11's Start does it. [`home_layout`] fits the rows and the recommended rows to the
 //!   panel's height, [`step_home`] moves the keyboard cursor through the grid and the recommended entries, [`WheelPager`] turns the
 //!   wheel's smooth stream of small steps into one page at a time.
-//! * THE PANEL'S SIZE. 642 x 720 logical px at most; [`panel_height`] never lets it be taller than the room above the island.
+//! * THE PANEL'S SIZE. 642 x 468 logical px at most; [`panel_height`] never lets it be taller than the room above the island.
 
 use super::startlist::Move;
 
@@ -375,8 +375,8 @@ mod tests {
     #[test]
     fn the_panel_is_never_taller_than_the_room_above_the_island() {
         assert_eq!(panel_height(900.0), PANEL_MAX_H);
-        assert_eq!(panel_height(720.0), 720.0);
-        assert_eq!(panel_height(540.0), 540.0);
+        assert_eq!(panel_height(720.0), PANEL_MAX_H);
+        assert_eq!(panel_height(420.0), 420.0);
         assert_eq!(panel_height(0.0), 1.0);
         assert_eq!(panel_height(-30.0), 1.0);
         assert_eq!(panel_height(f32::NAN), PANEL_MAX_H);
@@ -391,36 +391,31 @@ mod tests {
     }
 
     #[test]
-    fn at_full_height_there_are_three_rows_of_pins_and_three_of_recommended_and_it_all_fits() {
-        let l = home_layout(PANEL_MAX_H, 13, 6);
-        assert_eq!((l.rows, l.per_page, l.pages, l.rec_rows), (3, 18, 1, 3));
-        assert!(l.height() <= PANEL_MAX_H, "{}", l.height());
-        // two columns across: five entries are three rows, four are two
-        assert_eq!(home_layout(PANEL_MAX_H, 13, 5).rec_rows, 3);
-        assert_eq!(home_layout(PANEL_MAX_H, 13, 4).rec_rows, 2);
-        assert_eq!(home_layout(PANEL_MAX_H, 13, 1).rec_rows, 1);
-        assert_eq!(home_layout(PANEL_MAX_H, 13, 40).rec_rows, 3, "six entries at most");
+    fn the_compact_panel_fits_a_row_of_pins_and_recommendations() {
+        let layout = home_layout(PANEL_MAX_H, 13, 6);
+        assert_eq!((layout.rows, layout.per_page, layout.pages, layout.rec_rows), (1, 6, 3, 1));
+        assert!(layout.height() <= PANEL_MAX_H);
+
+        let spacious = home_layout(720.0, 13, 6);
+        assert_eq!((spacious.rows, spacious.rec_rows), (3, 3));
+        assert!(spacious.height() <= 720.0);
     }
 
     #[test]
     fn more_pins_than_a_page_holds_make_pages() {
-        assert_eq!(home_layout(PANEL_MAX_H, 18, 6).pages, 1);
-        assert_eq!(home_layout(PANEL_MAX_H, 19, 6).pages, 2);
-        assert_eq!(home_layout(PANEL_MAX_H, 36, 6).pages, 2);
-        assert_eq!(home_layout(PANEL_MAX_H, 37, 6).pages, 3);
-        assert_eq!(home_layout(PANEL_MAX_H, 0, 6).pages, 1, "no pins is one empty page, not none");
+        assert_eq!(home_layout(PANEL_MAX_H, 6, 6).pages, 1);
+        assert_eq!(home_layout(PANEL_MAX_H, 7, 6).pages, 2);
+        assert_eq!(home_layout(PANEL_MAX_H, 12, 6).pages, 2);
+        assert_eq!(home_layout(PANEL_MAX_H, 13, 6).pages, 3);
+        assert_eq!(home_layout(PANEL_MAX_H, 0, 6).pages, 1);
     }
 
     #[test]
     fn with_nothing_recommended_the_grid_takes_the_room() {
-        // up to five rows, as many as the pins need, never fewer than three
-        assert_eq!(home_layout(PANEL_MAX_H, 13, 0).rows, 3);
-        assert_eq!(home_layout(PANEL_MAX_H, 19, 0).rows, 4);
-        assert_eq!(home_layout(PANEL_MAX_H, 31, 0).rows, 5);
-        assert_eq!(home_layout(PANEL_MAX_H, 200, 0).rows, 5);
-        let l = home_layout(PANEL_MAX_H, 31, 0);
-        assert_eq!((l.per_page, l.pages, l.rec_rows), (30, 2, 0));
-        assert!(l.height() <= PANEL_MAX_H);
+        let layout = home_layout(PANEL_MAX_H, 31, 0);
+        assert_eq!((layout.rows, layout.per_page, layout.pages, layout.rec_rows), (3, 18, 2, 0));
+        assert!(layout.height() <= PANEL_MAX_H);
+        assert_eq!(home_layout(720.0, 31, 0).rows, 5);
     }
 
     #[test]

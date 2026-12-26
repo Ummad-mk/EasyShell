@@ -1071,7 +1071,7 @@ mod tests {
         // a screen with next to no room: never zero or negative
         assert_eq!(height_without_own_row(1.0), 1.0);
         assert_eq!(height_without_own_row(40.0), 1.0);
-        // on the user's screen: the glass is 65 px shorter than the 776 it was (panel 720 + 8 gap + 48 island) and still holds the island
+        // on the user's screen: the glass is 65 px shorter than the 524 it was (panel 468 + 8 gap + 48 island) and still holds the island
         let (island, panel_rect, spec) = setup(1.0, 1.0, Side::Left);
         let work = Rect::new(0, 0, 2560, 1392);
         let shorter = panel::place(island, (startpage::PANEL_W, height_without_own_row(startpage::PANEL_MAX_H)), 1.0, Side::Left, work);
@@ -1083,13 +1083,13 @@ mod tests {
 
     #[test]
     fn the_start_panel_numbers_at_100_percent_on_the_users_screen() {
-        // 2560 x 1440 at 100 %, taskbar 48: the left glass (12, 1340, 342, 1388), the panel (12, 612, 654, 1332); the grown glass is
+        // 2560 x 1440 at 100 %, taskbar 48: the left glass (12, 1340, 342, 1388), the panel (12, 864, 654, 1332); the grown glass is
         // the panel's top to the island's bottom
         let (island, panel_rect, spec) = setup(1.0, 1.0, Side::Left);
         assert_eq!(island, Rect::new(12, 1340, 342, 1388));
-        assert_eq!(panel_rect, Rect::new(12, 612, 654, 1332));
-        assert_eq!(spec.grown, Rect::new(12, 612, 654, 1388));
-        assert_eq!(spec.at(1.0).rect, [12.0, 612.0, 642.0, 776.0]);
-        assert_eq!(spec.in_window(&spec.at(0.0)), [0.0, 728.0, 330.0, 48.0]);
+        assert_eq!(panel_rect, Rect::new(12, 864, 654, 1332));
+        assert_eq!(spec.grown, Rect::new(12, 864, 654, 1388));
+        assert_eq!(spec.at(1.0).rect, [12.0, 864.0, 642.0, 524.0]);
+        assert_eq!(spec.in_window(&spec.at(0.0)), [0.0, 476.0, 330.0, 48.0]);
     }
 }

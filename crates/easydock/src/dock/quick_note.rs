@@ -328,6 +328,9 @@ struct NoteView {
     search_colors: [bool; 5],
     task_filter: Option<bool>,
     row_undo: Option<(String, String)>,
+    row_editor: Option<(usize, Entity<InputState>)>,
+    checklist_scroll: ScrollHandle,
+    _row_events: Option<Subscription>,
     /// The text box; made when the note is first opened.
     editor: Option<Entity<TextareaState>>,
     _editor_events: Option<Subscription>,
@@ -354,6 +357,9 @@ impl NoteView {
             search_colors: [false; 5],
             task_filter: None,
             row_undo: None,
+            row_editor: None,
+            checklist_scroll: ScrollHandle::new(),
+            _row_events: None,
             editor: None,
             _editor_events: None,
             editing: false,
@@ -365,6 +371,7 @@ impl NoteView {
 
     /// Escape closes the note also while another window has the keyboard.
     fn watch_escape(&mut self, cx: &mut Context<Self>) {
+        let hwnd = self.hwnd;
         self._escape = Some(cx.spawn(async move |_, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_millis(45)).await;
@@ -372,12 +379,8 @@ impl NoteView {
                     use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE};
                     (GetAsyncKeyState(VK_ESCAPE.0 as i32) as u16 & 0x8000) != 0
                 };
-                if esc {
-                    let searching = cx.update(|cx| card::handle::<NoteView>(cx)
-                        .and_then(|h| h.update(cx, |v, _, _| v.search.is_some()).ok()).unwrap_or(false));
-                    if searching {
-                        continue;
-                    }
+                let foreground = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() }.0 as isize;
+                if esc && foreground != hwnd {
                     cx.update(dismiss);
                     break;
                 }
@@ -436,6 +439,8 @@ impl NoteView {
     fn show_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.stale = true;
         self.row_undo = None;
+        self.row_editor = None;
+        self._row_events = None;
         if self.data.text.split('\n').any(|l| parse_line(l).0) {
             self.editing = false;
             window.focus(&self.focus, cx);
@@ -481,6 +486,8 @@ impl NoteView {
         } else {
             lines[line] = body;
         }
+        self.row_editor = None;
+        self._row_events = None;
         let next = lines.join("\n");
         self.row_undo = Some((self.data.text.clone(), next.clone()));
         self.data.text = next;
@@ -499,6 +506,8 @@ impl NoteView {
         self.save();
         self.search = None;
         self._search_events = None;
+        self.row_editor = None;
+        self._row_events = None;
         self._escape = None;
         self._watch = None;
         self.popup = None;
@@ -507,6 +516,10 @@ impl NoteView {
 
     /// Puts the cursor at the end of `line` (the last one when not said).
     fn edit(&mut self, line: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.data.text.split('\n').any(|line| parse_line(line).0) {
+            self.edit_row(line.unwrap_or_else(|| self.data.text.matches('\n').count()), window, cx);
+            return;
+        }
         let Some(editor) = self.editor.clone() else { return };
         self.editing = true;
         self.stale = false;
@@ -521,17 +534,78 @@ impl NoteView {
         cx.notify();
     }
 
+    fn edit_row(&mut self, line: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(raw) = self.data.text.split('\n').nth(line) else { return };
+        let (_, _, body) = parse_line(raw.trim_end_matches('\r'));
+        let input = cx.new(|cx| InputState::new(window, cx).default_value(body.to_owned()));
+        self.editing = false;
+        self.stale = true;
+        self._row_events = Some(cx.subscribe_in(&input, window, move |me, input, event: &InputEvent, window, cx| {
+            if !me.row_editor.as_ref().is_some_and(|(index, current)| *index == line && current == input) {
+                return;
+            }
+            match event {
+                InputEvent::Change => {
+                    let body = input.read(cx).value().to_string();
+                    let mut lines: Vec<_> = me.data.text.split('\n').map(str::to_owned).collect();
+                    let Some(current) = lines.get_mut(line) else { return };
+                    let (is_task, _, old_body) = parse_line(current.trim_end_matches('\r'));
+                    let prefix = if is_task { &current[..current.trim_end_matches('\r').len() - old_body.len()] } else { "" };
+                    let ending = if current.ends_with('\r') { "\r" } else { "" };
+                    *current = format!("{prefix}{body}{ending}");
+                    let text = lines.join("\n");
+                    if text != me.data.text {
+                        me.data.text = text;
+                        me.stale = true;
+                        me.save();
+                        cx.notify();
+                    }
+                }
+                InputEvent::PressEnter { .. } => {
+                    let mut lines: Vec<_> = me.data.text.split('\n').map(str::to_owned).collect();
+                    if let Some(current) = lines.get(line) {
+                        let (task, _, body) = parse_line(current.trim_end_matches('\r'));
+                        if task && !body.trim().is_empty() {
+                            let fresh = if current.ends_with('\r') { "[ ] \r" } else { "[ ] " };
+                            lines.insert(line + 1, fresh.to_owned());
+                            me.data.text = lines.join("\n");
+                            me.save();
+                            me.edit_row(line + 1, window, cx);
+                            return;
+                        }
+                    }
+                    me.finish_row(window, cx);
+                }
+                _ => {}
+            }
+        }));
+        self.row_editor = Some((line, input.clone()));
+        input.update(cx, |input, cx| input.focus(window, cx));
+        cx.notify();
+    }
+
+    fn finish_row(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.row_editor = None;
+        self._row_events = None;
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
     fn typed(&mut self, editor: Entity<TextareaState>, window: &mut Window, cx: &mut Context<Self>) {
         let value = editor.read(cx).value().to_string();
         if value == self.data.text {
             return;
         }
-        let next_task = starts_a_task_line(&self.data.text, &value, editor.read(cx).cursor());
-        self.data.text = value;
-        if next_task {
-            editor.update(cx, |s, cx| s.insert("[ ] ", window, cx));
+        if !self.editing {
+            return;
         }
+        let cursor = editor.read(cx).cursor();
+        let line = value.get(..cursor).map_or(0, |prefix| prefix.matches('\n').count());
+        self.data.text = value;
         self.save();
+        if self.data.text.split('\n').any(|line| parse_line(line).0) {
+            self.edit_row(line, window, cx);
+        }
         cx.notify();
     }
 
@@ -541,6 +615,7 @@ impl NoteView {
             self.data.text.push('\n');
         }
         self.data.text.push_str("[ ] ");
+        self.checklist_scroll.scroll_to_bottom();
         self.save();
         self.edit(None, window, cx);
     }
@@ -552,6 +627,9 @@ impl NoteView {
             if self.search.is_some() {
                 self.toggle_search(window, cx);
                 cx.stop_propagation();
+            } else if self.row_editor.is_some() {
+                cx.stop_propagation();
+                self.finish_row(window, cx);
             } else {
                 cx.defer(dismiss);
             }
@@ -579,7 +657,7 @@ impl NoteView {
             self.turned(window, cx);
             return;
         }
-        if self.editing {
+        if self.editing || self.row_editor.is_some() {
             return;
         }
         if ks.modifiers.control && ks.key.eq_ignore_ascii_case("c") {
@@ -603,16 +681,6 @@ impl NoteView {
             self.edit(None, window, cx);
         }
     }
-}
-
-/// `new` is `old` with an Enter typed at `cursor`, at the end of a task's line: the next line starts as a task too.
-fn starts_a_task_line(old: &str, new: &str, cursor: usize) -> bool {
-    let Some(at) = cursor.checked_sub(1) else { return false };
-    new.len() == old.len() + 1
-        && new.as_bytes().get(at) == Some(&b'\n')
-        && old.as_bytes().get(..at) == new.as_bytes().get(..at)
-        && old.as_bytes().get(at..) == new.as_bytes().get(cursor..)
-        && parse_line(new[..at].rsplit('\n').next().unwrap_or_default()).0
 }
 
 impl Render for NoteView {
@@ -780,7 +848,10 @@ impl Render for NoteView {
                             }),
                     );
                 }
-                row = row.child(
+                if let Some((_, input)) = self.row_editor.as_ref().filter(|(index, _)| *index == i) {
+                    row = row.child(div().flex_1().min_w_0().child(crate::text_menu::input(input)));
+                } else {
+                    row = row.child(
                     h_flex()
                         .id(("note-line", i))
                         .flex_1()
@@ -797,7 +868,8 @@ impl Render for NoteView {
                             me.edit(Some(i), window, cx);
                         }))
                         .child(body_str),
-                );
+                    );
+                }
                 if is_task {
                     for (delete, label, glyph) in [(false, "Remove checkbox", L::X), (true, "Delete task", L::Trash)] {
                         let original = line.clone();
@@ -1070,7 +1142,12 @@ impl Render for NoteView {
                         Some(editor) => d.child(crate::text_menu::textarea(editor).appearance(false).bordered(false).h(relative(1.0)).text_size(px(12.2)).text_color(text_col)),
                         None => d
                             .overflow_y_scroll()
-                            .on_mouse_down(MouseButton::Left, cx.listener(|me, _, window, cx| me.edit(None, window, cx)))
+                            .track_scroll(&self.checklist_scroll)
+                            .on_mouse_down(MouseButton::Left, cx.listener(|me, _, window, cx| {
+                                if me.row_editor.is_none() {
+                                    me.edit(None, window, cx);
+                                }
+                            }))
                             .child(editor_lines),
                     }),
             ))
@@ -1123,21 +1200,12 @@ impl Card for NoteView {
 #[cfg(test)]
 mod tests {
     // (not `super::*`: that brings in gpui's own `test` attribute, which expands into itself and stops the build)
-    use super::{parse_line, starts_a_task_line, tasks_of, toggle_task_line};
+    use super::{parse_line, tasks_of, toggle_task_line};
 
     #[test]
     fn the_to_do_widget_reads_the_task_lines() {
         let tasks = tasks_of("Shopping\n[ ] milk\n[x] bread\n[ ] \nplain");
         assert_eq!(tasks, [(1, false, "milk".to_string()), (2, true, "bread".to_string())]);
-    }
-
-    #[test]
-    fn enter_at_the_end_of_a_task_starts_the_next_one() {
-        assert!(starts_a_task_line("[ ] a", "[ ] a\n", 6));
-        assert!(starts_a_task_line("[x] a\nplain", "[x] a\n\nplain", 6));
-        assert!(!starts_a_task_line("plain", "plain\n", 6), "no task line");
-        assert!(!starts_a_task_line("[ ] a", "[ ] ab", 6), "not an Enter");
-        assert!(!starts_a_task_line("[ ] a", "x\n[ ] a", 2), "not in a task line");
     }
 
     #[test]
