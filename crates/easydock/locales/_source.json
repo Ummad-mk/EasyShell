@@ -21012,5 +21012,101 @@
   "key": "Bir saat içinde başlayan etkinlik tarihin yerinde görünür",
   "tr": "Bir saat içinde başlayan etkinlik tarihin yerinde görünür",
   "en": "An event within the hour takes the date's place"
+ },
+ {
+  "id": "b2954ed4",
+  "key": "Ayarlar dışa aktarıldı",
+  "tr": "Ayarlar dışa aktarıldı",
+  "en": "Settings exported"
+ },
+ {
+  "id": "a9affe46",
+  "key": "Ayarlar içe aktarıldı",
+  "tr": "Ayarlar içe aktarıldı",
+  "en": "Settings imported"
+ },
+ {
+  "id": "1f69330e",
+  "key": "Dosya okunamadı: {why}",
+  "tr": "Dosya okunamadı: {why}",
+  "en": "The file could not be read: {why}"
+ },
+ {
+  "id": "2426e146",
+  "key": "EasyShell'i kurun",
+  "tr": "EasyShell'i kurun",
+  "en": "Set up EasyShell"
+ },
+ {
+  "id": "f77eb525",
+  "key": "Düzen, tema, hava durumu şehri, başlangıç ve kısayollar. Hepsi sonradan değiştirilebilir.",
+  "tr": "Düzen, tema, hava durumu şehri, başlangıç ve kısayollar. Hepsi sonradan değiştirilebilir.",
+  "en": "Layout, theme, weather city, startup and shortcuts. All can be changed later."
+ },
+ {
+  "id": "dfda9763",
+  "key": "En son sürüm kullanılıyor",
+  "tr": "En son sürüm kullanılıyor",
+  "en": "You have the latest version"
+ },
+ {
+  "id": "8c0c9041",
+  "key": "Yeni sürüm var: {v}",
+  "tr": "Yeni sürüm var: {v}",
+  "en": "A new version is available: {v}"
+ },
+ {
+  "id": "8814027e",
+  "key": "Denetlenemedi",
+  "tr": "Denetlenemedi",
+  "en": "Could not check"
+ },
+ {
+  "id": "0c630d2e",
+  "key": "İndirme sayfası",
+  "tr": "İndirme sayfası",
+  "en": "Download page"
+ },
+ {
+  "id": "1ef3e46a",
+  "key": "Denetle",
+  "tr": "Denetle",
+  "en": "Check"
+ },
+ {
+  "id": "c9a3285c",
+  "key": "Dışa aktar",
+  "tr": "Dışa aktar",
+  "en": "Export"
+ },
+ {
+  "id": "8d810241",
+  "key": "İçe aktar",
+  "tr": "İçe aktar",
+  "en": "Import"
+ },
+ {
+  "id": "8c5e26d1",
+  "key": "İlk kurulum: düzen, tema, şehir, başlangıç, kısayollar",
+  "tr": "İlk kurulum: düzen, tema, şehir, başlangıç, kısayollar",
+  "en": "First setup: layout, theme, city, startup, shortcuts"
+ },
+ {
+  "id": "e27b29e4",
+  "key": "Ayarları taşı",
+  "tr": "Ayarları taşı",
+  "en": "Move your settings"
+ },
+ {
+  "id": "e1407824",
+  "key": "Ayarları dosyaya yaz veya dosyadan al. Takvim bağlantısı dosyaya yazılmaz.",
+  "tr": "Ayarları dosyaya yaz veya dosyadan al. Takvim bağlantısı dosyaya yazılmaz.",
+  "en": "Write the settings to a file or read them from one. The calendar link is not written."
+ },
+ {
+  "id": "6dc91667",
+  "key": "Yalnız düğmeye basınca GitHub'a bakar",
+  "tr": "Yalnız düğmeye basınca GitHub'a bakar",
+  "en": "Asks GitHub only when you press the button"
  }
 ]

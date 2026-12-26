@@ -153,6 +153,65 @@ fn reset_row(c: &Ctx, _: &mut App) -> AnyElement {
     )
 }
 
+/// The first run's choices in one place (11.1); it goes when "Done" is pressed.
+fn setup(c: &Ctx, cx: &mut App) -> AnyElement {
+    if c.s.setup_done {
+        return div().into_any_element();
+    }
+    let all = rows();
+    let ids = ["sa-mode", "sa-dock-theme", "sa-weather-city", "sa-run-at-startup", "sa-own-sw", "sa-win-key"];
+    let chosen = ids.iter().filter_map(|id| all.iter().find(|r| r.id == *id));
+    let cards = laid_out(chosen, c, cx);
+    v_flex()
+        .w_full()
+        .gap_2p5()
+        .p_3p5()
+        .rounded(px(12.))
+        .border_1()
+        .border_color(c.p.accent)
+        .child(div().text_sm().font_weight(FontWeight::BOLD).text_color(c.p.text).child(t!("EasyShell'i kurun")))
+        .child(div().text_xs().text_color(c.p.text_secondary).child(t!("Düzen, tema, hava durumu şehri, başlangıç ve kısayollar. Hepsi sonradan değiştirilebilir.")))
+        .children(cards)
+        .child(h_flex().justify_end().child(button("sa-setup-done", c.p, t!("Bitti"), |_, cx| settings::update(cx, |st| st.setup_done = true))))
+        .into_any_element()
+}
+
+/// Updates, and the settings as a file (11.4, 11.5).
+fn update_row(c: &Ctx, _: &mut App) -> AnyElement {
+    let v = c.view.clone();
+    let (said, open) = match &c.hub.update {
+        Update::NotAsked => (String::new(), false),
+        Update::Asking => (t!("Denetleniyor…").to_string(), false),
+        Update::Latest => (t!("En son sürüm kullanılıyor").to_string(), false),
+        Update::New(tag) => (t!("Yeni sürüm var: {v}").replace("{v}", tag), true),
+        Update::Failed => (t!("Denetlenemedi").to_string(), false),
+    };
+    h_flex()
+        .gap_2()
+        .items_center()
+        .child(div().text_xs().text_color(c.p.text_secondary).child(said))
+        .children(open.then(|| button("sa-update-open", c.p, t!("İndirme sayfası"), |_, cx| cx.open_url(RELEASES_PAGE))))
+        .child(button("sa-update-check", c.p, t!("Denetle"), move |_, cx| {
+            let _ = v.update(cx, |me, cx| me.check_for_updates(cx));
+        }))
+        .into_any_element()
+}
+
+fn files_row(c: &Ctx, _: &mut App) -> AnyElement {
+    let (out, back) = (c.view.clone(), c.view.clone());
+    h_flex()
+        .gap_2()
+        .items_center()
+        .child(div().max_w(px(220.)).text_xs().truncate().text_color(c.p.text_secondary).child(c.hub.file_note.clone()))
+        .child(button("sa-export", c.p, t!("Dışa aktar"), move |_, cx| {
+            let _ = out.update(cx, |me, cx| me.export_settings(cx));
+        }))
+        .child(button("sa-import", c.p, t!("İçe aktar"), move |_, cx| {
+            let _ = back.update(cx, |me, cx| me.import_settings(cx));
+        }))
+        .into_any_element()
+}
+
 /// What is true of the shell now (10.10).
 fn state_of_the_shell(c: &Ctx, _: &mut App) -> AnyElement {
     let hub = c.hub;
@@ -317,6 +376,7 @@ pub(super) fn rows() -> Vec<Row> {
     use Body::{Block, Control, Heading, Switch};
     let mut v = vec![
         // ------------------------------------------------------------- Home
+        row(C::Home, "sa-setup", L::Sparkles, t!("EasyShell'i kurun"), t!("İlk kurulum: düzen, tema, şehir, başlangıç, kısayollar"), Block(setup)),
         row(C::Home, "sa-state", L::Activity, t!("Kabuğun durumu"), t!("Dock, son uyanma, son çökme ve kalan kurulum"), Block(state_of_the_shell)),
         row(C::Home, "sa-preview", L::Monitor, t!("Canlı önizleme"), t!("Masaüstünün küçük bir görünümü"), Block(|c, _| interactive_mini_desktop_preview(c.p, c.s, c.view.clone()))),
         row(C::Home, "sa-presets-h", L::Sparkles, t!("Hazır düzenler"), "", Heading),
@@ -492,6 +552,8 @@ pub(super) fn rows() -> Vec<Row> {
         row(C::System, "sa-hide-tb", L::EyeOff, t!("Windows görev çubuğunu gizle"), "", Switch(|s| s.shell_hide_taskbar, |st, v| st.shell_hide_taskbar = v)),
         row(C::System, "sa-tray-host", L::ChevronUp, t!("Bildirim alanını EasyShell göstersin"), "", Switch(|s| s.shell_tray_host, |st, v| st.shell_tray_host = v)),
         row(C::System, "sa-restore-tb", L::RotateCcw, t!("Görev çubuğunu geri getir"), t!("Görev çubuğunu hemen gösterir"), Control(|c, _| button("sa-restore-taskbar-btn", c.p, t!("Geri getir"), |_, _| crate::shell::taskbar_hide::emergency_restore_now()))),
+        row(C::System, "sa-files", L::FileText, t!("Ayarları taşı"), t!("Ayarları dosyaya yaz veya dosyadan al. Takvim bağlantısı dosyaya yazılmaz."), Control(files_row)),
+        row(C::System, "sa-update", L::Download, t!("Güncellemeler"), t!("Yalnız düğmeye basınca GitHub'a bakar"), Control(update_row)),
         row(C::System, "sa-reset", L::RotateCcw, t!("EasyShell ayarlarını sıfırla"), t!("Varsayılanlar, geri alınabilir"), Block(reset_row)),
     ];
     // every part of the bar can be searched for; on its page they are the strip of chips

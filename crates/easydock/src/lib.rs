@@ -167,6 +167,9 @@ pub fn run_dock() {
         gpui_kit::init(cx);
         rf_win::ui_watch::start("easydock");
 
+        // (no settings file: this is the first start, and the Hub's setup is opened below)
+        let first_run = settings::path().is_some_and(|p| !p.exists());
+
         cx.set_global({
             let mut s = settings::Settings::load();
             // A dock that runs has the switch on, and the file must say so: the Hub reads the file, and a Hub that read "off" told
@@ -189,6 +192,9 @@ pub fn run_dock() {
         theme::follow_system_accent(cx);
 
         dock::run(Some(dock_messages), cx);
+        if first_run {
+            dock::actions::open_hub(None, cx);
+        }
         cx.set_quit_mode(gpui_kit::QuitMode::Explicit);
     });
     settings::flush_saves();

@@ -906,6 +906,43 @@ fn interactive_bar_slot_strip(p: &Palette, tp: &crate::settings::TopPillSettings
         .into_any_element()
 }
 
+/// What the last "Check for updates" found (11.5).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Update {
+    NotAsked,
+    Asking,
+    Latest,
+    /// The newer release's tag.
+    New(String),
+    Failed,
+}
+
+const RELEASES_API: &str = "https://api.github.com/repos/Ummad-mk/EasyShell/releases?per_page=1";
+const RELEASES_PAGE: &str = "https://github.com/Ummad-mk/EasyShell/releases";
+
+/// "v1.0.11-beta" against "1.0.10-beta": by the numbers, one after another.
+fn is_newer(tag: &str, current: &str) -> bool {
+    let numbers = |v: &str| v.trim_start_matches('v').split('-').next().unwrap_or_default().split('.').map(|n| n.parse().unwrap_or(0)).collect::<Vec<u32>>();
+    numbers(tag) > numbers(current)
+}
+
+/// The settings as a file to carry elsewhere. The calendar's address is a secret and stays.
+fn exported(s: &Settings) -> Result<String, String> {
+    let mut s = s.clone();
+    s.dock_calendar_url.clear();
+    toml::to_string_pretty(&s).map_err(|e| e.to_string())
+}
+
+/// A file's settings over the ones now: the calendar link and the window stay when the file has none.
+fn imported(text: &str, now: &Settings) -> Result<Settings, String> {
+    let mut s = Settings::from_toml(text)?;
+    if s.dock_calendar_url.is_empty() {
+        s.dock_calendar_url = now.dock_calendar_url.clone();
+    }
+    (s.hub_width, s.hub_height) = (now.hub_width, now.hub_height);
+    Ok(s)
+}
+
 pub struct SettingsAppView {
     category: Category,
     scroll: ScrollHandle,
@@ -924,6 +961,9 @@ pub struct SettingsAppView {
     dock_running: Option<bool>,
     last_wake: Option<String>,
     last_panic: Option<String>,
+    update: Update,
+    /// What the last export or import said.
+    file_note: String,
     /// The window's size now, saved when the Hub closes.
     size: (u32, u32),
 }
@@ -989,6 +1029,8 @@ impl SettingsAppView {
             dock_running: None,
             last_wake: None,
             last_panic: None,
+            update: Update::NotAsked,
+            file_note: String::new(),
             size: (0, 0),
         };
         this.look_at_the_shell(cx);
@@ -1003,6 +1045,69 @@ impl SettingsAppView {
                 me.dock_running = Some(running);
                 me.last_wake = wake;
                 me.last_panic = panic;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn check_for_updates(&mut self, cx: &mut Context<Self>) {
+        self.update = Update::Asking;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let found = cx
+                .background_executor()
+                .spawn(async {
+                    let body = rf_win::weather::http_get(RELEASES_API, 10_000).ok()?;
+                    let list: serde_json::Value = serde_json::from_str(&body).ok()?;
+                    list.get(0)?.get("tag_name")?.as_str().map(str::to_string)
+                })
+                .await;
+            let _ = this.update(cx, |me, cx| {
+                me.update = match found {
+                    Some(tag) if is_newer(&tag, env!("CARGO_PKG_VERSION")) => Update::New(tag),
+                    Some(_) => Update::Latest,
+                    None => Update::Failed,
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn export_settings(&mut self, cx: &mut Context<Self>) {
+        let home = std::env::var_os("USERPROFILE").map(std::path::PathBuf::from).unwrap_or_default();
+        let asked = cx.prompt_for_new_path(&home, Some("easyshell-settings.toml"));
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(path))) = asked.await else { return };
+            let _ = this.update(cx, |me, cx| {
+                let done = exported(cx.global::<Settings>()).and_then(|text| std::fs::write(&path, text).map_err(|e| e.to_string()));
+                me.file_note = match done {
+                    Ok(()) => t!("Ayarlar dışa aktarıldı").to_string(),
+                    Err(e) => e,
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn import_settings(&mut self, cx: &mut Context<Self>) {
+        let asked = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: None });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = asked.await else { return };
+            let Some(path) = paths.into_iter().next() else { return };
+            let _ = this.update(cx, |me, cx| {
+                let done = std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|text| imported(&text, cx.global::<Settings>()));
+                me.file_note = match done {
+                    Ok(new) => {
+                        // (the way back, as after a preset)
+                        me.saved_snapshot = Some(cx.global::<Settings>().clone());
+                        settings::update(cx, |st| *st = new);
+                        t!("Ayarlar içe aktarıldı").to_string()
+                    }
+                    Err(e) => t!("Dosya okunamadı: {why}").replace("{why}", &e),
+                };
                 cx.notify();
             });
         })
@@ -1684,5 +1789,34 @@ mod reset_tests {
         assert_eq!(now.dock_weather_city, "Lahore");
         copy_looks(&mut now, &mine);
         assert_eq!(now.dock_corner_radius, 8);
+    }
+}
+
+#[cfg(test)]
+mod file_tests {
+    use super::{Settings, exported, imported, is_newer, window_size};
+
+    #[test]
+    fn exported_settings_come_back_without_the_secret() {
+        let mine = Settings { dock_corner_radius: 8, dock_calendar_url: "https://secret".into(), ..Settings::default() };
+        let text = exported(&mine).unwrap();
+        assert!(!text.contains("secret"));
+        let back = imported(&text, &mine).unwrap();
+        assert_eq!((back.dock_corner_radius, back.dock_calendar_url.as_str()), (8, "https://secret"));
+        assert!(imported("not = [toml", &mine).is_err());
+    }
+
+    #[test]
+    fn a_newer_release_is_told_by_its_numbers() {
+        assert!(is_newer("v1.0.11-beta", "1.0.10-beta"));
+        assert!(is_newer("v1.1.0", "1.0.10-beta"));
+        assert!(!is_newer("v1.0.10-beta", "1.0.10-beta"));
+        assert!(!is_newer("v1.0.9-beta", "1.0.10-beta"));
+    }
+
+    #[test]
+    fn the_window_is_never_larger_than_the_screen() {
+        assert_eq!(window_size((0, 0), Some((1366.0, 768.0))), (1080.0, 688.0));
+        assert_eq!(window_size((900, 600), Some((1920.0, 1080.0))), (900.0, 600.0));
     }
 }
