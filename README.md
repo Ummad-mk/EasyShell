@@ -10,7 +10,7 @@
 
 **A native, hardware-accelerated desktop shell for Windows 10 & 11 — crafted in Rust.**
 
-Replace the static Windows taskbar with the edge-to-edge **EasyBar**, adaptive **EasyPill** (Dynamic-Island Top Pill), liquid-glass **EasyEdge** Apps Panel, **EasyPlay** (Now Playing & 30-band WASAPI FFT deck), **EasyPocket** (copy-only drag-out staging shelf), **EasySnip** (subtle-outline screenshot, OCR & eyedropper), **EasyClip** (privacy-safe clipboard history), **6 Detailed EasyWidgets**, **EasyStats Menus**, **EasyBattery** (direct Lenovo Bypass Charging), **8 Built-In Themes**, and the 5-tab **EasyShell Hub**.
+Replace the static Windows taskbar with the edge-to-edge **EasyBar**, adaptive **EasyPill** (Dynamic-Island Top Pill), liquid-glass **EasyEdge** Apps Panel, **EasyPlay** (Now Playing & 30-band WASAPI FFT deck), **EasyPocket** (copy-only drag-out staging shelf), **EasySnip** (subtle-outline screenshot, OCR & eyedropper), **EasyClip** (privacy-safe clipboard history), **EasyWidgets**, **EasyStats Menus**, **EasyBattery** (direct Lenovo Bypass Charging), **8 Built-In Themes**, and the 5-tab **EasyShell Hub**.
 
 [![Latest Release](https://img.shields.io/github/v/release/Ummad-mk/EasyShell?include_prereleases&style=for-the-badge&color=0078D4&label=Release)](https://github.com/Ummad-mk/EasyShell/releases/latest)
 [![Built with Rust](https://img.shields.io/badge/Rust-Edition%202024-F74C00?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)
@@ -21,7 +21,7 @@ Replace the static Windows taskbar with the edge-to-edge **EasyBar**, adaptive *
 <p>
   <a href="https://github.com/Ummad-mk/EasyShell/releases/latest"><strong>Download EasyShell</strong></a>
   &nbsp;&bull;&nbsp;
-  <a href="#whats-new-in-v1010-beta">What's New</a>
+  <a href="#whats-new-in-v120">What's New</a>
   &nbsp;&bull;&nbsp;
   <a href="#live-demos">Live Demos</a>
   &nbsp;&bull;&nbsp;
@@ -44,20 +44,38 @@ Replace the static Windows taskbar with the edge-to-edge **EasyBar**, adaptive *
 
 ## Why EasyShell?
 
-Built from scratch on **GPUI**, **Direct3D 11**, **Windows.Graphics.Capture**, and **DirectComposition**, EasyShell gives Windows 10 and 11 a cohesive, spring-animated desktop environment with **zero Electron runtime**, **zero background wake storms**, and **crash-safe Explorer recovery**.
+Built from scratch on **GPUI**, **Direct3D 11**, **Windows.Graphics.Capture**, and **DirectComposition**, EasyShell gives Windows 10 and 11 a cohesive, spring-animated desktop environment with **zero Electron runtime**, **power-aware background work**, and **crash-safe Explorer recovery**.
 
 | Everyday Windows Friction | How EasyShell Solves It |
 | --- | --- |
 | **Static taskbar wastes screen height** | Choose **EasyBar** (edge-to-edge top bar reserving its own work area), **EasyEdge + EasyPill** (1–24 px edge trigger + expanding Dynamic Island), or the **Classic 3-island dock**. |
 | **Scattered controls & utilities** | Unify **EasyStart**, **EasySearch**, **EasyPlay**, **EasyPocket**, **EasySnip**, **EasyClip**, **EasyStats** (`NET/SSD/MEM/CPU/GPU/Temp`), **EasyBattery** (`[Icon] [%] [AC/CHG/ETA]`), **EasyPower**, **EasyAwake**, **EasyWeather**, **EasyPrivacy**, **EasyTray (`^`)**, **EasyClock**, and **EasyNotifications** on one bar. |
 | **Clumsy file moving across folders** | Drop files into **EasyPocket** to stage them across apps & desktops, then **drag any file (or Drag All) out to any folder to COPY** (`DROPEFFECT_COPY` only — originals never get cut or moved). |
-| **Laptop battery & sleep drain** | **EcoQoS** (`ThreadPowerThrottling`), **EasySleep Shield** (`S0ix` & lock-screen pausing), **D3cold-safe** lazy NVML GPU guards, **3×-faster `PSGlass` fast-path shader**, and **event-driven Win32/Registry watchers** eliminate idle wakeups. |
+| **Laptop battery & sleep drain** | **EcoQoS** (`ThreadPowerThrottling`), **EasySleep Shield** (`S0ix` & lock-screen pausing), **D3cold-safe** lazy NVML GPU guards, **3×-faster `PSGlass` fast-path shader**, and **event-driven Win32/Registry watchers** reduce idle wakeups. |
 | **Rigid, uninspired OS themes** | Switch live across **8 curated themes** — including **Black (OLED)**, **Emperor** (Pure White + Royal Gold `#D4AF37`), **Emperor Dark** (Obsidian `#09090B` + Royal Gold), **Acrylic**, and **Translucent** — applied everywhere. |
 | **Risky taskbar replacement tools** | An out-of-process watchdog (`easyshell-shellguard.exe`) automatically restores Windows' native taskbar, auto-hide state, and monitor work areas on exit or unexpected termination. |
 
 ---
 
-## What's New in v1.0.10-beta
+## What's new in v1.2.0
+
+| Feature | Where to find it | What you can do |
+| --- | --- | --- |
+| **EasyNotes** | Enable **EasyNote** under **EasyShell Hub ? Bar & Dock**, then open it from EasyBar. | Use **+ Task** or `Ctrl+T` to add a checkbox. It stays visible as you type. Press `Enter` to start the next task. Delete a single task or remove its checkbox and keep the text. Undo the latest row action before changing that note again. |
+| **Note search and recovery** | Click **Search** in EasyNote or press `Ctrl+F`. | Search across notes and combine text, color and task status filters. EasyNote saves to disk, keeps the previous revision and can recover pending changes on reopening. If a write fails, the card shows **Unsaved changes** with a retry action. |
+| **EasyNote and EasyPocket** | EasyBar | Each icon keeps its accent while its panel is open, even when you move the pointer away. |
+| **Widgets** | Click the grid icon next to the bell on EasyBar. | Open and edit your widget selection independently of notifications. Desktop pins and saved widget preferences carry over. The grid icon has its own visibility switch in the Hub. |
+| **Notifications** | Click the EasyBar bell or the compact notification pill. | Open notification history and see the unread count. The compact pill shows a smaller bell when space is tight and indicates Do Not Disturb. Right-click the EasyBar bell to toggle Do Not Disturb. |
+| **EasyStats** | Open EasyStats from EasyBar. | Search processes on **CPU** or **Memory**. The overview shows layout and glass timings for the latest wake. GPU activity and memory usage are shown separately, and the memory view explains Windows committed memory. |
+| **EasyBattery** | Open EasyStats and select **Battery**. | See apps ranked by recent CPU activity, plus battery, CPU and GPU temperatures when available. **Heat Guard** is on the main Battery tab with its current state. Automatic charging control depends on a supported Lenovo controller and a hardware battery temperature reading. **Top Up** can override Heat Guard. |
+| **Live wallpaper** | Open **EasyShell Hub ? Appearance ? Video wallpaper**. | Choose a local MP4 or M4V and loop it silently. You can pause it or select **Restore static wallpaper**. Playback needs a Windows wallpaper layer and a compatible decoder. It pauses for sleep, Energy Saver and fullscreen use. |
+
+The Windows ZIP ships `EasyShell.exe`, `EasyShellHub.exe` and `easyshell-shellguard.exe`. Extract the files together. Existing settings and notes remain readable after the rename.
+
+The release reduces repeated window callbacks after wake and records timing data. The cause of the reported minute of system lag has yet to be verified on the affected PC. The [release notes](docs/audit-2026-12-26/RELEASE-1.2.0.md) list the remaining checks and planned extensions.
+
+<details>
+<summary>Earlier changes in v1.0.10-beta</summary>
 
 - **Exact macOS 26 Tahoe EasyStart Menu:** Complete overhaul with a compact **`0.65×` (`468 px`)** height centered horizontally and vertically on the screen, frosted pill segmented control (**`Launchpad`** · **`Applications`** · **`Actions`**), macOS system blue (`#0A84FF`) accents, hairline category pills (`All`, `Internet`, `Developer`, `Productivity`, `Media`, `Social`, `Utilities`, `System`), airy 6-column Launchpad grid strictly clipped above the footer break line, and full-width Spotlight Quick Actions grouped rows with colored squircle badges and trailing chevrons. Toggleable between **macOS (Launchpad)** and **Windows 11** in EasyShell Hub.
 - **EasyNote Floating Scratchpad:** Brand-new HyperGlass quick-note window with a **visible blinking typing cursor**, **clickable checkboxes** (`+ Task` / `Ctrl+T`, auto-continues on `Enter`, strikethrough done items), **5 semantic color tags** (`Amber`, `Cyan`, `Green`, `Violet`, `Rose`), live word/char/task counter, JSON auto-save (`%APPDATA%\rustyfiles\quick_notes.json`, compatible with legacy `quick_note.txt`), `Ctrl+V` paste, `Ctrl+C` copy all, clean header (no `×` button), and guaranteed **`Esc`-to-close**.
@@ -69,8 +87,10 @@ Built from scratch on **GPUI**, **Direct3D 11**, **Windows.Graphics.Capture**, a
 - **macOS Hot Corners & Guard Key:** Configure actions for all 4 screen corners (`Show Desktop`, `Task View / Spaces`, `EasyStart`, `EasySnip`, `EasyPocket`, `EasyNote`, `Lock Screen`, `Sleep Display`) with an optional `Shift` / `Ctrl` / `Alt` modifier guard to prevent accidental triggers.
 - **Expanded Window Tiling & Always-on-Top Pin:** Added `TopHalf`, `BottomHalf`, quarters, thirds, center, and an inline **Always-on-Top** pin button on EasyBar.
 - **macOS 26 Icon Style Selector & Apple HIG Motion:** Added `Icon Style` dropdown (`Default`, `Dark`, `Clear / Glass`, `Tinted`) in Hub and tuned default spring physics (`expand: 320 ms`, `collapse: 220 ms`, `bounce: 4%`, `hover: 150 ms`).
-- **Sleep-Wake Lag Fix:** Staggered OS wake recovery (`800 ms` / `1,800 ms`) and added `SessionRetry` settle in `rf-glass` to eliminate post-wake GPU/WGC capture spikes.
+- **Sleep-Wake Lag Fix:** Staggered OS wake recovery (`800 ms` / `1,800 ms`) and added `SessionRetry` settle in `rf-glass` to reduce post-wake capture work.
 - **EasyStats, EasyBar & Hub Polish:** Removed `FANS` rings/section from EasyStats (`Combined` & `Sensors`), fixed the upright 270° EasyBar performance/thermal dial with active progress arc, exposed missing dock/shell switches in Hub, removed the dead `dock_hide_places` toggle, and clarified `Minimize Flight` (Windows DWM always animates toward Explorer's hidden taskbar position).
+
+</details>
 
 <details>
 <summary><strong>Previous Releases (v1.0.6, v1.0.5, v1.0.4 &amp; v1.0.3)</strong></summary>
@@ -360,17 +380,17 @@ Every module across EasyShell shares unified **8-theme HyperGlass styling**, **E
 | Feature | What It Does |
 | --- | --- |
 | **EasyBar** | Edge-to-edge top menu bar reserving its own Windows AppBar work area, featuring 20+ individually toggleable slots, foreground app title + window snap menu, independent theme & opacity override, and fixed-width clock so icons never jitter. |
-| **EasyPill** | Adaptive Dynamic-Island top capsule (`idle` ↔ `expanded` on hover) with double-line rim, optional clock/sysmon/notification dot in idle mode, and smooth velocity-preserving spring morphing. |
+| **EasyPill** | Adaptive Dynamic-Island top capsule (`idle` ↔ `expanded` on hover) with double-line rim, optional clock, EasyStats and clickable notification status in idle mode, and smooth velocity-preserving spring morphing. |
 | **EasyEdge** | Left or right edge-pinned app launcher with customizable handle thickness (`1–24 px`), height (`40–960 px`), vertical anchor, hover open/close delays, visible or invisible trigger strip, live window hover previews, drag-to-reorder pins, jump lists, and Downloads/Recycle Bin stacks. |
 | **Classic dock** | Classic 3-island floating bottom or right dock (`Start/Search`, `Apps + Magnification`, `Tray/Status/Clock/Bell`) with auto-hide slide, thin-dock squeeze when maximized, and merge-bar / blur / solid maximized backdrops. |
 | **EasyPlay** | Active-playback-only centered EasyBar media pill (`248 px` fixed width, live progress underline, inline Prev/Play/Next & multi-source switch) opening a flagship **`420 × 280` 8-theme deck**: `76 × 76` artwork squircle with accent halo & live 3-bar corner EQ badge, borderless **30-bar harmonic WASAPI loopback FFT spectrum**, precision halo seekbar, arrowed Shuffle/Repeat glyphs, `-15s`/`+15s`, luminous Play/Pause button, and encapsulated output-device + volume capsule. |
-| **EasyNote** | Floating HyperGlass scratchpad with blinking typing cursor, clickable checkboxes (`+ Task` / `Ctrl+T` + auto-continue on `Enter` + strikethrough done items), 5 semantic color tags (`Amber`, `Cyan`, `Green`, `Violet`, `Rose`), word/char/task counter, JSON auto-save (`quick_notes.json`), and `Esc`-to-close. |
+| **EasyNote** | Reboot-persistent scratchpad with inline checkboxes, cross-note text and color search, task status filters, single-row deletion or checkbox removal, Undo and save recovery. |
 | **EasyHotCorners** | macOS-style 4-corner cursor triggers (`Show Desktop`, `Task View / Spaces`, `EasyStart`, `EasySnip`, `EasyPocket`, `EasyNote`, `Lock Screen`, `Sleep Display`) with an optional `Shift` / `Ctrl` / `Alt` guard key to prevent accidental triggers. |
 | **EasyPocket** | Floating 8-theme drag-and-drop staging shelf across windows and virtual desktops (`Esc` closes while keeping all staged items). Drop files from **one or multiple different folders** to stage them; **drag any individual row—or `Drag All`—straight into any folder or Desktop to COPY** (`DROPEFFECT_COPY` only, never cut/move!). Originals remain safely staged in EasyPocket; single-click reveals in Explorer or copies staged text. |
 | **EasySnip** | Instant full-screen capture overlay with a **subtle frosted-white hairline outline + delicate L-corner brackets** (zero harsh neon border), live pixel dimensions pill (`W × H`), hex color eyedropper (`Copy Hex`), off-UI-thread **`Save PNG`**, offline WinRT **`OCR Text`** extraction, **`Copy`** image to clipboard, and instant `Esc` / right-click / `Cancel` dismissal. |
 | **EasyClip** | Opens native **Windows Clipboard History (`Win+V`)** directly from EasyBar with zero duplicate background clipboard polling. |
-| **EasyStats** | Detailed hardware telemetry menus (`CPU`, `Memory`, `Sensors`, `Battery`) with User/System charts, per-core rings, Top 5 CPU & RAM processes, multi-segment RAM breakdown, swap/disk rings, NVMe & ACPI thermals (°C/°F), HWiNFO64/LibreHardwareMonitor bridges, wattage, voltage, and clocks. |
-| **EasyBattery** | Direct **Lenovo Conservation / Bypass Charging (80% cap)** via `EnergyDrv` without Lenovo Vantage, **40°C Heat Protection** guard, 1-click **Top Up** to 100%, live **Sankey Power Flow** ribbons (`CPU`, `Display/GPU`, `Other`), health ring, cycle count, capacity (Wh), voltage, and side-by-side EasyBar gauge (`[Icon] [%] [AC/CHG/ETA]`). |
+| **EasyStats** | CPU and memory process search, per-core utilization and CPU history, committed memory, GPU activity, hardware sensors and Last wake timings. Hardware support determines which readings appear. |
+| **EasyBattery** | Battery, CPU and GPU temperature, apps ranked by recent CPU activity, visible Heat Guard, Lenovo Conservation / Bypass, Top Up, live power flow, battery health, cycle count and voltage. |
 | **EasyPower** | 1-click EasyBar power-mode button cycling **Balanced ↔ Best Performance ↔ Best Power Efficiency** cleanly through Windows power overlays. |
 | **EasyAwake** | Timed or indefinite amber coffee toggle keeping the display and system awake in one click from EasyBar, EasyPill, or EasyBattery. |
 | **EasyWeather** | Open-Meteo inline temperature & condition chip on EasyBar plus a floating HyperGlass **forecast popover** (feels-like, High/Low, humidity, wind, rain chance, UV index, 6-hour hourly strip, and daily forecast) with optional Windows Location detection. |
@@ -384,6 +404,7 @@ Every module across EasyShell shares unified **8-theme HyperGlass styling**, **E
 | **EasyOSD** | Floating rounded-capsule 8-theme OSD pill reserved exclusively for EasyShell actions (`EasyPower`, `EasyAwake`, `Do Not Disturb`, `EasySnip`, `EasyPocket`, `EasySpaces`) — leaves native Windows Volume, Brightness, Caps Lock, Num Lock, and Fn Lock OSDs untouched. |
 | **EasyTray** | Native Windows system tray icon host and overflow chevron (`^`) with clean tooltip/click forwarding. |
 | **EasySleep Shield** | Modern Standby (`S0ix`) & lock-screen lifecycle shield pausing telemetry, glass capture, and background workers while sleeping, with staggered post-wake GPU recovery and D3cold-safe guards. |
+| **Live wallpaper** | Silent looping local MP4 or M4V playback with pause and static wallpaper restoration. |
 | **EasyShell Hub** | 5-tab `EasyShellHub.exe` studio cockpit with live workspace preview, 4 one-click presets (`EasySequoia Pure`, `EasyMinimal Classic`, `EasyStats Pro`, `EasyEco Saver`), live settings search, zero-delay LogonTrigger autostart, spring physics tuning, and Emergency Restore Taskbar. |
 
 ---
@@ -407,7 +428,7 @@ Switch themes live across the **Classic dock**, **EasyBar**, **EasyShell Hub**, 
 
 ## Battery, Sleep & Performance Engineering
 
-EasyShell `v1.0.6` is engineered for laptops running on battery without disabling features or degrading any theme's appearance:
+EasyShell adjusts background work when your laptop is running on battery.
 
 | Subsystem | Engineering Optimization |
 | --- | --- |
@@ -428,6 +449,8 @@ EasyShell `v1.0.6` is engineered for laptops running on battery without disablin
 | Scroll on any **App Icon** | Adjust that app's per-application audio volume |
 | Drag from **EasyPocket** | Strictly **COPY** one file or `Drag All` staged files into any folder / Desktop (never cuts) |
 | Click **EasyPower** (or middle-click **EasyBattery**) | Cycle Windows Power Mode (`Balanced` → `Best Performance` → `Best Power Efficiency`) |
+| `Ctrl+F` in **EasyNote** | Search notes and filter by color or task status |
+| `Ctrl+T` in **EasyNote** | Add a task and type beside its checkbox |
 | Middle-click **EasyClock** | View system uptime & ISO week details |
 | Hold `Alt` while dragging an **EasyWidget** | Free placement without magnetic edge/sibling snapping |
 | Right-click any **Island / Bar / Gap** | Open shell quick actions & EasyShell Hub launcher |
