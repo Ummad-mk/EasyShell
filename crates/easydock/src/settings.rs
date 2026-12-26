@@ -2312,6 +2312,9 @@ pub struct Settings {
     /// its events are shown in the Dock's calendar, read-only (empty: none, and nothing is fetched). A secret: never logged.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub dock_calendar_url: String,
+    /// The Hub window's size when it was last closed (0: never).
+    pub hub_width: u32,
+    pub hub_height: u32,
     /// The picture of the Photo widget.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub dock_widget_photo: String,
@@ -2877,6 +2880,8 @@ impl Default for Settings {
             dock_autohide_slide: false,
             dock_start_main_only: false,
             dock_calendar_url: String::new(),
+            hub_width: 0,
+            hub_height: 0,
             dock_opaque: false,
             dock_adaptive_tone: true,
             dock_performance: false,

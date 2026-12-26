@@ -121,6 +121,14 @@ pub fn diagnostics() -> String {
     report(&logs, env!("CARGO_PKG_VERSION"), &windows_build(), &profile)
 }
 
+/// The last wake and the last crash the dock's log has, for the Hub's home page.
+pub fn last_seen() -> (Option<String>, Option<String>) {
+    let text = dir().and_then(|d| std::fs::read(d.join(DOCK_LOG)).ok()).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+    let profile = std::env::var("USERPROFILE").unwrap_or_default();
+    let pick = |needle: &str| last_line(&text, needle).map(|l| anonymise(l.trim(), &profile));
+    (pick("resumed from OS sleep"), pick("panic:"))
+}
+
 fn report(log: &str, version: &str, windows: &str, profile: &str) -> String {
     let pick = |needle: &str| last_line(log, needle).map_or_else(|| "not in the log".to_string(), |l| anonymise(l.trim(), profile));
     format!(

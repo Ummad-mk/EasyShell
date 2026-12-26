@@ -1,7 +1,6 @@
 //! EasyShell Hub (`EasyDockHub.exe`): User-first cockpit for presets, interactive live bar/desktop previews,
 //! Mac Sonoma/Sequoia widgets, safe restore points, and power telemetry.
 
-use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::atomic::Ordering;
 
@@ -17,10 +16,14 @@ use crate::settings::{
     MacWidgetId, Settings, ThemePref, TopPillIdleStyle,
 };
 use crate::settings_view::{
-    SliderSpec, bento_pairs, bento_sw, bento_toggle, button, card, card_body, dropdown, hg_focus, pill_tag,
-    section, shell, slider_dragged, slider_for, sw, switch,
+    SliderSpec, bento_pairs, bento_sw, button, card, dropdown, hg_focus, pill_tag, section, shell, slider_dragged, slider_for,
+    switch,
 };
 use crate::theme::{self, Palette};
+use crate::t;
+use crate::settings::HotCornerAction;
+
+mod pages;
 
 pub const SETTINGS_APP: &str = "easydock-hub";
 
@@ -274,77 +277,85 @@ fn app_logo_image() -> Option<std::sync::Arc<gpui::RenderImage>> {
     .clone()
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum AdvKey {
-    BarGeometry,
-    WidgetWorldClock,
-    TelemetryModules,
-    MotionSprings,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Category {
     Home,
+    Appearance,
     BarAndDock,
+    Dock,
+    Start,
     Widgets,
-    Performance,
-    SystemAndHelp,
+    Corners,
+    Notifications,
+    Power,
+    System,
 }
 
 impl Category {
-    const ALL: [Category; 5] = [
+    const ALL: [Category; 10] = [
         Category::Home,
+        Category::Appearance,
         Category::BarAndDock,
+        Category::Dock,
+        Category::Start,
         Category::Widgets,
-        Category::Performance,
-        Category::SystemAndHelp,
+        Category::Corners,
+        Category::Notifications,
+        Category::Power,
+        Category::System,
     ];
 
     fn group(self) -> &'static str {
         match self {
-            Category::Home => "OVERVIEW",
-            Category::BarAndDock | Category::Widgets => "CUSTOMIZE",
-            Category::Performance | Category::SystemAndHelp => "POWER & SYSTEM",
-        }
-    }
-
-    fn tab_label(self) -> &'static str {
-        match self {
-            Category::Home => "EasyHome & Presets",
-            Category::BarAndDock => "EasyBar & Dock",
-            Category::Widgets => "EasyWidgets",
-            Category::Performance => "EasyPower & Battery",
-            Category::SystemAndHelp => "EasySystem & Guide",
+            Category::Home => t!("GENEL"),
+            Category::Appearance | Category::BarAndDock | Category::Dock | Category::Start | Category::Widgets => t!("GÖRÜNÜM"),
+            Category::Corners | Category::Notifications => t!("DAVRANIŞ"),
+            Category::Power | Category::System => t!("GÜÇ VE SİSTEM"),
         }
     }
 
     fn title(self) -> &'static str {
         match self {
-            Category::Home => "EasyShell Studio Home",
-            Category::BarAndDock => "EasyBar, EasyDock & Themes",
-            Category::Widgets => "EasyWidgets Gallery",
-            Category::Performance => "EasyPower, EasyBattery & EasyStats",
-            Category::SystemAndHelp => "EasyStartup, Springs & EasyGuide",
+            Category::Home => t!("Ana sayfa"),
+            Category::Appearance => t!("Görünüm"),
+            Category::BarAndDock => t!("Çubuk"),
+            Category::Dock => t!("Dock ve kenar paneli"),
+            Category::Start => t!("Başlat ve arama"),
+            Category::Widgets => t!("Araçlar"),
+            Category::Corners => t!("Kısayollar ve köşeler"),
+            Category::Notifications => t!("Bildirimler ve ses"),
+            Category::Power => t!("Güç ve istatistikler"),
+            Category::System => t!("Sistem"),
         }
     }
 
     fn subtitle(self) -> &'static str {
         match self {
-            Category::Home => "Pick a 1-click desktop preset and preview your workspace live.",
-            Category::BarAndDock => "Click EasyBar modules directly to toggle them on or off, choose themes/glass, and tune advanced layout.",
-            Category::Widgets => "Pin translucent EasyWidgets onto your desktop or Notification Center drawer.",
-            Category::Performance => "Efficiency <-> Balanced <-> Performance lives on EasyBar (1 click); tune 80% EasyBattery bypass, thermal units & EasyStats here.",
-            Category::SystemAndHelp => "Start with Windows, get the Windows taskbar back, set the motion, and read the guide.",
+            Category::Home => t!("Kabuğun durumu ve hazır düzenler"),
+            Category::Appearance => t!("Tema, malzeme, dil ve hareket"),
+            Category::BarAndDock => t!("EasyBar ve üstteki hap"),
+            Category::Dock => t!("Dock ve kenardaki uygulama paneli"),
+            Category::Start => t!("EasyStart ve arama"),
+            Category::Widgets => t!("Masaüstü araçları, hava durumu ve takvim"),
+            Category::Corners => t!("Alt+Tab, Windows tuşu ve ekran köşeleri"),
+            Category::Notifications => t!("Rahatsız etme ve ses"),
+            Category::Power => t!("Pil, uyanık tutma ve EasyStats"),
+            Category::System => t!("Başlangıç, görev çubuğu ve sıfırlama"),
         }
     }
 
     fn icon(self) -> L {
         match self {
             Category::Home => L::AppWindow,
-            Category::BarAndDock => L::LayoutGrid,
+            Category::Appearance => L::Palette,
+            Category::BarAndDock => L::PanelTop,
+            Category::Dock => L::PanelBottom,
+            Category::Start => L::LayoutGrid,
             Category::Widgets => L::Sparkles,
-            Category::Performance => L::Gauge,
-            Category::SystemAndHelp => L::Settings,
+            Category::Corners => L::Command,
+            Category::Notifications => L::Bell,
+            Category::Power => L::Gauge,
+            Category::System => L::Settings,
         }
     }
 }
@@ -421,6 +432,8 @@ fn theme_swatch_tile<T: Copy + PartialEq + 'static>(
         .border_1()
         .border_color(if selected { p.selection_border } else { p.border })
         .cursor_pointer()
+        .tab_index(0)
+        .focus_visible(|st| st.border_color(p.accent))
         .hover(|st| st.bg(p.tile_hover))
         .on_click(move |_, _, cx| settings::update(cx, |st| on_pick(st, value)))
         .child(
@@ -717,6 +730,8 @@ fn layout_mode_cards(p: &Palette, s: &Settings) -> AnyElement {
             .border_1()
             .border_color(if active { p.selection_border } else { p.border })
             .cursor_pointer()
+            .tab_index(0)
+            .focus_visible(|st| st.border_color(p.accent))
             .hover(|st| st.bg(p.tile_hover))
             .on_click(move |_, _, cx| settings::update(cx, |st| st.dock_layout_mode = mode))
             .child(
@@ -792,6 +807,8 @@ fn surface_preset_row(id_prefix: &'static str, p: &Palette, s: &Settings) -> Any
             .font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
             .text_color(if on { p.accent_text } else { p.text })
             .cursor_pointer()
+            .tab_index(0)
+            .focus_visible(|st| st.border_color(p.text))
             .when(!on, |d| d.hover(|st| st.bg(p.pressed)))
             .child(label)
             .on_click(move |_, _, cx| {
@@ -839,61 +856,6 @@ fn live_slider_row(
         .child(div().w(px(62.)).flex_shrink_0().text_right().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.text_secondary).child(value_label))
         .into_any_element();
     card(p, icon, title, Some(desc), control)
-}
-
-fn accordion_toggle_card(
-    id: &'static str,
-    p: &Palette,
-    key: AdvKey,
-    open: bool,
-    title: &'static str,
-    summary: &'static str,
-    view: WeakEntity<SettingsAppView>,
-) -> AnyElement {
-    h_flex()
-        .id(id)
-        .w_full()
-        .p_3()
-        .mt_2()
-        .gap_3()
-        .items_center()
-        .justify_between()
-        .rounded(px(11.))
-        .bg(if open { p.selection } else { p.card_bg })
-        .border_1()
-        .border_color(if open { p.selection_border } else { p.border })
-        .cursor_pointer()
-        .hover(|st| st.bg(p.hover))
-        .on_click(move |_, _, cx| {
-            if let Some(ent) = view.upgrade() {
-                let _ = ent.update(cx, |me, cx| {
-                    if !me.advanced_open.remove(&key) {
-                        me.advanced_open.insert(key);
-                    }
-                    cx.notify();
-                });
-            }
-        })
-        .child(
-            h_flex()
-                .gap_2p5()
-                .items_center()
-                .child(Icon::new(L::SlidersHorizontal).size(px(14.5)).text_color(p.accent))
-                .child(
-                    v_flex()
-                        .gap(px(1.))
-                        .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(p.text).child(title))
-                        .child(div().text_size(px(11.0)).text_color(p.text_secondary).child(summary)),
-                ),
-        )
-        .child(
-            h_flex()
-                .gap_1()
-                .items_center()
-                .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.accent).child(if open { "Hide" } else { "Configure" }))
-                .child(Icon::new(if open { L::ChevronUp } else { L::ChevronDown }).size(px(14.)).text_color(p.accent)),
-        )
-        .into_any_element()
 }
 
 fn interactive_bar_slot_strip(p: &Palette, tp: &crate::settings::TopPillSettings) -> AnyElement {
@@ -944,166 +906,6 @@ fn interactive_bar_slot_strip(p: &Palette, tp: &crate::settings::TopPillSettings
         .into_any_element()
 }
 
-fn build_live_search_cards(
-    query: &str,
-    p: &Palette,
-    s: &Settings,
-    run_at_startup: bool,
-    on_startup_toggle: impl Fn(&mut Window, &mut App) + 'static,
-    cons: rf_win::dock::sysmon::ConservationState,
-    view: WeakEntity<SettingsAppView>,
-    cx: &mut App,
-) -> Vec<AnyElement> {
-    let words: Vec<&str> = query.split_whitespace().collect();
-    let matches_q = |hay: &str| words.iter().all(|w| hay.contains(w));
-    let mut out: Vec<AnyElement> = Vec::new();
-    let ep = s.dock_edge_panel;
-    let tp = s.dock_top_pill;
-
-    if matches_q("preset macos sequoia windows minimal developer pro battery saver") {
-        for preset in HubPreset::ALL {
-            if matches_q(&format!("{} {}", preset.title().to_lowercase(), preset.desc().to_lowercase())) {
-                let v = view.clone();
-                out.push(card(
-                    p,
-                    preset.icon(),
-                    &format!("Preset: {}", preset.title()),
-                    Some(preset.desc()),
-                    button("sa-srch-pre", p, "Apply Preset", move |_, cx| {
-                        let snap = cx.global::<Settings>().clone();
-                        if let Some(ent) = v.upgrade() {
-                            let _ = ent.update(cx, |me, _| {
-                                if me.saved_snapshot.is_none() {
-                                    me.saved_snapshot = Some(snap);
-                                }
-                                me.active_preset = Some(preset);
-                            });
-                        }
-                        settings::update(cx, |st| apply_preset(st, preset));
-                    }),
-                ));
-            }
-        }
-    }
-    if matches_q("surface preset theme liquid glass translucent acrylic solid emperor dark obsidian white gold") {
-        out.push(surface_preset_row("sa-srch-surface", p, s));
-    }
-    if matches_q("dock pill theme system light dark black oled translucent acrylic emperor obsidian white gold") {
-        out.push(card(
-            p,
-            L::Palette,
-            "Dock & Pill Theme",
-            Some("Applies to Dock, Edge Panel, Top Pill, and flyouts."),
-            dropdown("sa-srch-dock-theme", p, s.dock_theme, theme_options(), apply_shell_theme),
-        ));
-    }
-    if matches_q("hub theme easyshell window system light dark black oled translucent acrylic emperor") {
-        out.push(card(
-            p,
-            L::Palette,
-            "EasyShell Hub Theme",
-            Some("Applies only to the EasyShell Hub window."),
-            dropdown("sa-srch-hub-theme", p, s.theme, theme_options(), |st, v| {
-                st.theme = v;
-                st.backdrop = match v {
-                    ThemePref::Translucent | ThemePref::Acrylic => BackdropPref::Acrylic,
-                    ThemePref::Black | ThemePref::Emperor | ThemePref::EmperorDark => BackdropPref::Solid,
-                    ThemePref::System | ThemePref::Light | ThemePref::Dark => BackdropPref::Glass,
-                };
-            }),
-        ));
-    }
-    if matches_q("easybar theme follow system light dark black oled translucent acrylic emperor") {
-        out.push(card(
-            p,
-            L::PanelTop,
-            "EasyBar Theme",
-            Some("Set any Dock theme independently for EasyBar, or Follow Shell Theme."),
-            dropdown("sa-srch-bar-theme", p, tp.menu_bar_theme, bar_theme_options(), |st, v| st.dock_top_pill.menu_bar_theme = v),
-        ));
-    }
-    if matches_q("easybar macos menu bar top bar edge to edge reserve space") {
-        out.push(card(p, L::Monitor, "EasyBar (Edge-to-Edge Top Bar)", Some("Replace floating Top Pill with sharp edge-to-edge EasyBar."), sw("sa-srch-menubar", p, tp.menu_bar_mode, |st, v| st.dock_top_pill.menu_bar_mode = v)));
-    }
-    if matches_q("dock size bar size easybar top pill height scale width meters") {
-        out.push(card(p, L::Maximize2, "Dock Size", Some("Scale the Apps Dock / Edge Panel icons, pills, and spacing from 50% to 150%."), crate::dock::size_slider::control(p, s, cx)));
-        out.push(card(p, L::PanelTop, "Bar Size", Some("Scale EasyBar / Top Pill height, status items, and icons from 50% to 150%."), crate::dock::size_slider::bar_control(p, s, cx)));
-    }
-    for (id, _short, icon, label, desc, kw, get, set) in bar_core_items() {
-        if matches_q(kw) {
-            out.push(card(p, icon, &format!("EasyBar: {label}"), Some(desc), sw(id, p, get(&tp), set)));
-        }
-    }
-    if matches_q("mac widgets desktop notification center clock calendar batteries world clock screen time weather now playing up next system to do quick controls focus timer network storage photo") {
-        let items: [(MacWidgetId, &'static str, fn(&mut Settings, bool)); 15] = [
-            (MacWidgetId::DigitalClock, "sa-srch-mw-clk", |st, v| st.dock_widgets.set_desktop(MacWidgetId::DigitalClock, v)),
-            (MacWidgetId::MonthCalendar, "sa-srch-mw-cal", |st, v| st.dock_widgets.set_desktop(MacWidgetId::MonthCalendar, v)),
-            (MacWidgetId::Batteries, "sa-srch-mw-bat", |st, v| st.dock_widgets.set_desktop(MacWidgetId::Batteries, v)),
-            (MacWidgetId::WorldClock, "sa-srch-mw-wld", |st, v| st.dock_widgets.set_desktop(MacWidgetId::WorldClock, v)),
-            (MacWidgetId::ScreenTime, "sa-srch-mw-sct", |st, v| st.dock_widgets.set_desktop(MacWidgetId::ScreenTime, v)),
-            (MacWidgetId::Weather, "sa-srch-mw-wx", |st, v| st.dock_widgets.set_desktop(MacWidgetId::Weather, v)),
-            (MacWidgetId::NowPlaying, "sa-srch-mw-np", |st, v| st.dock_widgets.set_desktop(MacWidgetId::NowPlaying, v)),
-            (MacWidgetId::UpNext, "sa-srch-mw-upn", |st, v| st.dock_widgets.set_desktop(MacWidgetId::UpNext, v)),
-            (MacWidgetId::System, "sa-srch-mw-sys", |st, v| st.dock_widgets.set_desktop(MacWidgetId::System, v)),
-            (MacWidgetId::ToDo, "sa-srch-mw-todo", |st, v| st.dock_widgets.set_desktop(MacWidgetId::ToDo, v)),
-            (MacWidgetId::QuickControls, "sa-srch-mw-qc", |st, v| st.dock_widgets.set_desktop(MacWidgetId::QuickControls, v)),
-            (MacWidgetId::FocusTimer, "sa-srch-mw-foc", |st, v| st.dock_widgets.set_desktop(MacWidgetId::FocusTimer, v)),
-            (MacWidgetId::Network, "sa-srch-mw-net", |st, v| st.dock_widgets.set_desktop(MacWidgetId::Network, v)),
-            (MacWidgetId::Storage, "sa-srch-mw-sto", |st, v| st.dock_widgets.set_desktop(MacWidgetId::Storage, v)),
-            (MacWidgetId::Photo, "sa-srch-mw-pho", |st, v| st.dock_widgets.set_desktop(MacWidgetId::Photo, v)),
-        ];
-        for (id, sw_id, setter) in items {
-            out.push(card(p, L::LayoutGrid, &format!("Mac Widget: {} (Desktop)", id.title()), Some(id.subtitle()), sw(sw_id, p, s.dock_widgets.on_desktop(id), setter)));
-        }
-    }
-    if matches_q("temperature unit celsius fahrenheit") {
-        out.push(card(p, L::Thermometer, "Temperature Unit (°C / °F)", Some("Switch sensors and weather between Celsius and Fahrenheit."), dropdown("sa-srch-temp-unit", p, s.temp_unit_fahrenheit, vec![(false, "Celsius (°C)".into()), (true, "Fahrenheit (°F)".into())], |st, v| st.temp_unit_fahrenheit = v)));
-    }
-    if matches_q("edge handle visible invisible width thickness 1px pixel size") {
-        out.push(card(p, L::EyeOff, "Show Edge Panel Handle", Some("Turn off for invisible trigger edge on hover."), sw("sa-srch-edge-vis", p, ep.handle_visible, |st, v| st.dock_edge_panel.handle_visible = v)));
-    }
-    if matches_q("bypass conservation battery 80 limit charge vantage lenovo rapid") {
-        let v1 = view;
-        out.push(card(
-            p,
-            L::ShieldCheck,
-            "Bypass / Conservation Mode (80% Limit)",
-            Some("Limit battery charge to ~80% via Lenovo EnergyDrv without Lenovo Vantage."),
-            switch("sa-srch-cons", p, cons.conservation_on, move |_, cx| {
-                let target = !cons.conservation_on;
-                let v = v1.clone();
-                cx.spawn(async move |cx| {
-                    let next = cx.background_executor().spawn(async move {
-                        rf_win::dock::sysmon::set_conservation(target).unwrap_or_else(|_| rf_win::dock::sysmon::query_conservation())
-                    }).await;
-                    let _ = cx.update(|cx| {
-                        let _ = v.update(cx, |me, cx| {
-                            me.conservation = next;
-                            cx.notify();
-                        });
-                    });
-                }).detach();
-            }),
-        ));
-    }
-    if matches_q("awake easyawake sleep display screen") {
-        let awake = rf_win::sysstatus::toggles::is_awake();
-        out.push(card(p, L::Coffee, "EasyAwake (Keep Screen Awake)", Some("Prevent Windows display timeout and system sleep."), switch("sa-srch-awake", p, awake, move |_, cx| {
-            rf_win::sysstatus::toggles::set_awake(!awake);
-            cx.refresh_windows();
-        })));
-    }
-    if matches_q("startup windows sign in boot auto start logon delay") {
-        out.push(card(p, L::Play, "Start EasyShell at Windows Startup", Some("Instant logon start without Explorer Run queue delay."), switch("sa-srch-startup", p, run_at_startup, on_startup_toggle)));
-    }
-    if matches_q("enable easyshell dock toggle restore windows taskbar hide") {
-        out.push(card(p, L::Power, "Enable EasyShell", Some("Start or stop the EasyShell dock process."), sw("sa-srch-dock-en", p, s.dock_enabled, |st, v| st.dock_enabled = v)));
-        out.push(card(p, L::EyeOff, "Hide Windows Taskbar", Some("Hide Windows taskbar while EasyShell runs."), sw("sa-srch-hide-tb", p, s.shell_hide_taskbar, |st, v| st.shell_hide_taskbar = v)));
-        out.push(card(p, L::RotateCcw, "Restore Windows Taskbar", Some("Reveal taskbar immediately and reset work areas."), button("sa-srch-restore-tb", p, "Restore Now", |_, _| crate::shell::taskbar_hide::emergency_restore_now())));
-    }
-    out
-}
-
 pub struct SettingsAppView {
     category: Category,
     scroll: ScrollHandle,
@@ -1116,7 +918,14 @@ pub struct SettingsAppView {
     /// "Reset Defaults" was clicked once and asks for a second click.
     reset_armed: bool,
     active_preset: Option<HubPreset>,
-    advanced_open: HashSet<AdvKey>,
+    city_input: Entity<InputState>,
+    calendar_input: Entity<InputState>,
+    /// `None` until it has been asked.
+    dock_running: Option<bool>,
+    last_wake: Option<String>,
+    last_panic: Option<String>,
+    /// The window's size now, saved when the Hub closes.
+    size: (u32, u32),
 }
 
 impl SettingsAppView {
@@ -1137,19 +946,76 @@ impl SettingsAppView {
             });
         })
         .detach();
-        Self {
+        let st = cx.global::<Settings>();
+        let (city, calendar) = (st.dock_weather_city.clone(), st.dock_calendar_url.clone());
+        let city_input = cx.new(|cx| InputState::new(window, cx).default_value(city).placeholder(t!("Şehir adı")));
+        let calendar_input = cx.new(|cx| InputState::new(window, cx).default_value(calendar).placeholder("https://…/basic.ics"));
+        // Enter or leaving the box keeps what was typed
+        let mut subs = vec![sub];
+        for (input, set) in [(&city_input, (|st: &mut Settings, v: String| st.dock_weather_city = v) as fn(&mut Settings, String)), (&calendar_input, |st, v| st.dock_calendar_url = v)] {
+            subs.push(cx.subscribe(input, move |_, state, ev: &InputEvent, cx| {
+                if matches!(ev, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                    let typed = state.read(cx).value().trim().to_string();
+                    settings::update(cx, |st| set(st, typed));
+                }
+            }));
+        }
+        subs.push(cx.observe_window_bounds(window, |this: &mut Self, window, _| {
+            if !window.is_maximized() {
+                let b = window.bounds();
+                this.size = (f32::from(b.size.width) as u32, f32::from(b.size.height) as u32);
+            }
+        }));
+        cx.on_release(|this: &mut Self, cx| {
+            let (w, h) = this.size;
+            if w > 0 {
+                settings::update(cx, |st| (st.hub_width, st.hub_height) = (w, h));
+            }
+        })
+        .detach();
+        let mut this = Self {
             category: Category::Home,
             scroll: ScrollHandle::new(),
             search_input,
             search_query: String::new(),
-            _subs: vec![sub],
+            _subs: subs,
             run_at_startup: rf_win::startup::autostart::is_enabled(),
             conservation: rf_win::dock::sysmon::ConservationState::default(),
             saved_snapshot: None,
             reset_armed: false,
             active_preset: None,
-            advanced_open: HashSet::new(),
+            city_input,
+            calendar_input,
+            dock_running: None,
+            last_wake: None,
+            last_panic: None,
+            size: (0, 0),
+        };
+        this.look_at_the_shell(cx);
+        this
+    }
+
+    /// Whether the dock runs, and the last wake and crash in its log (read off the UI thread).
+    fn look_at_the_shell(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let (running, (wake, panic)) = cx.background_executor().spawn(async { (crate::dock::control::is_running(), crate::logfile::last_seen()) }).await;
+            let _ = this.update(cx, |me, cx| {
+                me.dock_running = Some(running);
+                me.last_wake = wake;
+                me.last_panic = panic;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn toggle_startup(&mut self, cx: &mut Context<Self>) {
+        let target = !rf_win::startup::autostart::is_enabled();
+        if let Err(err) = rf_win::startup::autostart::set_enabled(target) {
+            log::warn!("easydock hub: failed to update Windows startup entry: {err}");
         }
+        self.run_at_startup = rf_win::startup::autostart::is_enabled();
+        cx.notify();
     }
 }
 
@@ -1158,7 +1024,7 @@ static DIAGNOSTICS_COPIED: parking_lot::Mutex<Option<std::time::Instant>> = park
 const COPIED_FOR: std::time::Duration = std::time::Duration::from_secs(2);
 
 fn diagnostics_label() -> &'static str {
-    if DIAGNOSTICS_COPIED.lock().is_some_and(|t| t.elapsed() < COPIED_FOR) { "Copied" } else { "Copy diagnostics" }
+    if DIAGNOSTICS_COPIED.lock().is_some_and(|t| t.elapsed() < COPIED_FOR) { t!("Kopyalandı") } else { t!("Tanılamayı kopyala") }
 }
 
 /// Puts the report for a bug on the clipboard (the log is read off the UI thread).
@@ -1188,6 +1054,15 @@ pub fn show_widgets_page(cx: &mut App) {
     }
 }
 
+/// The window's size: as it was left (or 1080x780), and never more than the screen holds beside a bar.
+fn window_size(saved: (u32, u32), screen: Option<(f32, f32)>) -> (f32, f32) {
+    let (w, h) = if saved.0 >= 780 && saved.1 >= 560 { (saved.0 as f32, saved.1 as f32) } else { (1080.0, 780.0) };
+    match screen {
+        Some((sw, sh)) => (w.min(sw - 40.0), h.min(sh - 80.0)),
+        None => (w, h),
+    }
+}
+
 pub fn open_window(cx: &mut App) {
     if let Some(handle) = cx.windows().into_iter().find_map(|h| h.downcast::<SettingsAppView>()) {
         let _ = handle.update(cx, |_, window, _| {
@@ -1199,7 +1074,10 @@ pub fn open_window(cx: &mut App) {
         });
         return;
     }
-    let bounds = Bounds::centered(None, size(px(1080.), px(780.)), cx);
+    let st = cx.global::<Settings>();
+    let screen = cx.primary_display().map(|d| d.bounds().size);
+    let (w, h) = window_size((st.hub_width, st.hub_height), screen.map(|s| (f32::from(s.width), f32::from(s.height))));
+    let bounds = Bounds::centered(None, size(px(w), px(h)), cx);
     let opts = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {
@@ -1301,614 +1179,21 @@ fn follow_the_file(cx: &mut App) {
     .detach();
 }
 
-fn build_category(
-    cat: Category,
-    p: &Palette,
-    s: &Settings,
-    run_at_startup: bool,
-    on_startup_toggle: impl Fn(&mut Window, &mut App) + 'static,
-    cons: rf_win::dock::sysmon::ConservationState,
-    active_preset: Option<HubPreset>,
-    advanced_open: &HashSet<AdvKey>,
-    view: WeakEntity<SettingsAppView>,
-    cx: &mut App,
-) -> Vec<AnyElement> {
-    match cat {
-        Category::Home => {
-            let mut preset_cards: Vec<AnyElement> = Vec::new();
-            for preset in HubPreset::ALL {
-                let is_active = active_preset == Some(preset) || matches_preset(s, preset);
-                let (bg_hex, acc_hex) = preset.swatch();
-                let v = view.clone();
-                preset_cards.push(
-                    v_flex()
-                        .id(("sa-preset", preset as usize))
-                        .size_full()
-                        .p_3p5()
-                        .gap_2p5()
-                        .rounded(px(12.))
-                        .bg(if is_active { p.selection } else { p.card_bg })
-                        .border_1()
-                        .border_color(if is_active { p.selection_border } else { p.border })
-                        .cursor_pointer()
-                        .hover(|st| st.bg(p.tile_hover))
-                        .on_click(move |_, _, cx| {
-                            let before = cx.global::<Settings>().clone();
-                            if let Some(ent) = v.upgrade() {
-                                let _ = ent.update(cx, |me, _| {
-                                    if me.saved_snapshot.is_none() {
-                                        me.saved_snapshot = Some(before);
-                                    }
-                                    me.active_preset = Some(preset);
-                                });
-                            }
-                            settings::update(cx, |st| apply_preset(st, preset));
-                        })
-                        .child(
-                            h_flex()
-                                .w_full()
-                                .justify_between()
-                                .items_center()
-                                .child(
-                                    h_flex()
-                                        .gap_2()
-                                        .items_center()
-                                        .child(
-                                            div()
-                                                .w(px(28.))
-                                                .h(px(28.))
-                                                .rounded(px(7.))
-                                                .bg(rgb(bg_hex))
-                                                .border_1()
-                                                .border_color(rgb(acc_hex))
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .child(Icon::new(preset.icon()).size(px(14.)).text_color(rgb(acc_hex))),
-                                        )
-                                        .child(div().text_sm().font_weight(FontWeight::BOLD).text_color(p.text).child(preset.title())),
-                                )
-                                .child(pill_tag(p, if is_active { "Active" } else { preset.badge() }, is_active)),
-                        )
-                        .child(div().text_xs().text_color(p.text_secondary).child(preset.desc()))
-                        .into_any_element(),
-                );
-            }
-
-            let mut out = vec![
-                interactive_mini_desktop_preview(p, s, view.clone()),
-                section(p, "1-CLICK WORKSPACE PRESETS (AUTO-SAVES SAFE SNAPSHOT)"),
-            ];
-            out.extend(bento_pairs(preset_cards));
-            out.push(section(p, "POWER"));
-            out.extend(bento_pairs(vec![
-                card(
-                    p,
-                    L::Zap,
-                    "1-Click Bar Power Toggle",
-                    Some("Power Mode (Balanced <-> Performance) sits directly on EasyBar for instant hardware switching."),
-                    sw("sa-home-pwr", p, s.dock_top_pill.bar_show_power_cycler, |st, v| st.dock_top_pill.bar_show_power_cycler = v),
-                ),
-            ]));
-            out
-        }
-        Category::BarAndDock => {
-            let tp = s.dock_top_pill;
-            let ep = s.dock_edge_panel;
-            let op_pos = (((s.translucent_opacity.clamp(0.15, 0.85) * 100.0 - 15.0) / 5.0).round()) as u8;
-            let op_pct = (s.translucent_opacity.clamp(0.15, 0.85) * 100.0).round() as u32;
-            let bar_op = tp.bar_opacity.unwrap_or(s.translucent_opacity).clamp(0.15, 0.85);
-            let bar_op_pos = (((bar_op * 100.0 - 15.0) / 5.0).round()) as u8;
-            let bar_op_pct = (bar_op * 100.0).round() as u32;
-            let radius_opts: Vec<(u8, String)> = [0, 8, 12, 16, 20, 24, 28, 32].into_iter().map(|r| (r, format!("{r} px"))).collect();
-            let dock_swatches: Vec<(ThemePref, Option<ThemePref>)> = theme_options().into_iter().map(|(t, _)| (t, Some(t))).collect();
-            let mut bar_swatches: Vec<(Option<ThemePref>, Option<ThemePref>)> = vec![(None, None)];
-            for (t, _) in theme_options() {
-                bar_swatches.push((Some(t), Some(t)));
-            }
-
-            let mut out = vec![
-                section(p, "WORKSPACE MODE & EASYBAR"),
-                layout_mode_cards(p, s),
-                card(
-                    p,
-                    L::Monitor,
-                    "EasyBar (Edge-to-Edge Top Bar)",
-                    Some("Replace the floating Top Pill with a full-width edge-to-edge macOS-style bar reserving top screen space."),
-                    sw("sa-macos-menubar", p, tp.menu_bar_mode, |st, v| st.dock_top_pill.menu_bar_mode = v),
-                ),
-                interactive_bar_slot_strip(p, &tp),
-                section(p, "MATERIAL PRESETS & THEMES"),
-                surface_preset_row("sa-app-surface", p, s),
-                theme_swatch_grid("sa-dock-sw", p, s.dock_theme, dock_swatches, apply_shell_theme),
-                live_slider_row(p, 15, L::Eye, "Glass / Acrylic Opacity", "Surface tint opacity for Translucent & Acrylic glass (15% to 85%).", format!("{op_pct}%"), op_pos, 14, 2, Rc::new(|cx| ((cx.global::<Settings>().translucent_opacity.clamp(0.15, 0.85) * 100.0 - 15.0) / 5.0).round() as u8), Rc::new(|pos, cx| settings::update_live(cx, |st| st.translucent_opacity = (f32::from(pos) * 5.0 + 15.0) / 100.0)), cx),
-                card(p, L::Maximize2, "Dock Size", Some("Scale the Apps Dock / Edge Panel icons, pills, and spacing from 50% to 150%."), crate::dock::size_slider::control(p, s, cx)),
-                card(p, L::PanelTop, "Bar Size", Some("Scale EasyBar / Top Pill height, status items, and icons from 50% to 150%."), crate::dock::size_slider::bar_control(p, s, cx)),
-            ];
-            out.extend(bento_pairs(vec![
-                card(p, L::Square, "Corner Roundness", Some("Corner radius of islands & Edge Panel."), dropdown("sa-radius", p, s.dock_corner_radius, radius_opts, |st, v| st.dock_corner_radius = v)),
-                card(p, L::SlidersHorizontal, "Icon Magnification", Some("How much icons zoom on pointer hover."), dropdown("sa-magnify", p, s.dock_magnify, vec![(DockMagnify::Off, "Off".into()), (DockMagnify::Subtle, "Subtle (1.25x)".into()), (DockMagnify::Full, "Full (1.55x)".into())], |st, v| st.dock_magnify = v)),
-            ]));
-
-            let adv_open = advanced_open.contains(&AdvKey::BarGeometry);
-            out.push(accordion_toggle_card(
-                "sa-adv-bargeom",
-                p,
-                AdvKey::BarGeometry,
-                adv_open,
-                "Advanced Geometry, EasyBar Overrides & Edge Panel Rules",
-                "Handle pixel width, idle pill dimensions, independent EasyBar theme, multi-monitor & icon behavior.",
-                view,
-            ));
-            if adv_open {
-                let hw = (ep.handle_width.round().clamp(1.0, 24.0) - 1.0) as u8;
-                let hh = (((ep.handle_height.round().clamp(60.0, 900.0) - 60.0) / 20.0).round()) as u8;
-                let hy = (((ep.handle_offset_y.round().clamp(10.0, 90.0) - 10.0) / 5.0).round()) as u8;
-                let h_open = (ep.hover_open_ms.min(300) / 20) as u8;
-                let h_close = ((ep.hover_close_ms.clamp(100, 800) - 100) / 50) as u8;
-                let iw = (((tp.idle_width.round().clamp(100.0, 300.0) - 100.0) / 10.0).round()) as u8;
-                let ih = (((tp.idle_height.round().clamp(24.0, 48.0) - 24.0) / 2.0).round()) as u8;
-                out.push(section(p, "EASYBAR OVERRIDE THEME & SURFACE"));
-                out.push(theme_swatch_grid("sa-bar-sw", p, tp.menu_bar_theme, bar_swatches, |st, v| {
-                    st.dock_top_pill.menu_bar_theme = v;
-                    st.dock_top_pill.bar_opaque = v.map(|t| matches!(t, ThemePref::Black | ThemePref::Emperor | ThemePref::EmperorDark));
-                }));
-                out.push(live_slider_row(p, 24, L::Eye, "EasyBar Opacity", "Independent Translucent/Acrylic opacity for EasyBar.", format!("{bar_op_pct}%"), bar_op_pos, 14, 2, Rc::new(|cx| {
-                    let st = cx.global::<Settings>();
-                    let op = st.dock_top_pill.bar_opacity.unwrap_or(st.translucent_opacity).clamp(0.15, 0.85);
-                    ((op * 100.0 - 15.0) / 5.0).round() as u8
-                }), Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_top_pill.bar_opacity = Some((f32::from(pos) * 5.0 + 15.0) / 100.0))), cx));
-                out.push(card(p, L::Palette, "Hub Window Theme", Some("Style this EasyShell Hub window independently."), dropdown("sa-hub-theme", p, s.theme, theme_options(), |st, v| {
-                    st.theme = v;
-                    st.backdrop = match v {
-                        ThemePref::Translucent | ThemePref::Acrylic => BackdropPref::Acrylic,
-                        ThemePref::Black | ThemePref::Emperor | ThemePref::EmperorDark => BackdropPref::Solid,
-                        ThemePref::System | ThemePref::Light | ThemePref::Dark => BackdropPref::Glass,
-                    };
-                })));
-                out.extend(bento_pairs(vec![
-                    card(p, L::PanelBottom, "Classic Dock Edge", None, dropdown("sa-classic-pos", p, s.dock_position, vec![(DockPosition::Bottom, "Bottom".into()), (DockPosition::Right, "Right".into())], |st, v| st.dock_position = v)),
-                    card(p, L::PanelRight, "Edge Panel Side", None, dropdown("sa-edge-side", p, ep.side, vec![(EdgePanelSide::Left, "Left Edge".into()), (EdgePanelSide::Right, "Right Edge".into())], |st, v| st.dock_edge_panel.side = v)),
-                    card(p, L::Monitor, "Running Apps Scope", None, dropdown("sa-apps-where", p, s.dock_apps_where, vec![(DockAppsWhere::All, "All Docks".into()), (DockAppsWhere::Window, "Window's Monitor".into()), (DockAppsWhere::Main, "Main Shows All".into())], |st, v| st.dock_apps_where = v)),
-                    card(p, L::LayoutGrid, "Top Pill Idle Mode", None, dropdown("sa-top-pill-style", p, tp.idle_style, vec![(TopPillIdleStyle::Adaptive, "Adaptive".into()), (TopPillIdleStyle::ClockPill, "Clock Pill".into()), (TopPillIdleStyle::EdgeStrip, "Edge Strip".into())], |st, v| st.dock_top_pill.idle_style = v)),
-                ]));
-                out.push(live_slider_row(p, 10, L::SlidersHorizontal, "Edge Handle Width", "Trigger strip thickness (1–24 px).", format!("{} px", ep.handle_width.round() as u32), hw, 23, 3, Rc::new(|cx| (cx.global::<Settings>().dock_edge_panel.handle_width.round().clamp(1.0, 24.0) - 1.0) as u8), Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_edge_panel.handle_width = f32::from(pos) + 1.0)), cx));
-                let ex_pos = ((ep.extreme_edge_px.clamp(0.1, 2.0) - 0.1) / 0.1).round() as u8;
-                out.push(live_slider_row(
-                    p,
-                    25,
-                    L::SlidersHorizontal,
-                    "Hidden Edge Zone",
-                    "Sensitivity when edge handle is off (0.1–2.0 px; ≤1.0 px uses the outermost pixel column).",
-                    format!("{:.1} px", ep.extreme_edge_px.clamp(0.1, 2.0)),
-                    ex_pos,
-                    19,
-                    3,
-                    Rc::new(|cx| ((cx.global::<Settings>().dock_edge_panel.extreme_edge_px.clamp(0.1, 2.0) - 0.1) / 0.1).round() as u8),
-                    Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_edge_panel.extreme_edge_px = ((f32::from(pos) * 0.1 + 0.1) * 10.0).round() / 10.0)),
-                    cx,
-                ));
-                out.push(live_slider_row(p, 11, L::SlidersHorizontal, "Edge Handle Height", "Vertical span of trigger strip (60–900 px).", format!("{} px", ep.handle_height.round() as u32), hh, 42, 5, Rc::new(|cx| ((cx.global::<Settings>().dock_edge_panel.handle_height.round().clamp(60.0, 900.0) - 60.0) / 20.0).round() as u8), Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_edge_panel.handle_height = f32::from(pos) * 20.0 + 60.0)), cx));
-                out.push(live_slider_row(p, 12, L::SlidersHorizontal, "Edge Vertical Position", "Anchor position (10%–90%).", format!("{}%", ep.handle_offset_y.round() as u32), hy, 16, 2, Rc::new(|cx| ((cx.global::<Settings>().dock_edge_panel.handle_offset_y.round().clamp(10.0, 90.0) - 10.0) / 5.0).round() as u8), Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_edge_panel.handle_offset_y = f32::from(pos) * 5.0 + 10.0)), cx));
-                out.push(live_slider_row(p, 13, L::Clock, "Hover Open Delay", "Delay before edge expands Apps dock.", format!("{} ms", ep.hover_open_ms), h_open, 15, 3, Rc::new(|cx| (cx.global::<Settings>().dock_edge_panel.hover_open_ms.min(300) / 20) as u8), Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_edge_panel.hover_open_ms = u32::from(pos) * 20)), cx));
-                out.push(live_slider_row(p, 14, L::Clock, "Hover Close Delay", "Grace delay before collapsing.", format!("{} ms", ep.hover_close_ms), h_close, 14, 2, Rc::new(|cx| ((cx.global::<Settings>().dock_edge_panel.hover_close_ms.clamp(100, 800) - 100) / 50) as u8), Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_edge_panel.hover_close_ms = u32::from(pos) * 50 + 100)), cx));
-                out.push(live_slider_row(p, 16, L::SlidersHorizontal, "Idle Pill Width", "Top-center pill width before hovering.", format!("{} px", tp.idle_width.round() as u32), iw, 20, 4, Rc::new(|cx| ((cx.global::<Settings>().dock_top_pill.idle_width.round().clamp(100.0, 300.0) - 100.0) / 10.0).round() as u8), Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_top_pill.idle_width = f32::from(pos) * 10.0 + 100.0)), cx));
-                out.push(live_slider_row(p, 17, L::SlidersHorizontal, "Idle Pill Height", "Top-center pill height before hovering.", format!("{} px", tp.idle_height.round() as u32), ih, 12, 2, Rc::new(|cx| ((cx.global::<Settings>().dock_top_pill.idle_height.round().clamp(24.0, 48.0) - 24.0) / 2.0).round() as u8), Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_top_pill.idle_height = f32::from(pos) * 2.0 + 24.0)), cx));
-                out.extend(bento_pairs(vec![
-                    bento_sw("sa-edge-handle-visible", p, L::EyeOff, "Show Edge Handle", "Turn off to remove the edge panel and open dock at the outermost 1 px screen edge.", ep.handle_visible, |st, v| st.dock_edge_panel.handle_visible = v),
-                    bento_sw("sa-adaptive-tone", p, L::Sun, "Adaptive Glass Contrast", "Adapt text brightness to wallpaper/windows.", s.dock_adaptive_tone, |st, v| st.dock_adaptive_tone = v),
-                    bento_sw("sa-opaque", p, L::Layers, "Solid Surface Mode", "Disable live GPU blur for crisp fill.", s.dock_opaque, |st, v| st.dock_opaque = v),
-                    bento_sw("sa-labels", p, L::Tag, "Show App Labels", "Display titles next to icons.", s.dock_labels, |st, v| st.dock_labels = v),
-                    bento_sw("sa-previews", p, L::Eye, "Hover Window Previews", "Live window thumbnails on hover.", s.dock_hover_previews, |st, v| st.dock_hover_previews = v),
-                    bento_sw("sa-app-menu", p, L::Menu, "App Right-Click Menu", "Jump-lists & quick snap menu.", s.dock_app_menu, |st, v| st.dock_app_menu = v),
-                    bento_sw("sa-hide-bin", p, L::Trash, "Hide Recycle Bin", "Hide Recycle Bin icon.", s.dock_hide_recycle_bin, |st, v| st.dock_hide_recycle_bin = v),
-                    bento_sw("sa-hide-dl", p, L::Download, "Hide Downloads Stack", "Hide Downloads folder stack.", s.dock_hide_downloads, |st, v| st.dock_hide_downloads = v),
-                    bento_sw("sa-run-div", p, L::Minus, "Running Apps Divider", "Divider between pins & running.", s.dock_running_divider, |st, v| st.dock_running_divider = v),
-                    bento_sw("sa-lock-icons", p, L::Lock, "Lock App Order", "Prevent accidental drag reordering.", s.dock_lock_icons, |st, v| st.dock_lock_icons = v),
-                    bento_sw("sa-clk-sec", p, L::Clock, "Show Clock Seconds", "Display live seconds in EasyClock.", s.dock_clock_seconds, |st, v| st.dock_clock_seconds = v),
-                    bento_sw("sa-min-flight", p, L::Sparkles, "Minimize Flight", "Windows flies a minimized window down to its hidden taskbar. Turn off to stop that.", s.dock_minimize_flight, |st, v| st.dock_minimize_flight = v),
-                    bento_sw("sa-thin-max", p, L::Minimize2, "Compact When Maximized", "Squeeze dock when a window is maximized.", s.dock_thin_when_maximized, |st, v| st.dock_thin_when_maximized = v),
-                    bento_sw("sa-ah-slide", p, L::ArrowDown, "Auto-Hide Slide", "Smoothly slide dock when auto-hiding.", s.dock_autohide_slide, |st, v| st.dock_autohide_slide = v),
-                    bento_sw("sa-ah-win", p, L::Layers, "Auto-Hide on Overlap", "Hide dock only when a window touches it.", s.dock_autohide_windows, |st, v| st.dock_autohide_windows = v),
-                    bento_sw("sa-win-key", p, L::Command, "Intercept Win Key", "Open EasyStart when pressing Win.", s.shell_win_key, |st, v| st.shell_win_key = v),
-                    bento_sw("sa-own-sw", p, L::LayoutGrid, "EasySwitcher (Alt+Tab)", "Use custom live-thumbnail window switcher.", s.shell_own_switcher, |st, v| st.shell_own_switcher = v),
-                    bento_sw("sa-tray-host", p, L::ChevronUp, "Host System Tray", "Host Windows tray icons inside EasyTray.", s.shell_tray_host, |st, v| st.shell_tray_host = v),
-                    bento_sw("sa-hot-corners", p, L::Maximize2, "macOS Hot Corners", "Trigger actions by moving cursor to screen corners.", s.dock_hot_corners.enabled, |st, v| st.dock_hot_corners.enabled = v),
-                ]));
-                let hc_opts = || {
-                    vec![
-                        (crate::settings::HotCornerAction::None, "Off".into()),
-                        (crate::settings::HotCornerAction::ShowDesktop, "Show Desktop".into()),
-                        (crate::settings::HotCornerAction::EasySwitcher, "Task View / Spaces".into()),
-                        (crate::settings::HotCornerAction::EasyStart, "EasyStart".into()),
-                        (crate::settings::HotCornerAction::EasySnip, "EasySnip".into()),
-                        (crate::settings::HotCornerAction::EasyPocket, "EasyPocket".into()),
-                        (crate::settings::HotCornerAction::EasyNote, "EasyNote".into()),
-                        (crate::settings::HotCornerAction::LockScreen, "Lock Screen".into()),
-                        (crate::settings::HotCornerAction::SleepDisplay, "Sleep Display".into()),
-                        (crate::settings::HotCornerAction::EasyClip, "EasyClip".into()),
-                        (crate::settings::HotCornerAction::Notifications, "Notifications".into()),
-                        (crate::settings::HotCornerAction::QuickSettings, "Quick Settings".into()),
-                        (crate::settings::HotCornerAction::TaskManager, "Task Manager".into()),
-                    ]
-                };
-                out.extend(bento_pairs(vec![
-                    card(p, L::LayoutGrid, "Start Menu Style", Some("Choose macOS Launchpad/Tahoe or classic Windows 11."), dropdown("sa-start-style", p, s.dock_start_style, vec![
-                        (crate::settings::StartStyle::MacOS, "macOS (Launchpad)".into()),
-                        (crate::settings::StartStyle::Windows, "Windows 11".into()),
-                    ], |st, v| st.dock_start_style = v)),
-                    card(p, L::Shield, "Hot Corner Guard Key", Some("Optional modifier key to prevent accidental triggers."), dropdown("sa-hc-mod", p, s.dock_hot_corners.modifier, vec![
-                        (crate::settings::HotCornerModifier::None, "None".into()),
-                        (crate::settings::HotCornerModifier::Shift, "Shift".into()),
-                        (crate::settings::HotCornerModifier::Ctrl, "Ctrl".into()),
-                        (crate::settings::HotCornerModifier::Alt, "Alt".into()),
-                    ], |st, v| st.dock_hot_corners.modifier = v)),
-                    card(p, L::Timer, "Hot Corner Delay", Some("How long the pointer rests in a corner. Full-screen apps are left alone."), dropdown("sa-hc-delay", p, s.dock_hot_corners.dwell_ms, vec![
-                        (100u32, "Short (0.1 s)".into()),
-                        (250, "Normal (0.25 s)".into()),
-                        (500, "Long (0.5 s)".into()),
-                        (1000, "1 second".into()),
-                    ], |st, v| st.dock_hot_corners.dwell_ms = v)),
-                    card(p, L::ArrowUpLeft, "Top-Left Corner", None, dropdown("sa-hc-tl", p, s.dock_hot_corners.top_left, hc_opts(), |st, v| st.dock_hot_corners.top_left = v)),
-                    card(p, L::ArrowUpRight, "Top-Right Corner", None, dropdown("sa-hc-tr", p, s.dock_hot_corners.top_right, hc_opts(), |st, v| st.dock_hot_corners.top_right = v)),
-                    card(p, L::ArrowDownLeft, "Bottom-Left Corner", None, dropdown("sa-hc-bl", p, s.dock_hot_corners.bottom_left, hc_opts(), |st, v| st.dock_hot_corners.bottom_left = v)),
-                    card(p, L::ArrowDownRight, "Bottom-Right Corner", None, dropdown("sa-hc-br", p, s.dock_hot_corners.bottom_right, hc_opts(), |st, v| st.dock_hot_corners.bottom_right = v)),
-                ]));
-            }
-            out
-        }
-        Category::Widgets => {
-            let wd = s.dock_widgets;
-            let desktop_items: [(MacWidgetId, &'static str, &'static str, fn(&mut Settings, bool), fn(&mut Settings, bool)); 15] = [
-                (MacWidgetId::DigitalClock, "sa-mw-d-clk", "sa-mw-n-clk", |st, v| st.dock_widgets.set_desktop(MacWidgetId::DigitalClock, v), |st, v| st.dock_widgets.set_drawer(MacWidgetId::DigitalClock, v)),
-                (MacWidgetId::MonthCalendar, "sa-mw-d-cal", "sa-mw-n-cal", |st, v| st.dock_widgets.set_desktop(MacWidgetId::MonthCalendar, v), |st, v| st.dock_widgets.set_drawer(MacWidgetId::MonthCalendar, v)),
-                (MacWidgetId::Batteries, "sa-mw-d-bat", "sa-mw-n-bat", |st, v| st.dock_widgets.set_desktop(MacWidgetId::Batteries, v), |st, v| st.dock_widgets.set_drawer(MacWidgetId::Batteries, v)),
-                (MacWidgetId::WorldClock, "sa-mw-d-wld", "sa-mw-n-wld", |st, v| st.dock_widgets.set_desktop(MacWidgetId::WorldClock, v), |st, v| st.dock_widgets.set_drawer(MacWidgetId::WorldClock, v)),
-                (MacWidgetId::ScreenTime, "sa-mw-d-sct", "sa-mw-n-sct", |st, v| st.dock_widgets.set_desktop(MacWidgetId::ScreenTime, v), |st, v| st.dock_widgets.set_drawer(MacWidgetId::ScreenTime, v)),
-                (MacWidgetId::Weather, "sa-mw-d-wx", "sa-mw-n-wx", |st, v| st.dock_widgets.set_desktop(MacWidgetId::Weather, v), |st, v| st.dock_widgets.set_drawer(MacWidgetId::Weather, v)),
-                (MacWidgetId::NowPlaying, "sa-mw-d-np", "sa-mw-n-np", |st, v| st.dock_widgets.set_desktop(MacWidgetId::NowPlaying, v), |st, v| st.dock_widgets.set_drawer(MacWidgetId::NowPlaying, v)),
-                (MacWidgetId::UpNext, "sa-mw-d-upn", "sa-mw-n-upn", |st, v| st.dock_widgets.set_desktop(MacWidgetId::UpNext, v), |st, v| st.dock_widgets.set_drawer(MacWidgetId::UpNext, v)),
-                (MacWidgetId::System, "sa-mw-d-sys", "sa-mw-n-sys", |st, v| st.dock_widgets.set_desktop(MacWidgetId::System, v), |st, v| st.dock_widgets.set_drawer(MacWidgetId::System, v)),
-                (MacWidgetId::ToDo, "sa-mw-d-todo", "sa-mw-n-todo", |st, v| st.dock_widgets.set_desktop(MacWidgetId::ToDo, v), |st, v| st.dock_widgets.set_drawer(MacWidgetId::ToDo, v)),
-                (MacWidgetId::QuickControls, "sa-mw-d-qc", "sa-mw-n-qc", |st, v| st.dock_widgets.set_desktop(MacWidgetId::QuickControls, v), |st, v| st.dock_widgets.set_drawer(MacWidgetId::QuickControls, v)),
-                (MacWidgetId::FocusTimer, "sa-mw-d-foc", "sa-mw-n-foc", |st, v| st.dock_widgets.set_desktop(MacWidgetId::FocusTimer, v), |st, v| st.dock_widgets.set_drawer(MacWidgetId::FocusTimer, v)),
-                (MacWidgetId::Network, "sa-mw-d-net", "sa-mw-n-net", |st, v| st.dock_widgets.set_desktop(MacWidgetId::Network, v), |st, v| st.dock_widgets.set_drawer(MacWidgetId::Network, v)),
-                (MacWidgetId::Storage, "sa-mw-d-sto", "sa-mw-n-sto", |st, v| st.dock_widgets.set_desktop(MacWidgetId::Storage, v), |st, v| st.dock_widgets.set_drawer(MacWidgetId::Storage, v)),
-                (MacWidgetId::Photo, "sa-mw-d-pho", "sa-mw-n-pho", |st, v| st.dock_widgets.set_desktop(MacWidgetId::Photo, v), |st, v| st.dock_widgets.set_drawer(MacWidgetId::Photo, v)),
-            ];
-            let mut widget_cards: Vec<AnyElement> = Vec::new();
-            for (id, d_sw, n_sw, set_d, set_n) in desktop_items {
-                let on_desk = wd.on_desktop(id);
-                let in_nc = wd.in_drawer(id);
-                let controls = v_flex()
-                    .gap_2()
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .justify_between()
-                            .items_center()
-                            .child(div().text_xs().text_color(p.text_secondary).child("Pin on Desktop"))
-                            .child(sw(d_sw, p, on_desk, set_d)),
-                    )
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .justify_between()
-                            .items_center()
-                            .child(div().text_xs().text_color(p.text_secondary).child("In Notification Drawer"))
-                            .child(sw(n_sw, p, in_nc, set_n)),
-                    );
-                widget_cards.push(
-                    v_flex()
-                        .size_full()
-                        .p_3p5()
-                        .gap_2p5()
-                        .justify_between()
-                        .rounded(px(12.))
-                        .bg(if on_desk || in_nc { p.selection } else { p.card_bg })
-                        .border_1()
-                        .border_color(if on_desk { p.selection_border } else { p.border })
-                        .child(
-                            v_flex()
-                                .gap_0p5()
-                                .child(div().text_sm().font_weight(FontWeight::BOLD).text_color(p.text).child(id.title()))
-                                .child(div().text_xs().text_color(p.text_secondary).child(id.subtitle())),
-                        )
-                        .child(controls)
-                        .into_any_element(),
-                );
-            }
-
-            let mut out = vec![
-                section(p, "MACOS SONOMA / SEQUOIA WIDGET GALLERY (DRAG ON DESKTOP TO MOVE · HOLD ALT TO PLACE FREELY)"),
-            ];
-            out.extend(bento_pairs(widget_cards));
-
-            let adv_open = advanced_open.contains(&AdvKey::WidgetWorldClock);
-            out.push(accordion_toggle_card(
-                "sa-adv-wc",
-                p,
-                AdvKey::WidgetWorldClock,
-                adv_open,
-                "World Clock Cities, Location & Desktop Positions",
-                "Customize the 4 World Clock watch dials, Weather location detection, or reset desktop coordinates.",
-                view,
-            ));
-            if adv_open {
-                let cities = world_city_options();
-                out.extend(bento_pairs(vec![
-                    card(p, L::Globe, "City 1", None, dropdown("sa-wc-0", p, wd.world_cities[0], cities.clone(), |st, v| st.dock_widgets.world_cities[0] = v)),
-                    card(p, L::Globe, "City 2", None, dropdown("sa-wc-1", p, wd.world_cities[1], cities.clone(), |st, v| st.dock_widgets.world_cities[1] = v)),
-                    card(p, L::Globe, "City 3", None, dropdown("sa-wc-2", p, wd.world_cities[2], cities.clone(), |st, v| st.dock_widgets.world_cities[2] = v)),
-                    card(p, L::Globe, "City 4", None, dropdown("sa-wc-3", p, wd.world_cities[3], cities, |st, v| st.dock_widgets.world_cities[3] = v)),
-                    bento_sw("sa-wd-loc", p, L::MapPin, "Use Windows Location", "Auto-detect local city for Weather forecast strip.", s.dock_weather_location, |st, v| st.dock_weather_location = v),
-                ]));
-                out.push(card(
-                    p,
-                    L::RotateCcw,
-                    "Reset Desktop Widget Positions",
-                    Some("Restore all 6 EasyWidgets to their default starter coordinates."),
-                    button("sa-mw-reset-pos", p, "Reset Positions", |_, cx| settings::update(cx, |st| st.dock_widgets.reset_positions())),
-                ));
-            }
-            out
-        }
-        Category::Performance => {
-            let tp = s.dock_top_pill;
-            let awake = rf_win::sysstatus::toggles::is_awake();
-            let cons_desc = if cons.supported {
-                "Cap charge at ~80% on AC power via Lenovo EnergyDrv without Lenovo Vantage."
-            } else {
-                "Lenovo EnergyDrv ACPI device not detected on this PC (OEM read-only)."
-            };
-            let v_cons = view.clone();
-            let v_rapid = view.clone();
-            let mut out = vec![
-                section(p, "EASYPOWER & BATTERY HARDWARE CONTROLS"),
-                card(
-                    p,
-                    L::Zap,
-                    "1-Click Balanced <-> Performance Button (Moved to EasyBar)",
-                    Some("Switch Windows Power Mode cleanly in 1 click right on EasyBar with Balanced base-plan verification."),
-                    sw("sa-bar-pwr-toggle", p, tp.bar_show_power_cycler, |st, v| st.dock_top_pill.bar_show_power_cycler = v),
-                ),
-            ];
-            out.extend(bento_pairs(vec![
-                bento_toggle("sa-conservation-mode", p, L::ShieldCheck, "Bypass / Conservation Mode (80%)", cons_desc, cons.conservation_on, move |_, cx| {
-                    let target = !cons.conservation_on;
-                    let v = v_cons.clone();
-                    cx.spawn(async move |cx| {
-                        let next = cx.background_executor().spawn(async move {
-                            rf_win::dock::sysmon::set_conservation(target).unwrap_or_else(|_| rf_win::dock::sysmon::query_conservation())
-                        }).await;
-                        let _ = cx.update(|cx| {
-                            let _ = v.update(cx, |me, cx| {
-                                me.conservation = next;
-                                cx.notify();
-                            });
-                        });
-                    }).detach();
-                }),
-                bento_toggle("sa-rapid-charge", p, L::Zap, "Lenovo Rapid Charge", "Boost fast-charge current when Conservation Mode is off.", cons.rapid_charge_on, move |_, cx| {
-                    let target = !cons.rapid_charge_on;
-                    let v = v_rapid.clone();
-                    cx.spawn(async move |cx| {
-                        let next = cx.background_executor().spawn(async move {
-                            rf_win::dock::sysmon::set_rapid_charge(target).unwrap_or_else(|_| rf_win::dock::sysmon::query_conservation())
-                        }).await;
-                        let _ = cx.update(|cx| {
-                            let _ = v.update(cx, |me, cx| {
-                                me.conservation = next;
-                                cx.notify();
-                            });
-                        });
-                    }).detach();
-                }),
-                bento_toggle("sa-easyawake", p, L::Coffee, "EasyAwake (Keep Screen Awake)", "Prevent Windows sleep & screen lock while enabled.", awake, move |_, cx| {
-                    rf_win::sysstatus::toggles::set_awake(!awake);
-                    cx.refresh_windows();
-                }),
-                card(p, L::Thermometer, "Temperature Unit", Some("Applies to Sensors, Battery & Weather."), dropdown("sa-temp-unit", p, s.temp_unit_fahrenheit, vec![(false, "Celsius (°C)".into()), (true, "Fahrenheit (°F)".into())], |st, v| st.temp_unit_fahrenheit = v)),
-            ]));
-
-            let adv_open = advanced_open.contains(&AdvKey::TelemetryModules);
-            out.push(accordion_toggle_card(
-                "sa-adv-tele",
-                p,
-                AdvKey::TelemetryModules,
-                adv_open,
-                "Telemetry Modules, Mixer & Quick Shell Tools",
-                "Toggle DND, per-app mixer mute, GPU fan, fixed drives, End Task, network speed, snap actions & timers.",
-                view,
-            ));
-            if adv_open {
-                out.extend(bento_pairs(vec![
-                    bento_sw("sa-idle-sysmon-power", p, L::Gauge, "EasyStats in Idle Pill", "Show EasyStats trigger in unhovered Top Pill.", tp.show_sysmon_in_idle, |st, v| st.dock_top_pill.show_sysmon_in_idle = v),
-                    bento_sw("sa-dnd", p, L::BellOff, "Do Not Disturb (DND)", "Silence badge notifications on EasyBar and Control Centre.", s.dock_dnd, |st, v| st.dock_dnd = v),
-                    bento_sw("sa-mixer-mute", p, L::VolumeX, "Per-App Mixer Mute", "Mute toggles & device switcher in Control Centre.", s.dock_mixer_mute, |st, v| st.dock_mixer_mute = v),
-                    bento_sw("sa-sysmon-fan", p, L::Fan, "GPU Fan % Readout", "Show NVIDIA GPU fan telemetry in Sensors.", s.dock_sysmon_gpu_fan, |st, v| st.dock_sysmon_gpu_fan = v),
-                    bento_sw("sa-sysmon-end", p, L::X, "Process End Task Button", "Terminate heavy CPU/RAM tasks from EasyStats.", s.dock_sysmon_end_task, |st, v| st.dock_sysmon_end_task = v),
-                    bento_sw("sa-sysmon-net", p, L::Wifi, "Live Network Throughput", "Show Rx/Tx speeds in EasyStats and EasyBar.", s.dock_sysmon_net_speed, |st, v| st.dock_sysmon_net_speed = v),
-                    bento_sw("sa-media-scrub", p, L::Play, "Media Timeline & EQ", "Interactive timeline seek & EQ presets in Now Playing.", s.dock_media_scrub, |st, v| st.dock_media_scrub = v),
-                    bento_sw("sa-win-snap", p, L::Maximize2, "Quick Window Snap Actions", "Add Left/Right/Maximize/Minimize to app menus.", s.dock_win_snap_actions, |st, v| st.dock_win_snap_actions = v),
-                    bento_sw("sa-cal-timer", p, L::Timer, "Calendar Focus Timer", "Built-in Focus / Pomodoro timer in Calendar flyout.", s.dock_cal_timer, |st, v| st.dock_cal_timer = v),
-                    bento_sw("sa-scroll-vol", p, L::Volume2, "Scroll App Icon Volume", "Scroll wheel over dock icons adjusts app volume.", s.dock_scroll_volume, |st, v| st.dock_scroll_volume = v),
-                    bento_sw("sa-show-desk", p, L::Monitor, "Show Desktop Strip", "Quick Show Desktop click zone at bar end.", s.dock_show_desktop, |st, v| st.dock_show_desktop = v),
-                    bento_sw("sa-start-rec", p, L::Sparkles, "Start Recommended Files", "Include recent documents in Start & Search.", s.dock_start_recommended, |st, v| st.dock_start_recommended = v),
-                ]));
-            }
-            out
-        }
-        Category::SystemAndHelp => {
-            let mot = s.dock_motion;
-            let exp_pos = ((mot.expand_ms.clamp(160, 600) - 160) / 20) as u8;
-            let col_pos = ((mot.collapse_ms.clamp(140, 500) - 140) / 20) as u8;
-            let bnc_pos = (mot.spring_bounce_pct.min(25) / 5) as u8;
-            let hov_pos = ((mot.hover_ms.clamp(80, 360) - 80) / 20) as u8;
-            let mut out = vec![
-                section(p, "INSTANT SIGN-IN & SHELL LIFECYCLE"),
-                card(
-                    p,
-                    L::Play,
-                    "Start EasyShell at Windows Startup",
-                    Some("Registers an instant LogonTrigger task — bypasses Windows Explorer's startup delay cleanly."),
-                    switch("sa-run-at-startup", p, run_at_startup, on_startup_toggle),
-                ),
-            ];
-            out.extend(bento_pairs(vec![
-                bento_sw("sa-dock-enabled", p, L::Power, "Enable EasyShell Overlay", "Start or stop the live EasyShell dock process.", s.dock_enabled, |st, v| {
-                    st.dock_enabled = v;
-                    if !v {
-                        std::thread::spawn(|| {
-                            std::thread::sleep(std::time::Duration::from_millis(1200));
-                            crate::shell::taskbar_hide::emergency_restore_now();
-                        });
-                    }
-                }),
-                bento_sw("sa-hide-tb", p, L::EyeOff, "Hide Windows Taskbar", "Hide native taskbar while EasyShell runs.", s.shell_hide_taskbar, |st, v| st.shell_hide_taskbar = v),
-                bento_sw("sa-all-mons", p, L::Monitor, "Show on All Monitors", "Display EasyShell across every connected screen.", s.dock_all_monitors, |st, v| st.dock_all_monitors = v),
-                bento_sw("sa-autohide", p, L::ArrowDownToLine, "Auto-Hide (Classic Mode)", "Tuck classic dock automatically when idle.", s.dock_autohide, |st, v| st.dock_autohide = v),
-                bento_sw("sa-reserve", p, L::Maximize, "Reserve Screen Space (Classic)", "Keep maximized windows clear of classic dock.", s.dock_reserve, |st, v| st.dock_reserve = v),
-            ]));
-            out.push(card(
-                p,
-                L::RotateCcw,
-                "Emergency Restore Windows Taskbar",
-                Some("Immediately reveal Windows taskbar, restore screen work areas, and clear Explorer auto-hide flags."),
-                button("sa-restore-taskbar-btn", p, "Restore Now", |_, _| crate::shell::taskbar_hide::emergency_restore_now()),
-            ));
-
-            let adv_open = advanced_open.contains(&AdvKey::MotionSprings);
-            out.push(accordion_toggle_card(
-                "sa-adv-motion",
-                p,
-                AdvKey::MotionSprings,
-                adv_open,
-                "Motion and Reset",
-                "Tune transition durations, hover speed, or restore EasyShell defaults.",
-                view.clone(),
-            ));
-            if adv_open {
-                out.push(card(p, L::Zap, "Motion Mode", Some("Control hover and spring animations globally."), dropdown("sa-anim", p, s.animations, vec![(AnimPref::System, "System".into()), (AnimPref::On, "On".into()), (AnimPref::Off, "Off".into())], |st, v| st.animations = v)));
-                out.push(live_slider_row(p, 18, L::Zap, "Expand Spring Speed", "Spring speed opening Edge Panel / Top Pill.", format!("{} ms", mot.expand_ms.clamp(160, 600)), exp_pos, 22, 5, Rc::new(|cx| ((cx.global::<Settings>().dock_motion.expand_ms.clamp(160, 600) - 160) / 20) as u8), Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_motion.expand_ms = u32::from(pos) * 20 + 160)), cx));
-                out.push(live_slider_row(p, 19, L::Zap, "Collapse Spring Speed", "Critically damped closing spring speed.", format!("{} ms", mot.collapse_ms.clamp(140, 500)), col_pos, 18, 5, Rc::new(|cx| ((cx.global::<Settings>().dock_motion.collapse_ms.clamp(140, 500) - 140) / 20) as u8), Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_motion.collapse_ms = u32::from(pos) * 20 + 140)), cx));
-                out.push(live_slider_row(p, 20, L::Activity, "Spring Bounce", "0% = crisp critically damped motion; 10–25% = organic overshoot.", if mot.spring_bounce_pct == 0 { "Smooth (0%)".into() } else { format!("{}%", mot.spring_bounce_pct.min(25)) }, bnc_pos, 5, 1, Rc::new(|cx| (cx.global::<Settings>().dock_motion.spring_bounce_pct.min(25) / 5) as u8), Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_motion.spring_bounce_pct = (pos * 5).min(25))), cx));
-                out.push(live_slider_row(p, 21, L::SlidersHorizontal, "Icon Hover Speed", "Smooth bar hover & icon zoom interpolation speed.", format!("{} ms", mot.hover_ms.clamp(80, 360)), hov_pos, 14, 3, Rc::new(|cx| ((cx.global::<Settings>().dock_motion.hover_ms.clamp(80, 360) - 80) / 20) as u8), Rc::new(|pos, cx| settings::update_live(cx, |st| st.dock_motion.hover_ms = u32::from(pos) * 20 + 80)), cx));
-                let asking = view.upgrade().is_some_and(|e| e.read(cx).reset_armed);
-                let v = view.clone();
-                let reset = button("sa-reset-defaults", p, if asking { "Click again to reset" } else { "Reset Defaults" }, move |_, cx| {
-                    let Some(hub) = v.upgrade() else { return };
-                    let confirmed = hub.update(cx, |me, cx| {
-                        cx.notify();
-                        me.reset_armed = !me.reset_armed;
-                        !me.reset_armed
-                    });
-                    if confirmed {
-                        reset_looks(cx);
-                    }
-                });
-                let undo = before_reset_path().is_some_and(|path| path.exists()).then(|| button("sa-reset-undo", p, "Undo Last Reset", |_, cx| undo_reset(cx)));
-                out.push(
-                    shell(p)
-                        .child(card_body(
-                            p,
-                            L::RotateCcw,
-                            "Reset EasyShell Settings".into(),
-                            Some("Put theme, layout, widgets, hot corners and motion back to defaults. Weather city, calendar link and pins stay.".into()),
-                            Some(h_flex().gap_2().child(reset).children(undo).into_any_element()),
-                        ))
-                        .into_any_element(),
-                );
-            }
-
-            let guide = |icon: L, title: &'static str, body: &'static str| {
-                v_flex()
-                    .size_full()
-                    .p_3p5()
-                    .gap_1p5()
-                    .rounded(px(12.))
-                    .bg(p.card_bg)
-                    .border_1()
-                    .border_color(p.border)
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .items_center()
-                            .child(Icon::new(icon).size(px(14.)).text_color(p.accent))
-                            .child(div().text_sm().font_weight(FontWeight::BOLD).text_color(p.text).child(title)),
-                    )
-                    .child(div().text_xs().text_color(p.text_secondary).child(body))
-                    .into_any_element()
-            };
-            out.push(section(p, "EASY GUIDE (v1.0.10-beta)"));
-            out.extend(bento_pairs(vec![
-                guide(L::Zap, "EasyPower 3-Way Mode", "Click EasyBar Power to cycle Balanced -> Best Performance -> Best Power Efficiency cleanly using Windows power overlays."),
-                guide(L::LayoutGrid, "EasyWidgets Drag & Snap", "Drag a pinned EasyWidget to move it; it snaps to screen edges and neighbours (hold Alt for free placement). Click it for more, right-click for size, settings and remove."),
-                guide(L::Music, "EasyPlay Active Pill", "The EasyBar media pill appears automatically only while audio is actively playing (with 1.5s switch grace)."),
-                guide(L::FolderOpen, "EasyPocket Copy-Out Shelf", "Drop files into EasyPocket to stage across windows, then drag any file (or Drag All) into any folder to copy—originals stay safe."),
-                guide(L::Scissors, "EasySnip & OCR", "Click EasySnip on EasyBar for a subtle-outline capture overlay with Copy, Windows OCR text extraction, Save PNG, and hex eyedropper."),
-                guide(L::Copy, "EasyClip (Windows Clipboard)", "Click EasyClip on EasyBar for what you copied: search, pin and copy again. Kept in memory only; Win+V is one click away."),
-            ]));
-            out
-        }
-    }
-}
-
 impl Render for SettingsAppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::for_window(window);
         let s = cx.global::<Settings>().clone();
         let active = self.category;
-        let run_at_startup = self.run_at_startup;
-        let view_handle = cx.entity().downgrade();
-        let on_startup_toggle = move |_window: &mut Window, cx: &mut App| {
-            let target = !run_at_startup;
-            if let Err(err) = rf_win::startup::autostart::set_enabled(target) {
-                log::warn!("easydock hub: failed to update Windows startup entry: {err}");
-            }
-            let actual = rf_win::startup::autostart::is_enabled();
-            if let Some(view) = view_handle.upgrade() {
-                view.update(cx, |me, cx| {
-                    me.run_at_startup = actual;
-                    cx.notify();
-                });
-            }
-        };
         let query_trimmed = self.search_query.trim().to_lowercase();
         let searching = !query_trimmed.is_empty();
-        let search_cards: Vec<AnyElement> = if searching {
-            build_live_search_cards(&query_trimmed, &p, &s, run_at_startup, on_startup_toggle, self.conservation, cx.entity().downgrade(), cx)
-        } else {
-            Vec::new()
-        };
-        let items: Vec<AnyElement> = if !searching {
-            build_category(
-                active,
-                &p,
-                &s,
-                run_at_startup,
-                {
-                    let view_handle = cx.entity().downgrade();
-                    move |_, cx| {
-                        let target = !rf_win::startup::autostart::is_enabled();
-                        let _ = rf_win::startup::autostart::set_enabled(target);
-                        let actual = rf_win::startup::autostart::is_enabled();
-                        if let Some(view) = view_handle.upgrade() {
-                            view.update(cx, |me, cx| {
-                                me.run_at_startup = actual;
-                                cx.notify();
-                            });
-                        }
-                    }
-                },
-                self.conservation,
-                self.active_preset,
-                &self.advanced_open,
-                cx.entity().downgrade(),
-                cx,
-            )
-        } else {
-            Vec::new()
+        let (search_cards, matched, items) = {
+            let ctx = pages::Ctx { p: &p, s: &s, hub: self, view: cx.entity().downgrade() };
+            if searching {
+                let matched = pages::matching(&pages::rows(), &query_trimmed).len();
+                (pages::search(&query_trimmed, &ctx, cx), matched, Vec::new())
+            } else {
+                (Vec::new(), 0, pages::page(active, &ctx, cx))
+            }
         };
 
         let mut nav_elements: Vec<AnyElement> = Vec::new();
@@ -1941,6 +1226,10 @@ impl Render for SettingsAppView {
                     .items_center()
                     .rounded(px(9.))
                     .cursor_pointer()
+                    .tab_index(0)
+                    .border_1()
+                    .border_color(transparent_black())
+                    .focus_visible(|st| st.border_color(p.accent))
                     .when(selected, |d| {
                         d.bg(p.selection)
                             .border_1()
@@ -1965,7 +1254,7 @@ impl Render for SettingsAppView {
                             .text_xs()
                             .font_weight(if selected { FontWeight::BOLD } else { FontWeight::MEDIUM })
                             .text_color(if selected { p.text } else { p.text_secondary })
-                            .child(cat.tab_label()),
+                            .child(cat.title()),
                     )
                     .when(selected, |d| d.child(div().size(px(5.)).rounded_full().bg(p.accent)))
                     .on_click(cx.listener(move |me, _, window, cx| {
@@ -2033,6 +1322,8 @@ impl Render for SettingsAppView {
                 .gap_1p5()
                 .items_center()
                 .rounded_full()
+                .tab_index(0)
+                .focus_visible(|st| st.border_color(p.accent))
                 .bg(if lit { p.selection } else { p.card_bg })
                 .border_1()
                 .border_color(if lit { p.selection_border } else { p.border })
@@ -2047,6 +1338,12 @@ impl Render for SettingsAppView {
             .size_full()
             .bg(p.window_bg)
             .text_color(p.text)
+            .on_key_down(|ev: &KeyDownEvent, window, cx| {
+                if ev.keystroke.key == "tab" {
+                    if ev.keystroke.modifiers.shift { window.focus_prev(cx) } else { window.focus_next(cx) }
+                    cx.stop_propagation();
+                }
+            })
             .child(
                 TitleBar::new().child(
                     h_flex()
@@ -2066,7 +1363,7 @@ impl Render for SettingsAppView {
                         .bg(rgb(0xB3271A))
                         .text_color(gpui_kit::white())
                         .text_xs()
-                        .child("The last change could not be saved. Check that the EasyDock folder in AppData is not read-only; it is tried again with your next change."),
+                        .child(t!("Son değişiklik kaydedilemedi. AppData içindeki EasyDock klasörünün salt okunur olmadığını denetleyin; sonraki değişiklikte yeniden denenir.")),
                 )
             })
             .child(
@@ -2105,7 +1402,7 @@ impl Render for SettingsAppView {
                                                     .gap_1p5()
                                                     .items_center()
                                                     .child(div().size(px(6.5)).rounded_full().bg(if dock_on { rgb(0x22C55E) } else { rgb(0x64748B) }))
-                                                    .child(div().text_size(px(11.0)).text_color(p.text_secondary).child(format!("{} · v{}", if dock_on { "Active" } else { "Paused" }, env!("CARGO_PKG_VERSION")))),
+                                                    .child(div().text_size(px(11.0)).text_color(p.text_secondary).child(format!("{} · v{}", if dock_on { t!("Etkin") } else { t!("Duraklatıldı") }, env!("CARGO_PKG_VERSION")))),
                                             ),
                                     ),
                             )
@@ -2120,6 +1417,9 @@ impl Render for SettingsAppView {
                                     .child(
                                         h_flex()
                                             .id("sa-launch-dock")
+                                            .tab_index(0)
+                                            .border_1()
+                                            .focus_visible(|st| st.border_color(p.text))
                                             .w_full()
                                             .h(px(34.))
                                             .px_3()
@@ -2131,7 +1431,7 @@ impl Render for SettingsAppView {
                                             .cursor_pointer()
                                             .hover(|st| st.opacity(0.9))
                                             .child(Icon::new(L::Power).size(px(13.5)).text_color(p.accent_text))
-                                            .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(p.accent_text).child("Launch / Restart Shell"))
+                                            .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(p.accent_text).child(t!("Kabuğu başlat / yeniden başlat")))
                                             .on_click(|_, _, cx| {
                                                 if !cx.global::<Settings>().dock_enabled {
                                                     settings::update(cx, |st| st.dock_enabled = true);
@@ -2142,6 +1442,9 @@ impl Render for SettingsAppView {
                                     .child(
                                         h_flex()
                                             .id("sa-sidebar-restore-tb")
+                                            .tab_index(0)
+                                            .border_1()
+                                            .focus_visible(|st| st.border_color(p.text))
                                             .w_full()
                                             .h(px(32.))
                                             .px_3()
@@ -2155,12 +1458,15 @@ impl Render for SettingsAppView {
                                             .cursor_pointer()
                                             .hover(|st| st.bg(p.hover))
                                             .child(Icon::new(L::RotateCcw).size(px(12.5)).text_color(p.text_secondary))
-                                            .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.text).child("Restore Taskbar"))
+                                            .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.text).child(t!("Görev çubuğunu geri getir")))
                                             .on_click(|_, _, _| crate::shell::taskbar_hide::emergency_restore_now()),
                                     )
                                     .child(
                                         h_flex()
                                             .id("sa-copy-diagnostics")
+                                            .tab_index(0)
+                                            .border_1()
+                                            .focus_visible(|st| st.border_color(p.text))
                                             .w_full()
                                             .h(px(32.))
                                             .px_3()
@@ -2220,8 +1526,8 @@ impl Render for SettingsAppView {
                                                 v_flex()
                                                     .min_w_0()
                                                     .gap_0p5()
-                                                    .child(div().text_lg().font_weight(FontWeight::BOLD).text_color(p.text).child(if searching { format!("Search: \"{}\"", self.search_query.trim()) } else { active.title().into() }))
-                                                    .child(div().text_xs().text_color(p.text_secondary).overflow_hidden().whitespace_nowrap().text_ellipsis().child(if searching { format!("{} live setting(s) matched", search_cards.len()) } else { active.subtitle().into() })),
+                                                    .child(div().text_lg().font_weight(FontWeight::BOLD).text_color(p.text).child(if searching { t!("Arama: {q}").replace("{q}", self.search_query.trim()) } else { active.title().into() }))
+                                                    .child(div().text_xs().text_color(p.text_secondary).overflow_hidden().whitespace_nowrap().text_ellipsis().child(if searching { t!("{n} ayar bulundu").replace("{n}", &matched.to_string()) } else { active.subtitle().into() })),
                                             ),
                                     )
                                     .child(
@@ -2231,7 +1537,7 @@ impl Render for SettingsAppView {
                                             .items_center()
                                             .when(has_snapshot, |d| {
                                                 let v = view_weak.clone();
-                                                d.child(status_chip("sa-q-restore", L::RotateCcw, "Safe Restore", true).on_click(move |_, _, cx| {
+                                                d.child(status_chip("sa-q-restore", L::RotateCcw, t!("Geri yükle"), true).on_click(move |_, _, cx| {
                                                     let snap = v.upgrade().and_then(|ent| ent.update(cx, |me, _| me.saved_snapshot.take()));
                                                     if let Some(prev) = snap {
                                                         if let Some(ent) = v.upgrade() {
@@ -2243,7 +1549,7 @@ impl Render for SettingsAppView {
                                             })
                                             .when(!has_snapshot, |d| {
                                                 let v = view_weak.clone();
-                                                d.child(status_chip("sa-q-snap", L::ShieldCheck, "Save Point", false).on_click(move |_, _, cx| {
+                                                d.child(status_chip("sa-q-snap", L::ShieldCheck, t!("Kayıt noktası"), false).on_click(move |_, _, cx| {
                                                     let cur = cx.global::<Settings>().clone();
                                                     if let Some(ent) = v.upgrade() {
                                                         let _ = ent.update(cx, |me, cx| {
@@ -2269,12 +1575,12 @@ impl Render for SettingsAppView {
                                                     st.dock_top_pill.menu_bar_mode = !bar_on;
                                                 });
                                             }))
-                                            .child(status_chip("sa-q-tb", L::EyeOff, if tb_hidden { "Taskbar Hidden" } else { "Taskbar On" }, tb_hidden).on_click(move |_, _, cx| {
+                                            .child(status_chip("sa-q-tb", L::EyeOff, if tb_hidden { t!("Görev çubuğu gizli") } else { t!("Görev çubuğu açık") }, tb_hidden).on_click(move |_, _, cx| {
                                                 settings::update(cx, |st| st.shell_hide_taskbar = !tb_hidden);
                                             }))
                                             .when(cons_supported, |d| {
                                                 let v = view_weak.clone();
-                                                d.child(status_chip("sa-q-bypass", L::ShieldCheck, "Bypass 80%", cons_on).on_click(move |_, _, cx| {
+                                                d.child(status_chip("sa-q-bypass", L::ShieldCheck, t!("Pil koruma"), cons_on).on_click(move |_, _, cx| {
                                                     let target = !cons_on;
                                                     let v = v.clone();
                                                     cx.spawn(async move |cx| {
@@ -2308,7 +1614,7 @@ impl Render for SettingsAppView {
                                             .max_w(px(900.))
                                             .gap_2p5()
                                             .when(searching, |d| {
-                                                let count = search_cards.len();
+                                                let count = matched;
                                                 d.when(count == 0, |d| {
                                                     d.child(
                                                         div()
@@ -2319,7 +1625,7 @@ impl Render for SettingsAppView {
                                                             .border_color(p.border)
                                                             .text_sm()
                                                             .text_color(p.text_secondary)
-                                                            .child("No matching settings found. Try \"preset\", \"snow\", \"easybar\", \"80%\", \"power\", or \"startup\"."),
+                                                            .child(t!("Eşleşen ayar yok")),
                                                     )
                                                 })
                                                 .children(search_cards)
