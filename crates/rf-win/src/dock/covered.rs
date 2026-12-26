@@ -46,44 +46,67 @@ pub fn window_over(areas: &[Rect]) -> bool {
     walk.found
 }
 
-unsafe extern "system" fn each(h: HWND, lparam: LPARAM) -> BOOL {
-    // SAFETY: lparam is the address of the `Walk` of `window_over`, alive during EnumWindows; the calls only read.
+/// The visible frame of `h` when it is a program's task window (the module's words).
+unsafe fn task_frame(h: HWND, own_pid: u32) -> Option<Rect> {
+    // SAFETY: the calls only read
     unsafe {
-        let walk = &mut *(lparam.0 as *mut Walk<'_>);
         if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() {
-            return BOOL(1);
+            return None;
         }
         let ex = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
         if ex & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) != 0 || GetWindow(h, GW_OWNER).is_ok_and(|o| !o.is_invalid()) {
-            return BOOL(1);
+            return None;
         }
         let mut pid = 0u32;
         GetWindowThreadProcessId(h, Some(&mut pid));
-        if pid == walk.own_pid {
-            return BOOL(1);
+        if pid == own_pid {
+            return None;
         }
         let mut cloaked = 0u32;
         let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloaked as *mut u32 as *mut _, size_of::<u32>() as u32);
         if cloaked != 0 {
-            return BOOL(1);
+            return None;
         }
         let mut buf = [0u16; 64];
         let n = GetClassNameW(h, &mut buf) as usize;
         if is_desktop_class(&String::from_utf16_lossy(&buf[..n.min(buf.len())])) {
-            return BOOL(1);
+            return None;
         }
         let mut r = RECT::default();
-        if DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut RECT as *mut _, size_of::<RECT>() as u32).is_err() {
-            return BOOL(1);
-        }
-        let frame = Rect { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
-        if walk.areas.iter().any(|a| meets(frame, *a)) {
+        DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut RECT as *mut _, size_of::<RECT>() as u32).ok()?;
+        Some(Rect { left: r.left, top: r.top, right: r.right, bottom: r.bottom })
+    }
+}
+
+unsafe extern "system" fn each(h: HWND, lparam: LPARAM) -> BOOL {
+    // SAFETY: lparam is the address of the `Walk` of `window_over`, alive during EnumWindows
+    unsafe {
+        let walk = &mut *(lparam.0 as *mut Walk<'_>);
+        if task_frame(h, walk.own_pid).is_some_and(|frame| walk.areas.iter().any(|a| meets(frame, *a))) {
             walk.found = true;
             // (stops the walk)
             return BOOL(0);
         }
         BOOL(1)
     }
+}
+
+/// The frames of the other programs' task windows, the topmost first (EasySnip's window mode).
+pub fn task_window_frames() -> Vec<Rect> {
+    unsafe extern "system" fn keep(h: HWND, lparam: LPARAM) -> BOOL {
+        // SAFETY: lparam is the address of the list below, alive during EnumWindows
+        unsafe {
+            let list = &mut *(lparam.0 as *mut Vec<Rect>);
+            list.extend(task_frame(h, std::process::id()));
+        }
+        BOOL(1)
+    }
+    let mut list: Vec<Rect> = Vec::new();
+    // SAFETY: `list` outlives the walk, which calls back on this thread only
+    unsafe {
+        let _ = EnumWindows(Some(keep), LPARAM(&mut list as *mut Vec<Rect> as isize));
+    }
+    list
 }
 
 #[cfg(test)]

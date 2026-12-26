@@ -11,7 +11,7 @@ use gpui_kit::component::{Icon, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use rf_win::dock::layout::Rect;
-use rf_win::dock::snip_ocr::{self, CapturedScreen};
+use rf_win::dock::snip_ocr::{self, CapturedScreen, Mark};
 
 use super::host;
 
@@ -29,6 +29,36 @@ enum DragMode {
     Selected,
     /// The selection is pulled by an edge or a corner, or moved (`edges` 0): from where, and what it was then.
     Adjusting { edges: u8, from: (i32, i32), was: Area },
+    /// An arrow or a blurred place is being drawn on the selection.
+    Marking { from: (i32, i32) },
+}
+
+/// What a drag does besides choosing the area.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tool {
+    Area,
+    /// A click takes the window under the pointer.
+    Window,
+    Arrow,
+    Blur,
+}
+
+/// The window under `p`, as an area of a `(bw, bh)` picture; `frames` are in the picture's own pixels, the topmost first.
+fn window_at(frames: &[Rect], p: (i32, i32), (bw, bh): (i32, i32)) -> Option<Area> {
+    let f = frames.iter().find(|f| p.0 >= f.left && p.0 < f.right && p.1 >= f.top && p.1 < f.bottom)?;
+    snip_ocr::clamp_crop_rect(f.left, f.top, f.right, f.bottom, bw, bh)
+}
+
+/// The mark a drag from `a` to `b` leaves with `tool`; a click leaves none.
+fn mark_of(tool: Tool, a: (i32, i32), b: (i32, i32), thick: i32) -> Option<Mark> {
+    if (a.0 - b.0).abs() < 4 && (a.1 - b.1).abs() < 4 {
+        return None;
+    }
+    match tool {
+        Tool::Arrow => Some(Mark::Arrow { from: a, to: b, thick }),
+        Tool::Blur => Some(Mark::Blur { x: a.0.min(b.0), y: a.1.min(b.1), w: (a.0 - b.0).abs(), h: (a.1 - b.1).abs() }),
+        Tool::Area | Tool::Window => None,
+    }
 }
 
 /// A selection: `(x, y, width, height)` in device px of its monitor's picture.
@@ -96,6 +126,10 @@ struct SnipView {
     /// The pixel whose colour a click holds.
     held_px: Option<(i32, i32)>,
     ocr_busy: bool,
+    tool: Tool,
+    marks: Vec<Mark>,
+    /// The other programs' windows as they were when the picture was taken (its own pixels, topmost first).
+    frames: Vec<Rect>,
 }
 
 impl SnipView {
@@ -112,6 +146,12 @@ impl SnipView {
             pointing: false,
             held_px: None,
             ocr_busy: false,
+            tool: Tool::Area,
+            marks: Vec::new(),
+            frames: rf_win::dock::covered::task_window_frames()
+                .into_iter()
+                .map(|f| Rect { left: f.left - bounds.left, top: f.top - bounds.top, right: f.right - bounds.left, bottom: f.bottom - bounds.top })
+                .collect(),
         }
     }
 
@@ -137,6 +177,20 @@ impl SnipView {
         self.cap.pixel_hex_at(x, y).map_or_else(|| "#000000".into(), |c| c.0)
     }
 
+    /// The picture as it leaves: with the marks in it.
+    fn picture(&self) -> Arc<CapturedScreen> {
+        if self.marks.is_empty() { Arc::clone(&self.cap) } else { Arc::new(self.cap.marked(&self.marks)) }
+    }
+
+    fn use_tool(&mut self, tool: Tool, cx: &mut Context<Self>) {
+        self.tool = if self.tool == tool { Tool::Area } else { tool };
+        cx.notify();
+    }
+
+    fn thickness(&self) -> i32 {
+        (3.0 * self.scale).round() as i32
+    }
+
     fn copy_colour(&mut self, at: (i32, i32), window: &mut Window, cx: &mut Context<Self>) {
         if rf_win::sysstatus::clipboard::copy_text_to_clipboard(&self.colour_hex(at)) {
             super::osd::show(super::osd::OsdKind::Done(L::Sparkles, "EasySnip Color Copied", true));
@@ -148,7 +202,7 @@ impl SnipView {
 
     fn copy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((x, y, w, h)) = self.selected_rect() else { return };
-        if self.cap.copy_crop_to_clipboard(x, y, w, h) {
+        if self.picture().copy_crop_to_clipboard(x, y, w, h) {
             super::osd::show(super::osd::OsdKind::Done(L::Scissors, "EasySnip Copied", true));
         } else {
             super::osd::show(super::osd::OsdKind::Done(L::Scissors, "Copy Failed", false));
@@ -158,8 +212,8 @@ impl SnipView {
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((x, y, w, h)) = self.selected_rect() else { return };
+        let cap = self.picture();
         dismiss(window, cx);
-        let cap = Arc::clone(&self.cap);
         let out = screenshot_save_path();
         cx.to_async()
             .spawn(async move |cx| {
@@ -185,7 +239,15 @@ impl SnipView {
         let ks = &ev.keystroke;
         let ctrl = ks.modifiers.control;
         match ks.key.as_str() {
+            "escape" if self.tool != Tool::Area => self.use_tool(Tool::Area, cx),
             "escape" => dismiss(window, cx),
+            "w" if !ks.modifiers.alt && !ks.modifiers.platform && !ctrl => self.use_tool(Tool::Window, cx),
+            "a" if self.drag_mode == DragMode::Selected && !ctrl => self.use_tool(Tool::Arrow, cx),
+            "b" if self.drag_mode == DragMode::Selected && !ctrl => self.use_tool(Tool::Blur, cx),
+            "z" if ctrl => {
+                self.marks.pop();
+                cx.notify();
+            }
             "enter" => self.copy(window, cx),
             "c" if ctrl => self.copy(window, cx),
             "s" if ctrl => self.save(window, cx),
@@ -213,10 +275,30 @@ impl SnipView {
         });
         let pt = self.to_phys(ev.position);
         self.hover_px = pt;
+        if self.tool == Tool::Window {
+            if let Some((x, y, w, h)) = window_at(&self.frames, pt, (self.cap.width, self.cap.height)) {
+                (self.start_px, self.cur_px) = ((x, y), (x + w, y + h));
+                (self.drag_mode, self.tool) = (DragMode::Selected, Tool::Area);
+                self.marks.clear();
+            }
+            cx.notify();
+            return;
+        }
+        if matches!(self.tool, Tool::Arrow | Tool::Blur)
+            && self.drag_mode == DragMode::Selected
+            && self.selected_rect().is_some_and(|r| grab(r, pt, 0).is_some())
+        {
+            self.drag_mode = DragMode::Marking { from: pt };
+            cx.notify();
+            return;
+        }
         let held = self.selected_rect().filter(|_| self.drag_mode == DragMode::Selected).and_then(|r| Some((grab(r, pt, self.reach())?, r)));
         self.drag_mode = match held {
             Some((edges, was)) => DragMode::Adjusting { edges, from: pt, was },
             None => {
+                // a new area: what was drawn on the old one goes with it
+                self.marks.clear();
+                self.tool = Tool::Area;
                 (self.start_px, self.cur_px) = (pt, pt);
                 DragMode::Drawing
             }
@@ -237,7 +319,7 @@ impl SnipView {
             DragMode::Adjusting { edges, from, was } => {
                 (self.start_px, self.cur_px) = adjusted(was, edges, (pt.0 - from.0, pt.1 - from.1), (self.cap.width, self.cap.height));
             }
-            DragMode::None | DragMode::Selected => {}
+            DragMode::None | DragMode::Selected | DragMode::Marking { .. } => {}
         }
         cx.notify();
     }
@@ -253,6 +335,7 @@ impl SnipView {
                 }
             }
             DragMode::Adjusting { .. } => {}
+            DragMode::Marking { from } => self.marks.extend(mark_of(self.tool, from, pt, self.thickness())),
             DragMode::None | DragMode::Selected => return,
         }
         self.drag_mode = if self.selected_rect().is_some() { DragMode::Selected } else { DragMode::None };
@@ -267,6 +350,21 @@ impl SnipView {
                 cx.notify();
             }
         }
+    }
+
+    /// How a blurred place will look: its blocks in their mean colours (drawn for at most a couple of thousand blocks).
+    fn blurred(&self, x: i32, y: i32, w: i32, h: i32) -> Div {
+        let block = snip_ocr::BLUR_BLOCK.max(((w * h) as f32 / 2000.0).sqrt() as i32 + 1);
+        let s = self.scale;
+        let mut d = div().absolute().left(px(x as f32 / s)).top(px(y as f32 / s)).w(px(w as f32 / s)).h(px(h as f32 / s));
+        for by in (0..h).step_by(block as usize) {
+            for bx in (0..w).step_by(block as usize) {
+                let (bw, bh) = (block.min(w - bx), block.min(h - by));
+                let (r, g, b) = self.cap.mean(x + bx, y + by, bw, bh);
+                d = d.child(div().absolute().left(px(bx as f32 / s)).top(px(by as f32 / s)).w(px(bw as f32 / s)).h(px(bh as f32 / s)).bg(rgb((u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b))));
+            }
+        }
+        d
     }
 
     /// The pixels around the pointer, enlarged, with the colour of the middle one.
@@ -298,6 +396,27 @@ impl SnipView {
             .child(grid)
             .child(div().pt(px(3.0)).text_size(px(11.0)).text_center().text_color(rgb(0xF8FAFC)).child(self.colour_hex(self.hover_px)))
     }
+}
+
+/// An arrow's lines, drawn over the overlay as they will be drawn into the picture.
+fn arrow(strokes: [((i32, i32), (i32, i32)); 3], width: f32, scale: f32) -> impl IntoElement {
+    let (r, g, b) = snip_ocr::ARROW_RGB;
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let at = |p: (i32, i32)| bounds.origin + point(px(p.0 as f32 / scale), px(p.1 as f32 / scale));
+            for (a, z) in strokes {
+                let mut path = PathBuilder::stroke(px(width));
+                path.move_to(at(a));
+                path.line_to(at(z));
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, rgb((u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)));
+                }
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
 }
 
 fn screenshot_save_path() -> PathBuf {
@@ -391,15 +510,33 @@ impl Render for SnipView {
                         }))
                         .child("Copy Hex"),
                 )
-                .child(div().text_size(px(11.0)).text_color(rgba(0x9CA3AFFF)).child("Drag · click or C for colour · Esc")),
+                .child(div().text_size(px(11.0)).text_color(rgba(0x9CA3AFFF)).child(if self.tool == Tool::Window { "Click a window · Esc" } else { "Drag · W window · C colour · Esc" })),
         );
+
+        // the window a click would take
+        if self.tool == Tool::Window
+            && self.pointing
+            && let Some((x, y, w, h)) = window_at(&self.frames, self.hover_px, (self.cap.width, self.cap.height))
+        {
+            root = root.child(div().absolute().left(px(x as f32 / scale)).top(px(y as f32 / scale)).w(px(w as f32 / scale)).h(px(h as f32 / scale)).border_2().border_color(rgb(0xF8FAFC)).bg(rgba(0xFFFFFF14)));
+        }
+        // the marks, the one being drawn among them
+        let drawing = match self.drag_mode {
+            DragMode::Marking { from } => mark_of(self.tool, from, self.hover_px, self.thickness()),
+            _ => None,
+        };
+        for mark in self.marks.iter().copied().chain(drawing) {
+            root = root.child(match mark {
+                Mark::Blur { x, y, w, h } => self.blurred(x, y, w, h).into_any_element(),
+                Mark::Arrow { from, to, thick } => arrow(snip_ocr::arrow_strokes(from, to, thick), thick as f32 / scale, scale).into_any_element(),
+            });
+        }
 
         if let Some((sx, sy, sw, sh)) = sel {
             let lx = sx as f32 / scale;
             let ly = sy as f32 / scale;
             let lw = sw as f32 / scale;
             let lh = sh as f32 / scale;
-            let cap_ocr = Arc::clone(&self.cap);
             let ocr_busy = self.ocr_busy;
 
             let act_btn = |id: &'static str, icon: L, label: &'static str, primary: bool| {
@@ -420,7 +557,8 @@ impl Render for SnipView {
             };
 
             let bar_y = if ly + lh + 48.0 < h_lp { ly + lh + 10.0 } else { (ly - 44.0).max(16.0) };
-            let bar_x = (lx + lw - 318.0).max(16.0).min((w_lp - 328.0).max(16.0));
+            let bar_x = (lx + lw - 470.0).max(16.0).min((w_lp - 480.0).max(16.0));
+            let tool = self.tool;
             let corner_len = 12.0_f32.min(lw * 0.25).min(lh * 0.25).max(4.0);
             let corner_col = rgba(0xFFFFFFD8);
             let dims_top = if ly >= 26.0 { px(-24.0) } else { px(6.0) };
@@ -499,7 +637,7 @@ impl Render for SnipView {
                                     }
                                     me.ocr_busy = true;
                                     cx.notify();
-                                    let cap = Arc::clone(&cap_ocr);
+                                    let cap = me.picture();
                                     let this_snip = window.window_handle().window_id();
                                     cx.spawn(async move |_, cx| {
                                         let res = cx.background_executor().spawn(async move { cap.ocr_crop(sx, sy, sw, sh) }).await;
@@ -527,6 +665,14 @@ impl Render for SnipView {
                                     .detach();
                                 }),
                             ))
+                            .child(act_btn("snip-act-arrow", L::ArrowUpRight, "Arrow (A)", tool == Tool::Arrow).on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| {
+                                cx.stop_propagation();
+                                me.use_tool(Tool::Arrow, cx);
+                            })))
+                            .child(act_btn("snip-act-blur", L::EyeOff, "Blur (B)", tool == Tool::Blur).on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| {
+                                cx.stop_propagation();
+                                me.use_tool(Tool::Blur, cx);
+                            })))
                             .child(act_btn("snip-act-save", L::Download, "Save PNG", false).on_mouse_down(MouseButton::Left, cx.listener(|me, _, window, cx| {
                                 cx.stop_propagation();
                                 me.save(window, cx);
@@ -635,7 +781,17 @@ pub fn window_ids(cx: &App) -> Vec<WindowId> {
 
 #[cfg(test)]
 mod tests {
-    use super::{BOTTOM, LEFT, RIGHT, TOP, adjusted, grab};
+    use super::{BOTTOM, LEFT, RIGHT, Rect, TOP, Tool, adjusted, grab, mark_of, window_at};
+
+    #[test]
+    fn a_window_is_the_topmost_under_the_pointer_and_a_click_leaves_no_mark() {
+        let frames = [Rect { left: 50, top: 50, right: 150, bottom: 150 }, Rect { left: -20, top: 0, right: 400, bottom: 300 }];
+        assert_eq!(window_at(&frames, (60, 60), (200, 200)), Some((50, 50, 100, 100)));
+        assert_eq!(window_at(&frames, (10, 10), (200, 200)), Some((0, 0, 200, 200)), "cut to the screen");
+        assert_eq!(window_at(&frames[..1], (10, 10), (200, 200)), None);
+        assert!(mark_of(Tool::Arrow, (5, 5), (6, 6), 3).is_none());
+        assert!(mark_of(Tool::Blur, (30, 30), (10, 10), 3).is_some());
+    }
 
     #[test]
     fn a_selection_is_taken_by_its_edges_corners_or_middle() {

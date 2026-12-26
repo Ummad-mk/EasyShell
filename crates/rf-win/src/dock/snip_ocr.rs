@@ -30,6 +30,30 @@ pub struct CapturedScreen {
     pub bgra: Vec<u8>,
 }
 
+/// Something drawn on a snip before it is copied or saved, in the picture's own pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Mark {
+    Arrow { from: (i32, i32), to: (i32, i32), thick: i32 },
+    Blur { x: i32, y: i32, w: i32, h: i32 },
+}
+
+pub const ARROW_RGB: (u8, u8, u8) = (0xE5, 0x48, 0x4D);
+pub const BLUR_BLOCK: i32 = 12;
+
+/// The three lines of an arrow: the shaft, and the two of its head at 30 degrees.
+pub fn arrow_strokes(from: (i32, i32), to: (i32, i32), thick: i32) -> [((i32, i32), (i32, i32)); 3] {
+    let (dx, dy) = ((from.0 - to.0) as f32, (from.1 - to.1) as f32);
+    let len = dx.hypot(dy).max(1.0);
+    let head = (thick as f32 * 4.0).min(len);
+    let back = |turn: f32| {
+        let (sin, cos) = turn.sin_cos();
+        let (ux, uy) = (dx / len, dy / len);
+        (to.0 + ((ux * cos - uy * sin) * head).round() as i32, to.1 + ((ux * sin + uy * cos) * head).round() as i32)
+    };
+    let turn = std::f32::consts::FRAC_PI_6;
+    [(from, to), (to, back(turn)), (to, back(-turn))]
+}
+
 /// Normalizes and clamps `(x0, y0, x1, y1)` inside `(0, 0, bounds_w, bounds_h)` in capture-local coordinates.
 pub fn clamp_crop_rect(x0: i32, y0: i32, x1: i32, y1: i32, bounds_w: i32, bounds_h: i32) -> Option<(i32, i32, i32, i32)> {
     let left = x0.min(x1).clamp(0, bounds_w);
@@ -75,6 +99,75 @@ impl CapturedScreen {
             out.extend_from_slice(&self.bgra[off..off + row_bytes]);
         }
         Some(out)
+    }
+
+    /// The picture with the user's marks drawn into it (arrows) and its blurred places made unreadable.
+    pub fn marked(&self, marks: &[Mark]) -> CapturedScreen {
+        let mut out = CapturedScreen { origin_x: self.origin_x, origin_y: self.origin_y, width: self.width, height: self.height, bgra: self.bgra.clone() };
+        for mark in marks {
+            match *mark {
+                Mark::Blur { x, y, w, h } => out.blur(x, y, w, h),
+                Mark::Arrow { from, to, thick } => {
+                    for (a, b) in arrow_strokes(from, to, thick) {
+                        out.stroke(a, b, thick);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Each block of the area takes its mean colour: text in it cannot be read back.
+    fn blur(&mut self, x: i32, y: i32, w: i32, h: i32) {
+        let Some((x, y, w, h)) = clamp_crop_rect(x, y, x + w, y + h, self.width, self.height) else { return };
+        for by in (y..y + h).step_by(BLUR_BLOCK as usize) {
+            for bx in (x..x + w).step_by(BLUR_BLOCK as usize) {
+                let (r, g, b) = self.mean(bx, by, BLUR_BLOCK.min(x + w - bx), BLUR_BLOCK.min(y + h - by));
+                for py in by..(by + BLUR_BLOCK).min(y + h) {
+                    for px in bx..(bx + BLUR_BLOCK).min(x + w) {
+                        self.put(px, py, (r, g, b));
+                    }
+                }
+            }
+        }
+    }
+
+    /// The mean colour of an area (red, green, blue).
+    pub fn mean(&self, x: i32, y: i32, w: i32, h: i32) -> (u8, u8, u8) {
+        let (mut r, mut g, mut b, mut n) = (0u32, 0u32, 0u32, 0u32);
+        for py in y..y + h {
+            for px in x..x + w {
+                if let Some(c) = self.pixel_at(px, py) {
+                    (r, g, b, n) = (r + u32::from(c.0), g + u32::from(c.1), b + u32::from(c.2), n + 1);
+                }
+            }
+        }
+        let n = n.max(1);
+        ((r / n) as u8, (g / n) as u8, (b / n) as u8)
+    }
+
+    fn put(&mut self, x: i32, y: i32, (r, g, b): (u8, u8, u8)) {
+        if x >= 0 && y >= 0 && x < self.width && y < self.height {
+            let at = (y as usize * self.width as usize + x as usize) * 4;
+            if let Some(p) = self.bgra.get_mut(at..at + 3) {
+                p.copy_from_slice(&[b, g, r]);
+            }
+        }
+    }
+
+    fn stroke(&mut self, from: (i32, i32), to: (i32, i32), thick: i32) {
+        let steps = (to.0 - from.0).abs().max((to.1 - from.1).abs()).max(1);
+        let half = thick / 2;
+        for i in 0..=steps {
+            let (cx, cy) = (from.0 + (to.0 - from.0) * i / steps, from.1 + (to.1 - from.1) * i / steps);
+            for dy in -half..=half {
+                for dx in -half..=half {
+                    if dx * dx + dy * dy <= half * half {
+                        self.put(cx + dx, cy + dy, ARROW_RGB);
+                    }
+                }
+            }
+        }
     }
 
     /// Copies the cropped region onto Windows clipboard as `CF_DIB` so users can paste directly into apps.
@@ -250,5 +343,25 @@ mod tests {
         assert_eq!(cap.pixel_hex_at(9, 1), None);
         assert_eq!(clamp_crop_rect(200, 180, 100, 50, 1920, 1080), Some((100, 50, 100, 130)));
         assert_eq!(clamp_crop_rect(10, 10, 11, 11, 1920, 1080), None);
+    }
+}
+
+#[cfg(test)]
+mod mark_tests {
+    use super::{ARROW_RGB, CapturedScreen, Mark, arrow_strokes};
+
+    #[test]
+    fn a_blur_mixes_its_block_and_an_arrow_is_drawn() {
+        // a picture of 40x40, black and white stripes one pixel wide
+        let bgra = (0..40 * 40).flat_map(|i| if i % 2 == 0 { [0, 0, 0, 255] } else { [255, 255, 255, 255] }).collect();
+        let cap = CapturedScreen { origin_x: 0, origin_y: 0, width: 40, height: 40, bgra };
+        let out = cap.marked(&[Mark::Blur { x: 0, y: 0, w: 12, h: 12 }]);
+        assert_eq!(out.pixel_at(0, 0), out.pixel_at(1, 0), "one colour in the block");
+        assert_eq!(out.pixel_at(20, 20), cap.pixel_at(20, 20), "the rest is as it was");
+        let out = cap.marked(&[Mark::Arrow { from: (2, 30), to: (30, 30), thick: 3 }]);
+        assert_eq!(out.pixel_at(15, 30), Some(ARROW_RGB));
+        let [shaft, one, other] = arrow_strokes((0, 0), (100, 0), 3);
+        assert_eq!(shaft, ((0, 0), (100, 0)));
+        assert!(one.1.0 < 100 && other.1.0 < 100 && one.1.1 == -other.1.1);
     }
 }
