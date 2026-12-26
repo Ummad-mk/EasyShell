@@ -6,7 +6,7 @@
 //! implements them for Windows:
 //! - the waker sets a "frame wanted" flag and wakes the vsync thread,
 //! - the vsync thread only invalidates windows when a frame is wanted,
-//! - after ~1 s without demand it stops waiting on vsync and parks (waking every 250 ms to keep
+//! - after a few frames without demand (EasyShell: was ~1 s) it stops waiting on vsync and parks (waking every 250 ms to keep
 //!   servicing device-lost checks and hybrid-renderer switches).
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -66,7 +66,8 @@ pub(crate) fn idle() -> bool {
         return false;
     }
     match *LAST_DEMAND.lock().unwrap() {
-        Some(t) => t.elapsed() > Duration::from_millis(1000) && !WANTED.load(Ordering::Acquire),
+        // EasyShell: three frames at 60 Hz. A request wakes the parked thread at once, so nothing waits for it.
+        Some(t) => t.elapsed() > Duration::from_millis(50) && !WANTED.load(Ordering::Acquire),
         None => false,
     }
 }

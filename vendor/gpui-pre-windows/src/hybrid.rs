@@ -523,10 +523,9 @@ fn monitor_main() {
         log::info!("renderer switch requested: CPU -> GPU (fast start: the hardware device as soon as it exists)");
         prewarm_and_offer(RendererBackend::Gpu);
     }
-    let mut gpu_counter = GpuCounter::open();
-    if gpu_counter.is_none() {
-        log::warn!("GPU utilization counter unavailable; auto mode relies on frame times only");
-    }
+    // EasyShell: the GPU's load is of use to the automatic choice and the frame log only; otherwise the counter stays closed.
+    let mut gpu_counter: Option<GpuCounter> = None;
+    let mut gpu_counter_missing = false;
     let mut cpu = CpuSampler::new();
     let flip_every = std::env::var("RUSTYFILES_RENDERER_FLIP_SECS")
         .ok()
@@ -553,6 +552,15 @@ fn monitor_main() {
         std::thread::sleep(TICK);
         let now = Instant::now();
 
+        if !(frame_log || RendererMode::from_u8(MODE.load(Ordering::Relaxed)) == RendererMode::Auto) {
+            gpu_counter = None;
+        } else if gpu_counter.is_none() && !gpu_counter_missing {
+            gpu_counter = GpuCounter::open();
+            gpu_counter_missing = gpu_counter.is_none();
+            if gpu_counter_missing {
+                log::warn!("GPU utilization counter unavailable; auto mode relies on frame times only");
+            }
+        }
         let gpu = gpu_counter.as_mut().and_then(GpuCounter::sample);
         let cpu_pct = cpu.sample();
         GPU_X10.store(gpu.map_or(u32::MAX, |g| (g * 10.0) as u32), Ordering::Relaxed);

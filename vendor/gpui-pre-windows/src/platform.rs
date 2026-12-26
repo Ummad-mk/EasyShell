@@ -527,7 +527,11 @@ impl WindowsPlatform {
                             &all_windows,
                             &text_system,
                         ) {
-                            panic!("Device lost: {err}");
+                            // EasyShell: a driver that is still resetting is waited for; this ended the program.
+                            log::error!("graphics device lost, trying again: {err:#}");
+                            invalidate_devices.store(true, Ordering::Release);
+                            std::thread::sleep(std::time::Duration::from_secs(1));
+                            continue;
                         }
                     }
                     // Hybrid renderer: a pre-warmed device of the other backend is ready.
@@ -1402,10 +1406,11 @@ impl WindowsPlatformInner {
             return false;
         };
         let mut lock = all_windows.write();
-        let index = lock
-            .iter()
-            .position(|handle| handle.as_raw() == target_window)
-            .unwrap();
+        // EasyShell: a close asked for twice, or for a window never listed, ended the program.
+        let Some(index) = lock.iter().position(|handle| handle.as_raw() == target_window) else {
+            log::warn!("close asked for a window that is not listed: {target_window:?}");
+            return false;
+        };
         lock.remove(index);
 
         lock.is_empty()

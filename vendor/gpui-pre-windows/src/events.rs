@@ -1714,7 +1714,12 @@ impl WindowsWindowInner {
             .borrow_mut()
             .handle_device_lost(&devices)
         {
-            panic!("Device lost: {err}");
+            // EasyShell: tried again by the vsync thread; this ended the program.
+            log::error!("graphics device lost, this window is not rebuilt yet: {err:#}");
+            self.state
+                .invalidate_devices
+                .store(true, std::sync::atomic::Ordering::Release);
+            return Some(0);
         }
         // Make sure the first `draw_window` after recovery (whether it comes
         // from the forced WM_GPUI_FORCE_UPDATE_WINDOW or a stray WM_PAINT in

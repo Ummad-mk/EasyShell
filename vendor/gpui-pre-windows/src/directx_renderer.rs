@@ -44,6 +44,8 @@ pub(crate) struct DirectXRenderer {
     globals: DirectXGlobalElements,
     pipelines: DirectXRenderPipelines,
     direct_composition: Option<DirectComposition>,
+    /// EasyShell: made with DirectComposition. Not asked of `direct_composition`, which is empty after a recovery that failed.
+    composes: bool,
     font_info: &'static FontInfo,
 
     width: u32,
@@ -204,6 +206,7 @@ impl DirectXRenderer {
             globals,
             pipelines,
             direct_composition,
+            composes: !disable_direct_composition,
             font_info: Self::get_font_info(),
             width: 1,
             height: 1,
@@ -366,7 +369,9 @@ impl DirectXRenderer {
     }
 
     fn handle_device_lost_impl(&mut self, directx_devices: &DirectXDevices) -> Result<()> {
-        let disable_direct_composition = self.direct_composition.is_none();
+        let disable_direct_composition = !self.composes;
+        // EasyShell: nothing is drawn until this has worked.
+        self.skip_draws = true;
 
         unsafe {
             #[cfg(debug_assertions)]
@@ -439,7 +444,7 @@ impl DirectXRenderer {
         scene: &Scene,
         background_appearance: WindowBackgroundAppearance,
     ) -> Result<()> {
-        if self.skip_draws {
+        if self.skip_draws || self.devices.is_none() || self.resources.is_none() {
             // skip drawing this frame, we just recovered from a device lost event
             // and so likely do not have the textures anymore that are required for drawing
             return Ok(());
