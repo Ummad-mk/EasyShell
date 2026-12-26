@@ -1,7 +1,8 @@
 # Progress against PLAN.md
 
-State on 2026-12-26, branch `claude'plan`, pushed to GitHub. [TESTING.md](TESTING.md) lists what to check on a real PC. Pull requests #22 and #23 merged it into `main` up to row 8.10
-(`a2cba06`). Everything after that commit is on the branch only.
+State on 2026-12-26, branch `claude'plan`, pushed to GitHub. [TESTING.md](TESTING.md) lists what to check on a real PC. Pull requests #22 to #24 merged all of the
+code (up to `98447f0`) into `main`, and the pre-release `v1.1.0-beta` was published from `main` the same day. Only the
+commits to these documents after `98447f0` are on the branch alone.
 
 **Nothing here has been run as a live shell.** Every change was compiled and, where the logic can be tested, covered by
 unit tests. The dock, the widgets, the pop-ups and the Hub have not been looked at on screen, and no real sleep and wake

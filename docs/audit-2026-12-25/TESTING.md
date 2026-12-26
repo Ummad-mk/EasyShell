@@ -1,6 +1,7 @@
 # Testing on a real PC
 
-For the `claude'plan` branch. Nothing on it has been run as a live shell: it was built and unit-tested only. What each
+For the `claude'plan` branch. `main` holds the same code, with the version set to 1.1.0-beta, so the same list fits the
+`v1.1.0-beta` release. None of it has been run as a live shell: it was built and unit-tested only. What each
 item covers is in [PLAN.md](PLAN.md), and the state of each row is in [PROGRESS.md](PROGRESS.md).
 
 EasyShell hides the Windows taskbar while it runs. Test on a second Windows account or a spare PC if you can.
