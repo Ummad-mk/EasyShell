@@ -2979,6 +2979,8 @@ mod tests {
     #[test]
     fn a_window_behind_another_is_held_to_its_own_rate_and_the_loop_wakes_for_it() {
         let mut e = idle_engine(CaptureMode::Session);
+        // (the engine reads the PC's own power source; the rate checked here is the one on mains)
+        e.power = Power::Mains;
         e.last_activity = Instant::now();
         let mut behind = settled_window(1, geo_at(0, 0, 400, 300, 1));
         behind.care = Care::Behind;
