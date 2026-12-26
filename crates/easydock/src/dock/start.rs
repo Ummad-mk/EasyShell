@@ -953,6 +953,15 @@ impl StartView {
                 super::actions::open_in_explorer(std::path::Path::new("shell:MyComputerFolder"), false);
                 self.finish(cx);
             }
+            // (the panel goes first: the windows are moved and counted without it)
+            Act::SaveLayout => {
+                self.finish(cx);
+                super::window_layout::save(cx);
+            }
+            Act::RestoreLayout => {
+                self.finish(cx);
+                super::window_layout::restore(cx);
+            }
             // (the power menu takes this menu's place; the panel stays)
             Act::Power => {
                 self.power_hi = 0;

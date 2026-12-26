@@ -21108,5 +21108,41 @@
   "key": "Yalnız düğmeye basınca GitHub'a bakar",
   "tr": "Yalnız düğmeye basınca GitHub'a bakar",
   "en": "Asks GitHub only when you press the button"
+ },
+ {
+  "id": "8fee09b5",
+  "key": "Pencere düzenini kaydet",
+  "tr": "Pencere düzenini kaydet",
+  "en": "Save window layout"
+ },
+ {
+  "id": "464d66b2",
+  "key": "Pencere düzenini geri yükle",
+  "tr": "Pencere düzenini geri yükle",
+  "en": "Restore window layout"
+ },
+ {
+  "id": "84a3da3c",
+  "key": "Pencere düzeni kaydedildi",
+  "tr": "Pencere düzeni kaydedildi",
+  "en": "Window layout saved"
+ },
+ {
+  "id": "baa6f13f",
+  "key": "Pencere düzeni kaydedilemedi",
+  "tr": "Pencere düzeni kaydedilemedi",
+  "en": "The window layout could not be saved"
+ },
+ {
+  "id": "9cf046fc",
+  "key": "Pencere düzeni geri yüklendi",
+  "tr": "Pencere düzeni geri yüklendi",
+  "en": "Window layout restored"
+ },
+ {
+  "id": "b8281bfa",
+  "key": "Bu ekranlar için kayıtlı düzen yok",
+  "tr": "Bu ekranlar için kayıtlı düzen yok",
+  "en": "No saved layout for these screens"
  }
 ]

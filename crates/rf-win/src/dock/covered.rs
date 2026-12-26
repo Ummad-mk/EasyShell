@@ -93,18 +93,23 @@ unsafe extern "system" fn each(h: HWND, lparam: LPARAM) -> BOOL {
 
 /// The frames of the other programs' task windows, the topmost first (EasySnip's window mode).
 pub fn task_window_frames() -> Vec<Rect> {
+    task_windows().into_iter().map(|w| w.1).collect()
+}
+
+/// The other programs' task windows (handle, visible frame), the topmost first.
+pub fn task_windows() -> Vec<(isize, Rect)> {
     unsafe extern "system" fn keep(h: HWND, lparam: LPARAM) -> BOOL {
         // SAFETY: lparam is the address of the list below, alive during EnumWindows
         unsafe {
-            let list = &mut *(lparam.0 as *mut Vec<Rect>);
-            list.extend(task_frame(h, std::process::id()));
+            let list = &mut *(lparam.0 as *mut Vec<(isize, Rect)>);
+            list.extend(task_frame(h, std::process::id()).map(|r| (h.0 as isize, r)));
         }
         BOOL(1)
     }
-    let mut list: Vec<Rect> = Vec::new();
+    let mut list: Vec<(isize, Rect)> = Vec::new();
     // SAFETY: `list` outlives the walk, which calls back on this thread only
     unsafe {
-        let _ = EnumWindows(Some(keep), LPARAM(&mut list as *mut Vec<Rect> as isize));
+        let _ = EnumWindows(Some(keep), LPARAM(&mut list as *mut Vec<(isize, Rect)> as isize));
     }
     list
 }

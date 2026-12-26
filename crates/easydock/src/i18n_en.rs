@@ -3504,4 +3504,10 @@ pub const EN: &[(&str, &str)] = &[
     ("Ayarları taşı", "Move your settings"),
     ("Ayarları dosyaya yaz veya dosyadan al. Takvim bağlantısı dosyaya yazılmaz.", "Write the settings to a file or read them from one. The calendar link is not written."),
     ("Yalnız düğmeye basınca GitHub'a bakar", "Asks GitHub only when you press the button"),
+    ("Pencere düzenini kaydet", "Save window layout"),
+    ("Pencere düzenini geri yükle", "Restore window layout"),
+    ("Pencere düzeni kaydedildi", "Window layout saved"),
+    ("Pencere düzeni kaydedilemedi", "The window layout could not be saved"),
+    ("Pencere düzeni geri yüklendi", "Window layout restored"),
+    ("Bu ekranlar için kayıtlı düzen yok", "No saved layout for these screens"),
 ];

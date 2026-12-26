@@ -112,6 +112,7 @@ mod tray_source;
 mod tray_strip;
 mod tray_tip;
 mod weather_state;
+mod window_layout;
 mod weather_text;
 mod widgets;
 mod mac_widgets;
