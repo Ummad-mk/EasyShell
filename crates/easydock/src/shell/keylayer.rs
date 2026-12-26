@@ -490,7 +490,7 @@ fn beat_once(cx: &mut App) -> bool {
         return false;
     }
     let fullscreen = windows_switcher_takes_full_screen(crate::dock::is_fullscreen(cx), super::live::current());
-    if rf_win::power_lifecycle::is_suspended() || rf_win::power_lifecycle::in_wake_window(4_000) {
+    if rf_win::power_lifecycle::is_suspended() || rf_win::power_lifecycle::in_wake_window(rf_win::power_lifecycle::Wake::Keys.ms()) {
         cx.global_mut::<KeysHost>().service.reset_beat_for_sleep(fullscreen);
         return true;
     }

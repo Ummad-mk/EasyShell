@@ -311,7 +311,7 @@ impl NotifView {
                 let Some((emp_dark, cities, need_sec, need)) = req else {
                     break;
                 };
-                if (!need_sec || tick % 3 == 0) && !rf_win::power_lifecycle::in_wake_window(2_500) {
+                if (!need_sec || tick % 3 == 0) && !rf_win::power_lifecycle::in_wake_window(rf_win::power_lifecycle::Wake::Widgets.ms()) {
                     let (dark, bg) = cx
                         .background_executor()
                         .spawn(async move {

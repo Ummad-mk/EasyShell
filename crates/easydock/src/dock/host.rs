@@ -2182,36 +2182,10 @@ fn apply_home_reserve(cx: &mut App) {
 fn on_system_event(ev: SystemEvent, cx: &mut App) {
     match ev {
         SystemEvent::LayoutChanged => {
-            refresh_hide_flag(cx);
-            let scale = cx.try_global::<Host>().and_then(|h| h.area()).map_or(1.0, |(m, _)| m.scale());
-            let scale_changed = cx.try_global::<Env>().is_none_or(|e| (e.scale - scale).abs() > 0.001);
-            publish_env(scale, cx);
-            if scale_changed {
-                // the reserved band is in device px
-                apply_reserve(cx);
-                // and so are the icons: they were asked for at the old scale's pixels (kept on show until the new arrive)
-                if let Some(middle) = cx.try_global::<Host>().and_then(|h| h.home().middle.clone()) {
-                    middle.update(cx, |v, cx| v.size_changed(cx));
-                }
+            // (just after a wake, Windows reports its displays one by one: the wake's own pass, not far off, takes them together)
+            if !WAKE_PASS_DUE.load(std::sync::atomic::Ordering::Acquire) {
+                layout_pass(cx);
             }
-            // the other monitors' docks: opened for a monitor that came, closed for one that went, placed again for one that changed
-            let moved = sync_docks(cx);
-            // the islands move; a panel that is open would be left where they were - the panel of a dock that moved, that is: a change of
-            // another monitor does not move the island a panel on this monitor grew from
-            let home_moved = host_mut(cx).is_none_or(|h| {
-                let now = rf_win::dock::primary_monitor();
-                std::mem::replace(&mut h.last_primary, now) != now
-            });
-            if panel_is_hit(active(cx), home_moved, &moved) {
-                super::panel::close(rf_win::dock::panel::CloseCause::LayoutChanged, cx);
-            }
-            // the tray strip's room is a quarter of the new work area
-            super::tray_strip::layout_changed(cx);
-            request_layout(cx);
-            // the desktop's windows follow the monitors, once they have been quiet (see shell::cover)
-            crate::shell::cover::layout_changed(cx);
-            // the work areas the host sets itself with no shell follow the bands and the monitors (see shell::live)
-            crate::shell::live::layout_changed(cx);
         }
         SystemEvent::ThemeChanged => {
             let scale = cx.try_global::<Env>().map_or(1.0, |e| e.scale);
@@ -2245,23 +2219,23 @@ fn on_system_event(ev: SystemEvent, cx: &mut App) {
             static RESUME_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
             let resume_seq = RESUME_GEN.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
             log::info!("dock: OS wake received — scheduling staggered recovery");
-            // Stage 1 (800 ms): light monitor/work-area/clock resync after display driver finishes waking.
+            WAKE_PASS_DUE.store(true, std::sync::atomic::Ordering::Release);
+            // Stage 1: the one layout pass, when the display driver has finished waking (`Wake`).
             cx.spawn(async move |cx| {
-                cx.background_executor().timer(Duration::from_millis(800)).await;
+                use rf_win::power_lifecycle::Wake;
+                cx.background_executor().timer(Duration::from_millis(Wake::Layout.ms())).await;
                 if RESUME_GEN.load(std::sync::atomic::Ordering::Acquire) != resume_seq || rf_win::power_lifecycle::is_suspended() {
                     return;
                 }
                 let _ = cx.update(|cx| {
-                    refresh_hide_flag(cx);
-                    let _ = sync_docks(cx);
-                    request_layout(cx);
+                    WAKE_PASS_DUE.store(false, std::sync::atomic::Ordering::Release);
+                    layout_pass(cx);
                     for right in right_islands(cx) {
                         right.update(cx, |v, cx| v.refresh_clock(cx));
                     }
-                    crate::shell::cover::layout_changed(cx);
                 });
-                // Stage 2 (1800 ms total): gently reattach glass after Explorer/DWM post-wake spike has cleared.
-                cx.background_executor().timer(Duration::from_millis(1000)).await;
+                // Stage 2: the glass comes back after Explorer's and the compositor's own rush.
+                cx.background_executor().timer(Duration::from_millis(Wake::Glass.ms() - Wake::Layout.ms())).await;
                 if RESUME_GEN.load(std::sync::atomic::Ordering::Acquire) != resume_seq || rf_win::power_lifecycle::is_suspended() {
                     return;
                 }
@@ -2280,6 +2254,44 @@ fn on_system_event(ev: SystemEvent, cx: &mut App) {
             .detach();
         }
     }
+}
+
+/// Set from a wake until its layout pass has run: display changes reported meanwhile are left to that pass. (A wake that is cut
+/// short by another sleep leaves it set, and the next wake's pass clears it.)
+static WAKE_PASS_DUE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The docks brought in line with the monitors as they are now.
+fn layout_pass(cx: &mut App) {
+    refresh_hide_flag(cx);
+    let scale = cx.try_global::<Host>().and_then(|h| h.area()).map_or(1.0, |(m, _)| m.scale());
+    let scale_changed = cx.try_global::<Env>().is_none_or(|e| (e.scale - scale).abs() > 0.001);
+    publish_env(scale, cx);
+    if scale_changed {
+        // the reserved band is in device px
+        apply_reserve(cx);
+        // and so are the icons: they were asked for at the old scale's pixels (kept on show until the new arrive)
+        if let Some(middle) = cx.try_global::<Host>().and_then(|h| h.home().middle.clone()) {
+            middle.update(cx, |v, cx| v.size_changed(cx));
+        }
+    }
+    // the other monitors' docks: opened for a monitor that came, closed for one that went, placed again for one that changed
+    let moved = sync_docks(cx);
+    // the islands move; a panel that is open would be left where they were - the panel of a dock that moved, that is: a change of
+    // another monitor does not move the island a panel on this monitor grew from
+    let home_moved = host_mut(cx).is_none_or(|h| {
+        let now = rf_win::dock::primary_monitor();
+        std::mem::replace(&mut h.last_primary, now) != now
+    });
+    if panel_is_hit(active(cx), home_moved, &moved) {
+        super::panel::close(rf_win::dock::panel::CloseCause::LayoutChanged, cx);
+    }
+    // the tray strip's room is a quarter of the new work area
+    super::tray_strip::layout_changed(cx);
+    request_layout(cx);
+    // the desktop's windows follow the monitors, once they have been quiet (see shell::cover)
+    crate::shell::cover::layout_changed(cx);
+    // the work areas the host sets itself with no shell follow the bands and the monitors (see shell::live)
+    crate::shell::live::layout_changed(cx);
 }
 
 // ---------------------------------------------------------------- the other monitors' docks
@@ -3996,7 +4008,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
     // the glass of each island: looked at often until it runs, then now and then (a glass lost later is noticed)
     cx.spawn(async move |cx| {
         loop {
-            if rf_win::power_lifecycle::is_suspended() || rf_win::power_lifecycle::in_wake_window(1_500) {
+            if rf_win::power_lifecycle::is_suspended() || rf_win::power_lifecycle::in_wake_window(rf_win::power_lifecycle::Wake::Glass.ms()) {
                 rf_win::power_lifecycle::resumed().await;
                 cx.background_executor().timer(Duration::from_millis(500)).await;
                 continue;
@@ -4031,7 +4043,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         let mut wait = TONE_EVERY;
         loop {
             cx.background_executor().timer(wait).await;
-            if rf_win::power_lifecycle::is_suspended() || rf_win::power_lifecycle::in_wake_window(700) {
+            if rf_win::power_lifecycle::is_suspended() || rf_win::power_lifecycle::in_wake_window(rf_win::power_lifecycle::Wake::Tone.ms()) {
                 rf_win::power_lifecycle::resumed().await;
                 wait = Duration::from_millis(500);
                 continue;

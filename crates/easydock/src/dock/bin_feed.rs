@@ -42,7 +42,7 @@ pub(super) fn start(cx: &mut App) {
     let tick = cx.spawn(async move |cx| {
         loop {
             cx.background_executor().timer(RECHECK_EVERY).await;
-            if rf_win::power_lifecycle::is_suspended() || rf_win::power_lifecycle::in_wake_window(2_500) {
+            if rf_win::power_lifecycle::is_suspended() || rf_win::power_lifecycle::in_wake_window(rf_win::power_lifecycle::Wake::Places.ms()) {
                 continue;
             }
             if slow.unbounded_send(()).is_err() {
@@ -53,7 +53,7 @@ pub(super) fn start(cx: &mut App) {
     let feed = cx.spawn(async move |cx| {
         let mut watches: Vec<(PathBuf, rf_win::watch::DirWatch)> = Vec::new();
         loop {
-            if !rf_win::power_lifecycle::is_suspended() && !rf_win::power_lifecycle::in_wake_window(2_500) {
+            if !rf_win::power_lifecycle::is_suspended() && !rf_win::power_lifecycle::in_wake_window(rf_win::power_lifecycle::Wake::Places.ms()) {
                 let (dirs, full) = cx
                     .background_executor()
                     .spawn(async move {

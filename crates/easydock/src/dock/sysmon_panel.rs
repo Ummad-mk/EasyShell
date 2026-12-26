@@ -461,7 +461,7 @@ fn show(mon: MonId, select_tab: Option<Tab>, cx: &mut App) {
                     cx.background_executor().timer(REFRESH_EVERY).await;
                 }
                 first = false;
-                if rf_win::power_lifecycle::is_suspended() || rf_win::power_lifecycle::in_wake_window(1_500) {
+                if rf_win::power_lifecycle::is_suspended() || rf_win::power_lifecycle::in_wake_window(rf_win::power_lifecycle::Wake::Meters.ms()) {
                     continue;
                 }
                 let still_open = cx.update(|cx| cx.try_global::<SysMonHost>().is_some_and(|s| s.shown));

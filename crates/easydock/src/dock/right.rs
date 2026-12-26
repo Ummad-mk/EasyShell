@@ -130,7 +130,7 @@ impl RightIsland {
             cx.spawn(async move |this, cx| {
                 loop {
                     rf_win::power_lifecycle::resumed().await;
-                    if !rf_win::power_lifecycle::in_wake_window(2_500) {
+                    if !rf_win::power_lifecycle::in_wake_window(rf_win::power_lifecycle::Wake::Bar.ms()) {
                         let drives = cx.background_executor().spawn(async { super::eject_view::read_drives() }).await;
                         if this.update(cx, |me, cx| me.set_drives(drives, cx)).is_err() {
                             break;
@@ -156,7 +156,7 @@ impl RightIsland {
                         .spawn(async move {
                             let (began, mut empty) = (std::time::Instant::now(), 0);
                             loop {
-                                if rf_win::power_lifecycle::is_suspended() || rf_win::power_lifecycle::in_wake_window(2_500) {
+                                if rf_win::power_lifecycle::is_suspended() || rf_win::power_lifecycle::in_wake_window(rf_win::power_lifecycle::Wake::Bar.ms()) {
                                     rf_win::power_lifecycle::resumed().await;
                                     timers.timer(Duration::from_secs(1)).await;
                                     continue;

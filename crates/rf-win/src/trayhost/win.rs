@@ -650,7 +650,7 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             let bytes: &[u8] = if cb == 0 || ptr.is_null() { &[] } else { unsafe { std::slice::from_raw_parts(ptr, cb) } };
             let answer = core.on_copydata(dw_data, bytes, Raw { msg, wparam: wp.0, lparam: lp.0 });
             // Avoid synchronous z-order thrashing with Explorer on every WM_COPYDATA while asleep or during the wake burst.
-            if !crate::power_lifecycle::is_suspended() && !crate::power_lifecycle::in_wake_window(8_000) {
+            if !crate::power_lifecycle::is_suspended() && !crate::power_lifecycle::in_wake_window(crate::power_lifecycle::Wake::Tray.ms()) {
                 let raised = LIFE.with(|l| l.try_borrow_mut().ok().and_then(|mut g| g.as_mut().map(|life| life.keep_first()))).unwrap_or(false);
                 if raised {
                     bump(&core.shared.counters.raised);

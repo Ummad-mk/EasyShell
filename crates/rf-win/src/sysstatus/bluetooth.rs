@@ -153,7 +153,7 @@ pub fn subscribe(callback: impl Fn(&BluetoothSnapshot) + Send + Sync + 'static) 
                 Ok(msg) => msg,
                 // (music or voice can come or go with no word from the connection watchers: look again; the same reading is not told)
                 Err(RecvTimeoutError::Timeout) => {
-                    if !crate::power_lifecycle::is_suspended() && !crate::power_lifecycle::in_wake_window(2_500) {
+                    if !crate::power_lifecycle::is_suspended() && !crate::power_lifecycle::in_wake_window(crate::power_lifecycle::Wake::Places.ms()) {
                         tell(read());
                     }
                     continue;

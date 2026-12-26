@@ -224,7 +224,7 @@ fn capture_loop(out: &Arc<Mutex<[f32; NUM_BANDS]>>, stop: &AtomicBool, has_signa
     let mut raw = [0.0f32; NUM_BANDS];
 
     while !stop.load(Ordering::Relaxed) {
-        if crate::power_lifecycle::is_suspended() || crate::power_lifecycle::in_wake_window(1_500) {
+        if crate::power_lifecycle::is_suspended() || crate::power_lifecycle::in_wake_window(crate::power_lifecycle::Wake::Meters.ms()) {
             has_signal.store(false, Ordering::Relaxed);
             crate::power_lifecycle::wait_while_suspended(Duration::from_millis(500));
             continue;

@@ -1427,7 +1427,7 @@ impl Sampler {
 
     /// Samples only the telemetry subsystems enabled by `mask`, skipping unused PDH/DXGI/NVMe/IOCTL/proc walks.
     pub fn sample_masked(&mut self, mask: SampleMask) -> Snapshot {
-        if crate::power_lifecycle::is_suspended() || crate::power_lifecycle::in_wake_window(1_500) {
+        if crate::power_lifecycle::is_suspended() || crate::power_lifecycle::in_wake_window(crate::power_lifecycle::Wake::Meters.ms()) {
             return self.last_snapshot.clone();
         }
         let want_dgpu = mask.want_dgpu;

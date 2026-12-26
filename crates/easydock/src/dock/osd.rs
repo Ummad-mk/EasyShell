@@ -686,7 +686,7 @@ pub(super) fn start(cx: &mut App) {
                 }
             }
             while wake_rx.try_recv().is_ok() {}
-            if rf_win::power_lifecycle::is_suspended() || rf_win::power_lifecycle::in_wake_window(1_200) {
+            if rf_win::power_lifecycle::is_suspended() || rf_win::power_lifecycle::in_wake_window(rf_win::power_lifecycle::Wake::Volume.ms()) {
                 rf_win::power_lifecycle::resumed().await;
                 // (a visible pill past its time has nothing else to wait for: without this wait the loop took a whole core)
                 cx.background_executor().timer(Duration::from_millis(250)).await;
