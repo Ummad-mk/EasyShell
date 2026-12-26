@@ -20988,5 +20988,29 @@
   "key": "Son değişiklik kaydedilemedi. AppData içindeki EasyDock klasörünün salt okunur olmadığını denetleyin; sonraki değişiklikte yeniden denenir.",
   "tr": "Son değişiklik kaydedilemedi. AppData içindeki EasyDock klasörünün salt okunur olmadığını denetleyin; sonraki değişiklikte yeniden denenir.",
   "en": "The last change could not be saved. Check that the EasyDock folder in AppData is not read-only; it is tried again with your next change."
+ },
+ {
+  "id": "000f3472",
+  "key": "Pildeyken verimlilik",
+  "tr": "Pildeyken verimlilik",
+  "en": "Efficiency on battery"
+ },
+ {
+  "id": "834bc97d",
+  "key": "Pilde güç modu verimliliğe geçer, prizde geri döner",
+  "tr": "Pilde güç modu verimliliğe geçer, prizde geri döner",
+  "en": "On battery the power mode goes to efficiency, and back on mains"
+ },
+ {
+  "id": "069cdd1a",
+  "key": "Çubukta sıradaki toplantı",
+  "tr": "Çubukta sıradaki toplantı",
+  "en": "Next meeting on the bar"
+ },
+ {
+  "id": "8b4c022e",
+  "key": "Bir saat içinde başlayan etkinlik tarihin yerinde görünür",
+  "tr": "Bir saat içinde başlayan etkinlik tarihin yerinde görünür",
+  "en": "An event within the hour takes the date's place"
  }
 ]

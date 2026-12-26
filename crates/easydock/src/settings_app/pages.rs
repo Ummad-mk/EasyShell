@@ -382,6 +382,7 @@ pub(super) fn rows() -> Vec<Row> {
         row(C::BarAndDock, "sa-pill-height", L::SlidersHorizontal, t!("Hap yüksekliği"), t!("Üstteki hapın boştaki yüksekliği"), Block(|c, cx| slider!(c, cx, 17, SlidersHorizontal, t!("Hap yüksekliği"), t!("Üstteki hapın boştaki yüksekliği"), format!("{} px", c.s.dock_top_pill.idle_height.round()), 24, 2, 12, dock_top_pill.idle_height))),
         row(C::BarAndDock, "sa-clk-sec", L::Clock, t!("Saniyeyi göster"), "", Switch(|s| s.dock_clock_seconds, |st, v| st.dock_clock_seconds = v)),
         row(C::BarAndDock, "sa-idle-sysmon", L::Gauge, t!("Boştaki hapta EasyStats"), "", Switch(|s| s.dock_top_pill.show_sysmon_in_idle, |st, v| st.dock_top_pill.show_sysmon_in_idle = v)),
+        row(C::BarAndDock, "sa-next-event", L::Calendar, t!("Çubukta sıradaki toplantı"), t!("Bir saat içinde başlayan etkinlik tarihin yerinde görünür"), Switch(|s| s.dock_bar_next_event, |st, v| st.dock_bar_next_event = v)),
         row(C::BarAndDock, "sa-show-desk", L::Monitor, t!("Masaüstünü göster şeridi"), t!("Çubuğun ucunda tıklama alanı"), Switch(|s| s.dock_show_desktop, |st, v| st.dock_show_desktop = v)),
         // ------------------------------------------------------------- Dock and edge panel
         row(C::Dock, "sa-dock-size", L::Maximize2, t!("Dock boyutu"), t!("Simgeler ve aralıklar, %50 ile %150 arası"), Control(|c, cx| crate::dock::size_slider::control(c.p, c.s, cx))),
@@ -453,6 +454,7 @@ pub(super) fn rows() -> Vec<Row> {
         row(C::Power, "sa-bar-pwr-toggle", L::Zap, t!("Çubukta güç düğmesi"), t!("Dengeli ve performans arasında tek tık"), Switch(|s| s.dock_top_pill.bar_show_power_cycler, |st, v| st.dock_top_pill.bar_show_power_cycler = v)),
         row(C::Power, "sa-conservation", L::ShieldCheck, t!("Pil koruma (%80)"), t!("Prizdeyken şarjı yaklaşık %80'de tutar (Lenovo)"), Control(|c, _| conservation_control(c, false))),
         row(C::Power, "sa-rapid", L::Zap, t!("Hızlı şarj"), t!("Pil koruma kapalıyken daha hızlı doldurur (Lenovo)"), Control(|c, _| conservation_control(c, true))),
+        row(C::Power, "sa-auto-battery", L::BatteryCharging, t!("Pildeyken verimlilik"), t!("Pilde güç modu verimliliğe geçer, prizde geri döner"), Switch(|s| s.dock_auto_battery, |st, v| st.dock_auto_battery = v)),
         row(C::Power, "sa-easyawake", L::Coffee, t!("EasyAwake (uyanık tut)"), t!("Açıkken bilgisayar uyumaz, ekran kapanmaz"), Control(|c, _| {
             let awake = rf_win::sysstatus::toggles::awake_anywhere();
             switch("sa-easyawake", c.p, awake, move |_, cx| {

@@ -2312,6 +2312,12 @@ pub struct Settings {
     /// its events are shown in the Dock's calendar, read-only (empty: none, and nothing is fetched). A secret: never logged.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub dock_calendar_url: String,
+    /// On battery the power mode goes to efficiency, and back on mains (11.2; off).
+    pub dock_auto_battery: bool,
+    /// The bar shows the calendar's event that starts within the hour (11.3; off).
+    pub dock_bar_next_event: bool,
+    /// The first-run setup on the Hub's home page was finished (11.1).
+    pub setup_done: bool,
     /// The Hub window's size when it was last closed (0: never).
     pub hub_width: u32,
     pub hub_height: u32,
@@ -2880,6 +2886,9 @@ impl Default for Settings {
             dock_autohide_slide: false,
             dock_start_main_only: false,
             dock_calendar_url: String::new(),
+            dock_auto_battery: false,
+            dock_bar_next_event: false,
+            setup_done: false,
             hub_width: 0,
             hub_height: 0,
             dock_opaque: false,
@@ -3272,6 +3281,13 @@ impl Settings {
                 FileRead::Bad
             }
         }
+    }
+
+    /// Settings as another file has them (11.4, import), brought up to date; the error is the reader's own words.
+    pub fn from_toml(text: &str) -> Result<Self, String> {
+        let mut s: Self = toml::from_str(text).map_err(|e| e.message().to_string())?;
+        s.migrate();
+        Ok(s)
     }
 
     pub fn load() -> Self {

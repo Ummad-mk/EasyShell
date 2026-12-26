@@ -3484,4 +3484,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Görev çubuğu açık", "Taskbar On"),
     ("Pil koruma", "Conservation"),
     ("Son değişiklik kaydedilemedi. AppData içindeki EasyDock klasörünün salt okunur olmadığını denetleyin; sonraki değişiklikte yeniden denenir.", "The last change could not be saved. Check that the EasyDock folder in AppData is not read-only; it is tried again with your next change."),
+    ("Pildeyken verimlilik", "Efficiency on battery"),
+    ("Pilde güç modu verimliliğe geçer, prizde geri döner", "On battery the power mode goes to efficiency, and back on mains"),
+    ("Çubukta sıradaki toplantı", "Next meeting on the bar"),
+    ("Bir saat içinde başlayan etkinlik tarihin yerinde görünür", "An event within the hour takes the date's place"),
 ];

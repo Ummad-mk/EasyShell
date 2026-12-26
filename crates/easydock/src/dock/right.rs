@@ -497,7 +497,16 @@ impl RightIsland {
 
     /// Reads the time and the user's formats again (a minute or a second went by, or the system time or zone changed).
     pub fn refresh_clock(&mut self, cx: &mut Context<Self>) {
-        let lines = clock::system_lines(self.seconds);
+        let mut lines = clock::system_lines(self.seconds);
+        // 11.3: an event within the hour takes the date's place
+        if self.mon.is_home() && !super::host::vertical(cx) && cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_bar_next_event) {
+            use chrono::Datelike as _;
+            let now = chrono::Local::now().naive_local();
+            let today = rf_win::dock::calendar::Date { year: now.year(), month: now.month() as _, day: now.day() as _ };
+            if let Some(next) = next_event(&super::cal_feed::events(today, today), now) {
+                lines.date = next;
+            }
+        }
         if lines != self.lines {
             self.lines = lines;
             let w = self.wanted_width(cx);
@@ -3000,6 +3009,20 @@ impl RightIsland {
     }
 }
 
+/// What the bar says of the event that runs or starts within the hour: "14:30 Standup", short enough for the clock's place.
+fn next_event(events: &[rf_core::ical::Occurrence], now: chrono::NaiveDateTime) -> Option<String> {
+    let (start, event) = events
+        .iter()
+        .filter_map(|e| Some((e.day.and_time(e.time?), e)))
+        .filter(|(start, _)| (-10..=60).contains(&(*start - now).num_minutes()))
+        .min_by_key(|(start, _)| *start)?;
+    let mut name: String = event.summary.trim().chars().take(18).collect();
+    if name.len() < event.summary.trim().len() {
+        name.push('…');
+    }
+    Some(format!("{} {name}", start.format("%H:%M")))
+}
+
 /// Classifies a hit control index on the home right island into its menu spot.
 /// The tray overflow chevron opens the full glass menu on right-click (`for_menu = true`) since it has no right-click action of its
 /// own, while returning `None` for left double-clicks (`for_menu = false`) so rapidly toggling the overflow panel never triggers Show desktop.
@@ -3018,6 +3041,16 @@ fn classify_home_hit(hit: usize, visible_tray: usize, has_chevron: bool, buttons
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_bar_names_the_event_within_the_hour() {
+        let day = chrono::NaiveDate::from_ymd_opt(2026, 12, 26).unwrap();
+        let at = |h, m| chrono::NaiveTime::from_hms_opt(h, m, 0).unwrap();
+        let event = |time, summary: &str| rf_core::ical::Occurrence { day, time, summary: summary.into(), location: String::new() };
+        let list = [event(None, "Holiday"), event(Some(at(17, 0)), "Later"), event(Some(at(14, 30)), "Standup")];
+        assert_eq!(super::next_event(&list, day.and_time(at(14, 0))).as_deref(), Some("14:30 Standup"));
+        assert_eq!(super::next_event(&list, day.and_time(at(12, 0))), None);
+    }
+
     #[test]
     fn a_wheel_notch_over_the_volume_symbol_is_two_percent() {
         assert_eq!(super::volume_after_notches(0.40, 1), 0.42);
