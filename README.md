@@ -57,6 +57,10 @@ Built from scratch on **GPUI**, **Direct3D 11**, **Windows.Graphics.Capture**, a
 
 ---
 
+## What's new in v1.2.1
+
+EasyShell now limits how long Windows Explorer can hold up tray requests. After a failed send, EasyShell briefly pauses forwarding and continues handling supported tray icon updates locally. Display changes are coalesced during wake, and the log records the Windows power, display and session signals that lead to recovery. See the [v1.2.1 release notes](docs/audit-2026-12-27/RELEASE-1.2.1.md) and the [wake audit](docs/audit-2026-12-27/WAKE-HANG.md).
+
 ## What's new in v1.2.0
 
 | Feature | Where to find it | What you can do |
@@ -72,7 +76,7 @@ Built from scratch on **GPUI**, **Direct3D 11**, **Windows.Graphics.Capture**, a
 
 The Windows ZIP ships `EasyShell.exe`, `EasyShellHub.exe` and `easyshell-shellguard.exe`. Extract the files together. Existing settings and notes remain readable after the rename.
 
-The release reduces repeated window callbacks after wake and records timing data. The cause of the reported minute of system lag has yet to be verified on the affected PC. The [release notes](docs/audit-2026-12-26/RELEASE-1.2.0.md) list the remaining checks and planned extensions.
+The [v1.2.0 release notes](docs/audit-2026-12-26/RELEASE-1.2.0.md) describe the original wake instrumentation and the other changes in that release.
 
 <details>
 <summary>Earlier changes in v1.0.10-beta</summary>

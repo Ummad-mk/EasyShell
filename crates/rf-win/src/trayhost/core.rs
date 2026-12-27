@@ -110,6 +110,7 @@ impl Core {
                 match outcome {
                     Outcome::Delivered(_) | Outcome::Posted => bump(&c.forwarded),
                     Outcome::TimedOut => bump(&c.forward_timed_out),
+                    Outcome::Skipped => bump(&c.forward_skipped),
                     Outcome::TargetGone => bump(&c.forward_target_gone),
                 }
                 // (only an answer from Explorer is a verdict; a timeout or a vanished window says nothing about the request)
@@ -133,8 +134,8 @@ impl Core {
             // unknown here, the icon got the messages of version 0, and its menu never opened (issue 22). Told "yes", the program
             // goes on to `NIM_SETVERSION`, which Explorer accepts for the icon it holds, and both lists agree.
             Relayed::Done(Outcome::Delivered(0)) if own.is_some_and(|o| o.new_icon) && !self.cfg.answer_first_add_as_explorer => 1,
+            Relayed::Done(Outcome::Skipped) | Relayed::NoTarget => isize::from(own.is_some_and(|o| o.answer)),
             Relayed::Done(outcome) => reply_for(outcome),
-            Relayed::NoTarget => isize::from(own.is_some_and(|o| o.answer)),
         }
     }
 
@@ -587,6 +588,17 @@ mod tests {
         r.relay.set_outcome(Outcome::Delivered(0));
         r.core.on_copydata(DW_NOTIFY_ICON, &icon_block(Nim::Delete, 1, 1, 0, 0), raw());
         assert!(r.core.shared.snapshot().icons.is_empty(), "a ghost is worse than a missed icon");
+    }
+
+    #[test]
+    fn a_skipped_forward_still_accepts_an_icon_and_its_version() {
+        let r = rig(Some(200), CoreConfig::default());
+        r.relay.set_outcome(Outcome::Skipped);
+        let add = icon_block(Nim::Add, 1, 1, nif::MESSAGE, 0);
+        assert_eq!(r.core.on_copydata(DW_NOTIFY_ICON, &add, raw()), 1);
+        assert_eq!(r.core.on_copydata(DW_NOTIFY_ICON, &version_msg(4), raw()), 1);
+        assert_eq!(r.core.shared.snapshot().icons[0].version.raw(), 4);
+        assert_eq!(r.core.shared.counters.snapshot().forward_skipped, 2);
     }
 
     #[test]

@@ -157,11 +157,15 @@ mod scans {
             let first = call.split(')').next().unwrap_or("").trim();
             assert!(["h", "hwnd", "b"].contains(&first), "DestroyWindow on `{first}`");
         }
-        // Explorer's windows are only ever sent messages that came to ours (the tray's through the relay, the taskband's as they
-        // came to our taskband window), never a message of our own making
-        assert_eq!(win.matches("SendMessageTimeoutW(").count(), 2);
-        assert!(win.contains("SendMessageTimeoutW(h, raw.msg, WPARAM(raw.wparam), LPARAM(raw.lparam)"));
-        assert!(win.contains("SendMessageTimeoutW(hwnd_of(explorer), msg, wp, lp,"));
+        // Both forwarding paths preserve the original message and use the same bounded send.
+        // The health check's only new message is WM_NULL, which does not modify Explorer.
+        assert_eq!(win.matches("SendMessageTimeoutW(").count(), 1);
+        assert_eq!(win.matches("send_to_explorer(").count(), 4, "definition, tray, taskband and health check");
+        assert!(win.contains("SendMessageTimeoutW(hwnd, raw.msg, WPARAM(raw.wparam), LPARAM(raw.lparam)"));
+        assert!(win.contains("send_to_explorer(h, raw,"));
+        assert!(win.contains("send_to_explorer(hwnd_of(explorer), Raw { msg, wparam: wp.0, lparam: lp.0 },"));
+        assert!(win.contains("let probe = Raw { msg: WM_NULL, wparam: 0, lparam: 0 };"));
+        assert!(win.contains("send_to_explorer(explorer, probe,"));
         assert!(win.contains("PostMessageW(Some(hwnd_of(explorer)), msg, wp, lp)"));
         // the broadcast is one call
         assert_eq!(win.matches("HWND_BROADCAST,").count(), 2, "the import and the one call");

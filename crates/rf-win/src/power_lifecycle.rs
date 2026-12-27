@@ -112,14 +112,17 @@ pub fn on_os_suspend() -> bool {
 /// Records OS resume (`PBT_APMRESUMEAUTOMATIC` / `PBT_APMRESUMESUSPEND`), clears OS suspend, and returns `true`
 /// if the process is now awake and a deduplicated wake transition should be emitted.
 pub fn on_os_resume() -> bool {
-    let now = now_ms();
-    LAST_RESUME_MS.store(now, Ordering::Release);
     OS_SUSPENDED.store(false, Ordering::Release);
     if compute_suspended() {
         return false;
     }
+    let now = now_ms();
+    if !record_resume_emit(now) {
+        return false;
+    }
+    LAST_RESUME_MS.store(now, Ordering::Release);
     notify_wake_waiters();
-    record_resume_emit(now)
+    true
 }
 
 /// Updates display power state (`GUID_CONSOLE_DISPLAY_STATE` / `GUID_MONITOR_POWER_ON`) for Modern Standby (S0ix).
@@ -189,6 +192,16 @@ pub fn hold_while_suspended() {
     std::thread::sleep(Duration::from_millis(2_500));
 }
 
+/// Records the individual gates so a missing UI wake can be traced to its source.
+pub(crate) fn log_transition(event: &str) {
+    log::info!(
+        "power: {event}; suspend={} display_off={} locked={}",
+        OS_SUSPENDED.load(Ordering::Acquire),
+        DISPLAY_OFF.load(Ordering::Acquire),
+        SESSION_LOCKED.load(Ordering::Acquire)
+    );
+}
+
 /// True while the system is entering or inside OS suspend, display-off, Modern Standby, or locked session.
 pub fn is_suspended() -> bool {
     compute_suspended()
@@ -214,7 +227,7 @@ pub fn in_wake_window(window_ms: u64) -> bool {
 /// so thawing `explorer.exe` / tray owners cannot freeze EasyShell threads for 4 seconds per call.
 pub fn wake_timeout_ms(default_ms: u32) -> u32 {
     if is_suspended() {
-        100
+        default_ms.min(100)
     } else if in_wake_window(8_000) {
         default_ms.min(250)
     } else {
@@ -477,8 +490,10 @@ mod tests {
         // Unlocking wakes once
         assert_eq!(on_session_lock(false), PowerTransition::Resumed);
         assert!(!is_suspended());
-        // Immediate duplicate OS resume broadcast is coalesced
+        // A second broadcast must keep the same recovery clock.
+        let resume_at = LAST_RESUME_MS.load(Ordering::Acquire);
         assert!(!on_os_resume());
+        assert_eq!(LAST_RESUME_MS.load(Ordering::Acquire), resume_at);
         reset_test_globals();
     }
 }

@@ -189,6 +189,8 @@ pub enum Outcome {
     Delivered(isize),
     /// The target did not answer within the limit (or is hung).
     TimedOut,
+    /// The relay is busy or waiting for Explorer to recover.
+    Skipped,
     /// The target window is gone or the call failed.
     TargetGone,
     /// The message was posted; there is no answer.
@@ -200,7 +202,7 @@ pub enum Outcome {
 pub fn reply_for(outcome: Outcome) -> isize {
     match outcome {
         Outcome::Delivered(r) => r,
-        Outcome::TimedOut | Outcome::TargetGone | Outcome::Posted => 0,
+        Outcome::TimedOut | Outcome::Skipped | Outcome::TargetGone | Outcome::Posted => 0,
     }
 }
 

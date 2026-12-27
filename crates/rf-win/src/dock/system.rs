@@ -550,7 +550,7 @@ fn set_probe_paused(paused: bool) {
 }
 
 /// How long one toolbar message may take. Explorer answers in a millisecond or two; one that hangs must not hold the dock's thread.
-const BAR_SEND_MS: u32 = 4000;
+const BAR_SEND_MS: u32 = 250;
 
 fn explorer_tray() -> Option<(isize, u32)> {
     use windows::Win32::Foundation::HWND;
@@ -760,7 +760,7 @@ unsafe fn send_to_explorer(tray: isize, pid: u32, msg: u32, d: &mut windows::Win
         }
     }
     if sent.0 == 0 {
-        log::warn!("dock: Explorer did not take a toolbar message ({}) in {BAR_SEND_MS} ms", AbMessage::from_u32(msg).name());
+        log::warn!("dock: Explorer did not take a toolbar message ({}) (wait limit {timeout} ms)", AbMessage::from_u32(msg).name());
         EXPLORER_TRAY.with(|c| c.set(None));
         return SendOutcome::TimedOut;
     }
@@ -1110,7 +1110,13 @@ fn run(ctx: Box<Ctx>, tx: std::sync::mpsc::Sender<Result<isize, String>>) {
         const GUID_ACDC_POWER_SOURCE: windows::core::GUID = windows::core::GUID::from_u128(0x5d3e9a59_e9d5_4b00_a6bd_ff34ff516548);
         const GUID_POWER_SAVING_STATUS: windows::core::GUID = windows::core::GUID::from_u128(0xe00958c0_c213_4ace_ac77_fecced2eeea5);
         let pwr_disp = RegisterPowerSettingNotification(HANDLE(hwnd.0), &GUID_CONSOLE_DISPLAY_STATE, REGISTER_NOTIFICATION_FLAGS(0)).ok();
-        let pwr_mon = RegisterPowerSettingNotification(HANDLE(hwnd.0), &GUID_MONITOR_POWER_ON, REGISTER_NOTIFICATION_FLAGS(0)).ok();
+        // The primary-monitor notification is a fallback. Receiving both can mark the whole
+        // desktop off again when only the primary panel powers down.
+        let pwr_mon = if pwr_disp.is_none() {
+            RegisterPowerSettingNotification(HANDLE(hwnd.0), &GUID_MONITOR_POWER_ON, REGISTER_NOTIFICATION_FLAGS(0)).ok()
+        } else {
+            None
+        };
         let pwr_acdc = RegisterPowerSettingNotification(HANDLE(hwnd.0), &GUID_ACDC_POWER_SOURCE, REGISTER_NOTIFICATION_FLAGS(0)).ok();
         let pwr_saver = RegisterPowerSettingNotification(HANDLE(hwnd.0), &GUID_POWER_SAVING_STATUS, REGISTER_NOTIFICATION_FLAGS(0)).ok();
         let wts_ok = WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION).is_ok();
@@ -1241,7 +1247,6 @@ unsafe extern "system" fn wndproc(hwnd: windows::Win32::Foundation::HWND, msg: u
                 ctx.register_tries = 0;
                 ctx.other_register_tries = 0;
                 ctx.shared().band = None;
-                apply_reservation(hwnd, ctx);
                 schedule_layout(ctx);
             } else {
                 log::debug!("dock: TaskbarCreated from another program; Explorer's taskbar is the same one, the band stays");
@@ -1280,13 +1285,8 @@ unsafe extern "system" fn wndproc(hwnd: windows::Win32::Foundation::HWND, msg: u
                 // ABN_STATECHANGE 0, ABN_POSCHANGED 1: the Windows taskbar or another toolbar changed, ask again where the band may go
                 // ABN_FULLSCREENAPP 2: look at the window in front now
                 match wp.0 {
-                    0 | 1 => {
-                        apply_reservation(hwnd, ctx);
-                        schedule_layout(ctx);
-                    }
-                    2 => {
-                        let _ = check_fullscreen(ctx);
-                    }
+                    0 | 1 => schedule_layout(ctx),
+                    2 => request_fullscreen_check(),
                     _ => {}
                 }
                 LRESULT(0)
@@ -1319,13 +1319,18 @@ unsafe extern "system" fn wndproc(hwnd: windows::Win32::Foundation::HWND, msg: u
             }
             WM_POWERBROADCAST => {
                 if wp.0 == PBT_SUSPEND {
-                    if crate::power_lifecycle::on_os_suspend() {
+                    let entered = crate::power_lifecycle::on_os_suspend();
+                    crate::power_lifecycle::log_transition("OS suspend");
+                    if entered {
                         let _ = KillTimer(Some(hwnd), TIMER_POLL);
                         crate::glass::notify_suspend();
                         ctx.emit(SystemEvent::Suspending);
                     }
                 } else if wp.0 == PBT_RESUME || wp.0 == PBT_RESUME_USER {
-                    if crate::power_lifecycle::on_os_resume() {
+                    let resumed = crate::power_lifecycle::on_os_resume();
+                    let event = if wp.0 == PBT_RESUME { "automatic resume" } else { "user resume" };
+                    crate::power_lifecycle::log_transition(event);
+                    if resumed {
                         let _ = crate::power_lifecycle::refresh_power_tier();
                         SetTimer(Some(hwnd), TIMER_POLL, POLL_MS, None);
                         crate::glass::notify_resume();
@@ -1341,7 +1346,10 @@ unsafe extern "system" fn wndproc(hwnd: windows::Win32::Foundation::HWND, msg: u
                         let _ = crate::power_lifecycle::refresh_power_tier();
                     } else if (pbs.PowerSetting == GUID_CONSOLE_DISPLAY_STATE || pbs.PowerSetting == GUID_MONITOR_POWER_ON) && pbs.DataLength >= 4 {
                         let state = std::ptr::read_unaligned(pbs.Data.as_ptr() as *const u32);
-                        match crate::power_lifecycle::on_display_state(state != 0) {
+                        let transition = crate::power_lifecycle::on_display_state(state != 0);
+                        let event = if state == 0 { "display off" } else { "display on or dimmed" };
+                        crate::power_lifecycle::log_transition(event);
+                        match transition {
                             crate::power_lifecycle::PowerTransition::Suspended => {
                                 let _ = KillTimer(Some(hwnd), TIMER_POLL);
                                 crate::glass::notify_suspend();
@@ -1363,7 +1371,10 @@ unsafe extern "system" fn wndproc(hwnd: windows::Win32::Foundation::HWND, msg: u
             }
             WM_WTSSESSION_CHANGE => {
                 if wp.0 == WTS_SESSION_LOCK || wp.0 == WTS_SESSION_UNLOCK {
-                    match crate::power_lifecycle::on_session_lock(wp.0 == WTS_SESSION_LOCK) {
+                    let locked = wp.0 == WTS_SESSION_LOCK;
+                    let transition = crate::power_lifecycle::on_session_lock(locked);
+                    crate::power_lifecycle::log_transition(if locked { "session locked" } else { "session unlocked" });
+                    match transition {
                         crate::power_lifecycle::PowerTransition::Suspended => {
                             let _ = KillTimer(Some(hwnd), TIMER_POLL);
                             crate::glass::notify_suspend();
@@ -1388,6 +1399,10 @@ unsafe extern "system" fn wndproc(hwnd: windows::Win32::Foundation::HWND, msg: u
                         let _ = KillTimer(Some(hwnd), TIMER_DEBOUNCE);
                         if crate::power_lifecycle::is_suspended() {
                             ctx.layout_pending = false;
+                            return LRESULT(0);
+                        }
+                        if let Some(delay) = crate::power_lifecycle::post_wake_remaining(crate::power_lifecycle::Wake::Layout.ms()) {
+                            SetTimer(Some(hwnd), TIMER_DEBOUNCE, delay.as_millis().max(1) as u32, None);
                             return LRESULT(0);
                         }
                         ctx.layout_pending = false;
@@ -1443,10 +1458,11 @@ unsafe extern "system" fn wndproc(hwnd: windows::Win32::Foundation::HWND, msg: u
                 if wp.0 != 0 {
                     // (written to the log so that a dock that ends with the session says why)
                     log::warn!("shell host exits: the session is ending");
-                    ctx.band.apply(&mut RealBar::home(hwnd, DockEdge::Bottom), None, None);
-                    for o in ctx.others.iter_mut() {
-                        let other = windows::Win32::Foundation::HWND(o.hwnd as *mut _);
-                        o.band.apply(&mut RealBar { hwnd: other, edge: DockEdge::Bottom, other: true }, None, None);
+                    // Explorer is ending this session too. Forget registrations so WM_DESTROY
+                    // does not send removal requests to a taskbar that may already be closing.
+                    ctx.band.announced();
+                    for o in &mut ctx.others {
+                        o.band.announced();
                     }
                 }
                 LRESULT(0)

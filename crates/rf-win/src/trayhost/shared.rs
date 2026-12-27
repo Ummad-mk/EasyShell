@@ -68,6 +68,7 @@ counters!(
     dead_dropped,
     forwarded,
     forward_timed_out,
+    forward_skipped,
     forward_target_gone,
     no_target,
     other_messages_passed_on,

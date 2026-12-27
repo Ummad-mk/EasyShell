@@ -41,7 +41,9 @@ pub fn start(what: &'static str) {
             std::thread::sleep(wait);
             if crate::power_lifecycle::is_suspended() {
                 crate::power_lifecycle::wait_while_suspended(Duration::from_secs(60));
-                continue;
+                if crate::power_lifecycle::is_suspended() {
+                    continue;
+                }
             }
             let asked = Instant::now();
             if answers_within(h, HELD_FOR) {

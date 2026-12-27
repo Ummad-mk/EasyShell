@@ -33,6 +33,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use crossbeam_channel::Receiver;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM};
@@ -48,7 +49,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageTimeoutW, SendNotifyMessageW, SetLayeredWindowAttributes, SetPropW, SetTimer, SetWindowLongPtrW, SetWindowPos,
     ShowWindow, TranslateMessage, UnregisterClassW, WM_CLOSE, WM_COPYDATA, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION, WM_QUERYENDSESSION, WM_SETTINGCHANGE,
     WM_TIMER, WNDCLASSEXW, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
-    GetIconInfo, InSendMessage,
+    GetIconInfo, InSendMessage, WM_NULL,
 };
 use windows::core::{BOOL, PCWSTR, PWSTR, w};
 
@@ -64,27 +65,60 @@ use super::traits::{Broadcast, IconPixels, OwnerSend, Raw, SystemClock, TrayWind
 use crate::tray_wire::forward::{Method, Outcome, SelfIdentity, WindowInfo, method_for};
 use crate::tray_wire::TRAY_CLASS;
 
-/// How long a message passed on may wait for Explorer. The same 4 s as shell32's own wait for the taskbar: a shorter limit would fail
-/// calls that would have succeeded, and Explorer would still process the message afterwards (a program that tries again adds twice).
-pub const FORWARD_TIMEOUT_MS: u32 = 4000;
+// Both tray windows share a message loop. A single failed send backs off both paths.
+const EXPLORER_TIMEOUT_MS: u32 = 200;
+const EXPLORER_RETRY_DELAY: Duration = Duration::from_secs(2);
 
-/// The limit once Explorer has not answered in time, until it answers in time again: every program that updates its icon waits
-/// behind this thread, so an Explorer that is stuck (after a wake, say) otherwise holds them all for 4 s a message.
-const SLOW_EXPLORER_TIMEOUT_MS: u32 = 400;
-static EXPLORER_SLOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// The limit for the next message to Explorer.
-fn forward_timeout(default_ms: u32) -> u32 {
-    let ms = crate::power_lifecycle::wake_timeout_ms(default_ms);
-    if EXPLORER_SLOW.load(std::sync::atomic::Ordering::Relaxed) { ms.min(SLOW_EXPLORER_TIMEOUT_MS) } else { ms }
+#[derive(Clone, Copy)]
+enum ExplorerRelay {
+    Ready,
+    Sending,
+    BackingOff(Instant),
 }
 
-/// Remembers whether Explorer answered in time.
-fn explorer_answered(in_time: bool) {
-    let was_slow = EXPLORER_SLOW.swap(!in_time, std::sync::atomic::Ordering::Relaxed);
-    if !in_time && !was_slow {
-        log::warn!("tray: Explorer did not answer in time; shorter waits until it does");
+impl ExplorerRelay {
+    fn can_send(self, now: Instant) -> bool {
+        match self {
+            Self::Ready => true,
+            Self::Sending => false,
+            Self::BackingOff(until) => now >= until,
+        }
     }
+}
+
+thread_local! {
+    static EXPLORER_RELAY: Cell<ExplorerRelay> = const { Cell::new(ExplorerRelay::Ready) };
+    static MIRROR_PENDING: Cell<bool> = const { Cell::new(false) };
+    static ICON_REFRESH_PENDING: Cell<bool> = const { Cell::new(false) };
+    static LAST_ICON_REFRESH: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+
+fn send_to_explorer(hwnd: HWND, raw: Raw, path: &str) -> Outcome {
+    EXPLORER_RELAY.with(|relay| {
+        let started = Instant::now();
+        if !relay.get().can_send(started) {
+            return Outcome::Skipped;
+        }
+        // A synchronous send may dispatch incoming calls to this thread. Those callers
+        // can still update our local tray, but only the outermost send waits for Explorer.
+        relay.set(ExplorerRelay::Sending);
+        let mut answer = 0;
+        let timeout = crate::power_lifecycle::wake_timeout_ms(EXPLORER_TIMEOUT_MS);
+        let result = unsafe {
+            SendMessageTimeoutW(hwnd, raw.msg, WPARAM(raw.wparam), LPARAM(raw.lparam), SMTO_ABORTIFHUNG, timeout, Some(&mut answer))
+        };
+        if result.0 != 0 {
+            relay.set(ExplorerRelay::Ready);
+            Outcome::Delivered(answer as isize)
+        } else if unsafe { IsWindow(Some(hwnd)) }.as_bool() {
+            relay.set(ExplorerRelay::BackingOff(Instant::now() + EXPLORER_RETRY_DELAY));
+            log::warn!("tray: Explorer {path} send failed after {} ms (limit {timeout} ms); pausing sends for 2 s", started.elapsed().as_millis());
+            Outcome::TimedOut
+        } else {
+            relay.set(ExplorerRelay::Ready);
+            Outcome::TargetGone
+        }
+    })
 }
 
 const TIMER_TICK: usize = 1;
@@ -149,30 +183,19 @@ fn first_tray_hwnd() -> Option<isize> {
     Some(h.0 as isize)
 }
 
-pub struct Win32Sender {
-    pub timeout_ms: u32,
-}
+pub struct Win32Sender;
 
 impl MsgSender for Win32Sender {
     fn send(&self, target: isize, raw: Raw) -> Outcome {
         let h = hwnd_of(target);
-        unsafe {
-            if !IsWindow(Some(h)).as_bool() {
-                return Outcome::TargetGone;
-            }
-            let mut result = 0usize;
-            let timeout = forward_timeout(self.timeout_ms);
-            let r = SendMessageTimeoutW(h, raw.msg, WPARAM(raw.wparam), LPARAM(raw.lparam), SMTO_ABORTIFHUNG, timeout, Some(&mut result));
-            if r.0 != 0 {
-                explorer_answered(true);
-                Outcome::Delivered(result as isize)
-            } else if IsWindow(Some(h)).as_bool() {
-                explorer_answered(false);
-                Outcome::TimedOut
-            } else {
-                Outcome::TargetGone
-            }
+        if !unsafe { IsWindow(Some(h)) }.as_bool() {
+            return Outcome::TargetGone;
         }
+        let outcome = send_to_explorer(h, raw, "tray");
+        if raw.msg == WM_COPYDATA && matches!(outcome, Outcome::Skipped | Outcome::TimedOut) {
+            ICON_REFRESH_PENDING.with(|pending| pending.set(true));
+        }
+        outcome
     }
 
     fn post(&self, target: isize, raw: Raw) -> bool {
@@ -590,9 +613,9 @@ unsafe extern "system" fn band_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     if explorer != 0 {
         unsafe {
             if InSendMessage().as_bool() || msg == WM_COPYDATA {
-                let timeout = forward_timeout(FORWARD_TIMEOUT_MS);
-                let r = SendMessageTimeoutW(hwnd_of(explorer), msg, wp, lp, SMTO_ABORTIFHUNG, timeout, Some(&mut answer));
-                explorer_answered(r.0 != 0);
+                if let Outcome::Delivered(value) = send_to_explorer(hwnd_of(explorer), Raw { msg, wparam: wp.0, lparam: lp.0 }, "taskband") {
+                    answer = value as usize;
+                }
             } else {
                 let _ = PostMessageW(Some(hwnd_of(explorer)), msg, wp, lp);
             }
@@ -649,8 +672,12 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             let (dw_data, cb, ptr) = unsafe { ((*cds).dwData, (*cds).cbData as usize, (*cds).lpData as *const u8) };
             let bytes: &[u8] = if cb == 0 || ptr.is_null() { &[] } else { unsafe { std::slice::from_raw_parts(ptr, cb) } };
             let answer = core.on_copydata(dw_data, bytes, Raw { msg, wparam: wp.0, lparam: lp.0 });
-            // Avoid synchronous z-order thrashing with Explorer on every WM_COPYDATA while asleep or during the wake burst.
-            if !crate::power_lifecycle::is_suspended() && !crate::power_lifecycle::in_wake_window(crate::power_lifecycle::Wake::Tray.ms()) {
+            // In steady state, the next message in an app's delete/add pair must still find us.
+            // Leave z-order alone while Explorer is stalled or the desktop is waking.
+            if EXPLORER_RELAY.with(|relay| matches!(relay.get(), ExplorerRelay::Ready))
+                && !crate::power_lifecycle::is_suspended()
+                && !crate::power_lifecycle::in_wake_window(crate::power_lifecycle::Wake::Tray.ms())
+            {
                 let raised = LIFE.with(|l| l.try_borrow_mut().ok().and_then(|mut g| g.as_mut().map(|life| life.keep_first()))).unwrap_or(false);
                 if raised {
                     bump(&core.shared.counters.raised);
@@ -663,14 +690,7 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             LRESULT(0)
         }
         WM_DISPLAYCHANGE | WM_DPICHANGED | WM_SETTINGCHANGE => {
-            let explorer = core_rc().and_then(|c| c.explorer_tray());
-            LIFE.with(|l| {
-                if let Ok(mut g) = l.try_borrow_mut()
-                    && let Some(life) = g.as_mut()
-                {
-                    life.window_mut().mirror(explorer);
-                }
-            });
+            MIRROR_PENDING.with(|pending| pending.set(true));
             unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
         }
         WM_QUERYENDSESSION => LRESULT(1),
@@ -761,7 +781,19 @@ fn tick() {
     }
     // (Explorer's window is asked for outside the lifecycle's cell: the lookup can enumerate windows)
     let explorer = core.explorer_tray();
-    let work = LIFE.with(|l| l.try_borrow_mut().ok().and_then(|mut g| g.as_mut().map(|life| life.tick(explorer))));
+    if let Some(hwnd) = explorer {
+        refresh_icons_after_relay_recovers(hwnd_of(hwnd));
+    }
+    let work = LIFE.with(|l| {
+        let mut state = l.try_borrow_mut().ok()?;
+        let life = state.as_mut()?;
+        if !crate::power_lifecycle::in_wake_window(crate::power_lifecycle::Wake::Layout.ms())
+            && MIRROR_PENDING.with(|pending| pending.replace(false))
+        {
+            life.window_mut().mirror(explorer);
+        }
+        Some(life.tick(explorer))
+    });
     if let Some(work) = work
         && work.raised
     {
@@ -775,6 +807,25 @@ fn tick() {
         if n > 0 {
             log::debug!("tray host: {n} icon(s) dropped, their windows are gone");
         }
+    }
+}
+
+/// Requests fresh registrations after Windows missed updates. The broadcast is
+/// asynchronous and rate limited even if Explorer repeatedly stalls.
+fn refresh_icons_after_relay_recovers(explorer: HWND) {
+    const REFRESH_INTERVAL: Duration = Duration::from_secs(30);
+    if !ICON_REFRESH_PENDING.with(Cell::get)
+        || crate::power_lifecycle::in_wake_window(crate::power_lifecycle::Wake::Tray.ms())
+        || LAST_ICON_REFRESH.with(|last| last.get().is_some_and(|time| time.elapsed() < REFRESH_INTERVAL))
+        || !EXPLORER_RELAY.with(|relay| relay.get().can_send(Instant::now()))
+    {
+        return;
+    }
+    let probe = Raw { msg: WM_NULL, wparam: 0, lparam: 0 };
+    if matches!(send_to_explorer(explorer, probe, "health check"), Outcome::Delivered(_)) {
+        ICON_REFRESH_PENDING.with(|pending| pending.set(false));
+        LAST_ICON_REFRESH.with(|last| last.set(Some(Instant::now())));
+        Win32Broadcast { taskbar_created: TASKBAR_CREATED.with(Cell::get) }.taskbar_created();
     }
 }
 
@@ -844,7 +895,7 @@ fn host_thread(cfg: &TrayHostConfig, shared: Arc<Shared>, hs: &Handshake, ready:
     let tc = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
     TASKBAR_CREATED.with(|c| c.set(tc));
     let exe = std::env::current_exe().ok().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_else(|| "rustyfiles.exe".into());
-    let relay = RelayCore::new(Win32Finder, Win32Sender { timeout_ms: FORWARD_TIMEOUT_MS }, SelfIdentity { hwnd: 0, pid: std::process::id(), exe });
+    let relay = RelayCore::new(Win32Finder, Win32Sender, SelfIdentity { hwnd: 0, pid: std::process::id(), exe });
     let core_cfg = CoreConfig {
         log_only: cfg.log_only,
         rect_packing: if cfg.log_only { None } else { cfg.rect_packing },
@@ -1007,5 +1058,20 @@ mod gdi_tests {
     fn a_null_or_bad_handle_gives_nothing() {
         assert!(Win32Pixels.read(0).is_none());
         assert!(Win32Pixels.read(0x1234_5678).is_none());
+    }
+}
+
+#[cfg(test)]
+mod wake_relay_tests {
+    use super::*;
+
+    #[test]
+    fn stalled_explorer_and_reentrant_calls_cannot_queue_synchronous_sends() {
+        let now = Instant::now();
+        assert!(ExplorerRelay::Ready.can_send(now));
+        assert!(!ExplorerRelay::Sending.can_send(now));
+        let blocked = ExplorerRelay::BackingOff(now + EXPLORER_RETRY_DELAY);
+        assert!(!blocked.can_send(now + Duration::from_millis(1999)));
+        assert!(blocked.can_send(now + EXPLORER_RETRY_DELAY));
     }
 }
