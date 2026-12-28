@@ -49,7 +49,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageTimeoutW, SendNotifyMessageW, SetLayeredWindowAttributes, SetPropW, SetTimer, SetWindowLongPtrW, SetWindowPos,
     ShowWindow, TranslateMessage, UnregisterClassW, WM_CLOSE, WM_COPYDATA, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION, WM_QUERYENDSESSION, WM_SETTINGCHANGE,
     WM_TIMER, WNDCLASSEXW, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
-    GetIconInfo, InSendMessage, WM_NULL,
+    GetIconInfo, InSendMessage,
 };
 use windows::core::{BOOL, PCWSTR, PWSTR, w};
 
@@ -89,8 +89,6 @@ impl ExplorerRelay {
 thread_local! {
     static EXPLORER_RELAY: Cell<ExplorerRelay> = const { Cell::new(ExplorerRelay::Ready) };
     static MIRROR_PENDING: Cell<bool> = const { Cell::new(false) };
-    static ICON_REFRESH_PENDING: Cell<bool> = const { Cell::new(false) };
-    static LAST_ICON_REFRESH: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
 fn send_to_explorer(hwnd: HWND, raw: Raw, path: &str) -> Outcome {
@@ -191,11 +189,7 @@ impl MsgSender for Win32Sender {
         if !unsafe { IsWindow(Some(h)) }.as_bool() {
             return Outcome::TargetGone;
         }
-        let outcome = send_to_explorer(h, raw, "tray");
-        if raw.msg == WM_COPYDATA && matches!(outcome, Outcome::Skipped | Outcome::TimedOut) {
-            ICON_REFRESH_PENDING.with(|pending| pending.set(true));
-        }
-        outcome
+        send_to_explorer(h, raw, "tray")
     }
 
     fn post(&self, target: isize, raw: Raw) -> bool {
@@ -781,9 +775,6 @@ fn tick() {
     }
     // (Explorer's window is asked for outside the lifecycle's cell: the lookup can enumerate windows)
     let explorer = core.explorer_tray();
-    if let Some(hwnd) = explorer {
-        refresh_icons_after_relay_recovers(hwnd_of(hwnd));
-    }
     let work = LIFE.with(|l| {
         let mut state = l.try_borrow_mut().ok()?;
         let life = state.as_mut()?;
@@ -807,25 +798,6 @@ fn tick() {
         if n > 0 {
             log::debug!("tray host: {n} icon(s) dropped, their windows are gone");
         }
-    }
-}
-
-/// Requests fresh registrations after Windows missed updates. The broadcast is
-/// asynchronous and rate limited even if Explorer repeatedly stalls.
-fn refresh_icons_after_relay_recovers(explorer: HWND) {
-    const REFRESH_INTERVAL: Duration = Duration::from_secs(30);
-    if !ICON_REFRESH_PENDING.with(Cell::get)
-        || crate::power_lifecycle::in_wake_window(crate::power_lifecycle::Wake::Tray.ms())
-        || LAST_ICON_REFRESH.with(|last| last.get().is_some_and(|time| time.elapsed() < REFRESH_INTERVAL))
-        || !EXPLORER_RELAY.with(|relay| relay.get().can_send(Instant::now()))
-    {
-        return;
-    }
-    let probe = Raw { msg: WM_NULL, wparam: 0, lparam: 0 };
-    if matches!(send_to_explorer(explorer, probe, "health check"), Outcome::Delivered(_)) {
-        ICON_REFRESH_PENDING.with(|pending| pending.set(false));
-        LAST_ICON_REFRESH.with(|last| last.set(Some(Instant::now())));
-        Win32Broadcast { taskbar_created: TASKBAR_CREATED.with(Cell::get) }.taskbar_created();
     }
 }
 
