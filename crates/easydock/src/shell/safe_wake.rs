@@ -71,7 +71,7 @@ impl Power {
             Signal::DisplayOff => self.display_off = true,
             Signal::DisplayOn => { self.display_off = false; self.suspended = false; }
             Signal::Lock => self.locked = true,
-            Signal::Unlock => { self.locked = false; self.suspended = false; }
+            Signal::Unlock => { self.locked = false; self.display_off = false; self.suspended = false; }
             Signal::Suspend => self.suspended = true,
             Signal::Resume => self.suspended = false,
             Signal::EndSession => {}
@@ -140,6 +140,17 @@ pub fn run(pid: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unlock_recovers_if_the_display_notification_was_missed() {
+        let mut power = Power::default();
+        power.step(Signal::Lock);
+        power.step(Signal::DisplayOff);
+        power.step(Signal::Resume);
+        assert!(!power.may_start());
+        power.step(Signal::Unlock);
+        assert!(power.may_start());
+    }
 
     #[test]
     fn screen_off_and_lock_park_in_either_order_and_require_unlock() {
