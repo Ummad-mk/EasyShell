@@ -38,11 +38,52 @@ pub struct RealProcesses {
     adopted: Option<(u32, PathBuf)>,
     /// Hide the console of children (tests spawn console programs).
     no_window: bool,
+    beside: Option<BesideTarget>,
+}
+
+struct BesideTarget {
+    handle: HANDLE,
+    pid: u32,
+    pipe: String,
+}
+
+impl Drop for BesideTarget {
+    fn drop(&mut self) {
+        unsafe { let _ = CloseHandle(self.handle); }
+    }
+}
+
+fn send_beside_stop(pipe: &str, pid: u32) {
+    use std::io::Write;
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::System::Pipes::GetNamedPipeServerProcessId;
+    let Ok(mut file) = std::fs::OpenOptions::new().write(true).open(pipe) else { return };
+    let mut server = 0;
+    if unsafe { GetNamedPipeServerProcessId(HANDLE(file.as_raw_handle()), &mut server) }.is_ok() && server == pid {
+        let _ = file.write_all(b"stop\n");
+    }
 }
 
 impl RealProcesses {
     pub fn new(explorer_stand_in: Option<PathBuf>) -> RealProcesses {
-        RealProcesses { child: None, ready: None, ready_seen: false, explorer_stand_in, explorer_child: None, explorer_starts: 0, adopted: None, no_window: false }
+        RealProcesses { child: None, ready: None, ready_seen: false, explorer_stand_in, explorer_child: None, explorer_starts: 0, adopted: None, no_window: false, beside: None }
+    }
+
+    /// Keep the original process handle so a reused PID cannot become a termination target.
+    pub fn arm_beside_recovery(&mut self, pid: u32, pipe: &str) -> Result<(), String> {
+        let handle = unsafe { OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE, false, pid) }
+            .map_err(|e| e.to_string())?;
+        let target = BesideTarget { handle, pid, pipe: pipe.to_owned() };
+        let own = std::env::current_exe().map_err(|e| e.to_string())?;
+        let image = image_path_of(handle).ok_or("could not verify the host image")?;
+        let sibling = own.parent().is_some_and(|dir| {
+            ["EasyShell.exe", "EasyDock.exe", "rustyfiles.exe"].iter().any(|name| same_file(&dir.join(name), &image))
+        });
+        if pid == std::process::id() || !(sibling || same_file(&own, &image)) {
+            return Err("the process is not the EasyShell host".into());
+        }
+        self.beside = Some(target);
+        Ok(())
     }
 
     /// How many times `start_explorer` really started a program (for tests).
@@ -389,6 +430,32 @@ impl Processes for RealProcesses {
             let _ = EnumWindows(Some(hung_cb), LPARAM(&mut s as *mut HungSearch as isize));
         }
         s.hung
+    }
+
+    fn wait_beside(&mut self, pid: u32, done: isize, escape: isize) -> PidWait {
+        let Some(target) = &self.beside else { return self.wait_pid(pid, done, None) };
+        let mut handles = vec![target.handle];
+        handles.extend([done, escape].into_iter().filter(|&h| h != 0).map(|h| HANDLE(h as *mut _)));
+        match wait_handles(&handles, None) {
+            Some(0) => PidWait::Gone,
+            Some(1) if done != 0 => PidWait::Extra,
+            Some(_) => PidWait::Escape,
+            None => PidWait::Timeout,
+        }
+    }
+
+    fn emergency_stop(&mut self) -> bool {
+        let Some(target) = &self.beside else { return false };
+        let (pipe, pid) = (target.pipe.clone(), target.pid);
+        // A blocked pipe must not hold up the recovery deadline.
+        let _ = std::thread::Builder::new().name("emergency-stop".into()).spawn(move || send_beside_stop(&pipe, pid));
+        unsafe {
+            if WaitForSingleObject(target.handle, 2_000) == WAIT_OBJECT_0 {
+                return true;
+            }
+            let _ = TerminateProcess(target.handle, 1);
+            WaitForSingleObject(target.handle, 2_000) == WAIT_OBJECT_0
+        }
     }
 
     fn kill_host(&mut self) {

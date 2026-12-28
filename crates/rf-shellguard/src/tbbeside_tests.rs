@@ -339,3 +339,16 @@ fn host_and_guard_together_a_crash_of_the_host_with_the_edge_taken_gives_the_use
     assert!(gw.pos("taskbar.show_recorded").unwrap() < gw.pos("workarea.restore").unwrap());
     assert!(!gw.store.file.pending_restore() && !gw.store.file.has_hidden_taskbar_key());
 }
+
+#[test]
+fn emergency_exit_restores_taskbar_without_restarting_the_shell() {
+    let desktop = two_monitor_desktop();
+    let mut world = world_with(&desktop);
+    hide_both(&desktop, &mut world, HOST_PID, HOST_START);
+    world.hotkey.pressed.push_back(true);
+    world.procs.pid_waits.extend([(0, PidWait::Timeout), (0, PidWait::Escape)]);
+    assert_eq!(run(&mut world, None).0, 0);
+    assert_eq!(visible_handles(&desktop).len(), 2);
+    assert!(world.pos("procs.emergency_stop").unwrap() < world.pos("taskbar.show_recorded").unwrap());
+    assert_eq!(count(&world, "procs.start_explorer"), 0);
+}

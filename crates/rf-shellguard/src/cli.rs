@@ -53,6 +53,7 @@ pub struct Args {
     pub host: Option<PathBuf>,
     /// `--beside-guard` only: the names of the events the dock host created (both or neither).
     pub link: Option<(String, String)>,
+    pub stop_pipe: Option<String>,
     /// Arguments that were not understood.
     pub ignored: Vec<String>,
 }
@@ -70,6 +71,7 @@ impl Default for Args {
             state_dir: None,
             host: None,
             link: None,
+            stop_pipe: None,
             ignored: Vec::new(),
         }
     }
@@ -104,6 +106,7 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Args, String> 
             "--state-dir" => a.state_dir = Some(PathBuf::from(value("--state-dir")?)),
             "--host" => a.host = Some(PathBuf::from(value("--host")?)),
             "--ready-event" => ready = Some(value("--ready-event")?.to_string_lossy().into_owned()),
+            "--stop-pipe" => a.stop_pipe = Some(value("--stop-pipe")?.to_string_lossy().into_owned()),
             "--done-event" => done = Some(value("--done-event")?.to_string_lossy().into_owned()),
             "--simulate" => {
                 let v = value("--simulate")?;
@@ -135,6 +138,11 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Args, String> 
         }
     } else if ready.is_some() || done.is_some() {
         return Err("--ready-event and --done-event only make sense with --beside-guard".into());
+    }
+    if let Some(pipe) = &a.stop_pipe
+        && (!matches!(a.mode, Mode::Beside(_)) || !pipe.starts_with(r"\\.\pipe\easydock-"))
+    {
+        return Err("--stop-pipe needs a local EasyShell pipe in beside mode".into());
     }
     if check {
         a.mode = Mode::Check;

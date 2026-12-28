@@ -65,7 +65,12 @@ pub fn run_beside_cli(args: impl IntoIterator<Item = std::ffi::OsString>) -> i32
     );
     let mut registry = win::registry::RealRegistry;
     let mut procs = win::procs::RealProcesses::new(None);
-    let mut hotkey = fakes::NoHotkey;
+    let mut hotkey = win::hotkey::RealHotkey::new(&format!("Local\\EasyShell-beside-escape-{pid}"));
+    if let Some(pipe) = &args.stop_pipe
+        && procs.arm_beside_recovery(pid, pipe).is_ok()
+    {
+        let _ = sys::Hotkey::arm(&mut hotkey);
+    }
     let mut session = win::session::RealSession::new(win::session::Names::real());
     let mut workarea = win::workarea::RealWorkAreas;
     let mut taskbar = win::taskbar::RealTaskbar;

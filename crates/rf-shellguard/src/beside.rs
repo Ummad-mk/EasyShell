@@ -211,13 +211,22 @@ pub fn run_beside_linked(sys: &mut Sys, mut link: Option<&mut dyn HostLink>, pid
         if let BState::Done { code } = state {
             return code;
         }
-        // Watching: block on the host's process handle and on the host's "restored" event. Nothing else wakes this process.
-        let woke = sys.procs.wait_pid(pid, done, None);
+        let woke = sys.procs.wait_beside(pid, done, sys.hotkey.waitable());
         if sys.session.session_ending() {
             pending.push_back(BEvent::SessionEnding);
+        } else if woke == PidWait::Escape {
+            if sys.hotkey.take_pressed() {
+                log("beside-guard: emergency exit requested");
+                if sys.procs.emergency_stop() {
+                    log("beside-guard: emergency exit confirmed");
+                    pending.push_back(BEvent::HostGone);
+                } else {
+                    log("beside-guard: could not confirm the host exited");
+                }
+            }
         } else if woke == PidWait::Extra && done != 0 {
             pending.push_back(BEvent::Told);
-        } else {
+        } else if woke == PidWait::Gone {
             pending.push_back(BEvent::HostGone);
         }
     }

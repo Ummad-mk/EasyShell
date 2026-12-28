@@ -120,6 +120,10 @@ To set a video background, open **EasyShell Hub → Appearance → Video wallpap
 
 ## Troubleshooting
 
+### Exit a frozen EasyShell
+
+While EasyShell is hiding the Windows taskbar, press **Ctrl+Alt+Shift+E** using the left Alt key. Shell Guard requests an ordinary exit first. If EasyShell remains frozen after two seconds, the guard ends it and restores the taskbar. Open EasyShell again when you are ready.
+
 ### Restore the Windows taskbar
 
 Use **EasyShell Hub → System → Restore the Windows taskbar**. If the Hub is unavailable, run this from the release folder.

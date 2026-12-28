@@ -317,6 +317,8 @@ impl HideWorld for RealWorld {
             .arg(&done_name)
             .arg("--state-dir")
             .arg(&self.cfg.state_dir)
+            .arg("--stop-pipe")
+            .arg(crate::single_instance::names_for("easydock").1)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());

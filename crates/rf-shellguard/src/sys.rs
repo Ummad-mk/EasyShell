@@ -47,6 +47,7 @@ pub enum Wait {
 pub enum PidWait {
     Gone,
     Extra,
+    Escape,
     Timeout,
 }
 
@@ -58,6 +59,12 @@ pub trait Processes {
     /// Waits for any process id (the beside-guard watches a host it did not start). Process id 0 with no
     /// extra handle is a plain timed wait. A process that cannot be opened counts as gone.
     fn wait_pid(&mut self, pid: u32, extra: isize, timeout_ms: Option<Millis>) -> PidWait;
+    fn wait_beside(&mut self, pid: u32, done: isize, _escape: isize) -> PidWait {
+        self.wait_pid(pid, done, None)
+    }
+    fn emergency_stop(&mut self) -> bool {
+        false
+    }
     /// When the process `pid` started (FILETIME ticks), None when that cannot be read. With the id it tells a process from
     /// another one that was given the same id later.
     fn start_time(&mut self, _pid: u32) -> Option<u64> {

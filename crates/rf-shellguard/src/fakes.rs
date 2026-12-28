@@ -129,6 +129,10 @@ impl Processes for ScriptProcs {
             None => PidWait::Gone,
         }
     }
+    fn emergency_stop(&mut self) -> bool {
+        self.rec.borrow_mut().push("procs.emergency_stop".into());
+        true
+    }
     fn start_time(&mut self, pid: u32) -> Option<u64> {
         self.start_times.iter().find(|(p, _)| *p == pid).map(|(_, t)| *t)
     }

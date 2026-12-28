@@ -88,7 +88,13 @@ fn main() -> ExitCode {
 fn run_beside(args: &cli::Args, dir: &std::path::Path, pid: u32, log: &mut dyn FnMut(&str)) -> i32 {
     let mut registry = RealRegistry;
     let mut procs = RealProcesses::new(None);
-    let mut hotkey = NoHotkey;
+    let mut hotkey = RealHotkey::new(&format!("Local\\EasyShell-beside-escape-{pid}"));
+    if let Some(pipe) = &args.stop_pipe {
+        match procs.arm_beside_recovery(pid, pipe).and_then(|()| hotkey.arm()) {
+            Ok(()) => log("beside-guard: emergency shortcut armed"),
+            Err(e) => log(&format!("beside-guard: could not arm emergency shortcut: {e}")),
+        }
+    }
     let mut session = RealSession::new(Names::real());
     let mut workarea = RealWorkAreas;
     let mut taskbar = RealTaskbar;
