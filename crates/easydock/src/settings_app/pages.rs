@@ -561,6 +561,12 @@ pub(super) fn rows() -> Vec<Row> {
         row(C::System, "sa-hide-tb", L::EyeOff, t!("Windows görev çubuğunu gizle"), "", Switch(|s| s.shell_hide_taskbar, |st, v| st.shell_hide_taskbar = v)),
         row(C::System, "sa-tray-host", L::ChevronUp, t!("Bildirim alanını EasyShell göstersin"), "", Switch(|s| s.shell_tray_host, |st, v| st.shell_tray_host = v)),
         row(C::System, "sa-restore-tb", L::RotateCcw, t!("Görev çubuğunu geri getir"), t!("Görev çubuğunu hemen gösterir"), Control(|c, _| button("sa-restore-taskbar-btn", c.p, t!("Geri getir"), |_, _| crate::shell::taskbar_hide::emergency_restore_now()))),
+        row(C::System, "sa-wake-diagnostics", L::Activity, "Diagnose next wake", "Record Windows thread waits locally for one wake. Administrator approval is required.", Control(|c, _| {
+            button("sa-diagnose-wake-btn", c.p, "Arm recorder", |_, _| crate::shell::wake_diagnostics::arm())
+        })),
+        row(C::System, "sa-wake-reports", L::FileText, "Wake reports", "Open local timelines and performance traces", Control(|c, _| {
+            button("sa-wake-reports-btn", c.p, "Open folder", |_, _| crate::shell::wake_diagnostics::open_reports())
+        })),
         row(C::System, "sa-files", L::FileText, t!("Ayarları taşı"), t!("Ayarları dosyaya yaz veya dosyadan al. Takvim bağlantısı dosyaya yazılmaz."), Control(files_row)),
         row(C::System, "sa-update", L::Download, t!("Güncellemeler"), t!("Yalnız düğmeye basınca GitHub'a bakar"), Control(update_row)),
         row(C::System, "sa-reset", L::RotateCcw, t!("EasyShell ayarlarını sıfırla"), t!("Varsayılanlar, geri alınabilir"), Block(reset_row)),

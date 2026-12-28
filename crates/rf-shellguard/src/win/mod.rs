@@ -11,6 +11,7 @@
 //! * `ui`: the one message box.
 
 pub mod console;
+pub mod diagnostics;
 pub mod hotkey;
 pub mod link;
 pub mod procs;

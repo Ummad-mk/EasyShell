@@ -93,3 +93,8 @@ mod tests {
         assert_eq!(host_exe(None, &ShellStateFile::empty(), None), PathBuf::from(HOST_FILE));
     }
 }
+
+/// Reports stay in the signed-in user's local app data.
+pub fn wake_reports_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from).map(|p| p.join("EasyDock").join("WakeReports"))
+}

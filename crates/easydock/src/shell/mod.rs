@@ -116,3 +116,5 @@ mod tests {
         assert_eq!(requested_mode(&args(&["--shell", "--mode"])), None);
     }
 }
+
+pub(crate) mod wake_diagnostics;

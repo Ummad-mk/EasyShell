@@ -35,6 +35,7 @@ pub enum Mode {
     Beside(u32),
     Check,
     RestoreTaskbar,
+    DiagnoseWake,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -83,6 +84,7 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Args, String> 
     let mut beside = None;
     let mut check = false;
     let mut restore_taskbar = false;
+    let mut diagnose_wake = false;
     let (mut ready, mut done) = (None, None);
     while let Some(raw) = it.next() {
         let s = raw.to_string_lossy().into_owned();
@@ -92,6 +94,7 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Args, String> 
             "--dry-run" => a.dry_run = true,
             "--check" => check = true,
             "--restore-taskbar" => restore_taskbar = true,
+            "--diagnose-wake" => diagnose_wake = true,
             "--test-hotkey" => a.test_hotkey = true,
             "--beside-guard" => {
                 let v = value("--beside-guard")?;
@@ -148,6 +151,8 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Args, String> 
         a.mode = Mode::Check;
     } else if restore_taskbar {
         a.mode = Mode::RestoreTaskbar;
+    } else if diagnose_wake {
+        a.mode = Mode::DiagnoseWake;
     }
     if a.simulate.is_some() && !a.dry_run {
         return Err("--simulate only makes sense with --dry-run".into());

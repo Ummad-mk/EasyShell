@@ -62,6 +62,21 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
+    if !args.dry_run && args.mode == Mode::DiagnoseWake {
+        let result = rf_shellguard::paths::wake_reports_dir()
+            .ok_or_else(|| "The local reports folder is unavailable.".to_string())
+            .and_then(|dir| rf_shellguard::win::diagnostics::record(&dir));
+        if let Err(error) = result {
+            use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MessageBoxW};
+            let message: Vec<u16> = format!("{error}\nOpen the wake reports folder for details.").encode_utf16().chain([0]).collect();
+            unsafe {
+                MessageBoxW(None, windows::core::PCWSTR(message.as_ptr()), windows::core::w!("EasyShell wake diagnostics"), MB_ICONERROR);
+            }
+            return ExitCode::FAILURE;
+        }
+        return ExitCode::SUCCESS;
+    }
+
     if args.dry_run {
         let inputs = dryrun::gather(&args);
         let mut out = console::out();

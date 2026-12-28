@@ -126,7 +126,7 @@ fn image_path_of(h: HANDLE) -> Option<PathBuf> {
 }
 
 /// The file name of the executable behind a process id.
-fn image_name(pid: u32) -> Option<String> {
+pub(super) fn image_name(pid: u32) -> Option<String> {
     // SAFETY: opens a query-only handle, reads the name, closes the handle.
     unsafe {
         let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
@@ -446,6 +446,7 @@ impl Processes for RealProcesses {
 
     fn emergency_stop(&mut self) -> bool {
         let Some(target) = &self.beside else { return false };
+        super::diagnostics::request_save();
         let (pipe, pid) = (target.pipe.clone(), target.pid);
         // A blocked pipe must not hold up the recovery deadline.
         let _ = std::thread::Builder::new().name("emergency-stop".into()).spawn(move || send_beside_stop(&pipe, pid));

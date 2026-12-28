@@ -138,6 +138,14 @@ In the same settings area, **Hide the Windows taskbar** controls the taskbar’s
 
 v1.2.1 limits how long the tray relay waits for Explorer, pauses forwarding after a failed send, and coalesces display changes during wake. The release passed targeted regression tests. The full Modern Standby stall on the affected laptop still needs live verification. For the test results and investigation, see the [v1.2.1 release notes](docs/audit-2026-12-27/RELEASE-1.2.1.md) and the [wake audit](docs/audit-2026-12-27/WAKE-HANG.md).
 
+#### Record a wake
+
+1. In **EasyShell Hub → System → Diagnose next wake**, select **Arm recorder** and approve Windows' administrator prompt. Open **Wake reports** and check that the newest `timeline.txt` says the recorder is armed.
+2. Save your work, put the laptop to sleep, and wake it the same way that triggers the problem. The recorder samples EasyShell and Explorer separately and saves after three minutes. If you use **Ctrl+Alt+Shift+E** while EasyShell is hiding the taskbar, the recorder can save the trace as the guard brings the taskbar back.
+3. Open **Wake reports** again. The trace is in `wake.etl` beside `timeline.txt`. These files stay local. The trace can include process names and file paths, so review it before sharing.
+
+For a comparison, close EasyShell normally, then arm a new recording from the Hub and repeat under the same power and wake conditions.
+
 If you report a wake issue, include the release version, Windows build, wake method, AC or battery state, and the approximate local time. Relevant sections of `%LOCALAPPDATA%\EasyDock\rustyfiles.log` show power transitions and Explorer communication errors. Review log excerpts for personal information before sharing them.
 
 ### Where EasyShell stores data
