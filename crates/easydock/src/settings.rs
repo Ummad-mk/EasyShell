@@ -2478,6 +2478,7 @@ pub struct Settings {
     /// The shell host owns a window of class `Shell_TrayWnd` in front of Explorer's, takes the icons programs send to the notification
     /// area, and passes every message on to Explorer's own window unchanged (see `shell/trayhost.rs`, `docs/design/tray-host.md`).
     pub shell_tray_host: bool,
+    pub shell_safe_wake: bool,
     /// Explorer's taskbar windows (and with them its notification icons) are hidden while the dock runs and shown again when it stops;
     /// only with rustyfiles-shellguard.exe running as the safety net (see `shell/taskbar_hide.rs`).
     pub shell_hide_taskbar: bool,
@@ -2951,6 +2952,7 @@ impl Default for Settings {
             shell_win_key: true,
             shell_own_switcher: true,
             shell_tray_host: true,
+            shell_safe_wake: true,
             shell_hide_taskbar: true,
             shell_taskbar_fully_hidden: false,
             dock_minimize_flight: false,

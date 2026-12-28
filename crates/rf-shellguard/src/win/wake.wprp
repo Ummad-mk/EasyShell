@@ -20,7 +20,7 @@
         <Stack Value="ReadyThread" />
       </Stacks>
     </SystemProvider>
-    <Profile Id="EasyShellWake.Verbose.Memory" Name="EasyShellWake" Description="CPU and thread waits during wake" DetailLevel="Verbose" LoggingMode="Memory">
+    <Profile Id="EasyShellWake.Verbose.File" Name="EasyShellWake" Description="CPU and thread waits during wake" DetailLevel="Verbose" LoggingMode="File">
       <Collectors>
         <SystemCollectorId Value="SystemCollector">
           <SystemProviderId Value="SystemProvider" />

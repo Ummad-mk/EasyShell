@@ -118,3 +118,4 @@ mod tests {
 }
 
 pub(crate) mod wake_diagnostics;
+pub(crate) mod safe_wake;

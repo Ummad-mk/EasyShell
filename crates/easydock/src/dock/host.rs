@@ -3386,6 +3386,7 @@ fn apply_reloaded(fresh: Option<Settings>, stamp: Option<SystemTime>, cx: &mut A
         crate::shell::taskbar_hide::release_autohide_now();
         return;
     }
+    crate::shell::safe_wake::configure(fresh.shell_safe_wake);
     let mut fresh = fresh;
     // (the compact tray: the strip is laid out again when the switch changed)
     super::tray_strip::apply_compact(fresh.dock_tray_compact, fresh.dock_tray_two_rows, cx);

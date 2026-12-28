@@ -23,7 +23,8 @@ const SAVE_EVENT: PCWSTR = w!("Local\\EasyShell-WakeDiagnostics-Save");
 const RECORDING_MUTEX: PCWSTR = w!("Local\\EasyShell-WakeDiagnostics-Recording");
 const DISPLAY_STATE: GUID = GUID::from_u128(0x6fe69556_704a_47a0_8f24_c28d936fda47);
 const WAKE_WINDOW: Duration = Duration::from_secs(180);
-const ARM_LIMIT: Duration = Duration::from_secs(60 * 60);
+const ARM_LIMIT: Duration = Duration::from_secs(35 * 60);
+const TRACE_FILE_BUDGET: u64 = 4 * 1024 * 1024 * 1024;
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
 
 struct Handle(HANDLE);
@@ -42,7 +43,7 @@ pub fn request_save() {
 }
 
 #[derive(Debug, Clone, Copy)]
-enum Signal {
+pub enum Signal {
     Suspend,
     Resume,
     DisplayOff,
@@ -81,7 +82,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     LRESULT(1)
 }
 
-fn listen() -> Result<mpsc::Receiver<Signal>, String> {
+pub fn listen() -> Result<mpsc::Receiver<Signal>, String> {
     let (tx, rx) = mpsc::sync_channel(64);
     SIGNALS.set(tx).map_err(|_| "the power listener is already running")?;
     let (ready, started) = mpsc::sync_channel(1);
@@ -93,7 +94,7 @@ fn listen() -> Result<mpsc::Receiver<Signal>, String> {
             RegisterClassW(&wc);
             let hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, class, w!("EasyShell wake diagnostics"), WS_POPUP, 0, 0, 0, 0, None, None, Some(instance.into()), None)?;
             RegisterPowerSettingNotification(HANDLE(hwnd.0), &DISPLAY_STATE, REGISTER_NOTIFICATION_FLAGS(0))?;
-            let _ = WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION);
+            WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION)?;
             Ok::<_, windows::core::Error>(())
         })();
         let success = result.is_ok();
@@ -204,6 +205,12 @@ fn explorer_watch() -> Option<HWND> {
     }
 }
 
+pub fn explorer_responds() -> bool {
+    explorer_watch().is_some_and(|hwnd| unsafe {
+        SendMessageTimeoutW(hwnd, WM_NULL, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG | SMTO_BLOCK, 150, None).0 != 0
+    })
+}
+
 fn probe(window: Option<HWND>) -> String {
     let Some(window) = window else { return "unavailable".into() };
     let start = Instant::now();
@@ -212,7 +219,7 @@ fn probe(window: Option<HWND>) -> String {
 }
 
 /// The report consists of a dated timeline, WPR output and an optional ETL. The Windows
-/// trace remains in memory until saved. No reports are sent anywhere.
+/// trace writes to a private report directory before merge, so it survives the helper exiting.
 pub fn record(folder: &Path) -> Result<(), String> {
     use std::ffi::OsStr;
     let mutex = unsafe { CreateMutexW(None, false, RECORDING_MUTEX) }.map_err(|e| e.to_string())?;
@@ -223,7 +230,8 @@ pub fn record(folder: &Path) -> Result<(), String> {
     }
     fs::create_dir_all(folder).map_err(|e| e.to_string())?;
     let report = folder.join(format!("wake-{}-{}", unix_ms(), std::process::id()));
-    fs::create_dir(&report).map_err(|e| e.to_string())?;
+    let spool = report.join("recording");
+    fs::create_dir_all(&spool).map_err(|e| e.to_string())?;
     let mut timeline = File::create(report.join("timeline.txt")).map_err(|e| e.to_string())?;
     let output = OpenOptions::new().create_new(true).append(true).open(report.join("wpr.txt")).map_err(|e| e.to_string())?;
     let save = Handle(unsafe { CreateEventW(None, true, false, SAVE_EVENT) }.map_err(|e| e.to_string())?);
@@ -240,7 +248,7 @@ pub fn record(folder: &Path) -> Result<(), String> {
         .and_then(|window| unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid_of(window)) }.ok())
         .map(Handle);
     note(&mut timeline, format!("EasyShell {} WPR instance {instance} (timestamps in Unix milliseconds)", env!("CARGO_PKG_VERSION")));
-    if let Err(error) = wpr(&tool, &instance, &[OsStr::new("-start"), profile.as_os_str()], &output) {
+    if let Err(error) = wpr(&tool, &instance, &[OsStr::new("-start"), profile.as_os_str(), OsStr::new("-filemode"), OsStr::new("-recordtempto"), spool.as_os_str()], &output) {
         note(&mut timeline, format!("could not start the trace: {error}"));
         return Err(error.to_string());
     }
@@ -248,6 +256,7 @@ pub fn record(folder: &Path) -> Result<(), String> {
     let armed = Instant::now();
     let mut wake = WakeState::default();
     let mut last_probe = None;
+    let mut next_size_check = Instant::now();
     let reason = loop {
         if unsafe { WaitForSingleObject(save.0, 0) } == WAIT_OBJECT_0 {
             break "capture requested";
@@ -259,8 +268,19 @@ pub fn record(folder: &Path) -> Result<(), String> {
             break "wake observation complete";
         }
         if wake.started.is_none() && armed.elapsed() >= ARM_LIMIT {
-            note(&mut timeline, "no wake observed in one hour");
-            return wpr(&tool, &instance, &[OsStr::new("-cancel")], &output).map_err(|e| e.to_string());
+            break "no wake observed within 35 minutes";
+        }
+        if Instant::now() >= next_size_check {
+            next_size_check = Instant::now() + Duration::from_secs(5);
+            let size: u64 = fs::read_dir(&spool).into_iter().flatten().flatten()
+                .filter_map(|entry| {
+                    let metadata = entry.metadata().ok()?;
+                    if !metadata.is_file() { return None; }
+                    Some(File::open(entry.path()).and_then(|f| f.metadata()).map_or(metadata.len(), |m| m.len()))
+                }).sum();
+            if size >= TRACE_FILE_BUDGET {
+                break "trace file budget reached";
+            }
         }
         match events.recv_timeout(Duration::from_millis(250)) {
             Ok(Signal::EndSession) => break "Windows is ending the session",
@@ -280,10 +300,10 @@ pub fn record(folder: &Path) -> Result<(), String> {
     };
     note(&mut timeline, format!("saving: {reason}"));
     let trace = report.join("wake.etl");
-    let result = wpr(&tool, &instance, &[OsStr::new("-stop"), trace.as_os_str(), OsStr::new("-skipPdbGen"), OsStr::new("-compress")], &output);
+    let result = wpr(&tool, &instance, &[OsStr::new("-stop"), trace.as_os_str(), OsStr::new("-skipPdbGen")], &output);
     if let Err(error) = &result {
         note(&mut timeline, format!("could not save the trace: {error}"));
-        let _ = wpr(&tool, &instance, &[OsStr::new("-cancel")], &output);
+        note(&mut timeline, "the raw recording is under recording; the named Windows trace may still be active");
     } else {
         note(&mut timeline, "trace saved");
     }

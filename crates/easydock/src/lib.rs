@@ -107,6 +107,17 @@ pub(crate) fn log_drive_holders(letter: char) {
 }
 
 pub fn run_dock() {
+    let mut args = std::env::args().skip(1);
+    match args.next().as_deref() {
+        Some(shell::safe_wake::ARG) => {
+            if let Some(pid) = args.next().and_then(|value| value.parse().ok()) {
+                shell::safe_wake::run(pid);
+            }
+            return;
+        }
+        Some(shell::safe_wake::RESUME_ARG) if !shell::safe_wake::may_resume() => return,
+        _ => {}
+    }
     if std::env::args().nth(1).as_deref() == Some(shell::restart::NOTICE_ARG) {
         shell::restart::notice();
         return;
@@ -181,6 +192,8 @@ pub fn run_dock() {
             dock::parts::hold_on_as_shell(&mut s);
             s
         });
+
+        shell::safe_wake::configure(cx.global::<settings::Settings>().shell_safe_wake);
 
         rf_core::sort::set_turkish_collation(rf_win::encoding::user_locale_is_turkish());
         rf_core::sort::set_char_collator(rf_win::collate::compare_chars);

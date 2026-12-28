@@ -558,6 +558,7 @@ pub(super) fn rows() -> Vec<Row> {
                 });
             }
         })),
+        row(C::System, "sa-safe-wake", L::Power, "Safe Wake", "Close EasyShell for sleep and reopen it after Windows unlocks and Explorer responds.", Switch(|s| s.shell_safe_wake, |st, v| st.shell_safe_wake = v)),
         row(C::System, "sa-hide-tb", L::EyeOff, t!("Windows görev çubuğunu gizle"), "", Switch(|s| s.shell_hide_taskbar, |st, v| st.shell_hide_taskbar = v)),
         row(C::System, "sa-tray-host", L::ChevronUp, t!("Bildirim alanını EasyShell göstersin"), "", Switch(|s| s.shell_tray_host, |st, v| st.shell_tray_host = v)),
         row(C::System, "sa-restore-tb", L::RotateCcw, t!("Görev çubuğunu geri getir"), t!("Görev çubuğunu hemen gösterir"), Control(|c, _| button("sa-restore-taskbar-btn", c.p, t!("Geri getir"), |_, _| crate::shell::taskbar_hide::emergency_restore_now()))),
