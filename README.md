@@ -36,10 +36,10 @@ EasyShell runs alongside Windows Explorer. Use **EasyBar** for an always-availab
 
 **Updating an existing installation.** Exit EasyShell normally, extract the new ZIP to a fresh folder, then start EasyShell from that folder. Existing settings and EasyNote data carry over. If you use **Start with Windows**, check the setting in the new Hub so sign-in launches the updated copy.
 
-To verify the v1.3.0 download, run the command below from the folder containing the ZIP and compare the hash with `SHA256SUMS.txt` on the release page.
+To verify the v1.3.1 download, run the command below from the folder containing the ZIP and compare the hash with `SHA256SUMS.txt` on the release page.
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\EasyShell-v1.3.0-win64.zip
+Get-FileHash -Algorithm SHA256 .\EasyShell-v1.3.1-win64.zip
 ```
 
 ## Feature guide
@@ -135,6 +135,8 @@ Use **EasyShell Hub → System → Restore the Windows taskbar**. If the Hub is 
 In the same settings area, **Hide the Windows taskbar** controls the taskbar’s visibility and **EasyShell shows the tray icons** controls EasyShell’s tray integration.
 
 ### Slow desktop after sleep
+
+**Safe Wake** is enabled by default when EasyShell runs alongside Windows Explorer. It gently closes EasyShell for sleep or when the locked display goes off. After Windows unlocks and Explorer responds, a small companion launches EasyShell again. Change it in **EasyShell Hub → System → Safe Wake**. **Start with Windows** still controls launch at a fresh sign-in after boot. See the [v1.3.1 release notes](docs/wake-diagnostics/RELEASE-1.3.1.md).
 
 v1.2.1 limits how long the tray relay waits for Explorer, pauses forwarding after a failed send, and coalesces display changes during wake. The release passed targeted regression tests. The full Modern Standby stall on the affected laptop still needs live verification. For the test results and investigation, see the [v1.2.1 release notes](docs/audit-2026-12-27/RELEASE-1.2.1.md) and the [wake audit](docs/audit-2026-12-27/WAKE-HANG.md).
 
