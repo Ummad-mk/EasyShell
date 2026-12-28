@@ -36,10 +36,10 @@ EasyShell runs alongside Windows Explorer. Use **EasyBar** for an always-availab
 
 **Updating an existing installation.** Exit EasyShell normally, extract the new ZIP to a fresh folder, then start EasyShell from that folder. Existing settings and EasyNote data carry over. If you use **Start with Windows**, check the setting in the new Hub so sign-in launches the updated copy.
 
-To verify the v1.2.1 download, run the command below from the folder containing the ZIP and compare the hash with `SHA256SUMS.txt` on the release page.
+To verify the v1.3.0 download, run the command below from the folder containing the ZIP and compare the hash with `SHA256SUMS.txt` on the release page.
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\EasyShell-v1.2.1-win64.zip
+Get-FileHash -Algorithm SHA256 .\EasyShell-v1.3.0-win64.zip
 ```
 
 ## Feature guide
@@ -144,7 +144,7 @@ v1.2.1 limits how long the tray relay waits for Explorer, pauses forwarding afte
 2. Save your work, put the laptop to sleep, and wake it the same way that triggers the problem. The recorder samples EasyShell and Explorer separately and saves after three minutes. If you use **Ctrl+Alt+Shift+E** while EasyShell is hiding the taskbar, the recorder can save the trace as the guard brings the taskbar back.
 3. Open **Wake reports** again. The trace is in `wake.etl` beside `timeline.txt`. These files stay local. The trace can include process names and file paths, so review it before sharing.
 
-For a comparison, close EasyShell normally, then arm a new recording from the Hub and repeat under the same power and wake conditions.
+For a comparison, close EasyShell normally, then arm a new recording from the Hub and repeat under the same power and wake conditions. See the [v1.3.0 release notes and test steps](docs/wake-diagnostics/RELEASE-1.3.0.md).
 
 If you report a wake issue, include the release version, Windows build, wake method, AC or battery state, and the approximate local time. Relevant sections of `%LOCALAPPDATA%\EasyDock\rustyfiles.log` show power transitions and Explorer communication errors. Review log excerpts for personal information before sharing them.
 
