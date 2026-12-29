@@ -5,8 +5,52 @@
 //! column; going down from the last row wraps to the first row, going up from the first row to the last, and in a short last row a
 //! column that is not there lands on its last card.
 
+use serde::{Deserialize, Serialize};
+
 use super::chord::Dir;
 use super::chord::Scope;
+
+/// Optional EasySwitch configuration for Alt+Tab replacement, app grouping, and live previews.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SwitchConfig {
+    /// Disabled by default so Windows' native Alt+Tab stays untouched unless opted in.
+    pub enabled: bool,
+    pub group_by_app: bool,
+    pub live_previews: bool,
+    pub include_other_desktops: bool,
+}
+
+impl Default for SwitchConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            group_by_app: true,
+            live_previews: true,
+            include_other_desktops: false,
+        }
+    }
+}
+
+/// A grouped view of switcher items keyed by application identity while preserving recency order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppGroup<T> {
+    pub key: String,
+    pub items: Vec<T>,
+}
+
+/// Groups items by `group_of` while keeping first-seen (most-recently-used) order for both groups and items inside each group.
+pub fn group_by_app<T>(items: Vec<T>, group_of: impl Fn(&T) -> String) -> Vec<AppGroup<T>> {
+    let mut groups: Vec<AppGroup<T>> = Vec::new();
+    for item in items {
+        let key = group_of(&item);
+        if let Some(g) = groups.iter_mut().find(|g| g.key == key) {
+            g.items.push(item);
+        } else {
+            groups.push(AppGroup { key, items: vec![item] });
+        }
+    }
+    groups
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Selection {
@@ -215,5 +259,27 @@ mod tests {
         assert_eq!(kept, vec![("a", 1), ("a", 3), ("a", 5)]);
         assert_eq!(keep_scope(items.clone(), Scope::AllWindows, |i| i.0.to_string()), items);
         assert!(keep_scope(Vec::<(&str, i32)>::new(), Scope::ThisApp, |i| i.0.to_string()).is_empty());
+    }
+
+    #[test]
+    fn group_by_app_preserves_recency_order() {
+        let items = vec![("code", 1), ("chrome", 2), ("code", 3), ("wt", 4), ("chrome", 5)];
+        let groups = group_by_app(items, |i| i.0.to_string());
+        assert_eq!(groups.len(), 3);
+        assert_eq!(groups[0].key, "code");
+        assert_eq!(groups[0].items, vec![("code", 1), ("code", 3)]);
+        assert_eq!(groups[1].key, "chrome");
+        assert_eq!(groups[1].items, vec![("chrome", 2), ("chrome", 5)]);
+        assert_eq!(groups[2].key, "wt");
+        assert_eq!(groups[2].items, vec![("wt", 4)]);
+    }
+
+    #[test]
+    fn switch_config_defaults_keep_native_alt_tab() {
+        let cfg = SwitchConfig::default();
+        assert!(!cfg.enabled);
+        assert!(cfg.group_by_app);
+        assert!(cfg.live_previews);
+        assert!(!cfg.include_other_desktops);
     }
 }
