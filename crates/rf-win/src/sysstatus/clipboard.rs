@@ -4,9 +4,12 @@
 
 use std::collections::VecDeque;
 use std::ffi::c_void;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
 
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, LRESULT, WPARAM};
 use windows::core::{PWSTR, w};
@@ -42,28 +45,108 @@ const SENSITIVE_SOURCES: &[&str] = &[
     "credentialuibroker",
 ];
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ClipKind {
+    Text,
+    /// Metadata for a captured image entry (preview bytes stored separately or referenced by path).
+    Image {
+        width: u32,
+        height: u32,
+        bytes_len: usize,
+        #[serde(default)]
+        preview_path: Option<String>,
+    },
+}
+
+impl Default for ClipKind {
+    fn default() -> Self {
+        Self::Text
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClipPolicy {
+    pub persist: bool,
+    pub max_items: usize,
+    pub max_age_days: u32,
+    pub filter_secrets: bool,
+    #[serde(default)]
+    pub extra_excluded_apps: Vec<String>,
+    /// Optional Win+V replacement preference (defaults to false so native Windows clipboard stays intact).
+    #[serde(default)]
+    pub win_v_replace: bool,
+}
+
+impl Default for ClipPolicy {
+    fn default() -> Self {
+        Self {
+            persist: false,
+            max_items: MAX_ITEMS,
+            max_age_days: 30,
+            filter_secrets: true,
+            extra_excluded_apps: Vec::new(),
+            win_v_replace: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClipEntry {
     pub id: u64,
     pub text: String,
     pub source_app: String,
     pub copied_unix_secs: u64,
     pub pinned: bool,
+    #[serde(default)]
+    pub kind: ClipKind,
 }
 
-#[derive(Default)]
+#[derive(Default, Serialize, Deserialize)]
 pub struct ClipStore {
     entries: VecDeque<ClipEntry>,
     next_id: u64,
+    #[serde(default)]
+    policy: ClipPolicy,
 }
 
 impl ClipStore {
+    pub fn with_policy(policy: ClipPolicy) -> Self {
+        Self { entries: VecDeque::new(), next_id: 0, policy }
+    }
+
+    pub fn policy(&self) -> &ClipPolicy {
+        &self.policy
+    }
+
+    pub fn set_policy(&mut self, policy: ClipPolicy) {
+        self.policy = policy;
+        self.enforce_limit();
+    }
+
+    fn enforce_limit(&mut self) {
+        let limit = self.policy.max_items.max(1);
+        while self.entries.len() > limit {
+            if let Some(pos) = self.entries.iter().rposition(|e| !e.pinned) {
+                self.entries.remove(pos);
+            } else {
+                self.entries.pop_back();
+            }
+        }
+    }
+
     pub fn push(&mut self, text: String, source_app: String, now_secs: u64) -> bool {
         let trimmed = text.trim();
         if trimmed.is_empty() || text.len() > MAX_CLIP_LEN_BYTES {
             return false;
         }
-        if let Some(existing_idx) = self.entries.iter().position(|e| e.text == text) {
+        if is_excluded_source(&source_app, &self.policy.extra_excluded_apps) {
+            return false;
+        }
+        if self.policy.filter_secrets && is_sensitive_text(&text) {
+            return false;
+        }
+        if let Some(existing_idx) = self.entries.iter().position(|e| matches!(e.kind, ClipKind::Text) && e.text == text) {
             let mut item = self.entries.remove(existing_idx).unwrap();
             item.copied_unix_secs = now_secs;
             if !source_app.is_empty() {
@@ -80,15 +163,83 @@ impl ClipStore {
             source_app,
             copied_unix_secs: now_secs,
             pinned: false,
+            kind: ClipKind::Text,
         });
-        while self.entries.len() > MAX_ITEMS {
-            if let Some(pos) = self.entries.iter().rposition(|e| !e.pinned) {
-                self.entries.remove(pos);
-            } else {
-                self.entries.pop_back();
-            }
-        }
+        self.enforce_limit();
         true
+    }
+
+    pub fn push_image(
+        &mut self,
+        label: String,
+        width: u32,
+        height: u32,
+        bytes_len: usize,
+        preview_path: Option<String>,
+        source_app: String,
+        now_secs: u64,
+    ) -> bool {
+        if width == 0 || height == 0 || is_excluded_source(&source_app, &self.policy.extra_excluded_apps) {
+            return false;
+        }
+        self.next_id += 1;
+        let id = self.next_id;
+        let text = if label.trim().is_empty() {
+            format!("Image {width}x{height}")
+        } else {
+            label
+        };
+        self.entries.push_front(ClipEntry {
+            id,
+            text,
+            source_app,
+            copied_unix_secs: now_secs,
+            pinned: false,
+            kind: ClipKind::Image { width, height, bytes_len, preview_path },
+        });
+        self.enforce_limit();
+        true
+    }
+
+    /// Removes unpinned entries older than `max_age_days` (0 disables age-based expiry).
+    pub fn prune_expired(&mut self, now_secs: u64) -> usize {
+        if self.policy.max_age_days == 0 {
+            return 0;
+        }
+        let max_age_secs = u64::from(self.policy.max_age_days) * 86_400;
+        let before = self.entries.len();
+        self.entries.retain(|e| e.pinned || now_secs.saturating_sub(e.copied_unix_secs) <= max_age_secs);
+        before - self.entries.len()
+    }
+
+    /// Case-insensitive search across entries, pinned first.
+    pub fn search(&self, query: &str, pins_only: bool) -> Vec<ClipEntry> {
+        let q = query.trim().to_ascii_lowercase();
+        let mut out: Vec<ClipEntry> = self
+            .entries
+            .iter()
+            .filter(|e| (!pins_only || e.pinned) && (q.is_empty() || e.text.to_ascii_lowercase().contains(&q) || e.source_app.to_ascii_lowercase().contains(&q)))
+            .cloned()
+            .collect();
+        out.sort_by_key(|e| !e.pinned);
+        out
+    }
+
+    pub fn save_to_path(&self, path: &Path) -> std::io::Result<()> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let json = serde_json::to_vec_pretty(self)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+        let tmp = path.with_extension("json.tmp");
+        std::fs::write(&tmp, json)?;
+        std::fs::rename(&tmp, path)
+    }
+
+    pub fn load_from_path(path: &Path) -> std::io::Result<Self> {
+        let bytes = std::fs::read(path)?;
+        serde_json::from_slice(&bytes)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
     }
 
     pub fn toggle_pin(&mut self, id: u64) -> bool {
@@ -116,6 +267,38 @@ impl ClipStore {
     pub fn list(&self) -> Vec<ClipEntry> {
         self.entries.iter().cloned().collect()
     }
+}
+
+/// Returns `true` if `exe_name` belongs to a known password manager, credential prompt, or user-excluded app.
+pub fn is_excluded_source(exe_name: &str, extra_excluded: &[String]) -> bool {
+    if is_sensitive_source(exe_name) {
+        return true;
+    }
+    let lower = exe_name.rsplit(['\\', '/']).next().unwrap_or(exe_name).to_ascii_lowercase();
+    !lower.is_empty() && extra_excluded.iter().any(|p| {
+        let p = p.trim().to_ascii_lowercase();
+        !p.is_empty() && lower.contains(&p)
+    })
+}
+
+/// Heuristic filter for obvious secrets that should not persist in clipboard history.
+pub fn is_sensitive_text(text: &str) -> bool {
+    let t = text.trim();
+    if t.contains("-----BEGIN ") && t.contains("PRIVATE KEY-----") {
+        return true;
+    }
+    const PREFIXES: &[&str] = &["ghp_", "gho_", "github_pat_", "sk-", "AKIA", "xoxb-", "xoxp-"];
+    if PREFIXES.iter().any(|p| t.starts_with(p) && t.len() >= 20 && !t.contains(' ')) {
+        return true;
+    }
+    false
+}
+
+/// Default local path for persisted EasyClip history when persistence is enabled.
+pub fn default_history_path() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .map(|p| p.join("EasyShell").join("easyclip_history.json"))
 }
 
 /// Returns `true` if `exe_name` belongs to a known password manager or Windows credential prompt that must never enter history.
@@ -372,7 +555,7 @@ pub fn copy_entry_id(id: u64) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ClipStore, is_sensitive_source};
+    use super::{ClipKind, ClipPolicy, ClipStore, is_excluded_source, is_sensitive_source, is_sensitive_text};
 
     #[test]
     fn sensitive_password_managers_are_blocked() {
@@ -381,6 +564,16 @@ mod tests {
         assert!(is_sensitive_source("KeePassXC.exe"));
         assert!(!is_sensitive_source("Code.exe"));
         assert!(!is_sensitive_source("notepad.exe"));
+    }
+
+    #[test]
+    fn custom_excluded_apps_and_secrets_are_blocked() {
+        let extra = vec!["myvault".to_string()];
+        assert!(is_excluded_source("C:\\Apps\\MyVault.exe", &extra));
+        assert!(!is_excluded_source("notepad.exe", &extra));
+        assert!(is_sensitive_text("-----BEGIN RSA PRIVATE KEY-----\nMIIE..."));
+        assert!(is_sensitive_text("ghp_1234567890abcdefghij1234567890"));
+        assert!(!is_sensitive_text("hello world"));
     }
 
     #[test]
@@ -399,5 +592,43 @@ mod tests {
         s.clear_unpinned();
         assert_eq!(s.list().len(), 1);
         assert_eq!(s.list()[0].text, "world");
+    }
+
+    #[test]
+    fn clip_store_prunes_expired_keeps_pinned_and_supports_images() {
+        let mut s = ClipStore::with_policy(ClipPolicy {
+            persist: true,
+            max_items: 10,
+            max_age_days: 7,
+            filter_secrets: true,
+            extra_excluded_apps: vec![],
+            win_v_replace: false,
+        });
+        assert!(s.push("old unpinned".into(), "notepad.exe".into(), 1_000));
+        assert!(s.push("old pinned".into(), "notepad.exe".into(), 1_000));
+        let pinned_id = s.list()[0].id;
+        assert!(s.toggle_pin(pinned_id));
+        assert!(s.push_image("".into(), 1920, 1080, 4096, None, "snip.exe".into(), 10 * 86_400));
+
+        let removed = s.prune_expired(10 * 86_400);
+        assert_eq!(removed, 1);
+        let items = s.list();
+        assert_eq!(items.len(), 2);
+        assert!(matches!(items[0].kind, ClipKind::Image { width: 1920, height: 1080, .. }));
+        assert_eq!(s.search("pinned", true).len(), 1);
+    }
+
+    #[test]
+    fn clip_store_persists_roundtrip_json() {
+        let dir = std::env::temp_dir().join(format!("easyshell_clip_test_{}", std::process::id()));
+        let path = dir.join("history.json");
+        let mut s = ClipStore::default();
+        assert!(s.push("persist me".into(), "code.exe".into(), 100));
+        s.save_to_path(&path).unwrap();
+
+        let loaded = ClipStore::load_from_path(&path).unwrap();
+        assert_eq!(loaded.list().len(), 1);
+        assert_eq!(loaded.list()[0].text, "persist me");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
