@@ -171,6 +171,8 @@ pub struct KeyService<F: KeyFeed> {
     win_e: bool,
     /// Win+1 .. Win+9 are wanted (see `set_digits`).
     digits: bool,
+    /// Win+V is wanted to open EasyClip (see `set_win_v`).
+    win_v: bool,
     mask_failures_logged: u32,
     /// Consecutive beats at which the chord was held and the keyboard said Alt was up.
     chord_strikes: u8,
@@ -209,6 +211,7 @@ impl<F: KeyFeed> KeyService<F> {
             combos: false,
             win_e: false,
             digits: false,
+            win_v: false,
             mask_failures_logged: 0,
             chord_strikes: 0,
             unanswered_strikes: 0,
@@ -263,6 +266,7 @@ impl<F: KeyFeed> KeyService<F> {
             shared.set_combos(self.combos);
             shared.set_win_e(self.win_e);
             shared.set_digits(self.digits);
+            shared.set_win_v(self.win_v);
             let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
             let dispatcher = spawn_dispatcher(shared.clone(), stop.clone(), self.deliver.clone());
             // (the first beat, so that the hook does not start out failing open for a quarter of a second)
@@ -300,6 +304,13 @@ impl<F: KeyFeed> KeyService<F> {
         self.win_e = on;
         if let Some(r) = &self.running {
             r.shared.set_win_e(on);
+        }
+    }
+
+    pub fn set_win_v(&mut self, on: bool) {
+        self.win_v = on;
+        if let Some(r) = &self.running {
+            r.shared.set_win_v(on);
         }
     }
 

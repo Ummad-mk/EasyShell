@@ -308,6 +308,13 @@ impl Actions for GpuiActions<'_> {
     }
 
     fn show_input_panel(&mut self, view: View) {
+        if view == View::Clipboard
+            && self.cx.try_global::<Settings>().is_some_and(|s| s.easy_clip_policy.win_v_replace)
+        {
+            crate::dock::clipboard::toggle_home(self.cx);
+            log::info!("win+v: toggled EasyClip");
+            return;
+        }
         self.cx.background_executor().spawn(async move {
             if let Err(e) = input_panel::show(view) {
                 log::warn!("{}: the Windows input panel request failed: {e}", view.shortcut());
@@ -392,7 +399,8 @@ pub fn watch(_cx: &mut App, _role: Role) {}
 fn apply(cx: &mut App) {
     let (win, alt) = cx.try_global::<Settings>().map_or((false, false), wanted);
     let dock_enabled = cx.try_global::<Settings>().is_some_and(|s| s.dock_enabled);
-    if !win && !alt {
+    let win_v = cx.try_global::<Settings>().is_some_and(|s| s.dock_enabled && s.easy_clip_policy.win_v_replace);
+    if !win && !alt && !win_v {
         stop_because(cx, "both settings are off");
         note_hook(win, alt, true);
         return;
@@ -404,6 +412,7 @@ fn apply(cx: &mut App) {
     let host = cx.global_mut::<KeysHost>();
     host.service.set_combos(combos);
     host.service.set_win_e(false);
+    host.service.set_win_v(win_v);
     // (the dock stands in for Windows' taskbar, whose Win+1 .. Win+9 then do nothing: issue 91, beside Explorer too)
     host.service.set_digits(win && dock_enabled);
     match host.service.set_wanted(win, alt) {

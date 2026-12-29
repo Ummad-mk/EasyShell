@@ -129,11 +129,12 @@ impl KeyLayer {
         let mut taken = false;
         // (with only Win+E wanted the Windows key is watched for that chord alone: its tap stays Windows')
         let win_key = self.shared.win_on();
-        if (win_key || self.shared.win_e_on()) && !stale {
+        let win_v = self.shared.win_v_on();
+        if (win_key || self.shared.win_e_on() || win_v) && !stale {
             let shell_combos = win_key && self.shared.combos_on();
             // About to decide on a chord with a Windows key believed down: ask the keyboard once.
             // If neither Windows key is down, the belief is stale, so let the typing pass.
-            if k.down && !k.injected() && combo_slot(k.vk).is_some() && (shell_combos || !matches!(k.vk, VK_OEM_PERIOD | VK_V)) &&
+            if k.down && !k.injected() && combo_slot(k.vk).is_some() && (shell_combos || !matches!(k.vk, VK_OEM_PERIOD) && (k.vk != VK_V || win_v)) &&
                 self.win.any_down() && let Some(p) = &self.probe && !p.down(VK_LWIN) && !p.down(VK_RWIN) {
                 self.win.forget_held();
                 self.held.lwin = false;
@@ -144,7 +145,8 @@ impl KeyLayer {
             let modifier_held = k.mods.shift() || k.mods.ctrl() || alt;
             // (Win+Shift+S needs to know that Shift is the ONLY modifier held)
             let shift_only = k.mods.shift() && !k.mods.ctrl() && !alt;
-            match self.win.feed_ex(k.vk, k.down, k.injected(), modifier_held, shift_only, shell_combos) {
+            let input_panels = shell_combos || (k.vk == VK_V && win_v);
+            match self.win.feed_ex(k.vk, k.down, k.injected(), modifier_held, shift_only, input_panels) {
                 WinOutcome::Tap if win_key => {
                     // the mask goes in BEFORE the release is let through; in log-only mode nothing is sent
                     self.send_mask(log_only);
@@ -153,6 +155,7 @@ impl KeyLayer {
                 WinOutcome::Combo(c)
                     if shell_combos
                         || (c == super::machine::Combo::Explorer && self.shared.win_e_on())
+                        || (c == super::machine::Combo::InputPanel(crate::shellhost::input_panel::View::Clipboard) && win_v)
                         || (matches!(c, super::machine::Combo::App(_)) && win_key && self.shared.digits_on()) =>
                 {
                     // one mask for the hold: the system will see the Windows key go down and up with nothing between

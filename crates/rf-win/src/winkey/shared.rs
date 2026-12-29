@@ -93,6 +93,8 @@ pub struct Shared {
     win_e_on: AtomicBool,
     /// Win+1 .. Win+9 are ours: the dock runs and stands in for Windows' taskbar, beside Explorer too (issue 91).
     digits_on: AtomicBool,
+    /// Win+V is ours (opens EasyClip), beside Explorer too.
+    win_v_on: AtomicBool,
     log_only: AtomicBool,
     fullscreen: AtomicBool,
     /// The clock's reading at the last heartbeat, plus one (0: never stamped).
@@ -125,6 +127,7 @@ impl Shared {
             combos_on: AtomicBool::new(false),
             win_e_on: AtomicBool::new(false),
             digits_on: AtomicBool::new(false),
+            win_v_on: AtomicBool::new(false),
             log_only: AtomicBool::new(log_only),
             fullscreen: AtomicBool::new(false),
             heartbeat: AtomicU64::new(0),
@@ -158,6 +161,11 @@ impl Shared {
     /// Win+E alone is to be taken ([`Shared::win_e_on`]); it needs no other switch.
     pub fn set_win_e(&self, on: bool) {
         self.win_e_on.store(on, Ordering::Relaxed);
+    }
+
+    /// Win+V alone is to be taken to open EasyClip, beside Explorer too.
+    pub fn set_win_v(&self, on: bool) {
+        self.win_v_on.store(on, Ordering::Relaxed);
     }
 
     pub fn set_waker(&self, t: Thread) {
@@ -230,6 +238,10 @@ impl Shared {
 
     pub fn win_e_on(&self) -> bool {
         self.win_e_on.load(Ordering::Relaxed)
+    }
+
+    pub fn win_v_on(&self) -> bool {
+        self.win_v_on.load(Ordering::Relaxed)
     }
 
     pub fn digits_on(&self) -> bool {
