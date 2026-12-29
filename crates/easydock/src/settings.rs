@@ -2509,6 +2509,9 @@ pub struct Settings {
     /// Persistent EasyClip policy (history persistence, retention, secret filtering, excluded apps, optional Win+V).
     #[serde(default)]
     pub easy_clip_policy: rf_win::sysstatus::clipboard::ClipPolicy,
+    /// Saved screen position `(x, y)` in physical pixels for the EasyClip popup when dragged by the user.
+    #[serde(default)]
+    pub easy_clip_pos: Option<[i32; 2]>,
     /// Optional EasySwitch Alt+Tab switcher configuration (defaults to keeping native Windows Alt+Tab).
     #[serde(default)]
     pub easy_switch: rf_win::switcher::select::SwitchConfig,
@@ -3011,6 +3014,7 @@ impl Default for Settings {
             dock_cal_timer: true,
             dock_widgets: Default::default(),
             easy_clip_policy: Default::default(),
+            easy_clip_pos: None,
             easy_switch: Default::default(),
             easy_gestures: Default::default(),
             // (the parts' own values: true, so the one switch `dock_enabled` brings them all; see `dock/parts.rs`)

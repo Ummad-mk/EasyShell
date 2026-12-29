@@ -5,13 +5,18 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui_kit::assets::IconName as L;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use rf_win::dock::island;
+use rf_win::dock::layout::Rect;
+use rf_win::dock::panel as geo;
 use rf_win::sysstatus::clipboard::{self, ClipEntry, ClipKind};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE};
 
 use super::card::{self, Card};
 use super::backdrop::IslandGlass;
@@ -71,7 +76,9 @@ struct ClipView {
     island: Rc<RefCell<IslandGlass>>,
     popup: Option<PopupGlass>,
     _watch: Option<Task<()>>,
+    _esc_watch: Option<Task<()>>,
     open: bool,
+    dragging: bool,
     entries: Vec<ClipEntry>,
     filter_pins_only: bool,
     search: Entity<InputState>,
@@ -100,10 +107,55 @@ impl ClipView {
             island,
             popup: None,
             _watch: None,
+            _esc_watch: None,
             open: false,
+            dragging: false,
             entries: clipboard::entries(),
             filter_pins_only: false,
         }
+    }
+
+    fn begin_drag(&mut self, cx: &mut Context<Self>) {
+        if self.dragging || self.hwnd == 0 {
+            return;
+        }
+        let Some(c0) = geo::cursor() else { return };
+        let Some(r0) = island::rect(self.hwnd) else { return };
+        self.dragging = true;
+        let hwnd = self.hwnd;
+        let (sx0, sy0) = (r0.left, r0.top);
+        let (w, h) = (r0.width().max(1), r0.height().max(1));
+        cx.spawn(async move |this, cx| {
+            let mut last = (sx0, sy0);
+            loop {
+                cx.background_executor().timer(Duration::from_millis(8)).await;
+                let down = geo::any_button_down();
+                let cursor = geo::cursor();
+                if let Some((cx1, cy1)) = cursor {
+                    let nx = sx0 + (cx1 - c0.0);
+                    let ny = sy0 + (cy1 - c0.1);
+                    if (nx, ny) != last {
+                        last = (nx, ny);
+                        let rect = Rect::from_xywh(nx, ny, w, h);
+                        let _ = cx.update(|cx| {
+                            host::on_message_loop(cx, move || {
+                                let _ = island::place(hwnd, rect);
+                            });
+                        });
+                    }
+                }
+                if !down {
+                    break;
+                }
+            }
+            let _ = cx.update(|cx| {
+                let _ = this.update(cx, |me, _| me.dragging = false);
+                crate::settings::update(cx, |s| {
+                    s.easy_clip_pos = Some([last.0, last.1]);
+                });
+            });
+        })
+        .detach();
     }
 
     fn refresh_entries(&mut self) {
@@ -157,11 +209,25 @@ impl ClipView {
             self.popup = Some(PopupGlass::start_dock_panel(self.hwnd, dark));
             self._watch = Some(glass_watch::watch(cx, |this: &mut Self| this.popup.as_mut()));
         }
+        let hwnd = self.hwnd;
+        self._esc_watch = Some(cx.spawn(async move |_, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(40)).await;
+                let esc_down = unsafe { (GetAsyncKeyState(VK_ESCAPE.0 as i32) as u16 & 0x8000) != 0 };
+                let focused = hwnd == 0 || rf_win::dock::foreground_root() == hwnd;
+                if esc_down && focused {
+                    let _ = cx.update(dismiss);
+                    break;
+                }
+            }
+        }));
         cx.notify();
     }
 
     fn close(&mut self, cx: &mut Context<Self>) {
         self.open = false;
+        self.dragging = false;
+        self._esc_watch = None;
         self._watch = None;
         self.popup = None;
         cx.notify();
@@ -218,8 +284,16 @@ impl Render for ClipView {
                     .justify_between()
                     .child(
                         h_flex()
+                            .id("clip-drag-handle")
+                            .flex_1()
+                            .min_w_0()
                             .gap(px(6.0))
                             .items_center()
+                            .cursor(CursorStyle::OpenHand)
+                            .on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| {
+                                cx.stop_propagation();
+                                me.begin_drag(cx);
+                            }))
                             .child(Icon::new(L::Copy).size(px(15.0)).text_color(accent))
                             .child(div().text_sm().font_weight(FontWeight::BOLD).child("EasyClip"))
                             .child(div().text_size(px(11.0)).text_color(secondary).child(t!("Gizlilik korumalı geçmiş"))),
@@ -451,6 +525,11 @@ impl Card for ClipView {
     }
     fn closed(&mut self, cx: &mut Context<Self>) {
         self.close(cx);
+    }
+
+    fn saved_pos(cx: &App) -> Option<(i32, i32)> {
+        cx.try_global::<crate::settings::Settings>()
+            .and_then(|s| s.easy_clip_pos.map(|[x, y]| (x, y)))
     }
 }
 

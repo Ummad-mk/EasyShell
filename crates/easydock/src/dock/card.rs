@@ -22,6 +22,10 @@ pub trait Card: Render + Sized + 'static {
     fn make(hwnd: isize, island: Rc<RefCell<IslandGlass>>, window: &mut Window, cx: &mut Context<Self>) -> Self;
     fn opened(&mut self, dark: bool, window: &mut Window, cx: &mut Context<Self>);
     fn closed(&mut self, cx: &mut Context<Self>);
+    /// Optional saved screen origin `(x, y)` in device pixels (clamped to the virtual desktop).
+    fn saved_pos(_cx: &App) -> Option<(i32, i32)> {
+        None
+    }
 }
 
 struct Host<V> {
@@ -86,7 +90,22 @@ pub fn toggle<V: Card>(mon: MonId, cx: &mut App) {
     let Some(near) = host::visible_glass_rect_on(mon, Kind::Right, cx) else { return };
     let Some((scale, work)) = host::work_on(mon, cx) else { return };
     let dark = host::is_dark(cx);
-    let r = place(near, work, scale, host::dock_edge(cx), V::SIZE);
+    let mut r = place(near, work, scale, host::dock_edge(cx), V::SIZE);
+    if let Some((sx, sy)) = V::saved_pos(cx) {
+        let displays = rf_win::dock::monitors::displays();
+        let (mut min_l, mut min_t, mut max_r, mut max_b) = (work.left, work.top, work.right, work.bottom);
+        for d in displays {
+            min_l = min_l.min(d.info.work.left);
+            min_t = min_t.min(d.info.work.top);
+            max_r = max_r.max(d.info.work.right);
+            max_b = max_b.max(d.info.work.bottom);
+        }
+        let w = r.width();
+        let h = r.height();
+        let cx_x = sx.clamp(min_l, (max_r - w).max(min_l));
+        let cx_y = sy.clamp(min_t, (max_b - h).max(min_t));
+        r = Rect::from_xywh(cx_x, cx_y, w, h);
+    }
     if !cx.has_global::<Host<V>>() {
         let Some(island) = host::island_glass(Kind::Right, cx) else { return };
         let Some(handle) = popup_win::open_hidden(
