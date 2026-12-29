@@ -15,6 +15,7 @@ pub mod collate;
 pub mod ctxmenu;
 pub mod extpin;
 pub mod menu_theme;
+pub mod mission;
 pub mod desktop;
 pub mod design;
 pub mod psd_thumb;
