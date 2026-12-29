@@ -478,7 +478,6 @@ impl Render for OsdView {
             _ => None,
         };
         let status_dot_col = if failed { rgb(0xF43F5E).into() } else { st.accent };
-        let show_status_dot = !matches!(kind, OsdKind::Undoable(..) | OsdKind::Toggle(..) | OsdKind::LockKey(..)) && frac.is_none();
 
         let button = cx.try_global::<Undo>().map_or("", |u| u.button);
         let body: AnyElement = if matches!(kind, OsdKind::Undoable(..)) {
@@ -624,18 +623,7 @@ impl Render for OsdView {
                                     .flex_shrink_0()
                                     .child(Icon::new(icon).size(px(16.0)).text_color(gpui_kit::white())),
                             )
-                            .child(body)
-                            // Subtle solid status dot (no glow halo).
-                            .when(show_status_dot, |d| {
-                                d.child(
-                                    div()
-                                        .w(px(6.5))
-                                        .h(px(6.5))
-                                        .rounded_full()
-                                        .bg(status_dot_col)
-                                        .flex_shrink_0(),
-                                )
-                            }),
+                            .child(body),
                     ),
             )
             .into_any_element()
