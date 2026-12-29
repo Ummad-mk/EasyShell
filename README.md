@@ -36,10 +36,10 @@ EasyShell runs alongside Windows Explorer. Use **EasyBar** for an always-availab
 
 **Updating an existing installation.** Exit EasyShell normally, extract the new ZIP to a fresh folder, then start EasyShell from that folder. Existing settings and EasyNote data carry over. If you use **Start with Windows**, check the setting in the new Hub so sign-in launches the updated copy.
 
-To verify the v1.4.0 download, run the command below from the folder containing the ZIP and compare the hash with `SHA256SUMS.txt` on the release page.
+To verify the v1.4.1 download, run the command below from the folder containing the ZIP and compare the hash with `SHA256SUMS.txt` on the release page.
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\EasyShell-v1.4.0-win64.zip
+Get-FileHash -Algorithm SHA256 .\EasyShell-v1.4.1-win64.zip
 ```
 
 ## Feature guide
