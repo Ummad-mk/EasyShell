@@ -49,23 +49,25 @@ fn now_secs() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
-fn copy_and_close(id: u64, cx: &mut App) {
+fn copy_and_close(id: u64, target_hwnd: isize, cx: &mut App) {
     if clipboard::copy_entry_id(id).is_some() {
-        super::osd::show(super::osd::OsdKind::Done(L::Copy, t!("Geçmişten kopyalandı"), true));
         cx.defer(dismiss);
+        clipboard::paste_into_window(target_hwnd);
     }
 }
 
-/// Keeps the history while EasyClip is on the bar, and only then.
+/// Keeps the history while EasyClip is on the bar or `Win+V` replacement is enabled.
 pub fn sync(cx: &mut App) {
     let on = cx.try_global::<crate::settings::Settings>().is_some_and(|s| {
-        s.dock_layout_mode == crate::settings::DockLayoutMode::EdgeAndTopPill && s.dock_top_pill.menu_bar_mode && s.dock_top_pill.bar_show_quick_clip
+        s.easy_clip_policy.win_v_replace
+            || (s.dock_layout_mode == crate::settings::DockLayoutMode::EdgeAndTopPill && s.dock_top_pill.menu_bar_mode && s.dock_top_pill.bar_show_quick_clip)
     });
     clipboard::set_recording(on);
 }
 
 struct ClipView {
     hwnd: isize,
+    target_hwnd: isize,
     island: Rc<RefCell<IslandGlass>>,
     popup: Option<PopupGlass>,
     _watch: Option<Task<()>>,
@@ -94,6 +96,7 @@ impl ClipView {
             at: 0,
             scroll: ScrollHandle::new(),
             hwnd,
+            target_hwnd: 0,
             island,
             popup: None,
             _watch: None,
@@ -119,7 +122,7 @@ impl ClipView {
             ("escape", _) => cx.defer(dismiss),
             ("up", _) => self.at = self.at.saturating_sub(1),
             ("down", _) => self.at = (self.at + 1).min(list.len().saturating_sub(1)),
-            ("enter", Some(id)) => copy_and_close(id, cx),
+            ("enter", Some(id)) => copy_and_close(id, self.target_hwnd, cx),
             ("p", Some(id)) if ks.modifiers.control => {
                 clipboard::toggle_pin(id);
                 self.refresh_entries();
@@ -139,6 +142,10 @@ impl ClipView {
     }
 
     fn open(&mut self, dark: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let fg = rf_win::dock::foreground_root();
+        if fg != 0 && fg != self.hwnd {
+            self.target_hwnd = fg;
+        }
         self.open = true;
         self.refresh_entries();
         self.at = 0;
@@ -191,6 +198,7 @@ impl Render for ClipView {
         let none = if self.entries.is_empty() { t!("Pano geçmişi boş") } else { t!("Eşleşen yok") };
         let now = now_secs();
 
+        let target_hwnd = self.target_hwnd;
         v_flex()
             .id("clip-card")
             .capture_key_down(cx.listener(|me, ev: &KeyDownEvent, _, cx| me.on_key(ev, cx)))
@@ -342,7 +350,7 @@ impl Render for ClipView {
                             .hover(move |s| s.bg(hover))
                             .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                                 cx.stop_propagation();
-                                copy_and_close(id, cx);
+                                copy_and_close(id, target_hwnd, cx);
                             })
                             .when_some(img_thumb, |d, path| {
                                 d.child(
@@ -414,6 +422,10 @@ impl Render for ClipView {
 pub fn toggle(mon: MonId, cx: &mut App) {
     rf_win::sysstatus::clipboard::start();
     card::toggle::<ClipView>(mon, cx);
+}
+
+pub fn toggle_home(cx: &mut App) {
+    toggle(MonId::HOME, cx);
 }
 
 pub fn dismiss(cx: &mut App) {

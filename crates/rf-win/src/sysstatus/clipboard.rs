@@ -59,6 +59,8 @@ pub enum ClipKind {
         bytes_len: usize,
         #[serde(default)]
         preview_path: Option<String>,
+        #[serde(default)]
+        content_hash: Option<String>,
     },
 }
 
@@ -89,7 +91,7 @@ impl Default for ClipPolicy {
             max_age_days: 30,
             filter_secrets: true,
             extra_excluded_apps: Vec::new(),
-            win_v_replace: false,
+            win_v_replace: true,
         }
     }
 }
@@ -182,7 +184,40 @@ impl ClipStore {
         source_app: String,
         now_secs: u64,
     ) -> bool {
+        self.push_image_with_hash(label, width, height, bytes_len, preview_path, None, source_app, now_secs)
+    }
+
+    pub fn push_image_with_hash(
+        &mut self,
+        label: String,
+        width: u32,
+        height: u32,
+        bytes_len: usize,
+        preview_path: Option<String>,
+        content_hash: Option<String>,
+        source_app: String,
+        now_secs: u64,
+    ) -> bool {
         if width == 0 || height == 0 || is_excluded_source(&source_app, &self.policy.extra_excluded_apps) {
+            return false;
+        }
+        // Deduplicate identical screenshots (by SHA-256 hash, or same dimensions+size within 5s for legacy entries).
+        if let Some(existing_idx) = self.entries.iter().position(|e| match &e.kind {
+            ClipKind::Image { width: w, height: h, bytes_len: b, content_hash: eh, .. } => {
+                if let (Some(new_h), Some(old_h)) = (&content_hash, eh) {
+                    new_h == old_h
+                } else {
+                    *w == width && *h == height && *b == bytes_len && now_secs.saturating_sub(e.copied_unix_secs) <= 5
+                }
+            }
+            ClipKind::Text => false,
+        }) {
+            let mut item = self.entries.remove(existing_idx).unwrap();
+            item.copied_unix_secs = now_secs;
+            if !source_app.is_empty() {
+                item.source_app = source_app;
+            }
+            self.entries.push_front(item);
             return false;
         }
         self.next_id += 1;
@@ -198,10 +233,26 @@ impl ClipStore {
             source_app,
             copied_unix_secs: now_secs,
             pinned: false,
-            kind: ClipKind::Image { width, height, bytes_len, preview_path },
+            kind: ClipKind::Image { width, height, bytes_len, preview_path, content_hash },
         });
         self.enforce_limit();
         true
+    }
+
+    pub fn touch_image_hash(&mut self, hash: &str, source_app: &str, now_secs: u64) -> bool {
+        if let Some(existing_idx) = self.entries.iter().position(|e| {
+            matches!(&e.kind, ClipKind::Image { content_hash: Some(h), .. } if h == hash)
+        }) {
+            let mut item = self.entries.remove(existing_idx).unwrap();
+            item.copied_unix_secs = now_secs;
+            if !source_app.is_empty() {
+                item.source_app = source_app.to_string();
+            }
+            self.entries.push_front(item);
+            true
+        } else {
+            false
+        }
     }
 
     /// Removes unpinned entries older than `max_age_days` (0 disables age-based expiry).
@@ -396,10 +447,22 @@ fn png_bytes_to_dib(png_bytes: &[u8]) -> Option<Vec<u8>> {
     Some(dib)
 }
 
-fn save_clipboard_image_png(png_bytes: &[u8], now_secs: u64) -> Option<(u32, u32, usize, PathBuf)> {
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(bytes);
+    let mut out = String::with_capacity(digest.len() * 2);
+    for b in digest {
+        use std::fmt::Write;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
+fn save_clipboard_image_png(png_bytes: &[u8], _now_secs: u64) -> Option<(u32, u32, usize, PathBuf, String)> {
     if png_bytes.is_empty() || png_bytes.len() > MAX_CLIP_IMAGE_BYTES {
         return None;
     }
+    let hash = sha256_hex(png_bytes);
     let img = image::load_from_memory(png_bytes).ok()?;
     let (w, h) = (img.width(), img.height());
     if w == 0 || h == 0 {
@@ -407,10 +470,11 @@ fn save_clipboard_image_png(png_bytes: &[u8], now_secs: u64) -> Option<(u32, u32
     }
     let dir = default_images_dir()?;
     std::fs::create_dir_all(&dir).ok()?;
-    let seq = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-    let path = dir.join(format!("clip_{now_secs}_{seq}.png"));
-    std::fs::write(&path, png_bytes).ok()?;
-    Some((w, h, png_bytes.len(), path))
+    let path = dir.join(format!("clip_{}.png", &hash[..16]));
+    if !path.is_file() {
+        std::fs::write(&path, png_bytes).ok()?;
+    }
+    Some((w, h, png_bytes.len(), path, hash))
 }
 
 /// Returns `true` if `exe_name` belongs to a known password manager or Windows credential prompt that must never enter history.
@@ -616,16 +680,27 @@ pub fn start() {
                             }
                         }
                         ClipPayload::Png(bytes) => {
-                            if !is_sensitive_source(&src)
-                                && let Some((w, h, len, path)) = save_clipboard_image_png(&bytes, now)
-                                && let Ok(mut g) = store().lock()
-                            {
-                                let label = format!("Screenshot {w}×{h}");
-                                if g.push_image(label, w, h, len, Some(path.to_string_lossy().into_owned()), src, now) {
-                                    g.prune_expired(now);
-                                    save_if_enabled(&g);
-                                } else {
-                                    let _ = std::fs::remove_file(&path);
+                            if !is_sensitive_source(&src) {
+                                let hash = sha256_hex(&bytes);
+                                let already_saved = store()
+                                    .lock()
+                                    .is_ok_and(|mut g| {
+                                        if g.touch_image_hash(&hash, &src, now) {
+                                            save_if_enabled(&g);
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    });
+                                if !already_saved
+                                    && let Some((w, h, len, path, hash)) = save_clipboard_image_png(&bytes, now)
+                                    && let Ok(mut g) = store().lock()
+                                {
+                                    let label = format!("Screenshot {w}×{h}");
+                                    if g.push_image_with_hash(label, w, h, len, Some(path.to_string_lossy().into_owned()), Some(hash), src, now) {
+                                        g.prune_expired(now);
+                                        save_if_enabled(&g);
+                                    }
                                 }
                             }
                         }
@@ -798,6 +873,49 @@ pub fn copy_entry_id(id: u64) -> Option<String> {
     }
 }
 
+/// Copies the entry to the clipboard, returns focus to `target_hwnd` (if known), and sends `Ctrl+V`
+/// so clicking an item or pressing Enter pastes immediately like Windows Clipboard (`Win+V`).
+pub fn paste_into_window(target_hwnd: isize) {
+    std::thread::spawn(move || {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{
+            INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
+
+        std::thread::sleep(std::time::Duration::from_millis(90));
+        if target_hwnd != 0 {
+            unsafe {
+                let _ = SetForegroundWindow(HWND(target_hwnd as *mut c_void));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(45));
+        }
+
+        let key_event = |vk: u16, up: bool| INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VIRTUAL_KEY(vk),
+                    wScan: 0,
+                    dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) },
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        };
+        const VK_CONTROL: u16 = 0x11;
+        const VK_V: u16 = 0x56;
+        let inputs = [
+            key_event(VK_CONTROL, false),
+            key_event(VK_V, false),
+            key_event(VK_V, true),
+            key_event(VK_CONTROL, true),
+        ];
+        unsafe {
+            let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::{ClipKind, ClipPolicy, ClipStore, is_excluded_source, is_sensitive_source, is_sensitive_text};
@@ -861,6 +979,22 @@ mod tests {
         assert_eq!(items.len(), 2);
         assert!(matches!(items[0].kind, ClipKind::Image { width: 1920, height: 1080, .. }));
         assert_eq!(s.search("pinned", true).len(), 1);
+    }
+
+    #[test]
+    fn clip_store_dedupes_identical_screenshots() {
+        let mut s = ClipStore::default();
+        assert!(s.push_image_with_hash("Screenshot 100×100".into(), 100, 100, 2048, Some("a.png".into()), Some("abc123".into()), "SnippingTool.exe".into(), 10));
+        // Exact duplicate hash (e.g. second WM_CLIPBOARDUPDATE from Snipping Tool).
+        assert!(!s.push_image_with_hash("Screenshot 100×100".into(), 100, 100, 2048, Some("b.png".into()), Some("abc123".into()), "SnippingTool.exe".into(), 11));
+        assert_eq!(s.list().len(), 1);
+        assert_eq!(s.list()[0].copied_unix_secs, 11);
+        // Legacy entry without hash within 5s window.
+        assert!(!s.push_image("Screenshot 100×100".into(), 100, 100, 2048, None, "SnippingTool.exe".into(), 12));
+        assert_eq!(s.list().len(), 1);
+        // Different screenshot is kept.
+        assert!(s.push_image_with_hash("Screenshot 200×100".into(), 200, 100, 4096, Some("c.png".into()), Some("def456".into()), "SnippingTool.exe".into(), 13));
+        assert_eq!(s.list().len(), 2);
     }
 
     #[test]
