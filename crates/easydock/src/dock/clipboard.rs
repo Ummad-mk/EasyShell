@@ -16,7 +16,7 @@ use rf_win::dock::island;
 use rf_win::dock::layout::Rect;
 use rf_win::dock::panel as geo;
 use rf_win::sysstatus::clipboard::{self, ClipEntry, ClipKind};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE, VK_LBUTTON, VK_RBUTTON};
 
 use super::card::{self, Card};
 use super::backdrop::IslandGlass;
@@ -24,8 +24,8 @@ use super::host::{self, MonId};
 use crate::glass_watch::{self, PopupGlass};
 use crate::t;
 
-const CARD_W: f32 = 340.0;
-const CARD_H: f32 = 430.0;
+const CARD_W: f32 = 368.0;
+const CARD_H: f32 = 436.0;
 
 /// The entries the list shows: those with every letter of `query` (capitals do not matter), pinned ones first.
 fn listed(entries: &[ClipEntry], query: &str, pins_only: bool) -> Vec<ClipEntry> {
@@ -122,6 +122,10 @@ impl ClipView {
         let Some(c0) = geo::cursor() else { return };
         let Some(r0) = island::rect(self.hwnd) else { return };
         self.dragging = true;
+        // Release the separate glass backdrop while dragging so no stale frame lags behind.
+        self._watch = None;
+        self.popup = None;
+        cx.notify();
         let hwnd = self.hwnd;
         let (sx0, sy0) = (r0.left, r0.top);
         let (w, h) = (r0.width().max(1), r0.height().max(1));
@@ -149,9 +153,17 @@ impl ClipView {
                 }
             }
             let _ = cx.update(|cx| {
-                let _ = this.update(cx, |me, _| me.dragging = false);
                 crate::settings::update(cx, |s| {
                     s.easy_clip_pos = Some([last.0, last.1]);
+                });
+                let dark = host::is_dark(cx);
+                let _ = this.update(cx, |me, cx| {
+                    me.dragging = false;
+                    if me.open && me.hwnd != 0 {
+                        me.popup = Some(PopupGlass::start_dock_panel(me.hwnd, dark));
+                        me._watch = Some(glass_watch::watch(cx, |this: &mut Self| this.popup.as_mut()));
+                    }
+                    cx.notify();
                 });
             });
         })
@@ -210,14 +222,35 @@ impl ClipView {
             self._watch = Some(glass_watch::watch(cx, |this: &mut Self| this.popup.as_mut()));
         }
         let hwnd = self.hwnd;
+        let entity = cx.entity().downgrade();
         self._esc_watch = Some(cx.spawn(async move |_, cx| {
+            // Brief grace so the click/hotkey that opened EasyClip never dismisses it immediately.
+            cx.background_executor().timer(Duration::from_millis(160)).await;
+            let mut prev_l = unsafe { (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0 };
+            let mut prev_r = unsafe { (GetAsyncKeyState(VK_RBUTTON.0 as i32) as u16 & 0x8000) != 0 };
             loop {
-                cx.background_executor().timer(Duration::from_millis(40)).await;
+                cx.background_executor().timer(Duration::from_millis(30)).await;
                 let esc_down = unsafe { (GetAsyncKeyState(VK_ESCAPE.0 as i32) as u16 & 0x8000) != 0 };
-                let focused = hwnd == 0 || rf_win::dock::foreground_root() == hwnd;
-                if esc_down && focused {
+                if esc_down {
                     let _ = cx.update(dismiss);
                     break;
+                }
+                let l_down = unsafe { (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0 };
+                let r_down = unsafe { (GetAsyncKeyState(VK_RBUTTON.0 as i32) as u16 & 0x8000) != 0 };
+                let freshly_clicked = (l_down && !prev_l) || (r_down && !prev_r);
+                prev_l = l_down;
+                prev_r = r_down;
+                if freshly_clicked {
+                    let is_dragging = cx.update(|cx| entity.read_with(cx, |me, _| me.dragging).unwrap_or(false));
+                    if !is_dragging
+                        && hwnd != 0
+                        && let Some((cx_px, cy_px)) = geo::cursor()
+                        && let Some(r) = island::rect(hwnd)
+                        && (cx_px < r.left || cx_px > r.right || cy_px < r.top || cy_px > r.bottom)
+                    {
+                        let _ = cx.update(dismiss);
+                        break;
+                    }
                 }
             }
         }));
@@ -268,8 +301,7 @@ impl Render for ClipView {
         v_flex()
             .id("clip-card")
             .capture_key_down(cx.listener(|me, ev: &KeyDownEvent, _, cx| me.on_key(ev, cx)))
-            .w(px(CARD_W))
-            .h(px(CARD_H))
+            .size_full()
             .p(px(14.0))
             .gap(px(10.0))
             .rounded(crate::theme::RADIUS)
@@ -282,12 +314,13 @@ impl Render for ClipView {
                     .w_full()
                     .items_center()
                     .justify_between()
+                    .gap(px(8.0))
                     .child(
                         h_flex()
                             .id("clip-drag-handle")
                             .flex_1()
                             .min_w_0()
-                            .gap(px(6.0))
+                            .gap(px(7.0))
                             .items_center()
                             .cursor(CursorStyle::OpenHand)
                             .on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| {
@@ -295,8 +328,7 @@ impl Render for ClipView {
                                 me.begin_drag(cx);
                             }))
                             .child(Icon::new(L::Copy).size(px(15.0)).text_color(accent))
-                            .child(div().text_sm().font_weight(FontWeight::BOLD).child("EasyClip"))
-                            .child(div().text_size(px(11.0)).text_color(secondary).child(t!("Gizlilik korumalı geçmiş"))),
+                            .child(div().text_sm().font_weight(FontWeight::BOLD).child("EasyClip")),
                     )
                     .child(
                         h_flex()
