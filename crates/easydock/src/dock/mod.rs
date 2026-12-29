@@ -39,11 +39,13 @@
 
 pub mod actions;
 mod app_menu;
+pub mod audio_panel;
 mod backdrop;
 mod band_backdrop;
 pub mod osd;
 pub mod clipboard;
 pub mod drop_pocket;
+pub mod mission_panel;
 pub mod quick_note;
 pub mod weather_view;
 pub mod snip;
