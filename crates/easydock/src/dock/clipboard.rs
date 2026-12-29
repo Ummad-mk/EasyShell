@@ -448,7 +448,7 @@ mod tests {
 
     #[test]
     fn the_search_ignores_capitals_and_pins_stand_first() {
-        let e = |id, text: &str, pinned| ClipEntry { id, text: text.into(), source_app: String::new(), copied_unix_secs: 0, pinned };
+        let e = |id, text: &str, pinned| ClipEntry { id, text: text.into(), source_app: String::new(), copied_unix_secs: 0, pinned, kind: super::ClipKind::Text };
         let all = [e(1, "Hello World", false), e(2, "other", false), e(3, "hello again", true)];
         let ids = |q: &str, pins| listed(&all, q, pins).iter().map(|e| e.id).collect::<Vec<_>>();
         assert_eq!(ids("", false), [3, 1, 2]);
