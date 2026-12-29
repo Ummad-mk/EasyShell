@@ -522,6 +522,18 @@ impl WidgetView {
         if id == MacWidgetId::Photo {
             items.push(Item::action(t!("Fotoğraf seç"), MenuIcon::Lucide(L::ImagePlus), |_, cx| cx.defer(more_widgets::choose_photo)));
         }
+        items.push(Item::Separator);
+        for &style in crate::settings::WidgetThemeStyle::ALL {
+            items.push(
+                Item::action(style.label(), MenuIcon::None, move |_, cx| {
+                    crate::settings::update(cx, |st| st.dock_widgets.surface_style = style);
+                    on_settings(cx);
+                    cx.refresh_windows();
+                })
+                .checked(cfg.surface_style == style),
+            );
+        }
+        items.push(Item::Separator);
         items.push(Item::action(t!("Widget ayarları"), MenuIcon::Lucide(L::Settings), |_, cx| cx.defer(super::actions::open_widget_settings)));
         items.push(Item::action(t!("Widget'ı kaldır"), MenuIcon::Lucide(L::Trash), move |_, cx| {
             let _ = view.update(cx, |me, cx| me.remove_later(cx));

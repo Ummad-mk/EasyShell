@@ -17,7 +17,7 @@ use rf_win::weather::{HourlyWeather, Observation};
 
 use super::more_widgets::{self, MoreBg, MoreFeed, MoreNeed};
 use super::plan::{WeatherPicture, weather_picture};
-use crate::settings::{MacWidgetId, ThemePref, WidgetSize};
+use crate::settings::{MacWidgetId, ThemePref, WidgetSize, WidgetThemeStyle};
 use crate::t;
 
 #[derive(Clone)]
@@ -41,6 +41,7 @@ pub struct MacWidgetFeed {
     pub temp_f: bool,
     pub dark: bool,
     pub theme: ThemePref,
+    pub surface_style: WidgetThemeStyle,
     pub opacity: f32,
     /// The first day of the week, 0 Monday .. 6 Sunday.
     pub first_dow: u8,
@@ -52,7 +53,7 @@ impl MacWidgetFeed {
     /// Whether the widget `id` draws something else from this feed than from `old`. (The digital clock reads the time when it is
     /// drawn: it is drawn every time and not asked about here.)
     pub fn differs_for(&self, old: &MacWidgetFeed, id: MacWidgetId) -> bool {
-        if self.h24 != old.h24 || (self.dark, self.theme, self.opacity) != (old.dark, old.theme, old.opacity) {
+        if self.h24 != old.h24 || (self.dark, self.theme, self.surface_style, self.opacity) != (old.dark, old.theme, old.surface_style, old.opacity) {
             return true;
         }
         let day = |f: &MacWidgetFeed| (f.local.year, f.local.month, f.local.day);
@@ -78,90 +79,276 @@ impl MacWidgetFeed {
 #[derive(Clone, Copy)]
 pub(super) struct WidgetSurface {
     pub bg: Hsla,
+    pub sheen_top: Hsla,
+    pub sheen_bottom: Hsla,
+    pub top_highlight: Hsla,
     pub border: Hsla,
+    pub inner_border: Hsla,
+    pub shadow_color: Hsla,
+    pub shadow_alpha: f32,
     pub fg: Hsla,
     pub muted: Hsla,
     /// Tracks behind rings and meters, empty bars, the seconds still to come.
     pub faint: Hsla,
     pub accent: Hsla,
     pub accent_fg: Hsla,
+    pub radius: f32,
+}
+
+fn with_alpha(mut c: Hsla, a: f32) -> Hsla {
+    c.a = a.clamp(0.0, 1.0);
+    c
 }
 
 pub(super) fn widget_surface(feed: &MacWidgetFeed) -> WidgetSurface {
     let solid = |v: u32| -> Hsla { rgb(v).into() };
     let thin = |v: u32| -> Hsla { rgba(v).into() };
     let gold = solid(super::look::EMPEROR_GOLD);
-    let dark = match feed.theme {
-        ThemePref::Light | ThemePref::Emperor => false,
-        ThemePref::Dark | ThemePref::Black | ThemePref::EmperorDark => true,
-        ThemePref::System | ThemePref::Translucent | ThemePref::Acrylic => feed.dark,
+    let user_op = feed.opacity.clamp(0.18, 0.96);
+
+    let effective_style = match feed.surface_style {
+        WidgetThemeStyle::FollowTheme => match feed.theme {
+            ThemePref::Light => WidgetThemeStyle::Light,
+            ThemePref::Dark => WidgetThemeStyle::Dark,
+            ThemePref::Black => WidgetThemeStyle::Black,
+            ThemePref::Translucent => WidgetThemeStyle::Translucent,
+            ThemePref::Acrylic => WidgetThemeStyle::Acrylic,
+            ThemePref::Emperor => WidgetThemeStyle::Emperor,
+            ThemePref::EmperorDark => WidgetThemeStyle::EmperorDark,
+            ThemePref::System => WidgetThemeStyle::Glass,
+        },
+        explicit => explicit,
     };
+
+    let dark = match effective_style {
+        WidgetThemeStyle::Light | WidgetThemeStyle::Emperor => false,
+        WidgetThemeStyle::Dark | WidgetThemeStyle::Black | WidgetThemeStyle::EmperorDark => true,
+        WidgetThemeStyle::FollowTheme
+        | WidgetThemeStyle::Glass
+        | WidgetThemeStyle::LiquidGlass
+        | WidgetThemeStyle::Translucent
+        | WidgetThemeStyle::Acrylic
+        | WidgetThemeStyle::Solid => feed.dark,
+    };
+
+    let base_accent = if dark {
+        crate::theme::Palette::dark().accent
+    } else {
+        crate::theme::Palette::light().accent
+    };
+
     let mut s = if dark {
         WidgetSurface {
-            bg: solid(0x16181F),
-            border: thin(0xFFFFFF1F),
-            fg: solid(0xFFFFFF),
-            muted: thin(0xFFFFFFA8),
-            faint: thin(0xFFFFFF2B),
-            accent: crate::theme::Palette::dark().accent,
+            bg: with_alpha(solid(0x141720), 0.92),
+            sheen_top: thin(0xFFFFFF18),
+            sheen_bottom: thin(0xFFFFFF04),
+            top_highlight: thin(0xFFFFFF42),
+            border: thin(0xFFFFFF26),
+            inner_border: thin(0xFFFFFF10),
+            shadow_color: thin(0x000000FF),
+            shadow_alpha: 0.42,
+            fg: solid(0xF8FAFC),
+            muted: thin(0xE2E8F0D8),
+            faint: thin(0xFFFFFF2A),
+            accent: base_accent,
             accent_fg: solid(0x06131B),
+            radius: 22.0,
         }
     } else {
         WidgetSurface {
-            bg: solid(0xF8F9FB),
-            border: thin(0x0000001C),
-            fg: solid(0x12161C),
-            muted: thin(0x12161CB0),
-            faint: thin(0x12161C24),
-            accent: crate::theme::Palette::light().accent,
+            bg: with_alpha(solid(0xF8FAFD), 0.94),
+            sheen_top: thin(0xFFFFFFCC),
+            sheen_bottom: thin(0xFFFFFF18),
+            top_highlight: thin(0xFFFFFFEE),
+            border: thin(0x0F172A1C),
+            inner_border: thin(0xFFFFFF88),
+            shadow_color: thin(0x0F172AFF),
+            shadow_alpha: 0.14,
+            fg: solid(0x0F172A),
+            muted: thin(0x1E293BD6),
+            faint: thin(0x0F172A22),
+            accent: base_accent,
             accent_fg: solid(0xFFFFFF),
+            radius: 22.0,
         }
     };
-    match feed.theme {
-        ThemePref::Black => {
+
+    match effective_style {
+        WidgetThemeStyle::Glass => {
+            if dark {
+                s.bg = with_alpha(solid(0x121622), (user_op + 0.30).clamp(0.80, 0.92));
+                s.sheen_top = thin(0xE0F2FE24);
+                s.sheen_bottom = thin(0xFFFFFF06);
+                s.top_highlight = thin(0xFFFFFF5C);
+                s.border = thin(0xFFFFFF38);
+                s.inner_border = thin(0xBAE6FD1F);
+                s.shadow_alpha = 0.46;
+            } else {
+                s.bg = with_alpha(solid(0xF1F5F9), (user_op + 0.28).clamp(0.80, 0.92));
+                s.sheen_top = thin(0xFFFFFFD8);
+                s.sheen_bottom = thin(0xE0F2FE30);
+                s.top_highlight = thin(0xFFFFFFFF);
+                s.border = thin(0xFFFFFFAA);
+                s.inner_border = thin(0x0F172A16);
+                s.shadow_alpha = 0.18;
+            }
+        }
+        WidgetThemeStyle::LiquidGlass => {
+            if dark {
+                s.bg = with_alpha(solid(0x0F131E), (user_op + 0.30).clamp(0.80, 0.92));
+                s.sheen_top = with_alpha(base_accent, 0.16);
+                s.sheen_bottom = thin(0xFFFFFF0A);
+                s.top_highlight = thin(0xFFFFFF88);
+                s.border = thin(0xFFFFFF52);
+                s.inner_border = with_alpha(base_accent, 0.24);
+                s.shadow_alpha = 0.52;
+                s.radius = 24.0;
+            } else {
+                s.bg = with_alpha(solid(0xF8FBFF), (user_op + 0.26).clamp(0.78, 0.90));
+                s.sheen_top = thin(0xFFFFFFEB);
+                s.sheen_bottom = with_alpha(base_accent, 0.12);
+                s.top_highlight = thin(0xFFFFFFFF);
+                s.border = thin(0xFFFFFFD8);
+                s.inner_border = with_alpha(base_accent, 0.20);
+                s.shadow_alpha = 0.22;
+                s.radius = 24.0;
+            }
+        }
+        WidgetThemeStyle::Translucent => {
+            if dark {
+                s.bg = with_alpha(solid(0x161922), (user_op + 0.32).clamp(0.82, 0.92));
+                s.sheen_top = thin(0xFFFFFF1C);
+                s.sheen_bottom = thin(0xFFFFFF05);
+                s.top_highlight = thin(0xFFFFFF40);
+                s.border = thin(0xFFFFFF2E);
+            } else {
+                s.bg = with_alpha(solid(0xF8FAFC), (user_op + 0.36).clamp(0.86, 0.94));
+                s.sheen_top = thin(0xFFFFFFB8);
+                s.sheen_bottom = thin(0xFFFFFF20);
+                s.top_highlight = thin(0xFFFFFFE6);
+                s.border = thin(0x0F172A1E);
+            }
+        }
+        WidgetThemeStyle::Acrylic => {
+            if dark {
+                s.bg = with_alpha(solid(0x1C2029), (user_op + 0.32).clamp(0.82, 0.94));
+                s.sheen_top = thin(0xFFFFFF20);
+                s.sheen_bottom = thin(0x94A3B80C);
+                s.top_highlight = thin(0xFFFFFF48);
+                s.border = thin(0xFFFFFF30);
+                s.inner_border = thin(0xFFFFFF14);
+            } else {
+                s.bg = with_alpha(solid(0xEEF2F6), (user_op + 0.32).clamp(0.82, 0.94));
+                s.sheen_top = thin(0xFFFFFFDC);
+                s.sheen_bottom = thin(0xCBD5E12E);
+                s.top_highlight = thin(0xFFFFFFFF);
+                s.border = thin(0xFFFFFF99);
+                s.inner_border = thin(0x0F172A18);
+            }
+        }
+        WidgetThemeStyle::Solid => {
+            s.bg = if dark { solid(0x161922) } else { solid(0xFFFFFF) };
+            s.sheen_top = thin(0x00000000);
+            s.sheen_bottom = thin(0x00000000);
+            s.top_highlight = if dark { thin(0xFFFFFF22) } else { thin(0xFFFFFFAA) };
+        }
+        WidgetThemeStyle::Black => {
             s.bg = solid(0x000000);
-            s.border = thin(0xFFFFFF2A);
+            s.sheen_top = thin(0xFFFFFF0E);
+            s.sheen_bottom = thin(0x00000000);
+            s.top_highlight = thin(0xFFFFFF3C);
+            s.border = thin(0xFFFFFF2C);
+            s.inner_border = thin(0xFFFFFF12);
             s.faint = thin(0xFFFFFF30);
         }
-        ThemePref::Emperor => {
+        WidgetThemeStyle::Emperor => {
             s = WidgetSurface {
-                bg: solid(0xFFFFFF),
+                bg: solid(0xFCFBF7),
+                sheen_top: thin(0xF5E7B255),
+                sheen_bottom: thin(0xD4AF3710),
+                top_highlight: thin(0xFFF6D6EE),
                 border: solid(0xC59B27),
-                fg: solid(0x1A1A1A),
+                inner_border: thin(0xD4AF3755),
+                shadow_color: solid(0x3D2E0A),
+                shadow_alpha: 0.16,
+                fg: solid(0x1A1814),
                 muted: solid(0x6E5D38),
                 faint: thin(0xD4AF3740),
                 accent: solid(0x8A690D),
                 accent_fg: solid(0xFFFFFF),
+                radius: 22.0,
             };
         }
-        ThemePref::EmperorDark => {
-            s = WidgetSurface { bg: solid(0x09090B), border: gold, muted: solid(0xD4C59A), faint: thin(0xD4AF3740), accent: gold, accent_fg: solid(0x09090B), ..s };
+        WidgetThemeStyle::EmperorDark => {
+            s = WidgetSurface {
+                bg: solid(0x0B0A08),
+                sheen_top: thin(0xD4AF3722),
+                sheen_bottom: thin(0x00000000),
+                top_highlight: thin(0xF5D97AAA),
+                border: gold,
+                inner_border: thin(0xD4AF3744),
+                shadow_color: solid(0x000000),
+                shadow_alpha: 0.56,
+                muted: solid(0xD4C59A),
+                faint: thin(0xD4AF3740),
+                accent: gold,
+                accent_fg: solid(0x09090B),
+                ..s
+            };
         }
-        ThemePref::Translucent | ThemePref::Acrylic => {
-            let mut bg = super::look::fallback_fill_for(dark, feed.theme, feed.opacity, false).hsla();
-            // (small text must stay readable whatever the wallpaper behind it is)
-            bg.a = (bg.a + 0.36).clamp(0.76, 0.92);
-            s.bg = bg;
-            s.muted.a = 0.84;
-        }
-        ThemePref::Light | ThemePref::Dark | ThemePref::System => {}
+        WidgetThemeStyle::Light | WidgetThemeStyle::Dark | WidgetThemeStyle::FollowTheme => {}
     }
     s
 }
 
 pub fn mac_card_themed(id: MacWidgetId, feed: &MacWidgetFeed, width: f32, height: f32, body: AnyElement) -> AnyElement {
     let s = widget_surface(feed);
+    let r = s.radius;
+    let shadow = vec![BoxShadow::new(px(0.0), px(8.0), with_alpha(s.shadow_color, s.shadow_alpha)).blur_radius(px(22.0))];
     div()
         .id(("mac-widget", id.index()))
+        .relative()
         .w(px(width))
         .h(px(height))
-        .rounded(px(20.0))
+        .rounded(px(r))
         .bg(s.bg)
         .border_1()
         .border_color(s.border)
+        .shadow(shadow)
         .text_color(s.fg)
         .overflow_hidden()
-        .child(body)
+        // Diagonal glass sheen layer.
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(px(r))
+                .bg(linear_gradient(
+                    135.0,
+                    linear_color_stop(s.sheen_top, 0.0),
+                    linear_color_stop(s.sheen_bottom, 0.65),
+                )),
+        )
+        // Delicate inner hairline frame for depth.
+        .child(
+            div()
+                .absolute()
+                .inset(px(1.0))
+                .rounded(px((r - 1.0).max(4.0)))
+                .border_1()
+                .border_color(s.inner_border),
+        )
+        // Crisp top specular rim highlight.
+        .child(
+            div()
+                .absolute()
+                .top(px(0.0))
+                .left(px(18.0))
+                .right(px(18.0))
+                .h(px(1.0))
+                .bg(s.top_highlight),
+        )
+        .child(div().relative().size_full().child(body))
         .into_any_element()
 }
 
@@ -800,6 +987,7 @@ pub fn assemble_feed(dark: bool, bg: BgWidgetSnapshot, cx: &App) -> MacWidgetFee
         temp_f,
         dark,
         theme: super::host::effective_panel_theme(cx),
+        surface_style: s.map(|st| st.dock_widgets.surface_style).unwrap_or_default(),
         opacity: super::host::effective_panel_opacity(cx),
         first_dow: calendar::first_day_of_week(),
         more: MoreFeed { bg: bg.more, ..MoreFeed::default() },
@@ -866,6 +1054,7 @@ mod redraw_tests {
             temp_f: false,
             dark: true,
             theme: ThemePref::Dark,
+            surface_style: Default::default(),
             opacity: 0.5,
             h24: true,
             first_dow: 0,

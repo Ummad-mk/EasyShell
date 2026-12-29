@@ -678,6 +678,9 @@ pub struct EasyWidgetsSettings {
     /// Size and monitor of each widget (and everything of a widget the old keys have no room for).
     #[serde(skip_serializing_if = "WidgetRecords::is_empty")]
     pub widgets: WidgetRecords,
+    /// Surface theme style applied to widgets (Follow Theme, Glass, Liquid Glass, Translucent, Acrylic, Solid, etc.).
+    #[serde(default)]
+    pub surface_style: WidgetThemeStyle,
     /// The places are those of the current card sizes (see `onto_grid`).
     pub grid: bool,
 }
@@ -814,7 +817,58 @@ impl Default for EasyWidgetsSettings {
             mac_positions: default_mac_positions(),
             world_cities: default_world_cities(),
             widgets: WidgetRecords::default(),
+            surface_style: WidgetThemeStyle::FollowTheme,
             grid: false,
+        }
+    }
+}
+
+/// Surface theme override for desktop and drawer widgets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WidgetThemeStyle {
+    #[default]
+    FollowTheme,
+    Glass,
+    LiquidGlass,
+    Translucent,
+    Acrylic,
+    Solid,
+    Light,
+    Dark,
+    Black,
+    Emperor,
+    EmperorDark,
+}
+
+impl WidgetThemeStyle {
+    pub const ALL: &[Self] = &[
+        Self::FollowTheme,
+        Self::Glass,
+        Self::LiquidGlass,
+        Self::Translucent,
+        Self::Acrylic,
+        Self::Solid,
+        Self::Light,
+        Self::Dark,
+        Self::Black,
+        Self::Emperor,
+        Self::EmperorDark,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::FollowTheme => "Follow Theme",
+            Self::Glass => "Glass",
+            Self::LiquidGlass => "Liquid Glass",
+            Self::Translucent => "Translucent",
+            Self::Acrylic => "Acrylic",
+            Self::Solid => "Solid",
+            Self::Light => "Light",
+            Self::Dark => "Dark",
+            Self::Black => "Black (OLED)",
+            Self::Emperor => "Emperor",
+            Self::EmperorDark => "Emperor Dark",
         }
     }
 }
@@ -2452,6 +2506,15 @@ pub struct Settings {
     /// Desktop EasyWidgets (animated clocks & animated weather widgets pinned to desktop layer).
     #[serde(default)]
     pub dock_widgets: EasyWidgetsSettings,
+    /// Persistent EasyClip policy (history persistence, retention, secret filtering, excluded apps, optional Win+V).
+    #[serde(default)]
+    pub easy_clip_policy: rf_win::sysstatus::clipboard::ClipPolicy,
+    /// Optional EasySwitch Alt+Tab switcher configuration (defaults to keeping native Windows Alt+Tab).
+    #[serde(default)]
+    pub easy_switch: rf_win::switcher::select::SwitchConfig,
+    /// Configurable EasyGestures mouse and touchpad bindings with cooldown debouncing.
+    #[serde(default)]
+    pub easy_gestures: rf_win::gestures::GestureConfig,
 
     // ---- The dock's parts (shell/: `rustyfiles --shell`, the dock's process). ONE switch starts them all: `dock_enabled` (Settings ->
     // Dock). These five are the parts' own values, kept in the file under their old names as TROUBLESHOOTING OVERRIDES that the page
@@ -2947,6 +3010,9 @@ impl Default for Settings {
             dock_win_snap_actions: true,
             dock_cal_timer: true,
             dock_widgets: Default::default(),
+            easy_clip_policy: Default::default(),
+            easy_switch: Default::default(),
+            easy_gestures: Default::default(),
             // (the parts' own values: true, so the one switch `dock_enabled` brings them all; see `dock/parts.rs`)
             shell_desktop_cover: true,
             shell_win_key: true,
