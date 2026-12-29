@@ -110,12 +110,9 @@ fn signal_osd() {
     }
 }
 
-/// Pushes an OSD pill notification from any EasyShell control.
-/// System OSDs (Volume, Brightness, Caps/Num/Scroll/Fn Lock) are ignored so Windows' native overlays handle them.
+/// Pushes an OSD pill notification for every EasyShell and system event
+/// (Volume, Brightness, Caps/Num/Scroll/Fn Lock, Power Mode, Awake, DND, Snip, etc.).
 pub fn show(kind: OsdKind) {
-    if matches!(kind, OsdKind::Volume(..) | OsdKind::Brightness(..) | OsdKind::LockKey(..)) {
-        return;
-    }
     let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed).wrapping_add(1);
     let mut g = PENDING.lock().unwrap_or_else(|e| e.into_inner());
     *g = Some(OsdEvent { kind, seq });
@@ -374,47 +371,6 @@ fn style_for(theme: ThemePref, dark: bool, op: f32, kind: &OsdKind, sys_accent: 
     }
 }
 
-/// Top & bottom tapered luminous specular rim highlights on the OSD pill (matching the reference glow).
-fn pill_specular_sheen(accent: Hsla) -> impl IntoElement {
-    canvas(
-        move |_, _, _| {},
-        move |bounds, _, window, _| {
-            let x0 = f32::from(bounds.origin.x);
-            let y0 = f32::from(bounds.origin.y);
-            let w = f32::from(bounds.size.width).max(1.0);
-            let h = f32::from(bounds.size.height).max(1.0);
-            let start = x0 + w * 0.16;
-            let span = w * 0.68;
-            let segs = 22usize;
-            for i in 0..segs {
-                let t0 = i as f32 / segs as f32;
-                let t1 = (i + 1) as f32 / segs as f32;
-                let mid = (t0 + t1) * 0.5;
-                let env = (mid * std::f32::consts::PI).sin().powf(1.6);
-                let top_col = Hsla { a: 0.72 * env, ..accent };
-                let bot_col = Hsla { a: 0.42 * env, ..accent };
-                let sx0 = start + span * t0;
-                let sx1 = start + span * t1 + 0.5;
-
-                let mut top = PathBuilder::stroke(px(1.6));
-                top.move_to(point(px(sx0), px(y0 + 0.8)));
-                top.line_to(point(px(sx1), px(y0 + 0.8)));
-                if let Ok(p) = top.build() {
-                    window.paint_path(p, top_col);
-                }
-
-                let mut bot = PathBuilder::stroke(px(1.3));
-                bot.move_to(point(px(sx0), px(y0 + h - 0.8)));
-                bot.line_to(point(px(sx1), px(y0 + h - 0.8)));
-                if let Ok(p) = bot.build() {
-                    window.paint_path(p, bot_col);
-                }
-            }
-        },
-    )
-    .size_full()
-}
-
 struct OsdState {
     window: AnyWindowHandle,
     _task: Task<()>,
@@ -645,59 +601,39 @@ impl Render for OsdView {
                     .border_color(st.border)
                     .opacity(alpha)
                     .overflow_hidden()
-                    // Luminous top & bottom specular accent sheen
-                    .child(div().absolute().inset_0().child(pill_specular_sheen(status_dot_col)))
                     .child(
                         h_flex()
                             .size_full()
-                            .pl(px(8.0))
+                            .pl(px(9.0))
                             .pr(px(16.0))
                             .gap(px(12.0))
                             .items_center()
                             .rounded_full()
                             .border_1()
                             .border_color(st.inner_rim)
-                            // Glowing double-ring circular accent orb
+                            // Clean circular icon badge (no outer glow ring).
                             .child(
                                 div()
-                                    .w(px(38.0))
-                                    .h(px(38.0))
+                                    .w(px(34.0))
+                                    .h(px(34.0))
                                     .rounded_full()
-                                    .bg(Hsla { a: 0.16, ..status_dot_col })
-                                    .border_1()
-                                    .border_color(Hsla { a: 0.50, ..status_dot_col })
+                                    .bg(status_dot_col)
                                     .flex()
                                     .items_center()
                                     .justify_center()
                                     .flex_shrink_0()
-                                    .child(
-                                        div()
-                                            .w(px(30.0))
-                                            .h(px(30.0))
-                                            .rounded_full()
-                                            .bg(status_dot_col)
-                                            .border_1()
-                                            .border_color(rgba(0xFFFFFF68))
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .child(Icon::new(icon).size(px(15.5)).text_color(gpui_kit::white())),
-                                    ),
+                                    .child(Icon::new(icon).size(px(16.0)).text_color(gpui_kit::white())),
                             )
                             .child(body)
-                            // Glowing right status dot
+                            // Subtle solid status dot (no glow halo).
                             .when(show_status_dot, |d| {
                                 d.child(
                                     div()
-                                        .w(px(12.0))
-                                        .h(px(12.0))
+                                        .w(px(6.5))
+                                        .h(px(6.5))
                                         .rounded_full()
-                                        .bg(Hsla { a: 0.24, ..status_dot_col })
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .flex_shrink_0()
-                                        .child(div().w(px(6.5)).h(px(6.5)).rounded_full().bg(status_dot_col)),
+                                        .bg(status_dot_col)
+                                        .flex_shrink_0(),
                                 )
                             }),
                     ),
