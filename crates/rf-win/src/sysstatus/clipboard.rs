@@ -26,9 +26,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 const CF_UNICODETEXT: u32 = 13;
+const CF_DIB: u32 = 8;
 /// The longest text the history keeps. A longer one is left out whole, never cut.
 const MAX_CLIP_LEN_BYTES: usize = 1024 * 1024;
-const MAX_ITEMS: usize = 30;
+/// The largest image/screenshot the history keeps (16 MiB).
+const MAX_CLIP_IMAGE_BYTES: usize = 16 * 1024 * 1024;
+const MAX_ITEMS: usize = 50;
 
 const SENSITIVE_SOURCES: &[&str] = &[
     "bitwarden",
@@ -81,7 +84,7 @@ pub struct ClipPolicy {
 impl Default for ClipPolicy {
     fn default() -> Self {
         Self {
-            persist: false,
+            persist: true,
             max_items: MAX_ITEMS,
             max_age_days: 30,
             filter_secrets: true,
@@ -301,6 +304,115 @@ pub fn default_history_path() -> Option<PathBuf> {
         .map(|p| p.join("EasyShell").join("easyclip_history.json"))
 }
 
+/// Default directory for persisted EasyClip screenshot/image previews.
+pub fn default_images_dir() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .map(|p| p.join("EasyShell").join("easyclip_images"))
+}
+
+fn save_if_enabled(store: &ClipStore) {
+    if store.policy.persist
+        && let Some(path) = default_history_path()
+        && let Err(e) = store.save_to_path(&path)
+    {
+        log::warn!("easyclip: could not save history to {}: {e}", path.display());
+    }
+}
+
+fn remove_image_file(entry: &ClipEntry) {
+    if let ClipKind::Image { preview_path: Some(p), .. } = &entry.kind {
+        let _ = std::fs::remove_file(p);
+    }
+}
+
+/// Wraps raw Windows `CF_DIB` bytes into a BMP file byte buffer so `image` can decode it.
+fn dib_to_bmp(dib: &[u8]) -> Option<Vec<u8>> {
+    if dib.len() < 40 {
+        return None;
+    }
+    let header_size = u32::from_le_bytes([dib[0], dib[1], dib[2], dib[3]]);
+    if header_size < 40 || (header_size as usize) > dib.len() {
+        return None;
+    }
+    let bpp = u16::from_le_bytes([dib[14], dib[15]]);
+    let compression = u32::from_le_bytes([dib[16], dib[17], dib[18], dib[19]]);
+    let clr_used = u32::from_le_bytes([dib[32], dib[33], dib[34], dib[35]]);
+    let palette_entries = if clr_used > 0 {
+        clr_used
+    } else if bpp <= 8 {
+        1u32 << bpp
+    } else {
+        0
+    };
+    let mask_bytes = if header_size == 40 && (compression == 3 || compression == 6) {
+        if compression == 6 { 16usize } else { 12usize }
+    } else {
+        0
+    };
+    let pixel_offset = 14usize + header_size as usize + mask_bytes + (palette_entries as usize * 4);
+    if pixel_offset > dib.len() + 14 {
+        return None;
+    }
+    let file_size = 14usize + dib.len();
+    let mut bmp = Vec::with_capacity(file_size);
+    bmp.extend_from_slice(b"BM");
+    bmp.extend_from_slice(&(file_size as u32).to_le_bytes());
+    bmp.extend_from_slice(&0u32.to_le_bytes());
+    bmp.extend_from_slice(&(pixel_offset as u32).to_le_bytes());
+    bmp.extend_from_slice(dib);
+    Some(bmp)
+}
+
+/// Encodes an image back to a 32-bit bottom-up `CF_DIB` buffer for pasting onto the Windows clipboard.
+fn png_bytes_to_dib(png_bytes: &[u8]) -> Option<Vec<u8>> {
+    let img = image::load_from_memory(png_bytes).ok()?.to_rgba8();
+    let (w, h) = img.dimensions();
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let pixel_bytes = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
+    let mut dib = Vec::with_capacity(40 + pixel_bytes);
+    dib.extend_from_slice(&40u32.to_le_bytes()); // biSize
+    dib.extend_from_slice(&(w as i32).to_le_bytes()); // biWidth
+    dib.extend_from_slice(&(h as i32).to_le_bytes()); // biHeight (positive = bottom-up)
+    dib.extend_from_slice(&1u16.to_le_bytes()); // biPlanes
+    dib.extend_from_slice(&32u16.to_le_bytes()); // biBitCount
+    dib.extend_from_slice(&0u32.to_le_bytes()); // biCompression (BI_RGB)
+    dib.extend_from_slice(&(pixel_bytes as u32).to_le_bytes()); // biSizeImage
+    dib.extend_from_slice(&0i32.to_le_bytes()); // biXPelsPerMeter
+    dib.extend_from_slice(&0i32.to_le_bytes()); // biYPelsPerMeter
+    dib.extend_from_slice(&0u32.to_le_bytes()); // biClrUsed
+    dib.extend_from_slice(&0u32.to_le_bytes()); // biClrImportant
+    for y in (0..h).rev() {
+        for x in 0..w {
+            let p = img.get_pixel(x, y);
+            dib.push(p[2]); // B
+            dib.push(p[1]); // G
+            dib.push(p[0]); // R
+            dib.push(p[3]); // A
+        }
+    }
+    Some(dib)
+}
+
+fn save_clipboard_image_png(png_bytes: &[u8], now_secs: u64) -> Option<(u32, u32, usize, PathBuf)> {
+    if png_bytes.is_empty() || png_bytes.len() > MAX_CLIP_IMAGE_BYTES {
+        return None;
+    }
+    let img = image::load_from_memory(png_bytes).ok()?;
+    let (w, h) = (img.width(), img.height());
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let dir = default_images_dir()?;
+    std::fs::create_dir_all(&dir).ok()?;
+    let seq = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let path = dir.join(format!("clip_{now_secs}_{seq}.png"));
+    std::fs::write(&path, png_bytes).ok()?;
+    Some((w, h, png_bytes.len(), path))
+}
+
 /// Returns `true` if `exe_name` belongs to a known password manager or Windows credential prompt that must never enter history.
 pub fn is_sensitive_source(exe_name: &str) -> bool {
     let lower = exe_name.rsplit(['\\', '/']).next().unwrap_or(exe_name).to_ascii_lowercase();
@@ -315,9 +427,15 @@ static IGNORE_SEQ: AtomicU32 = AtomicU32::new(0);
 static LAST_SEQ: AtomicU64 = AtomicU64::new(0);
 static EXCLUDE_FMT: AtomicU32 = AtomicU32::new(0);
 static CAN_HISTORY_FMT: AtomicU32 = AtomicU32::new(0);
+static PNG_FMT: AtomicU32 = AtomicU32::new(0);
 
 fn store() -> &'static Mutex<ClipStore> {
-    STORE.get_or_init(|| Mutex::new(ClipStore::default()))
+    STORE.get_or_init(|| {
+        let loaded = default_history_path()
+            .and_then(|p| ClipStore::load_from_path(&p).ok())
+            .unwrap_or_default();
+        Mutex::new(loaded)
+    })
 }
 
 struct ClipboardGuard;
@@ -370,7 +488,31 @@ fn open_clipboard() -> bool {
     false
 }
 
-unsafe fn read_clipboard_text_if_safe() -> Option<(String, String)> {
+enum ClipPayload {
+    Text(String),
+    Png(Vec<u8>),
+}
+
+unsafe fn read_clipboard_bytes(fmt: u32, max_len: usize) -> Option<Vec<u8>> {
+    if unsafe { IsClipboardFormatAvailable(fmt) }.is_err() {
+        return None;
+    }
+    let h = unsafe { GetClipboardData(fmt) }.ok()?;
+    let hglobal = windows::Win32::Foundation::HGLOBAL(h.0);
+    let size = unsafe { windows::Win32::System::Memory::GlobalSize(hglobal) };
+    if size == 0 || size > max_len {
+        return None;
+    }
+    let ptr = unsafe { GlobalLock(hglobal) } as *const u8;
+    if ptr.is_null() {
+        return None;
+    }
+    let out = unsafe { std::slice::from_raw_parts(ptr, size) }.to_vec();
+    let _ = unsafe { GlobalUnlock(hglobal) };
+    Some(out)
+}
+
+unsafe fn read_clipboard_if_safe() -> Option<(ClipPayload, String)> {
     let seq = unsafe { GetClipboardSequenceNumber() };
     let ignore = IGNORE_SEQ.swap(0, Ordering::Relaxed);
     if ignore != 0 && seq == ignore {
@@ -381,6 +523,7 @@ unsafe fn read_clipboard_text_if_safe() -> Option<(String, String)> {
     }
     let excl = EXCLUDE_FMT.load(Ordering::Relaxed);
     let can_hist = CAN_HISTORY_FMT.load(Ordering::Relaxed);
+    let png_fmt = PNG_FMT.load(Ordering::Relaxed);
     let source_app = clipboard_owner_app();
     if is_sensitive_source(&source_app) {
         return None;
@@ -405,28 +548,45 @@ unsafe fn read_clipboard_text_if_safe() -> Option<(String, String)> {
             }
         }
     }
-    if unsafe { IsClipboardFormatAvailable(CF_UNICODETEXT) }.is_err() {
-        return None;
+    // 1. Prefer raw PNG clipboard format (Snipping Tool, EasySnip, ShareX, browsers).
+    if png_fmt != 0
+        && let Some(bytes) = unsafe { read_clipboard_bytes(png_fmt, MAX_CLIP_IMAGE_BYTES) }
+    {
+        return Some((ClipPayload::Png(bytes), source_app));
     }
-    let h = unsafe { GetClipboardData(CF_UNICODETEXT) }.ok()?;
-    let hglobal = windows::Win32::Foundation::HGLOBAL(h.0);
-    let ptr = unsafe { GlobalLock(hglobal) } as *const u16;
-    if ptr.is_null() {
-        return None;
-    }
-    let mut len = 0usize;
-    unsafe {
-        while len <= MAX_CLIP_LEN_BYTES && *ptr.add(len) != 0 {
-            len += 1;
+    // 2. Fall back to plain Unicode text.
+    if unsafe { IsClipboardFormatAvailable(CF_UNICODETEXT) }.is_ok()
+        && let Ok(h) = unsafe { GetClipboardData(CF_UNICODETEXT) }
+    {
+        let hglobal = windows::Win32::Foundation::HGLOBAL(h.0);
+        let ptr = unsafe { GlobalLock(hglobal) } as *const u16;
+        if !ptr.is_null() {
+            let mut len = 0usize;
+            unsafe {
+                while len <= MAX_CLIP_LEN_BYTES && *ptr.add(len) != 0 {
+                    len += 1;
+                }
+            }
+            if len <= MAX_CLIP_LEN_BYTES {
+                let text = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(ptr, len) });
+                let _ = unsafe { GlobalUnlock(hglobal) };
+                return Some((ClipPayload::Text(text), source_app));
+            }
+            let _ = unsafe { GlobalUnlock(hglobal) };
         }
     }
-    if len > MAX_CLIP_LEN_BYTES {
-        let _ = unsafe { GlobalUnlock(hglobal) };
-        return None;
+    // 3. Fall back to CF_DIB (classic Windows screenshots / Paint / PrintScreen).
+    if let Some(dib) = unsafe { read_clipboard_bytes(CF_DIB, MAX_CLIP_IMAGE_BYTES) }
+        && let Some(bmp) = dib_to_bmp(&dib)
+        && let Ok(img) = image::load_from_memory_with_format(&bmp, image::ImageFormat::Bmp)
+    {
+        let mut png = Vec::new();
+        let mut cursor = std::io::Cursor::new(&mut png);
+        if img.write_to(&mut cursor, image::ImageFormat::Png).is_ok() && png.len() <= MAX_CLIP_IMAGE_BYTES {
+            return Some((ClipPayload::Png(png), source_app));
+        }
     }
-    let text = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(ptr, len) });
-    let _ = unsafe { GlobalUnlock(hglobal) };
-    Some((text, source_app))
+    None
 }
 
 /// Starts the background clipboard listener idempotently. No-op after first start.
@@ -437,16 +597,38 @@ pub fn start() {
     unsafe {
         EXCLUDE_FMT.store(RegisterClipboardFormatW(w!("ExcludeClipboardContentFromMonitorProcessing")), Ordering::Relaxed);
         CAN_HISTORY_FMT.store(RegisterClipboardFormatW(w!("CanIncludeInClipboardHistory")), Ordering::Relaxed);
+        PNG_FMT.store(RegisterClipboardFormatW(w!("PNG")), Ordering::Relaxed);
     }
     let _ = std::thread::Builder::new().name("clipboard-history".into()).spawn(|| {
         unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             unsafe {
                 if msg == WM_CLIPBOARDUPDATE && RECORDING.load(Ordering::Relaxed) && !crate::power_lifecycle::is_suspended()
-                    && let Some((text, src)) = read_clipboard_text_if_safe()
+                    && let Some((payload, src)) = read_clipboard_if_safe()
                 {
                     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-                    if let Ok(mut g) = store().lock() {
-                        g.push(text, src, now);
+                    match payload {
+                        ClipPayload::Text(text) => {
+                            if let Ok(mut g) = store().lock()
+                                && g.push(text, src, now)
+                            {
+                                g.prune_expired(now);
+                                save_if_enabled(&g);
+                            }
+                        }
+                        ClipPayload::Png(bytes) => {
+                            if !is_sensitive_source(&src)
+                                && let Some((w, h, len, path)) = save_clipboard_image_png(&bytes, now)
+                                && let Ok(mut g) = store().lock()
+                            {
+                                let label = format!("Screenshot {w}×{h}");
+                                if g.push_image(label, w, h, len, Some(path.to_string_lossy().into_owned()), src, now) {
+                                    g.prune_expired(now);
+                                    save_if_enabled(&g);
+                                } else {
+                                    let _ = std::fs::remove_file(&path);
+                                }
+                            }
+                        }
                     }
                 }
                 DefWindowProcW(hwnd, msg, wp, lp)
@@ -488,13 +670,11 @@ pub fn start() {
     });
 }
 
-/// Keeps what is copied from now on, or (off) stops and forgets what was kept: there is no button to show it then.
+/// Keeps what is copied from now on. Disabling recording pauses capture without deleting saved history.
 pub fn set_recording(on: bool) {
     RECORDING.store(on, Ordering::Relaxed);
     if on {
         start();
-    } else if let Some(Ok(mut g)) = STORE.get().map(Mutex::lock) {
-        g.entries.clear();
     }
 }
 
@@ -504,20 +684,78 @@ pub fn entries() -> Vec<ClipEntry> {
 }
 
 pub fn toggle_pin(id: u64) {
-    if let Ok(mut g) = store().lock() {
-        g.toggle_pin(id);
+    if let Ok(mut g) = store().lock()
+        && g.toggle_pin(id)
+    {
+        save_if_enabled(&g);
     }
 }
 
 pub fn remove_entry(id: u64) {
     if let Ok(mut g) = store().lock() {
-        g.remove(id);
+        if let Some(entry) = g.entries.iter().find(|e| e.id == id).cloned() {
+            remove_image_file(&entry);
+        }
+        if g.remove(id) {
+            save_if_enabled(&g);
+        }
     }
 }
 
 pub fn clear_unpinned() {
     if let Ok(mut g) = store().lock() {
+        let removed: Vec<ClipEntry> = g.entries.iter().filter(|e| !e.pinned).cloned().collect();
         g.clear_unpinned();
+        for entry in removed {
+            remove_image_file(&entry);
+        }
+        save_if_enabled(&g);
+    }
+}
+
+pub fn copy_image_png_to_clipboard(png_bytes: &[u8]) -> bool {
+    let png_fmt = {
+        let f = PNG_FMT.load(Ordering::Relaxed);
+        if f != 0 {
+            f
+        } else {
+            let reg = unsafe { RegisterClipboardFormatW(w!("PNG")) };
+            PNG_FMT.store(reg, Ordering::Relaxed);
+            reg
+        }
+    };
+    let dib = png_bytes_to_dib(png_bytes);
+    unsafe {
+        if !open_clipboard() {
+            return false;
+        }
+        let _guard = ClipboardGuard;
+        if EmptyClipboard().is_err() {
+            return false;
+        }
+        let mut ok = false;
+        if png_fmt != 0
+            && let Ok(hmem) = GlobalAlloc(GMEM_MOVEABLE, png_bytes.len())
+        {
+            let dst = GlobalLock(hmem);
+            if !dst.is_null() {
+                std::ptr::copy_nonoverlapping(png_bytes.as_ptr(), dst as *mut u8, png_bytes.len());
+                let _ = GlobalUnlock(hmem);
+                ok |= SetClipboardData(png_fmt, Some(windows::Win32::Foundation::HANDLE(hmem.0 as *mut c_void))).is_ok();
+            }
+        }
+        if let Some(dib) = dib
+            && let Ok(hmem) = GlobalAlloc(GMEM_MOVEABLE, dib.len())
+        {
+            let dst = GlobalLock(hmem);
+            if !dst.is_null() {
+                std::ptr::copy_nonoverlapping(dib.as_ptr(), dst as *mut u8, dib.len());
+                let _ = GlobalUnlock(hmem);
+                ok |= SetClipboardData(CF_DIB, Some(windows::Win32::Foundation::HANDLE(hmem.0 as *mut c_void))).is_ok();
+            }
+        }
+        IGNORE_SEQ.store(GetClipboardSequenceNumber(), Ordering::Relaxed);
+        ok
     }
 }
 
@@ -549,8 +787,15 @@ pub fn copy_text_to_clipboard(text: &str) -> bool {
 }
 
 pub fn copy_entry_id(id: u64) -> Option<String> {
-    let text = store().lock().ok()?.list().into_iter().find(|e| e.id == id)?.text;
-    copy_text_to_clipboard(&text).then_some(text)
+    let entry = store().lock().ok()?.list().into_iter().find(|e| e.id == id)?;
+    match &entry.kind {
+        ClipKind::Text => copy_text_to_clipboard(&entry.text).then_some(entry.text),
+        ClipKind::Image { preview_path: Some(p), .. } => {
+            let bytes = std::fs::read(p).ok()?;
+            copy_image_png_to_clipboard(&bytes).then_some(entry.text)
+        }
+        ClipKind::Image { preview_path: None, .. } => None,
+    }
 }
 
 #[cfg(test)]

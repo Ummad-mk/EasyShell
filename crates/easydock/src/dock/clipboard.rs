@@ -11,7 +11,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use rf_win::sysstatus::clipboard::{self, ClipEntry};
+use rf_win::sysstatus::clipboard::{self, ClipEntry, ClipKind};
 
 use super::card::{self, Card};
 use super::backdrop::IslandGlass;
@@ -307,9 +307,22 @@ impl Render for ClipView {
                     .children(list.into_iter().enumerate().map(|(row, entry)| {
                         let id = entry.id;
                         let pinned = entry.pinned;
-                        let preview: String = entry.text.lines().take(2).collect::<Vec<_>>().join(" ").chars().take(120).collect();
+                        let img_thumb = match &entry.kind {
+                            ClipKind::Image { preview_path: Some(p), .. } => Some(std::path::PathBuf::from(p)),
+                            _ => None,
+                        };
+                        let preview: String = match &entry.kind {
+                            ClipKind::Text => entry.text.lines().take(2).collect::<Vec<_>>().join(" ").chars().take(120).collect(),
+                            ClipKind::Image { width, height, bytes_len, .. } => {
+                                let kb = (*bytes_len).div_ceil(1024);
+                                format!("Screenshot {width}×{height} · {kb} KB")
+                            }
+                        };
                         let from = if entry.source_app.is_empty() {
-                            t!("Kopyalanan metin").to_string()
+                            match &entry.kind {
+                                ClipKind::Text => t!("Kopyalanan metin").to_string(),
+                                ClipKind::Image { .. } => "Screenshot".to_string(),
+                            }
                         } else {
                             entry.source_app.clone()
                         };
@@ -330,6 +343,16 @@ impl Render for ClipView {
                             .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                                 cx.stop_propagation();
                                 copy_and_close(id, cx);
+                            })
+                            .when_some(img_thumb, |d, path| {
+                                d.child(
+                                    img(path)
+                                        .w(px(44.0))
+                                        .h(px(32.0))
+                                        .rounded(px(5.0))
+                                        .object_fit(ObjectFit::Cover)
+                                        .flex_shrink_0(),
+                                )
                             })
                             .child(
                                 v_flex()
