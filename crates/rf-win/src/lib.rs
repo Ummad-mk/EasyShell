@@ -25,6 +25,9 @@ pub mod dialogs;
 pub mod dnd;
 pub mod dock;
 pub mod drives;
+pub mod easy_audio;
+pub mod easy_connect;
+pub mod easy_files;
 pub mod encoding;
 pub mod engine_guard;
 pub mod fastcopy;
@@ -32,6 +35,7 @@ pub mod fastdelete;
 pub mod fastrecycle;
 pub mod fileops;
 pub mod everything;
+pub mod gestures;
 pub mod sysparams;
 /// The glass backdrop lives in its own crate (rf-glass) so the HyperTask add-on can use it without the rest of rf-win.
 pub use rf_glass as glass;
