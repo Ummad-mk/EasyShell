@@ -15,8 +15,8 @@ use super::card::{self, Card};
 use super::host::{self, MonId};
 use crate::glass_watch::{self, PopupGlass};
 
-const CARD_W: f32 = 420.0;
-const CARD_H: f32 = 380.0;
+const CARD_W: f32 = 520.0;
+const CARD_H: f32 = 440.0;
 
 pub fn toggle(mon: MonId, cx: &mut App) {
     card::toggle::<MissionView>(mon, cx);
@@ -110,14 +110,17 @@ impl Render for MissionView {
         let group_by_app = self.group_by_app;
         let can_add_space = self.spaces.len() < mission::MAX_SPACES;
 
+        let all_windows: Vec<_> = current.clone().into_iter().chain(minimized.clone()).collect();
+        let clusters = if group_by_app { mission::cluster_by_app(all_windows.clone()) } else { Vec::new() };
+
         let body = v_flex()
             .size_full()
-            .p(px(14.0))
-            .gap(px(12.0))
-            .rounded(crate::theme::RADIUS)
+            .p(px(16.0))
+            .gap(px(14.0))
+            .rounded(px(24.0))
             .bg(fill)
             .border_1()
-            .border_color(sep)
+            .border_color(if dark { rgba(0xFFFFFF38) } else { rgba(0xFFFFFFD0) })
             .text_color(text)
             .child(
                 h_flex()
@@ -127,8 +130,8 @@ impl Render for MissionView {
                         h_flex()
                             .items_center()
                             .gap(px(8.0))
-                            .child(Icon::new(L::LayoutGrid).size(px(15.0)).text_color(theme.accent))
-                            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("Mission Control")),
+                            .child(Icon::new(L::LayoutGrid).size(px(16.0)).text_color(theme.accent))
+                            .child(div().text_sm().font_weight(FontWeight::BOLD).child("Mission Control")),
                     )
                     .child(
                         h_flex()
@@ -137,13 +140,14 @@ impl Render for MissionView {
                             .child(
                                 div()
                                     .id("mission-group-toggle")
-                                    .px(px(8.0))
-                                    .py(px(3.0))
+                                    .px(px(10.0))
+                                    .py(px(4.0))
                                     .rounded_full()
                                     .bg(if group_by_app { theme.selection } else { btn })
                                     .border_1()
                                     .border_color(if group_by_app { theme.accent } else { sep })
                                     .text_size(px(11.0))
+                                    .font_weight(FontWeight::MEDIUM)
                                     .cursor_pointer()
                                     .hover(move |s| s.bg(hover))
                                     .on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| {
@@ -151,40 +155,48 @@ impl Render for MissionView {
                                         me.group_by_app = !me.group_by_app;
                                         cx.notify();
                                     }))
-                                    .child("Group"),
+                                    .child(if group_by_app { "Grouped" } else { "Spread" }),
                             )
                             .child(
                                 div()
                                     .id("mission-close")
-                                    .px(px(7.0))
-                                    .py(px(3.0))
+                                    .w(px(26.0))
+                                    .h(px(26.0))
                                     .rounded_full()
                                     .bg(btn)
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
                                     .cursor_pointer()
                                     .hover(move |s| s.bg(hover))
                                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.defer(dismiss))
-                                    .child(Icon::new(L::X).size(px(12.0)).text_color(secondary)),
+                                    .child(Icon::new(L::X).size(px(13.0)).text_color(secondary)),
                             ),
                     ),
             )
-            // Virtual desktops strip with + New Space button (up to 16 Spaces)
+            // macOS 26 Tahoe translucent top Spaces bar with 2px blue active outline & circular + button
             .child(
                 h_flex()
-                    .gap(px(6.0))
+                    .w_full()
+                    .p(px(8.0))
+                    .gap(px(10.0))
+                    .rounded(px(16.0))
+                    .bg(if dark { rgba(0xFFFFFF10) } else { rgba(0x0F172A0A) })
+                    .border_1()
+                    .border_color(if dark { rgba(0xFFFFFF1F) } else { rgba(0xFFFFFFAA) })
                     .items_center()
                     .children(desktops.into_iter().map(|d| {
                         let idx = d.index;
-                        h_flex()
+                        v_flex()
                             .id(("mission-space", idx))
                             .flex_1()
                             .min_w_0()
-                            .px(px(9.0))
-                            .py(px(6.0))
-                            .rounded(px(9.0))
+                            .p(px(8.0))
+                            .gap(px(4.0))
+                            .rounded(px(11.0))
                             .bg(if d.active { theme.selection } else { btn })
-                            .border_1()
+                            .border_2()
                             .border_color(if d.active { theme.accent } else { sep })
-                            .justify_between()
                             .items_center()
                             .cursor_pointer()
                             .hover(move |s| s.bg(hover))
@@ -195,65 +207,124 @@ impl Render for MissionView {
                                 cx.notify();
                             }))
                             .child(div().truncate().text_xs().font_weight(FontWeight::SEMIBOLD).child(d.name))
-                            .child(div().text_size(px(10.5)).text_color(secondary).child(d.window_count.to_string()))
+                            .child(div().text_size(px(10.0)).text_color(secondary).child(format!("{} windows", d.window_count)))
                     }))
                     .when(can_add_space, |row| {
                         row.child(
                             div()
                                 .id("mission-add-space")
-                                .px(px(9.0))
-                                .py(px(6.0))
-                                .rounded(px(9.0))
+                                .w(px(34.0))
+                                .h(px(34.0))
+                                .rounded_full()
                                 .bg(btn)
                                 .border_1()
-                                .border_color(sep)
+                                .border_color(if dark { rgba(0xFFFFFF30) } else { rgba(0xFFFFFFCC) })
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .flex_shrink_0()
                                 .cursor_pointer()
                                 .hover(move |s| s.bg(hover))
                                 .on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| {
                                     cx.stop_propagation();
                                     me.add_space(cx);
                                 }))
-                                .child(Icon::new(L::Plus).size(px(13.0)).text_color(text)),
+                                .child(Icon::new(L::Plus).size(px(15.0)).text_color(text)),
                         )
                     }),
             )
-            // Open windows list
+            // Clustered or spread window cards
             .child(
                 v_flex()
                     .id("mission-windows")
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .gap(px(6.0))
-                    .when(current.is_empty() && minimized.is_empty(), |d| {
-                        d.child(div().text_xs().text_color(secondary).py(px(24.0)).child("No open windows"))
+                    .gap(px(8.0))
+                    .when(all_windows.is_empty(), |d| {
+                        d.child(div().text_xs().text_color(secondary).py(px(28.0)).child("No open windows"))
                     })
-                    .children(current.into_iter().chain(minimized).map(|w| {
-                        let hwnd = w.hwnd;
-                        let title = if w.title.is_empty() { format!("Window {hwnd}") } else { w.title };
-                        let state = if w.minimized { "Minimized" } else { "Open" };
-                        h_flex()
-                            .id(("mission-win", hwnd as usize))
-                            .w_full()
-                            .px(px(10.0))
-                            .py(px(8.0))
-                            .rounded(px(9.0))
-                            .bg(btn)
-                            .border_1()
-                            .border_color(sep)
-                            .items_center()
-                            .justify_between()
-                            .gap(px(8.0))
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(hover))
-                            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                                cx.stop_propagation();
-                                let _ = rf_win::switcher::activate::activate(&mut rf_win::switcher::activate::Win32Ops, hwnd);
-                                cx.defer(dismiss);
-                            })
-                            .child(div().flex_1().min_w_0().truncate().text_xs().child(title))
-                            .child(div().text_size(px(10.5)).text_color(secondary).child(state))
-                    })),
+                    .when(group_by_app, |d| {
+                        d.children(clusters.into_iter().enumerate().map(|(ci, cl)| {
+                            v_flex()
+                                .id(("mission-cluster", ci))
+                                .w_full()
+                                .p(px(10.0))
+                                .gap(px(6.0))
+                                .rounded(px(14.0))
+                                .bg(if dark { rgba(0xFFFFFF0C) } else { rgba(0x0F172A06) })
+                                .border_1()
+                                .border_color(sep)
+                                .child(
+                                    h_flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .child(div().text_xs().font_weight(FontWeight::BOLD).child(cl.label))
+                                        .child(
+                                            div()
+                                                .px(px(6.0))
+                                                .py(px(1.0))
+                                                .rounded_full()
+                                                .bg(theme.selection)
+                                                .text_size(px(10.0))
+                                                .text_color(theme.accent)
+                                                .child(cl.windows.len().to_string()),
+                                        ),
+                                )
+                                .children(cl.windows.into_iter().map(|w| {
+                                    let hwnd = w.hwnd;
+                                    let title = if w.title.is_empty() { format!("Window {hwnd}") } else { w.title };
+                                    let state = if w.minimized { "Minimized" } else { "Open" };
+                                    h_flex()
+                                        .id(("mission-win-c", hwnd as usize))
+                                        .w_full()
+                                        .px(px(10.0))
+                                        .py(px(7.0))
+                                        .rounded(px(10.0))
+                                        .bg(btn)
+                                        .items_center()
+                                        .justify_between()
+                                        .gap(px(8.0))
+                                        .cursor_pointer()
+                                        .hover(move |s| s.bg(hover))
+                                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                            cx.stop_propagation();
+                                            let _ = rf_win::switcher::activate::activate(&mut rf_win::switcher::activate::Win32Ops, hwnd);
+                                            cx.defer(dismiss);
+                                        })
+                                        .child(div().flex_1().min_w_0().truncate().text_xs().child(title))
+                                        .child(div().text_size(px(10.5)).text_color(secondary).child(state))
+                                }))
+                        }))
+                    })
+                    .when(!group_by_app, |d| {
+                        d.children(all_windows.into_iter().map(|w| {
+                            let hwnd = w.hwnd;
+                            let title = if w.title.is_empty() { format!("Window {hwnd}") } else { w.title };
+                            let state = if w.minimized { "Minimized" } else { "Open" };
+                            h_flex()
+                                .id(("mission-win", hwnd as usize))
+                                .w_full()
+                                .px(px(12.0))
+                                .py(px(9.0))
+                                .rounded(px(12.0))
+                                .bg(btn)
+                                .border_1()
+                                .border_color(sep)
+                                .items_center()
+                                .justify_between()
+                                .gap(px(8.0))
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(hover))
+                                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                    cx.stop_propagation();
+                                    let _ = rf_win::switcher::activate::activate(&mut rf_win::switcher::activate::Win32Ops, hwnd);
+                                    cx.defer(dismiss);
+                                })
+                                .child(div().flex_1().min_w_0().truncate().text_xs().child(title))
+                                .child(div().text_size(px(10.5)).text_color(secondary).child(state))
+                        }))
+                    }),
             );
 
         card::appear::<MissionView>(body, cx)

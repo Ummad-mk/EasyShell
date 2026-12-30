@@ -653,13 +653,13 @@ impl Render for SwitcherView {
                     .top(lg(card.top))
                     .w(lg(card.width()))
                     .h(lg(card.height()))
-                    .rounded(px(12.))
-                    .bg(if is_selected { with_alpha(theme.accent, 0.22) } else { wash })
+                    .rounded(px(18.))
+                    .bg(if is_selected { with_alpha(theme.accent, 0.24) } else { wash })
                     .group("switcher-card")
                     // by default the pointer only lights a card up; the selection is the keys' (Discord, 2026-12-06: "while switching it
                     // keeps interrupted by the mouse, while default explorer don't do that"), a click chooses. With `hover_selects` the
                     // card under the pointer becomes the selection (Discord, 2026-12-07: pointing at a card and letting go of Alt).
-                    .when(!is_selected, |d| d.hover(|s| s.bg(with_alpha(theme.accent, 0.10))))
+                    .when(!is_selected, |d| d.hover(|s| s.bg(with_alpha(theme.accent, 0.12))))
                     .on_mouse_move(cx.listener(move |this, _: &MouseMoveEvent, _, cx| this.hover(i, cx)))
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| this.click(i, cx)))
@@ -672,7 +672,7 @@ impl Render for SwitcherView {
                     .child(row)
                     // (the ring is a layer of its own: a border on the card would move its children, and the live pictures sit at
                     // the layout's positions)
-                    .child(div().absolute().top_0().left_0().size_full().rounded(px(12.)).border_2().border_color(if is_selected { theme.accent } else { transparent_black() })),
+                    .child(div().absolute().top_0().left_0().size_full().rounded(px(18.)).border_2().border_color(if is_selected { theme.accent } else { with_alpha(white(), 0.14) })),
             );
         }
         // the space under the cards: which program the selected window is, and how many windows have no card
@@ -690,8 +690,9 @@ impl Render for SwitcherView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(11.))
-                .text_color(theme.text_secondary)
+                .text_size(px(12.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme.text)
                 .child(foot.join("  ·  ")),
         )
         .into_any_element()
