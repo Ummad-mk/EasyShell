@@ -1,11 +1,11 @@
 #define MyAppName "EasyShell"
-#define MyAppVersion "1.6.0"
+#define MyAppVersion "1.6.1"
 #define MyAppPublisher "EasyShell"
 #define MyAppURL "https://github.com/Ummad-mk/EasyShell"
 #define MyAppExeName "EasyShell.exe"
 #define MyHubExeName "EasyShellHub.exe"
 #define MyGuardExeName "easyshell-shellguard.exe"
-#define ReleaseDir "..\releases\1.6.0-stable"
+#define ReleaseDir "..\releases\1.6.1-stable"
 
 [Setup]
 AppId={{8D6B4F1A-7C9E-4A31-9B5E-2F41A6E0C813}
