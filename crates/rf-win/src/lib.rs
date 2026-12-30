@@ -94,6 +94,8 @@ pub mod weather_location;
 pub mod window;
 pub mod winkey;
 pub mod volume;
+pub mod wallpaper_accent;
+pub mod wallpaper_catalog;
 pub mod tasklist;
 // (not called `notify`: that is the name of a crate this one uses)
 pub mod sound;
