@@ -16,7 +16,7 @@ use rf_win::dock::island;
 use rf_win::dock::layout::Rect;
 use rf_win::dock::panel as geo;
 use rf_win::sysstatus::clipboard::{self, ClipEntry, ClipKind};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE, VK_LBUTTON, VK_RBUTTON};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE, VK_LBUTTON, VK_RBUTTON, VK_SPACE};
 
 use super::card::{self, Card};
 use super::backdrop::IslandGlass;
@@ -26,6 +26,8 @@ use crate::t;
 
 const CARD_W: f32 = 368.0;
 const CARD_H: f32 = 436.0;
+const QL_W: f32 = 520.0;
+const QL_H: f32 = 420.0;
 
 /// The entries the list shows: those with every letter of `query` (capitals do not matter), pinned ones first.
 fn listed(entries: &[ClipEntry], query: &str, pins_only: bool) -> Vec<ClipEntry> {
@@ -70,9 +72,249 @@ pub fn sync(cx: &mut App) {
     clipboard::set_recording(on);
 }
 
+// ------------------------------------------------------------------ Quick Look mini window (Spacebar preview)
+
+struct QuickLookHost {
+    handle: WindowHandle<QuickLookView>,
+    hwnd: isize,
+}
+impl Global for QuickLookHost {}
+
+fn quick_look_open(cx: &App) -> bool {
+    cx.has_global::<QuickLookHost>()
+}
+
+fn quick_look_hwnd(cx: &App) -> Option<isize> {
+    cx.try_global::<QuickLookHost>().map(|h| h.hwnd)
+}
+
+fn close_quick_look(cx: &mut App) {
+    if let Some(h) = cx.try_global::<QuickLookHost>().map(|g| g.handle) {
+        let _ = cx.remove_global::<QuickLookHost>();
+        let _ = h.update(cx, |_, window, _| window.remove_window());
+    }
+}
+
+fn open_quick_look(entry: ClipEntry, clip_hwnd: isize, target_hwnd: isize, cx: &mut App) {
+    close_quick_look(cx);
+    let dark = host::is_dark(cx);
+    let scale = host::home_work(cx).map_or(1.0, |(s, _)| s);
+    let work = host::home_work(cx).map_or(Rect::new(0, 0, 1920, 1080), |(_, w)| w);
+    let qw = (QL_W * scale).round() as i32;
+    let qh = (QL_H * scale).round() as i32;
+    let gap = (12.0 * scale).round() as i32;
+    let (x, y) = if let Some(cr) = island::rect(clip_hwnd) {
+        let prefer_right = cr.right + gap + qw <= work.right;
+        let x = if prefer_right {
+            cr.right + gap
+        } else {
+            (cr.left - gap - qw).max(work.left + gap)
+        };
+        let y = cr.top.clamp(work.top + gap, (work.bottom - gap - qh).max(work.top));
+        (x, y)
+    } else {
+        (work.left + (work.width() - qw) / 2, work.top + (work.height() - qh) / 2)
+    };
+    let rect = Rect::from_xywh(x, y, qw.max(1), qh.max(1));
+    let opts = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+            point(px(x as f32 / scale), px(y as f32 / scale)),
+            size(px(QL_W), px(QL_H)),
+        ))),
+        titlebar: None,
+        focus: false,
+        show: true,
+        kind: WindowKind::PopUp,
+        window_background: WindowBackgroundAppearance::Transparent,
+        ..Default::default()
+    };
+    let Ok(handle) = cx.open_window(opts, move |window, cx| {
+        let hwnd = crate::look::window::hwnd_of(window);
+        if hwnd != 0 {
+            let _ = island::place(hwnd, rect);
+            island::set_visible(hwnd, true);
+        }
+        cx.new(|cx| QuickLookView::new(hwnd, entry, target_hwnd, dark, cx))
+    }) else {
+        return;
+    };
+    let hwnd = handle.update(cx, |v, _, _| v.hwnd).unwrap_or(0);
+    cx.set_global(QuickLookHost { handle, hwnd });
+}
+
+struct QuickLookView {
+    hwnd: isize,
+    entry: ClipEntry,
+    target_hwnd: isize,
+    dark: bool,
+    popup: Option<PopupGlass>,
+    _watch: Option<Task<()>>,
+}
+
+impl QuickLookView {
+    fn new(hwnd: isize, entry: ClipEntry, target_hwnd: isize, dark: bool, cx: &mut Context<Self>) -> Self {
+        let popup = (hwnd != 0).then(|| PopupGlass::start_dock_panel(hwnd, dark));
+        let watch = (hwnd != 0).then(|| glass_watch::watch(cx, |this: &mut Self| this.popup.as_mut()));
+        Self { hwnd, entry, target_hwnd, dark, popup, _watch: watch }
+    }
+}
+
+impl Render for QuickLookView {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let dark = self.dark;
+        let theme = if dark { crate::theme::Palette::dark() } else { crate::theme::Palette::light() };
+        let fallback = self.popup.as_ref().is_none_or(|g| g.fallback());
+        let fill = glass_watch::dock_panel_fill(dark, fallback);
+        let (btn, hover) = card::buttons(dark);
+        let text = theme.text;
+        let secondary = theme.text_secondary;
+        let sep = theme.border;
+        let id = self.entry.id;
+        let target_hwnd = self.target_hwnd;
+        let now = now_secs();
+        let time_label = ago(now.saturating_sub(self.entry.copied_unix_secs));
+        let src = if self.entry.source_app.is_empty() { "EasyClip".to_string() } else { self.entry.source_app.clone() };
+
+        let (title, meta, body): (String, String, AnyElement) = match &self.entry.kind {
+            ClipKind::Image { width, height, bytes_len, preview_path, .. } => {
+                let kb = (*bytes_len).div_ceil(1024);
+                let title = format!("Screenshot {width}×{height}");
+                let meta = format!("{src}  ·  {kb} KB  ·  {time_label}");
+                let el = if let Some(p) = preview_path {
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .p(px(8.0))
+                        .rounded(px(12.0))
+                        .bg(if dark { rgba(0x00000040) } else { rgba(0x0F172A0A) })
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            img(std::path::PathBuf::from(p))
+                                .max_w_full()
+                                .max_h_full()
+                                .rounded(px(8.0))
+                                .object_fit(ObjectFit::Contain),
+                        )
+                        .into_any_element()
+                } else {
+                    div()
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_xs()
+                        .text_color(secondary)
+                        .child("Preview image unavailable")
+                        .into_any_element()
+                };
+                (title, meta, el)
+            }
+            ClipKind::Text => {
+                let chars = self.entry.text.chars().count();
+                let lines = self.entry.text.lines().count().max(1);
+                let title = "Text Preview".to_string();
+                let meta = format!("{src}  ·  {lines} lines  ·  {chars} chars  ·  {time_label}");
+                let full_text = self.entry.text.clone();
+                let el = v_flex()
+                    .id("ql-text-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .overflow_y_scroll()
+                    .p(px(12.0))
+                    .rounded(px(12.0))
+                    .bg(if dark { rgba(0xFFFFFF0C) } else { rgba(0x0F172A08) })
+                    .border_1()
+                    .border_color(sep)
+                    .child(div().text_xs().line_height(px(18.0)).text_color(text).child(full_text))
+                    .into_any_element();
+                (title, meta, el)
+            }
+        };
+
+        v_flex()
+            .id("easyclip-quicklook")
+            .size_full()
+            .p(px(14.0))
+            .gap(px(10.0))
+            .rounded(px(18.0))
+            .bg(fill)
+            .border_1()
+            .border_color(if dark { rgba(0xFFFFFF36) } else { rgba(0xFFFFFFD0) })
+            .text_color(text)
+            .child(
+                h_flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(1.0))
+                            .child(div().text_sm().font_weight(FontWeight::BOLD).truncate().child(title))
+                            .child(div().text_size(px(11.0)).text_color(secondary).truncate().child(meta)),
+                    )
+                    .child(
+                        h_flex()
+                            .gap(px(6.0))
+                            .child(
+                                div()
+                                    .id("ql-paste")
+                                    .px(px(10.0))
+                                    .py(px(4.0))
+                                    .rounded_full()
+                                    .bg(theme.accent)
+                                    .text_size(px(11.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(gpui_kit::white())
+                                    .cursor_pointer()
+                                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                        cx.stop_propagation();
+                                        cx.defer(move |cx| {
+                                            close_quick_look(cx);
+                                            copy_and_close(id, target_hwnd, cx);
+                                        });
+                                    })
+                                    .child("Paste"),
+                            )
+                            .child(
+                                div()
+                                    .id("ql-close")
+                                    .w(px(26.0))
+                                    .h(px(26.0))
+                                    .rounded_full()
+                                    .bg(btn)
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(hover))
+                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                        cx.stop_propagation();
+                                        cx.defer(close_quick_look);
+                                    })
+                                    .child(Icon::new(L::X).size(px(13.0)).text_color(secondary)),
+                            ),
+                    ),
+            )
+            .child(body)
+            .child(
+                div()
+                    .text_size(px(10.5))
+                    .text_color(secondary)
+                    .child("Space · Esc to close   ·   Quick Look"),
+            )
+    }
+}
+
 struct ClipView {
     hwnd: isize,
     target_hwnd: isize,
+    hovered_id: Option<u64>,
     island: Rc<RefCell<IslandGlass>>,
     popup: Option<PopupGlass>,
     _watch: Option<Task<()>>,
@@ -104,6 +346,7 @@ impl ClipView {
             scroll: ScrollHandle::new(),
             hwnd,
             target_hwnd: 0,
+            hovered_id: None,
             island,
             popup: None,
             _watch: None,
@@ -228,28 +471,74 @@ impl ClipView {
             cx.background_executor().timer(Duration::from_millis(160)).await;
             let mut prev_l = unsafe { (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0 };
             let mut prev_r = unsafe { (GetAsyncKeyState(VK_RBUTTON.0 as i32) as u16 & 0x8000) != 0 };
+            let mut prev_esc = unsafe { (GetAsyncKeyState(VK_ESCAPE.0 as i32) as u16 & 0x8000) != 0 };
+            let mut prev_space = unsafe { (GetAsyncKeyState(VK_SPACE.0 as i32) as u16 & 0x8000) != 0 };
             loop {
                 cx.background_executor().timer(Duration::from_millis(30)).await;
                 let esc_down = unsafe { (GetAsyncKeyState(VK_ESCAPE.0 as i32) as u16 & 0x8000) != 0 };
-                if esc_down {
-                    let _ = cx.update(dismiss);
-                    break;
+                let esc_edge = esc_down && !prev_esc;
+                prev_esc = esc_down;
+                if esc_edge {
+                    let closed_ql = cx.update(|cx| {
+                        if quick_look_open(cx) {
+                            close_quick_look(cx);
+                            true
+                        } else {
+                            false
+                        }
+                    });
+                    if !closed_ql {
+                        let _ = cx.update(dismiss);
+                        break;
+                    }
+                    continue;
                 }
+
+                // Spacebar Quick Look toggle (like macOS Finder): closes if open, opens for hovered entry if closed.
+                let space_down = unsafe { (GetAsyncKeyState(VK_SPACE.0 as i32) as u16 & 0x8000) != 0 };
+                let space_edge = space_down && !prev_space;
+                prev_space = space_down;
+                if space_edge {
+                    let _ = cx.update(|cx| {
+                        if quick_look_open(cx) {
+                            close_quick_look(cx);
+                        } else if let Some((entry, target_hwnd)) = entity
+                            .read_with(cx, |me, _| {
+                                let hid = me.hovered_id?;
+                                let entry = me.entries.iter().find(|e| e.id == hid)?.clone();
+                                Some((entry, me.target_hwnd))
+                            })
+                            .ok()
+                            .flatten()
+                        {
+                            open_quick_look(entry, hwnd, target_hwnd, cx);
+                        }
+                    });
+                }
+
                 let l_down = unsafe { (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0 };
                 let r_down = unsafe { (GetAsyncKeyState(VK_RBUTTON.0 as i32) as u16 & 0x8000) != 0 };
                 let freshly_clicked = (l_down && !prev_l) || (r_down && !prev_r);
                 prev_l = l_down;
                 prev_r = r_down;
                 if freshly_clicked {
-                    let is_dragging = cx.update(|cx| entity.read_with(cx, |me, _| me.dragging).unwrap_or(false));
+                    let (is_dragging, ql_hwnd) = cx.update(|cx| {
+                        let drag = entity.read_with(cx, |me, _| me.dragging).unwrap_or(false);
+                        (drag, quick_look_hwnd(cx))
+                    });
                     if !is_dragging
                         && hwnd != 0
                         && let Some((cx_px, cy_px)) = geo::cursor()
-                        && let Some(r) = island::rect(hwnd)
-                        && (cx_px < r.left || cx_px > r.right || cy_px < r.top || cy_px > r.bottom)
                     {
-                        let _ = cx.update(dismiss);
-                        break;
+                        let inside = |h: isize| {
+                            island::rect(h).is_some_and(|r| cx_px >= r.left && cx_px <= r.right && cy_px >= r.top && cy_px <= r.bottom)
+                        };
+                        let in_clip = inside(hwnd);
+                        let in_ql = ql_hwnd.is_some_and(inside);
+                        if !in_clip && !in_ql {
+                            let _ = cx.update(dismiss);
+                            break;
+                        }
                     }
                 }
             }
@@ -260,9 +549,11 @@ impl ClipView {
     fn close(&mut self, cx: &mut Context<Self>) {
         self.open = false;
         self.dragging = false;
+        self.hovered_id = None;
         self._esc_watch = None;
         self._watch = None;
         self.popup = None;
+        cx.defer(close_quick_look);
         cx.notify();
     }
 }
@@ -454,6 +745,13 @@ impl Render for ClipView {
                             .border_color(if pinned { accent } else { sep })
                             .cursor_pointer()
                             .hover(move |s| s.bg(hover))
+                            .on_hover(cx.listener(move |me, hovered: &bool, _, _| {
+                                if *hovered {
+                                    me.hovered_id = Some(id);
+                                } else if me.hovered_id == Some(id) {
+                                    me.hovered_id = None;
+                                }
+                            }))
                             .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                                 cx.stop_propagation();
                                 copy_and_close(id, target_hwnd, cx);
@@ -520,7 +818,7 @@ impl Render for ClipView {
                             )
                     })),
             )
-            .child(div().text_size(px(11.0)).text_color(secondary).child("↑↓  ·  Enter  ·  Ctrl+P  ·  Shift+Del"))
+            .child(div().text_size(px(11.0)).text_color(secondary).child("Space preview  ·  ↑↓  ·  Enter  ·  Ctrl+P  ·  Shift+Del"))
             .map(|el| card::appear::<ClipView>(el, cx))
     }
 }
