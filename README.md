@@ -36,10 +36,10 @@ EasyShell runs alongside Windows Explorer. Use **EasyBar** for an always-availab
 
 **Updating an existing installation.** Exit EasyShell normally, extract the new ZIP to a fresh folder, then start EasyShell from that folder. Existing settings and EasyNote data carry over. If you use **Start with Windows**, check the setting in the new Hub so sign-in launches the updated copy.
 
-To verify the v1.6.1 download, run the command below from the folder containing the ZIP and compare the hash with `SHA256SUMS.txt` on the release page.
+To verify the v1.6.2 download, run the command below from the folder containing the ZIP and compare the hash with `SHA256SUMS.txt` on the release page.
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\EasyShell-v1.6.1-win64.zip
+Get-FileHash -Algorithm SHA256 .\EasyShell-v1.6.2-win64.zip
 ```
 
 ## Feature guide
@@ -62,7 +62,7 @@ Get-FileHash -Algorithm SHA256 .\EasyShell-v1.6.1-win64.zip
 - **Checklists.** Use **+ Task** or `Ctrl+T` to add a checkbox and type beside it. Press `Enter` to add the next task. Use **Delete task** to remove one row or **Remove checkbox** to keep its text as a regular line. The latest row action can be undone before the next edit to that note.
 - **EasyPocket.** Stage files temporarily, then drag a single file or use **Drag All** to copy them into another folder. The source files stay where they are. Closing the panel keeps staged items available.
 - **EasySnip.** Capture a screen region, copy it, or save it as a PNG. The capture tools include text extraction through Windows OCR and an eyedropper that copies a hex color.
-- **EasyClip.** Open Windows Clipboard History from EasyBar. If history is off, press `Win+V` and follow the Windows prompt to enable it.
+- **EasyClip.** Privacy-safe clipboard history with local persistence, screenshot previews, click-to-paste (keeps history order intact when pasting multiple items), and **`Ctrl+Space`** Quick Look preview that follows mouse hover or arrow keys. Replaces `Win+V` when enabled.
 
 ### Notifications, widgets, and media
 
@@ -101,6 +101,10 @@ To set a video background, open **EasyShell Hub → Appearance → Video wallpap
 | --- | --- |
 | ![EasyStats system activity panel](assests/screenshots/Screenshot%202026-12-17%20223335.png) | ![EasyBattery charging state and temperature display](assests/screenshots/Screenshot%202026-12-17%20223301.png) |
 
+| EasyClip |
+| --- |
+| ![EasyClip privacy-safe clipboard history with screenshot previews](assests/screenshots/easyclip.jpg) |
+
 [EasyEdge hover demo](assests/videos/Screen%20Recording%202026-12-16%20014411.gif) · [EasyPill and flyout demo](assests/videos/Screen%20Recording%202026-12-16%20014449.gif) · [Theme settings](assests/screenshots/Pasted%20image%202026-12-23%20222301.png)
 
 </details>
@@ -116,6 +120,8 @@ To set a video background, open **EasyShell Hub → Appearance → Video wallpap
 | Middle-click **EasyClock** | Show the ISO week and system uptime. |
 | Hold `Alt` while dragging a widget | Place it without snapping. |
 | Right-click the **EasyBar bell** | Toggle Do Not Disturb. |
+| `Win+V` | Open **EasyClip** clipboard history (when replacement is enabled). |
+| `Ctrl+Space` in EasyClip | Toggle Quick Look preview for the hovered or selected item. |
 | `Esc` in **EasySnip** | Cancel capture. |
 
 ## Troubleshooting
