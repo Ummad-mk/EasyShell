@@ -7,6 +7,7 @@ use crate::t;
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui_kit::assets::IconName as L;
 use gpui_kit::component::{Icon, h_flex, v_flex};
@@ -160,6 +161,7 @@ pub fn stage(paths: &[PathBuf], cx: &mut App) -> bool {
 
 struct PocketPress {
     id: Option<u64>,
+    ids: Vec<u64>,
     origin: (f32, f32),
     paths: Vec<PathBuf>,
     fallback_text: Option<String>,
@@ -173,6 +175,13 @@ struct PocketView {
     open: bool,
     press: Option<PocketPress>,
     dragging: bool,
+    drop_seq: usize,
+    just_staged_ids: Vec<u64>,
+    dragging_ids: Vec<u64>,
+    drag_seq: usize,
+    copy_out_seq: usize,
+    copied_out_ids: Vec<u64>,
+    removing_id: Option<u64>,
     focus: FocusHandle,
     _esc_task: Option<Task<()>>,
 }
@@ -187,6 +196,13 @@ impl PocketView {
             open: false,
             press: None,
             dragging: false,
+            drop_seq: 0,
+            just_staged_ids: Vec::new(),
+            dragging_ids: Vec::new(),
+            drag_seq: 0,
+            copy_out_seq: 0,
+            copied_out_ids: Vec::new(),
+            removing_id: None,
             focus: cx.focus_handle(),
             _esc_task: None,
         }
@@ -222,13 +238,17 @@ impl PocketView {
         self.open = false;
         self.press = None;
         self.dragging = false;
+        self.dragging_ids.clear();
+        self.just_staged_ids.clear();
+        self.copied_out_ids.clear();
+        self.removing_id = None;
         self._esc_task = None;
         self._watch = None;
         self.popup = None;
         cx.notify();
     }
 
-    fn start_copy_drag(&mut self, files: Vec<PathBuf>, cx: &mut Context<Self>) {
+    fn start_copy_drag(&mut self, ids: Vec<u64>, files: Vec<PathBuf>, cx: &mut Context<Self>) {
         if self.dragging || files.is_empty() {
             return;
         }
@@ -238,6 +258,8 @@ impl PocketView {
             return;
         }
         self.dragging = true;
+        self.dragging_ids = ids.clone();
+        self.drag_seq += 1;
         self.press = None;
         let ui_thread = unsafe { windows::Win32::System::Threading::GetCurrentThreadId() };
         unsafe {
@@ -255,8 +277,11 @@ impl PocketView {
             let res = rx.await;
             let _ = this.update(cx, |me, cx| {
                 me.dragging = false;
+                me.dragging_ids.clear();
                 if let Ok(Ok(effect)) = res {
                     if (effect & 1) != 0 {
+                        me.copied_out_ids = ids;
+                        me.copy_out_seq += 1;
                         let msg = if count == 1 {
                             t!("EasyPocket'ten kopyalandı")
                         } else {
@@ -322,18 +347,28 @@ impl Render for PocketView {
         let field: Hsla = if dark { rgba(0xFFFFFF12).into() } else { rgba(0x00000009).into() };
         let (btn_bg, btn_hover) = card::buttons(dark);
         let row_hover: Hsla = if dark { rgba(0xFFFFFF22).into() } else { rgba(0x00000014).into() };
-        let drop_hover: Hsla = if dark { rgba(0xFFFFFF1E).into() } else { rgba(0x00000010).into() };
+        let accent: Hsla = if emperor { gold } else { theme.accent };
+        let drop_hover: Hsla = Hsla { a: 0.14, ..accent };
         let sep = if emperor { Hsla { a: 0.45, ..gold } } else { pal.separator().hsla() };
         let sep_soft = Hsla { a: (sep.a * 0.60).clamp(0.08, 0.30), ..sep };
-        let accent: Hsla = if emperor { gold } else { theme.accent };
+        let emerald: Hsla = rgb(0x34D399).into();
         let del_hover_bg: Hsla = rgba(0xEF444434).into();
         let del_hover_fg: Hsla = rgb(0xF87171).into();
 
+        let anim_on = crate::settings::animations();
         let store = pocket(cx);
         let items = store.items().to_vec();
         let all_files = store.file_paths();
+        let all_file_ids: Vec<u64> = items.iter().filter(|i| i.path.is_some()).map(|i| i.id).collect();
         let file_count = all_files.len();
         let dragging = self.dragging;
+        let drop_seq = self.drop_seq;
+        let drag_seq = self.drag_seq;
+        let copy_out_seq = self.copy_out_seq;
+        let just_staged_ids = self.just_staged_ids.clone();
+        let dragging_ids = self.dragging_ids.clone();
+        let copied_out_ids = self.copied_out_ids.clone();
+        let removing_id = self.removing_id;
 
         v_flex()
             .id("drop-pocket-card")
@@ -353,8 +388,19 @@ impl Render for PocketView {
             .border_color(if emperor { gold } else { sep })
             .text_color(text)
             .drag_over::<ExternalPaths>(move |s, _, _, _| s.border_color(accent).bg(drop_hover))
-            .on_drop(cx.listener(|_, paths: &ExternalPaths, _, cx| {
+            .on_drop(cx.listener(|me, paths: &ExternalPaths, _, cx| {
+                let before: Vec<u64> = pocket(cx).items().iter().map(|i| i.id).collect();
                 stage(paths.paths(), cx);
+                let added: Vec<u64> = pocket(cx)
+                    .items()
+                    .iter()
+                    .map(|i| i.id)
+                    .filter(|id| !before.contains(id))
+                    .collect();
+                if !added.is_empty() {
+                    me.just_staged_ids = added;
+                    me.drop_seq += 1;
+                }
                 cx.notify();
             }))
             .on_mouse_move(cx.listener(|me, ev: &MouseMoveEvent, _, cx| {
@@ -368,7 +414,7 @@ impl Render for PocketView {
                 let should_drag = me.press.as_ref().is_some_and(|p| !p.paths.is_empty() && drag_crossed(p.origin, pt));
                 if should_drag {
                     if let Some(p) = me.press.take() {
-                        me.start_copy_drag(p.paths, cx);
+                        me.start_copy_drag(p.ids, p.paths, cx);
                     }
                 }
             }))
@@ -398,8 +444,9 @@ impl Render for PocketView {
                             .items_center()
                             .child(Icon::new(L::FolderOpen).size(px(15.0)).text_color(accent))
                             .child(div().text_sm().font_weight(FontWeight::BOLD).child("EasyPocket"))
-                            .child(
-                                div()
+                            .child({
+                                let badge = div()
+                                    .relative()
                                     .px(px(6.0))
                                     .py(px(1.5))
                                     .rounded_full()
@@ -407,8 +454,19 @@ impl Render for PocketView {
                                     .text_size(px(11.0))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(secondary)
-                                    .child(format!("{} staged", items.len())),
-                            ),
+                                    .child(format!("{} staged", items.len()));
+                                if anim_on && drop_seq > 0 {
+                                    badge
+                                        .with_animation(
+                                            ("dp-badge", drop_seq),
+                                            Animation::new(Duration::from_millis(260)).with_easing(ease_out_quint()),
+                                            |el, t| el.top(px(-(1.0 - t) * 4.0)),
+                                        )
+                                        .into_any_element()
+                                } else {
+                                    badge.into_any_element()
+                                }
+                            }),
                     )
                     .child(
                         h_flex()
@@ -416,6 +474,7 @@ impl Render for PocketView {
                             .items_center()
                             .when(file_count >= 2, |d| {
                                 let files_drag = all_files.clone();
+                                let ids_drag = all_file_ids.clone();
                                 d.child(
                                     h_flex()
                                         .id("dp-drag-all")
@@ -436,6 +495,7 @@ impl Render for PocketView {
                                             cx.stop_propagation();
                                             me.press = Some(PocketPress {
                                                 id: None,
+                                                ids: ids_drag.clone(),
                                                 origin: (f32::from(ev.position.x), f32::from(ev.position.y)),
                                                 paths: files_drag.clone(),
                                                 fallback_text: None,
@@ -509,8 +569,13 @@ impl Render for PocketView {
                         let is_file = it.path.is_some();
                         let drag_paths = it.path.clone().into_iter().collect::<Vec<_>>();
                         let copy_val = it.path.as_ref().map_or_else(|| it.title.clone(), |p| p.display().to_string());
-                        h_flex()
+                        let is_just_staged = anim_on && just_staged_ids.contains(&id);
+                        let is_dragging_item = dragging && dragging_ids.contains(&id);
+                        let is_copied_out = anim_on && !dragging && copied_out_ids.contains(&id);
+                        let is_removing = anim_on && removing_id == Some(id);
+                        let row = h_flex()
                             .id(("dp-item", id as usize))
+                            .relative()
                             .w_full()
                             .p(px(8.0))
                             .gap(px(8.0))
@@ -518,7 +583,7 @@ impl Render for PocketView {
                             .rounded(px(10.0))
                             .bg(field)
                             .border_1()
-                            .border_color(sep_soft)
+                            .border_color(if is_dragging_item { Hsla { a: 0.75, ..accent } } else { sep_soft })
                             .when(is_file, |d| d.cursor_grab())
                             .when(!is_file, |d| d.cursor_pointer())
                             .hover(move |s| s.bg(row_hover).border_color(Hsla { a: 0.55, ..accent }))
@@ -526,6 +591,7 @@ impl Render for PocketView {
                                 cx.stop_propagation();
                                 me.press = Some(PocketPress {
                                     id: Some(id),
+                                    ids: vec![id],
                                     origin: (f32::from(ev.position.x), f32::from(ev.position.y)),
                                     paths: drag_paths.clone(),
                                     fallback_text: Some(copy_val.clone()),
@@ -560,7 +626,7 @@ impl Render for PocketView {
                                         .text_size(px(11.0))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(accent)
-                                        .child(t!("KOPYA")),
+                                        .child(if is_dragging_item { "..." } else { t!("KOPYA") }),
                                 )
                             })
                             .child(
@@ -578,39 +644,121 @@ impl Render for PocketView {
                                     .on_mouse_down(MouseButton::Left, cx.listener(move |me, _, _, cx| {
                                         cx.stop_propagation();
                                         me.press = None;
-                                        change(cx, |s| s.remove(id));
-                                        cx.notify();
+                                        if anim_on {
+                                            if me.removing_id.is_none() {
+                                                me.removing_id = Some(id);
+                                                cx.notify();
+                                                cx.spawn(async move |this, cx| {
+                                                    cx.background_executor().timer(Duration::from_millis(160)).await;
+                                                    let _ = this.update(cx, |me, cx| {
+                                                        me.removing_id = None;
+                                                        change(cx, |s| s.remove(id));
+                                                        cx.notify();
+                                                    });
+                                                })
+                                                .detach();
+                                            }
+                                        } else {
+                                            change(cx, |s| s.remove(id));
+                                            cx.notify();
+                                        }
                                     }))
                                     .child(Icon::new(L::X).size(px(11.0))),
+                            );
+
+                        if is_removing {
+                            row.with_animation(
+                                ("dp-rm", id),
+                                Animation::new(Duration::from_millis(160)).with_easing(ease_out_quint()),
+                                |el, t| el.left(px(t * 28.0)).opacity(1.0 - t),
                             )
+                            .into_any_element()
+                        } else if is_dragging_item && anim_on {
+                            row.with_animation(
+                                SharedString::from(format!("dp-lift-{drag_seq}-{id}")),
+                                Animation::new(Duration::from_millis(180)).with_easing(ease_out_quint()),
+                                |el, t| el.top(px(-3.0 * t)).opacity(1.0 - 0.42 * t),
+                            )
+                            .into_any_element()
+                        } else if is_copied_out {
+                            row.with_animation(
+                                SharedString::from(format!("dp-out-ok-{copy_out_seq}-{id}")),
+                                Animation::new(Duration::from_millis(420)).with_easing(ease_out_quint()),
+                                move |el, t| {
+                                    let border_a = (1.0 - t) * 0.90;
+                                    let border_c = if border_a > sep_soft.a {
+                                        Hsla { a: border_a, ..emerald }
+                                    } else {
+                                        sep_soft
+                                    };
+                                    el.left(px((1.0 - t) * 12.0)).border_color(border_c)
+                                },
+                            )
+                            .into_any_element()
+                        } else if is_just_staged {
+                            row.with_animation(
+                                SharedString::from(format!("dp-in-{drop_seq}-{id}")),
+                                Animation::new(Duration::from_millis(340)).with_easing(ease_out_quint()),
+                                move |el, t| {
+                                    let flash = 1.0 - t;
+                                    let border_c = Hsla {
+                                        a: flash * 0.85 + sep_soft.a * t,
+                                        ..accent
+                                    };
+                                    let tint = Hsla {
+                                        a: flash * 0.14 + field.a * t,
+                                        ..accent
+                                    };
+                                    el.top(px(flash * -18.0))
+                                        .opacity(t)
+                                        .bg(tint)
+                                        .border_color(border_c)
+                                },
+                            )
+                            .into_any_element()
+                        } else {
+                            row.into_any_element()
+                        }
                     })),
             )
             .when(file_count > 0, |d| {
-                d.child(
-                    h_flex()
-                        .w_full()
-                        .pt(px(6.0))
-                        .border_t_1()
-                        .border_color(sep_soft)
-                        .items_center()
-                        .justify_between()
-                        .child(
-                            h_flex()
-                                .gap(px(5.0))
-                                .items_center()
-                                .child(Icon::new(L::Copy).size(px(10.5)).text_color(accent))
-                                .child(
-                                    div()
-                                        .text_size(px(11.0))
-                                        .text_color(secondary)
-                                        .child(if dragging {
-                                            t!("Kopyalamak için bir klasöre bırakın...")
-                                        } else {
-                                            t!("Kopyalamak için sürükleyin · göstermek için tıklayın")
-                                        }),
-                                ),
-                        ),
-                )
+                let footer = h_flex()
+                    .w_full()
+                    .pt(px(6.0))
+                    .border_t_1()
+                    .border_color(sep_soft)
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        h_flex()
+                            .gap(px(5.0))
+                            .items_center()
+                            .child(Icon::new(L::Copy).size(px(10.5)).text_color(accent))
+                            .child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .text_color(secondary)
+                                    .child(if dragging {
+                                        t!("Kopyalamak için bir klasöre bırakın...")
+                                    } else {
+                                        t!("Kopyalamak için sürükleyin · göstermek için tıklayın")
+                                    }),
+                            ),
+                    );
+                d.child(if dragging && anim_on {
+                    footer
+                        .with_animation(
+                            ("dp-drag-pulse", drag_seq),
+                            Animation::new(Duration::from_millis(900)).repeat(),
+                            |el, t| {
+                                let wave = (t * std::f32::consts::TAU).sin() * 0.5 + 0.5;
+                                el.opacity(0.55 + wave * 0.45)
+                            },
+                        )
+                        .into_any_element()
+                } else {
+                    footer.into_any_element()
+                })
             })
             .map(|el| card::appear::<PocketView>(el, cx))
     }
