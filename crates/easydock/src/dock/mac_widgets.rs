@@ -17,7 +17,7 @@ use rf_win::weather::{HourlyWeather, Observation};
 
 use super::more_widgets::{self, MoreBg, MoreFeed, MoreNeed};
 use super::plan::{WeatherPicture, weather_picture};
-use crate::settings::{MacWidgetId, ThemePref, WidgetSize, WidgetThemeStyle};
+use crate::settings::{MacWidgetId, ThemePref, WidgetDimMode, WidgetSize, WidgetThemeStyle};
 use crate::t;
 
 #[derive(Clone)]
@@ -42,6 +42,9 @@ pub struct MacWidgetFeed {
     pub dark: bool,
     pub theme: ThemePref,
     pub surface_style: WidgetThemeStyle,
+    pub dim_mode: WidgetDimMode,
+    pub adaptive_wallpaper_tint: bool,
+    pub wallpaper_tint_rgb: Option<u32>,
     pub opacity: f32,
     /// The first day of the week, 0 Monday .. 6 Sunday.
     pub first_dow: u8,
@@ -53,7 +56,10 @@ impl MacWidgetFeed {
     /// Whether the widget `id` draws something else from this feed than from `old`. (The digital clock reads the time when it is
     /// drawn: it is drawn every time and not asked about here.)
     pub fn differs_for(&self, old: &MacWidgetFeed, id: MacWidgetId) -> bool {
-        if self.h24 != old.h24 || (self.dark, self.theme, self.surface_style, self.opacity) != (old.dark, old.theme, old.surface_style, old.opacity) {
+        if self.h24 != old.h24
+            || (self.dark, self.theme, self.surface_style, self.dim_mode, self.adaptive_wallpaper_tint, self.wallpaper_tint_rgb, self.opacity)
+                != (old.dark, old.theme, old.surface_style, old.dim_mode, old.adaptive_wallpaper_tint, old.wallpaper_tint_rgb, old.opacity)
+        {
             return true;
         }
         let day = |f: &MacWidgetFeed| (f.local.year, f.local.month, f.local.day);
@@ -124,6 +130,8 @@ pub(super) fn widget_surface(feed: &MacWidgetFeed) -> WidgetSurface {
         WidgetThemeStyle::Light | WidgetThemeStyle::Emperor => false,
         WidgetThemeStyle::Dark | WidgetThemeStyle::Black | WidgetThemeStyle::EmperorDark => true,
         WidgetThemeStyle::FollowTheme
+        | WidgetThemeStyle::Clear
+        | WidgetThemeStyle::Tinted
         | WidgetThemeStyle::Glass
         | WidgetThemeStyle::LiquidGlass
         | WidgetThemeStyle::Translucent
@@ -174,6 +182,49 @@ pub(super) fn widget_surface(feed: &MacWidgetFeed) -> WidgetSurface {
     };
 
     match effective_style {
+        WidgetThemeStyle::Clear => {
+            if dark {
+                s.bg = with_alpha(solid(0x0E121B), (user_op + 0.28).clamp(0.80, 0.90));
+                s.sheen_top = thin(0xFFFFFF2A);
+                s.sheen_bottom = thin(0xFFFFFF08);
+                s.top_highlight = thin(0xFFFFFF88);
+                s.border = thin(0xFFFFFF44);
+                s.inner_border = thin(0xFFFFFF1C);
+                s.shadow_alpha = 0.48;
+                s.radius = 24.0;
+            } else {
+                s.bg = with_alpha(solid(0xF8FAFD), (user_op + 0.32).clamp(0.82, 0.92));
+                s.sheen_top = thin(0xFFFFFFEC);
+                s.sheen_bottom = thin(0xFFFFFF24);
+                s.top_highlight = thin(0xFFFFFFFF);
+                s.border = thin(0xFFFFFFD0);
+                s.inner_border = thin(0x0F172A14);
+                s.shadow_alpha = 0.20;
+                s.radius = 24.0;
+            }
+        }
+        WidgetThemeStyle::Tinted => {
+            let tint = feed.wallpaper_tint_rgb.map(solid).unwrap_or(base_accent);
+            if dark {
+                s.bg = with_alpha(tint, 0.86);
+                s.sheen_top = with_alpha(base_accent, 0.14);
+                s.sheen_bottom = thin(0x00000018);
+                s.top_highlight = thin(0xFFFFFF54);
+                s.border = thin(0xFFFFFF36);
+                s.inner_border = with_alpha(base_accent, 0.22);
+                s.shadow_alpha = 0.46;
+                s.radius = 22.0;
+            } else {
+                s.bg = with_alpha(tint, 0.90);
+                s.sheen_top = thin(0xFFFFFFC8);
+                s.sheen_bottom = with_alpha(base_accent, 0.10);
+                s.top_highlight = thin(0xFFFFFFFF);
+                s.border = thin(0x0F172A1C);
+                s.inner_border = with_alpha(base_accent, 0.18);
+                s.shadow_alpha = 0.16;
+                s.radius = 22.0;
+            }
+        }
         WidgetThemeStyle::Glass => {
             if dark {
                 s.bg = with_alpha(solid(0x121622), (user_op + 0.30).clamp(0.80, 0.92));
@@ -297,6 +348,17 @@ pub(super) fn widget_surface(feed: &MacWidgetFeed) -> WidgetSurface {
             };
         }
         WidgetThemeStyle::Light | WidgetThemeStyle::Dark | WidgetThemeStyle::FollowTheme => {}
+    }
+    // Subtle adaptive wallpaper tint bleed when enabled (matching macOS "Allow wallpaper tinting").
+    if feed.adaptive_wallpaper_tint
+        && !matches!(effective_style, WidgetThemeStyle::Black | WidgetThemeStyle::Emperor | WidgetThemeStyle::EmperorDark | WidgetThemeStyle::Tinted)
+        && let Some(tint_rgb) = feed.wallpaper_tint_rgb
+    {
+        let tint_hsla: Hsla = solid(tint_rgb).into();
+        s.inner_border = with_alpha(tint_hsla, if dark { 0.26 } else { 0.20 });
+    }
+    if feed.dim_mode == WidgetDimMode::Always {
+        s.accent = s.muted;
     }
     s
 }
@@ -988,6 +1050,9 @@ pub fn assemble_feed(dark: bool, bg: BgWidgetSnapshot, cx: &App) -> MacWidgetFee
         dark,
         theme: super::host::effective_panel_theme(cx),
         surface_style: s.map(|st| st.dock_widgets.surface_style).unwrap_or_default(),
+        dim_mode: s.map(|st| st.dock_widgets.dim_mode).unwrap_or_default(),
+        adaptive_wallpaper_tint: s.is_none_or(|st| st.dock_widgets.adaptive_wallpaper_tint),
+        wallpaper_tint_rgb: None,
         opacity: super::host::effective_panel_opacity(cx),
         first_dow: calendar::first_day_of_week(),
         more: MoreFeed { bg: bg.more, ..MoreFeed::default() },
@@ -1055,6 +1120,9 @@ mod redraw_tests {
             dark: true,
             theme: ThemePref::Dark,
             surface_style: Default::default(),
+            dim_mode: Default::default(),
+            adaptive_wallpaper_tint: true,
+            wallpaper_tint_rgb: None,
             opacity: 0.5,
             h24: true,
             first_dow: 0,

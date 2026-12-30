@@ -678,9 +678,15 @@ pub struct EasyWidgetsSettings {
     /// Size and monitor of each widget (and everything of a widget the old keys have no room for).
     #[serde(skip_serializing_if = "WidgetRecords::is_empty")]
     pub widgets: WidgetRecords,
-    /// Surface theme style applied to widgets (Follow Theme, Glass, Liquid Glass, Translucent, Acrylic, Solid, etc.).
+    /// Surface theme style applied to widgets (Follow Theme, Clear, Tinted, Glass, Liquid Glass, Translucent, Acrylic, Solid, etc.).
     #[serde(default)]
     pub surface_style: WidgetThemeStyle,
+    /// Focus-based widget dimming mode (macOS Tahoe 26: Automatically / Always / Never).
+    #[serde(default)]
+    pub dim_mode: WidgetDimMode,
+    /// Blend a subtle ambient hue sampled from the active wallpaper onto widget surfaces.
+    #[serde(default = "default_true")]
+    pub adaptive_wallpaper_tint: bool,
     /// The places are those of the current card sizes (see `onto_grid`).
     pub grid: bool,
 }
@@ -818,6 +824,8 @@ impl Default for EasyWidgetsSettings {
             world_cities: default_world_cities(),
             widgets: WidgetRecords::default(),
             surface_style: WidgetThemeStyle::FollowTheme,
+            dim_mode: WidgetDimMode::Automatically,
+            adaptive_wallpaper_tint: true,
             grid: false,
         }
     }
@@ -829,6 +837,8 @@ impl Default for EasyWidgetsSettings {
 pub enum WidgetThemeStyle {
     #[default]
     FollowTheme,
+    Clear,
+    Tinted,
     Glass,
     LiquidGlass,
     Translucent,
@@ -844,6 +854,8 @@ pub enum WidgetThemeStyle {
 impl WidgetThemeStyle {
     pub const ALL: &[Self] = &[
         Self::FollowTheme,
+        Self::Clear,
+        Self::Tinted,
         Self::Glass,
         Self::LiquidGlass,
         Self::Translucent,
@@ -859,6 +871,8 @@ impl WidgetThemeStyle {
     pub fn label(self) -> &'static str {
         match self {
             Self::FollowTheme => "Follow Theme",
+            Self::Clear => "Clear (Liquid Glass)",
+            Self::Tinted => "Tinted (Adaptive)",
             Self::Glass => "Glass",
             Self::LiquidGlass => "Liquid Glass",
             Self::Translucent => "Translucent",
@@ -871,6 +885,16 @@ impl WidgetThemeStyle {
             Self::EmperorDark => "Emperor Dark",
         }
     }
+}
+
+/// Focus-based dimming mode for desktop widgets (matching macOS Tahoe 26 *Dim widgets on desktop*).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WidgetDimMode {
+    #[default]
+    Automatically,
+    Always,
+    Never,
 }
 
 /// Configuration for the Top-Center Dynamic-Island-style hover pill (Search + Tools).
@@ -2518,6 +2542,15 @@ pub struct Settings {
     /// Configurable EasyGestures mouse and touchpad bindings with cooldown debouncing.
     #[serde(default)]
     pub easy_gestures: rf_win::gestures::GestureConfig,
+    /// Adaptive accent colours, Liquid Glass style (Clear/Tinted), wallpaper tinting, and accessibility overrides.
+    #[serde(default)]
+    pub adaptive_appearance: rf_win::wallpaper_accent::AdaptiveAppearanceConfig,
+    /// Wallpaper catalog, framing, shuffle, solar phase, and energy-saving preferences.
+    #[serde(default)]
+    pub wallpaper_config: rf_win::wallpaper_catalog::WallpaperConfig,
+    /// Mission Control preferences (Spaces rearrangement, group windows by app, per-display Spaces).
+    #[serde(default)]
+    pub mission_settings: rf_win::mission::MissionSettings,
 
     // ---- The dock's parts (shell/: `rustyfiles --shell`, the dock's process). ONE switch starts them all: `dock_enabled` (Settings ->
     // Dock). These five are the parts' own values, kept in the file under their old names as TROUBLESHOOTING OVERRIDES that the page
@@ -3017,6 +3050,9 @@ impl Default for Settings {
             easy_clip_pos: None,
             easy_switch: Default::default(),
             easy_gestures: Default::default(),
+            adaptive_appearance: Default::default(),
+            wallpaper_config: Default::default(),
+            mission_settings: Default::default(),
             // (the parts' own values: true, so the one switch `dock_enabled` brings them all; see `dock/parts.rs`)
             shell_desktop_cover: true,
             shell_win_key: true,
