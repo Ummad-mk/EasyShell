@@ -265,7 +265,7 @@ fn bar_theme_options() -> Vec<(Option<ThemePref>, String)> {
 fn app_logo_image() -> Option<std::sync::Arc<gpui::RenderImage>> {
     static LOGO: std::sync::OnceLock<Option<std::sync::Arc<gpui::RenderImage>>> = std::sync::OnceLock::new();
     LOGO.get_or_init(|| {
-        let bytes = include_bytes!("../../../assests/EasyShell_logo.png");
+        let bytes = include_bytes!("../../../assests/EasyShell.png");
         let dyn_img = image::load_from_memory(bytes).ok()?;
         let resized = dyn_img.resize_exact(128, 128, image::imageops::FilterType::Lanczos3);
         let mut rgba = resized.into_rgba8();

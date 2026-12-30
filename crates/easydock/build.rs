@@ -25,7 +25,7 @@ fn locales() {
 #[cfg(windows)]
 fn emit_bin_rc(bin: &str, product: &str, description: &str, filename: &str) {
     let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let ico = manifest_dir.join("..").join("..").join("assests").join("EasyShell_logo.ico");
+    let ico = manifest_dir.join("..").join("..").join("assests").join("EasyShell.ico");
     println!("cargo:rerun-if-changed={}", ico.display());
 
     let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
