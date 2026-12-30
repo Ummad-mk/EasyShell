@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use super::chord::Dir;
 use super::chord::Scope;
 
-/// Optional EasySwitch configuration for Alt+Tab replacement, app grouping, and live previews.
+/// Optional EasySwitch configuration for Alt+Tab replacement, app grouping, live previews, and macOS HUD style.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SwitchConfig {
     /// Disabled by default so Windows' native Alt+Tab stays untouched unless opted in.
@@ -18,6 +18,19 @@ pub struct SwitchConfig {
     pub group_by_app: bool,
     pub live_previews: bool,
     pub include_other_desktops: bool,
+    /// Appear only on the active display (matching macOS Cmd+Tab multi-monitor behavior).
+    #[serde(default = "default_true")]
+    pub active_display_only: bool,
+    /// Allow Q to quit, H to hide, and Up/Down for App Exposé while holding Alt.
+    #[serde(default = "default_true")]
+    pub mac_hud_shortcuts: bool,
+    /// Restore minimized windows when holding Option/Shift before releasing.
+    #[serde(default = "default_true")]
+    pub restore_minimized_on_release: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for SwitchConfig {
@@ -27,6 +40,9 @@ impl Default for SwitchConfig {
             group_by_app: true,
             live_previews: true,
             include_other_desktops: false,
+            active_display_only: true,
+            mac_hud_shortcuts: true,
+            restore_minimized_on_release: true,
         }
     }
 }
