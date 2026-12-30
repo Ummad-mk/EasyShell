@@ -182,6 +182,9 @@ struct PocketView {
     copy_out_seq: usize,
     copied_out_ids: Vec<u64>,
     removing_id: Option<u64>,
+    approach: f32,
+    approach_side: f32,
+    last_staged_count: usize,
     focus: FocusHandle,
     _esc_task: Option<Task<()>>,
 }
@@ -203,6 +206,9 @@ impl PocketView {
             copy_out_seq: 0,
             copied_out_ids: Vec::new(),
             removing_id: None,
+            approach: 0.0,
+            approach_side: 0.0,
+            last_staged_count: 0,
             focus: cx.focus_handle(),
             _esc_task: None,
         }
@@ -214,10 +220,12 @@ impl PocketView {
             self.popup = Some(PopupGlass::start_dock_panel(self.hwnd, dark));
             self._watch = Some(glass_watch::watch(cx, |this: &mut Self| this.popup.as_mut()));
         }
-        // Poll VK_ESCAPE while open because popup_win uses focus: false (non-activating window).
+        // Poll VK_ESCAPE and drag-approach proximity while open because popup_win uses focus: false.
+        let hwnd = self.hwnd;
+        let entity = cx.entity().downgrade();
         self._esc_task = Some(cx.spawn(async move |_, cx| {
             loop {
-                cx.background_executor().timer(std::time::Duration::from_millis(40)).await;
+                cx.background_executor().timer(Duration::from_millis(32)).await;
                 #[cfg(windows)]
                 {
                     let esc = unsafe {
@@ -229,6 +237,43 @@ impl PocketView {
                         break;
                     }
                 }
+                let anim_on = crate::settings::animations();
+                let (next_approach, next_side) = if anim_on
+                    && hwnd != 0
+                    && rf_win::dock::panel::any_button_down()
+                    && let (Some((cx_px, cy_px)), Some(rect)) =
+                        (rf_win::dock::panel::cursor(), rf_win::dock::island::rect(hwnd))
+                {
+                    let dx = (rect.left - cx_px).max(0).max(cx_px - rect.right) as f32;
+                    let dy = (rect.top - cy_px).max(0).max(cy_px - rect.bottom) as f32;
+                    let dist = (dx * dx + dy * dy).sqrt();
+                    let raw = (1.0 - (dist / 260.0)).clamp(0.0, 1.0);
+                    let smooth = raw * raw * (3.0 - 2.0 * raw);
+                    let center_x = (rect.left + rect.right) as f32 * 0.5;
+                    let half_w = ((rect.right - rect.left) as f32 * 0.5).max(1.0);
+                    let side = ((cx_px as f32 - center_x) / half_w).clamp(-1.0, 1.0);
+                    (smooth, side)
+                } else {
+                    (0.0, 0.0)
+                };
+                let _ = cx.update(|cx| {
+                    let _ = entity.update(cx, |me, cx| {
+                        if me.dragging {
+                            if me.approach != 0.0 {
+                                me.approach = 0.0;
+                                me.approach_side = 0.0;
+                                cx.notify();
+                            }
+                            return;
+                        }
+                        let snapped_zero = next_approach == 0.0 && me.approach > 0.0;
+                        if snapped_zero || (me.approach - next_approach).abs() > 0.02 || (me.approach_side - next_side).abs() > 0.04 {
+                            me.approach = next_approach;
+                            me.approach_side = next_side;
+                            cx.notify();
+                        }
+                    });
+                });
             }
         }));
         cx.notify();
@@ -242,6 +287,9 @@ impl PocketView {
         self.just_staged_ids.clear();
         self.copied_out_ids.clear();
         self.removing_id = None;
+        self.approach = 0.0;
+        self.approach_side = 0.0;
+        self.last_staged_count = 0;
         self._esc_task = None;
         self._watch = None;
         self.popup = None;
@@ -369,13 +417,48 @@ impl Render for PocketView {
         let dragging_ids = self.dragging_ids.clone();
         let copied_out_ids = self.copied_out_ids.clone();
         let removing_id = self.removing_id;
+        let approach = if anim_on && !dragging { self.approach } else { 0.0 };
+        let approach_side = self.approach_side;
+        let last_staged_count = self.last_staged_count;
+        let base_border = if emperor { gold } else { sep };
+        let outer_border = if approach > 0.01 {
+            Hsla { a: (base_border.a + (0.88 - base_border.a) * approach).clamp(0.0, 1.0), ..accent }
+        } else {
+            base_border
+        };
 
         v_flex()
             .id("drop-pocket-card")
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|_, ev: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|me, ev: &KeyDownEvent, _, cx| {
                 if ev.keystroke.key == "escape" {
                     cx.defer(dismiss);
+                } else if ev.keystroke.key == "v" && ev.keystroke.modifiers.control {
+                    let newest_text = rf_win::sysstatus::clipboard::entries()
+                        .into_iter()
+                        .find_map(|e| {
+                            if matches!(e.kind, rf_win::sysstatus::clipboard::ClipKind::Text) && !e.text.trim().is_empty() {
+                                Some(e.text)
+                            } else {
+                                None
+                            }
+                        });
+                    if let Some(txt) = newest_text {
+                        let before: Vec<u64> = pocket(cx).items().iter().map(|i| i.id).collect();
+                        change(cx, |s| s.add_text(txt));
+                        let added: Vec<u64> = pocket(cx)
+                            .items()
+                            .iter()
+                            .map(|i| i.id)
+                            .filter(|id| !before.contains(id))
+                            .collect();
+                        if !added.is_empty() {
+                            me.last_staged_count = added.len();
+                            me.just_staged_ids = added;
+                            me.drop_seq += 1;
+                            cx.notify();
+                        }
+                    }
                 }
             }))
             .w(px(CARD_W))
@@ -385,7 +468,7 @@ impl Render for PocketView {
             .rounded(crate::theme::RADIUS)
             .bg(fill)
             .border_1()
-            .border_color(if emperor { gold } else { sep })
+            .border_color(outer_border)
             .text_color(text)
             .drag_over::<ExternalPaths>(move |s, _, _, _| s.border_color(accent).bg(drop_hover))
             .on_drop(cx.listener(|me, paths: &ExternalPaths, _, cx| {
@@ -398,6 +481,7 @@ impl Render for PocketView {
                     .filter(|id| !before.contains(id))
                     .collect();
                 if !added.is_empty() {
+                    me.last_staged_count = added.len();
                     me.just_staged_ids = added;
                     me.drop_seq += 1;
                 }
@@ -418,15 +502,18 @@ impl Render for PocketView {
                     }
                 }
             }))
-            .on_mouse_up(MouseButton::Left, cx.listener(|me, _, _, _| {
+            .on_mouse_up(MouseButton::Left, cx.listener(|me, _, _, cx| {
                 if !me.dragging {
                     if let Some(p) = me.press.take() {
-                        if p.id.is_some() {
+                        if let Some(item_id) = p.id {
                             if let Some(first) = p.paths.first() {
                                 super::actions::open_in_explorer(first, true);
                             } else if let Some(txt) = p.fallback_text {
                                 rf_win::sysstatus::clipboard::copy_text_to_clipboard(&txt);
+                                me.copied_out_ids = vec![item_id];
+                                me.copy_out_seq += 1;
                                 super::osd::show(super::osd::OsdKind::Done(L::Copy, t!("EasyPocket'ten kopyalandı"), true));
+                                cx.notify();
                             }
                         }
                     }
@@ -442,9 +529,19 @@ impl Render for PocketView {
                         h_flex()
                             .gap(px(6.0))
                             .items_center()
-                            .child(Icon::new(L::FolderOpen).size(px(15.0)).text_color(accent))
+                            .child(
+                                Icon::new(L::FolderOpen)
+                                    .size(px(15.0))
+                                    .text_color(accent)
+                                    .rotate(radians(approach * approach_side * 0.24)),
+                            )
                             .child(div().text_sm().font_weight(FontWeight::BOLD).child("EasyPocket"))
                             .child({
+                                let badge_text = if anim_on && drop_seq > 0 && last_staged_count > 0 {
+                                    format!("{} staged", items.len())
+                                } else {
+                                    format!("{} staged", items.len())
+                                };
                                 let badge = div()
                                     .relative()
                                     .px(px(6.0))
@@ -454,18 +551,43 @@ impl Render for PocketView {
                                     .text_size(px(11.0))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(secondary)
-                                    .child(format!("{} staged", items.len()));
+                                    .child(badge_text);
                                 if anim_on && drop_seq > 0 {
                                     badge
                                         .with_animation(
                                             ("dp-badge", drop_seq),
-                                            Animation::new(Duration::from_millis(260)).with_easing(ease_out_quint()),
-                                            |el, t| el.top(px(-(1.0 - t) * 4.0)),
+                                            Animation::new(Duration::from_millis(280)).with_easing(ease_out_quint()),
+                                            move |el, t| {
+                                                let flash = 1.0 - t;
+                                                el.top(px(-flash * 4.5)).bg(Hsla {
+                                                    a: flash * 0.26 + field.a * t,
+                                                    ..accent
+                                                })
+                                            },
                                         )
                                         .into_any_element()
                                 } else {
                                     badge.into_any_element()
                                 }
+                            })
+                            .when(anim_on && drop_seq > 0 && last_staged_count > 0, |h| {
+                                h.child(
+                                    div()
+                                        .relative()
+                                        .px(px(5.0))
+                                        .py(px(1.0))
+                                        .rounded_full()
+                                        .bg(Hsla { a: 0.20, ..accent })
+                                        .text_size(px(10.0))
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(accent)
+                                        .child(format!("+{last_staged_count}"))
+                                        .with_animation(
+                                            ("dp-plus", drop_seq),
+                                            Animation::new(Duration::from_millis(750)).with_easing(ease_out_quint()),
+                                            |el, t| el.top(px(-t * 6.0)).opacity(1.0 - t),
+                                        ),
+                                )
                             }),
                     )
                     .child(
@@ -551,10 +673,20 @@ impl Render for PocketView {
                                 .px(px(16.0))
                                 .gap(px(7.0))
                                 .rounded(px(11.0))
-                                .bg(field)
+                                .bg(if approach > 0.01 { Hsla { a: 0.06 + approach * 0.10, ..accent } } else { field })
                                 .border_1()
-                                .border_color(sep_soft)
-                                .child(Icon::new(L::Download).size(px(22.0)).text_color(accent))
+                                .border_color(if approach > 0.01 { Hsla { a: sep_soft.a + approach * 0.65, ..accent } } else { sep_soft })
+                                .child(
+                                    div()
+                                        .relative()
+                                        .top(px(approach * 5.0))
+                                        .child(
+                                            Icon::new(L::Download)
+                                                .size(px(22.0))
+                                                .text_color(accent)
+                                                .rotate(radians(approach * approach_side * 0.22)),
+                                        ),
+                                )
                                 .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child(t!("Dosya veya klasörleri buraya bırakın")))
                                 .child(
                                     div()
@@ -564,7 +696,7 @@ impl Render for PocketView {
                                 ),
                         )
                     })
-                    .children(items.into_iter().map(|it| {
+                    .children(items.into_iter().enumerate().map(|(row_idx, it)| {
                         let id = it.id;
                         let is_file = it.path.is_some();
                         let drag_paths = it.path.clone().into_iter().collect::<Vec<_>>();
@@ -573,9 +705,20 @@ impl Render for PocketView {
                         let is_dragging_item = dragging && dragging_ids.contains(&id);
                         let is_copied_out = anim_on && !dragging && copied_out_ids.contains(&id);
                         let is_removing = anim_on && removing_id == Some(id);
+                        let fan_sign = if row_idx % 2 == 0 { 1.0_f32 } else { -1.0_f32 };
+                        let icon_tilt = if is_dragging_item {
+                            0.18
+                        } else if is_just_staged {
+                            -0.14
+                        } else if approach > 0.01 && !dragging {
+                            approach * 0.16 * fan_sign
+                        } else {
+                            0.0
+                        };
                         let row = h_flex()
                             .id(("dp-item", id as usize))
                             .relative()
+                            .top(px(if approach > 0.01 && !dragging { approach * 3.0 } else { 0.0 }))
                             .w_full()
                             .p(px(8.0))
                             .gap(px(8.0))
@@ -583,7 +726,7 @@ impl Render for PocketView {
                             .rounded(px(10.0))
                             .bg(field)
                             .border_1()
-                            .border_color(if is_dragging_item { Hsla { a: 0.75, ..accent } } else { sep_soft })
+                            .border_color(if is_dragging_item { Hsla { a: 0.78, ..accent } } else if approach > 0.01 { Hsla { a: (sep_soft.a + approach * 0.30).clamp(0.0, 0.7), ..accent } } else { sep_soft })
                             .when(is_file, |d| d.cursor_grab())
                             .when(!is_file, |d| d.cursor_pointer())
                             .hover(move |s| s.bg(row_hover).border_color(Hsla { a: 0.55, ..accent }))
@@ -602,11 +745,16 @@ impl Render for PocketView {
                                     .size(px(28.0))
                                     .flex_shrink_0()
                                     .rounded(px(7.0))
-                                    .bg(Hsla { a: 0.14, ..accent })
+                                    .bg(if is_copied_out { Hsla { a: 0.20, ..emerald } } else { Hsla { a: 0.14, ..accent } })
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .child(Icon::new(if is_file { L::FileText } else { L::Copy }).size(px(14.0)).text_color(accent)),
+                                    .child(
+                                        Icon::new(if is_copied_out { L::Check } else if is_file { L::FileText } else { L::Copy })
+                                            .size(px(14.0))
+                                            .text_color(if is_copied_out { emerald } else { accent })
+                                            .rotate(radians(icon_tilt)),
+                                    ),
                             )
                             .child(
                                 v_flex()
@@ -616,17 +764,17 @@ impl Render for PocketView {
                                     .child(div().text_xs().font_weight(FontWeight::MEDIUM).truncate().child(it.title))
                                     .child(div().text_size(px(11.0)).text_color(secondary).truncate().child(it.detail)),
                             )
-                            .when(is_file, |d| {
+                            .when(is_file || is_copied_out, |d| {
                                 d.child(
                                     div()
                                         .px(px(5.0))
                                         .py(px(1.5))
                                         .rounded(px(4.5))
-                                        .bg(Hsla { a: 0.10, ..accent })
+                                        .bg(if is_copied_out { Hsla { a: 0.18, ..emerald } } else { Hsla { a: 0.10, ..accent } })
                                         .text_size(px(11.0))
                                         .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(accent)
-                                        .child(if is_dragging_item { "..." } else { t!("KOPYA") }),
+                                        .text_color(if is_copied_out { emerald } else { accent })
+                                        .child(if is_copied_out { "Copied ✓" } else if is_dragging_item { "Copying..." } else { t!("KOPYA") }),
                                 )
                             })
                             .child(
@@ -677,28 +825,30 @@ impl Render for PocketView {
                             row.with_animation(
                                 SharedString::from(format!("dp-lift-{drag_seq}-{id}")),
                                 Animation::new(Duration::from_millis(180)).with_easing(ease_out_quint()),
-                                |el, t| el.top(px(-3.0 * t)).opacity(1.0 - 0.42 * t),
+                                |el, t| el.top(px(-4.0 * t)).opacity(1.0 - 0.42 * t),
                             )
                             .into_any_element()
                         } else if is_copied_out {
                             row.with_animation(
                                 SharedString::from(format!("dp-out-ok-{copy_out_seq}-{id}")),
-                                Animation::new(Duration::from_millis(420)).with_easing(ease_out_quint()),
+                                Animation::new(Duration::from_millis(480)).with_easing(ease_out_quint()),
                                 move |el, t| {
-                                    let border_a = (1.0 - t) * 0.90;
+                                    let border_a = (1.0 - t) * 0.92;
                                     let border_c = if border_a > sep_soft.a {
                                         Hsla { a: border_a, ..emerald }
                                     } else {
                                         sep_soft
                                     };
-                                    el.left(px((1.0 - t) * 12.0)).border_color(border_c)
+                                    el.left(px((1.0 - t) * 14.0))
+                                        .bg(Hsla { a: (1.0 - t) * 0.16 + field.a * t, ..emerald })
+                                        .border_color(border_c)
                                 },
                             )
                             .into_any_element()
                         } else if is_just_staged {
                             row.with_animation(
                                 SharedString::from(format!("dp-in-{drop_seq}-{id}")),
-                                Animation::new(Duration::from_millis(340)).with_easing(ease_out_quint()),
+                                Animation::new(Duration::from_millis(360)).with_easing(ease_out_quint()),
                                 move |el, t| {
                                     let flash = 1.0 - t;
                                     let border_c = Hsla {
@@ -706,10 +856,10 @@ impl Render for PocketView {
                                         ..accent
                                     };
                                     let tint = Hsla {
-                                        a: flash * 0.14 + field.a * t,
+                                        a: flash * 0.16 + field.a * t,
                                         ..accent
                                     };
-                                    el.top(px(flash * -18.0))
+                                    el.top(px(flash * -22.0))
                                         .opacity(t)
                                         .bg(tint)
                                         .border_color(border_c)
