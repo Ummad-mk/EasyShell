@@ -95,6 +95,8 @@ pub struct Shared {
     digits_on: AtomicBool,
     /// Win+V is ours (opens EasyClip), beside Explorer too.
     win_v_on: AtomicBool,
+    /// Win+Tab (and Precision Touchpad 3-finger swipe up) is ours (opens EasyMission), beside Explorer too.
+    win_tab_on: AtomicBool,
     log_only: AtomicBool,
     fullscreen: AtomicBool,
     /// The clock's reading at the last heartbeat, plus one (0: never stamped).
@@ -128,6 +130,7 @@ impl Shared {
             win_e_on: AtomicBool::new(false),
             digits_on: AtomicBool::new(false),
             win_v_on: AtomicBool::new(false),
+            win_tab_on: AtomicBool::new(false),
             log_only: AtomicBool::new(log_only),
             fullscreen: AtomicBool::new(false),
             heartbeat: AtomicU64::new(0),
@@ -166,6 +169,11 @@ impl Shared {
     /// Win+V alone is to be taken to open EasyClip, beside Explorer too.
     pub fn set_win_v(&self, on: bool) {
         self.win_v_on.store(on, Ordering::Relaxed);
+    }
+
+    /// Win+Tab (and 3-finger swipe up) is to be taken to open EasyMission, beside Explorer too.
+    pub fn set_win_tab(&self, on: bool) {
+        self.win_tab_on.store(on, Ordering::Relaxed);
     }
 
     pub fn set_waker(&self, t: Thread) {
@@ -242,6 +250,10 @@ impl Shared {
 
     pub fn win_v_on(&self) -> bool {
         self.win_v_on.load(Ordering::Relaxed)
+    }
+
+    pub fn win_tab_on(&self) -> bool {
+        self.win_tab_on.load(Ordering::Relaxed)
     }
 
     pub fn digits_on(&self) -> bool {

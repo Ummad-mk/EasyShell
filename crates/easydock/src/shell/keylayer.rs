@@ -109,6 +109,8 @@ pub trait Actions {
     fn start_snip(&mut self);
     /// Win+. or Win+V: ask Windows to show the appropriate input panel view.
     fn show_input_panel(&mut self, view: View);
+    /// Win+Tab (and Precision Touchpad 3-finger swipe up): toggle EasyMission (Mission Control).
+    fn open_mission_control(&mut self);
     /// Win+1 .. Win+9: the dock's n-th app (0-based), as a click on its icon.
     fn dock_app(&mut self, n: u8);
     /// The keyboard goes to the tray's icons. False: there is no strip to walk.
@@ -222,6 +224,14 @@ pub fn handle(p: Posted, log_only: bool, shared: &Shared, a: &mut dyn Actions) {
                 a.show_input_panel(view);
             }
         }
+        Posted::WinCombo(Combo::MissionControl) => {
+            if log_only {
+                a.log("win+tab: would toggle EasyMission (log only)");
+            } else {
+                a.open_mission_control();
+                a.log("win+tab: toggled EasyMission");
+            }
+        }
         Posted::Lost => {
             if !log_only && a.close_switcher() {
                 a.log("switcher: closed (the keyboard layer lost track of the chord)");
@@ -322,6 +332,10 @@ impl Actions for GpuiActions<'_> {
         }).detach();
     }
 
+    fn open_mission_control(&mut self) {
+        crate::dock::mission_panel::toggle_home(self.cx);
+    }
+
     fn dock_app(&mut self, n: u8) {
         crate::dock::open_app_number(usize::from(n), self.cx);
     }
@@ -400,7 +414,8 @@ fn apply(cx: &mut App) {
     let (win, alt) = cx.try_global::<Settings>().map_or((false, false), wanted);
     let dock_enabled = cx.try_global::<Settings>().is_some_and(|s| s.dock_enabled);
     let win_v = cx.try_global::<Settings>().is_some_and(|s| s.dock_enabled && s.easy_clip_policy.win_v_replace);
-    if !win && !alt && !win_v {
+    let win_tab = cx.try_global::<Settings>().is_some_and(|s| s.dock_enabled && s.mission_settings.win_tab_replace);
+    if !win && !alt && !win_v && !win_tab {
         stop_because(cx, "both settings are off");
         note_hook(win, alt, true);
         return;
@@ -413,6 +428,7 @@ fn apply(cx: &mut App) {
     host.service.set_combos(combos);
     host.service.set_win_e(false);
     host.service.set_win_v(win_v);
+    host.service.set_win_tab(win_tab);
     // (the dock stands in for Windows' taskbar, whose Win+1 .. Win+9 then do nothing: issue 91, beside Explorer too)
     host.service.set_digits(win && dock_enabled);
     match host.service.set_wanted(win, alt) {
@@ -590,6 +606,7 @@ mod tests {
         fn show_input_panel(&mut self, view: View) {
             self.input_panels.push(view);
         }
+        fn open_mission_control(&mut self) {}
         fn apply(&mut self, effect: Effect) {
             self.applied.push(effect);
         }

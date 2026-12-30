@@ -2367,7 +2367,11 @@ impl Render for RightIsland {
                             })
                             .on_mouse_up(MouseButton::Right, |_, _, cx| {
                                 cx.stop_propagation();
-                                rf_win::dock::spaces::open_task_view();
+                                if cx.try_global::<crate::settings::Settings>().is_none_or(|s| s.mission_settings.win_tab_replace) {
+                                    super::mission_panel::toggle_home(cx);
+                                } else {
+                                    rf_win::dock::spaces::open_task_view();
+                                }
                             })
                             .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(bar_icon_col).child(space.name)),
                     );

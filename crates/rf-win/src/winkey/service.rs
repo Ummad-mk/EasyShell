@@ -173,6 +173,8 @@ pub struct KeyService<F: KeyFeed> {
     digits: bool,
     /// Win+V is wanted to open EasyClip (see `set_win_v`).
     win_v: bool,
+    /// Win+Tab (and 3-finger swipe up) is wanted to open EasyMission (see `set_win_tab`).
+    win_tab: bool,
     mask_failures_logged: u32,
     /// Consecutive beats at which the chord was held and the keyboard said Alt was up.
     chord_strikes: u8,
@@ -212,6 +214,7 @@ impl<F: KeyFeed> KeyService<F> {
             win_e: false,
             digits: false,
             win_v: false,
+            win_tab: false,
             mask_failures_logged: 0,
             chord_strikes: 0,
             unanswered_strikes: 0,
@@ -267,6 +270,7 @@ impl<F: KeyFeed> KeyService<F> {
             shared.set_win_e(self.win_e);
             shared.set_digits(self.digits);
             shared.set_win_v(self.win_v);
+            shared.set_win_tab(self.win_tab);
             let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
             let dispatcher = spawn_dispatcher(shared.clone(), stop.clone(), self.deliver.clone());
             // (the first beat, so that the hook does not start out failing open for a quarter of a second)
@@ -311,6 +315,13 @@ impl<F: KeyFeed> KeyService<F> {
         self.win_v = on;
         if let Some(r) = &self.running {
             r.shared.set_win_v(on);
+        }
+    }
+
+    pub fn set_win_tab(&mut self, on: bool) {
+        self.win_tab = on;
+        if let Some(r) = &self.running {
+            r.shared.set_win_tab(on);
         }
     }
 

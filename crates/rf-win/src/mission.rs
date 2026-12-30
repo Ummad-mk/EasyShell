@@ -20,6 +20,13 @@ pub struct MissionSettings {
     pub switch_space_on_app_activate: bool,
     pub group_windows_by_app: bool,
     pub displays_have_separate_spaces: bool,
+    /// Intercept `Win+Tab` (and Windows Precision Touchpad 3-finger swipe up) to open EasyMission.
+    #[serde(default = "default_true")]
+    pub win_tab_replace: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for MissionSettings {
@@ -29,6 +36,7 @@ impl Default for MissionSettings {
             switch_space_on_app_activate: true,
             group_windows_by_app: true,
             displays_have_separate_spaces: true,
+            win_tab_replace: true,
         }
     }
 }
@@ -152,6 +160,47 @@ pub fn grid_dimensions(count: usize, max_cols: usize) -> (usize, usize) {
     let cols = ideal.clamp(1, cap).min(count);
     let rows = count.div_ceil(cols);
     (cols, rows)
+}
+
+/// Computes non-overlapping centered card rectangles for the full-screen Mission Control spread canvas.
+/// Returns logical coordinates `(x, y, width, height)` inside an overlay of size `(area_w, area_h)` below `top_bar_h`.
+pub fn spread_layout(count: usize, area_w: f32, area_h: f32, top_bar_h: f32) -> Vec<(f32, f32, f32, f32)> {
+    if count == 0 {
+        return Vec::new();
+    }
+    let pad_x = 40.0;
+    let pad_y = 28.0;
+    let gap = 24.0;
+    let avail_w = (area_w - pad_x * 2.0).max(120.0);
+    let avail_h = (area_h - top_bar_h - pad_y * 2.0).max(120.0);
+    let (cols, rows) = grid_dimensions(count, 4);
+    let max_card_w = ((avail_w - gap * (cols.saturating_sub(1)) as f32) / cols as f32).clamp(160.0, 460.0);
+    let max_card_h = ((avail_h - gap * (rows.saturating_sub(1)) as f32) / rows as f32).clamp(120.0, 310.0);
+    // Target ~16:10 Tahoe preview aspect ratio while staying inside available grid bounds.
+    let (card_w, card_h) = if max_card_w / max_card_h > 1.6 {
+        (max_card_h * 1.6, max_card_h)
+    } else {
+        (max_card_w, max_card_w / 1.6)
+    };
+    let grid_h = rows as f32 * card_h + (rows.saturating_sub(1)) as f32 * gap;
+    let start_y = top_bar_h + pad_y + ((avail_h - grid_h) / 2.0).max(0.0);
+
+    let mut out = Vec::with_capacity(count);
+    for row in 0..rows {
+        let row_start = row * cols;
+        let row_items = (count - row_start).min(cols);
+        let row_w = row_items as f32 * card_w + (row_items.saturating_sub(1)) as f32 * gap;
+        let start_x = pad_x + ((avail_w - row_w) / 2.0).max(0.0);
+        for c in 0..row_items {
+            out.push((
+                start_x + c as f32 * (card_w + gap),
+                start_y + row as f32 * (card_h + gap),
+                card_w,
+                card_h,
+            ));
+        }
+    }
+    out
 }
 
 #[cfg(test)]

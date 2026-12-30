@@ -1,332 +1,500 @@
-//! EasyMission panel: overview of open windows and virtual desktops using `rf_win::mission`.
+//! Full-screen macOS 26 Tahoe Mission Control overlay (`EasyMission`):
+//! - Dimmed frosted backdrop spanning the active monitor (click empty backdrop or press `Esc` to close).
+//! - Top translucent Spaces bar backed by REAL Windows virtual desktops (`rf_win::dock::spaces`):
+//!   - Click any Space card to switch via `Win+Ctrl+Arrow` (`spaces::switch_to_index`).
+//!   - Circular translucent `+` button to create a new virtual desktop (`Win+Ctrl+D` / `spaces::create_desktop`).
+//! - Live DWM window preview thumbnails (`rf_win::switcher::thumbs::ThumbSet<Dwm>`) spread cleanly across
+//!   the canvas with `rf_win::mission::spread_layout`. Zero resources kept while closed.
 
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::time::Duration;
 
 use gpui_kit::assets::IconName as L;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use rf_win::mission::{self, MissionSnapshot};
-use rf_win::switcher::{ComRoute, Options};
+use rf_win::dock::island;
+use rf_win::dock::layout::Rect;
+use rf_win::dock::spaces::{self, SpaceInfo};
+use rf_win::mission;
+use rf_win::switcher::thumbs::{Dwm, Picture, ThumbSet};
+use rf_win::switcher::{ComRoute, Options, SwitchItem};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE};
 
-use super::backdrop::IslandGlass;
-use super::card::{self, Card};
 use super::host::{self, MonId};
 use crate::glass_watch::{self, PopupGlass};
 
-const CARD_W: f32 = 520.0;
-const CARD_H: f32 = 440.0;
+const TOP_BAR_H: f32 = 104.0;
+const LABEL_H: f32 = 26.0;
 
-pub fn toggle(mon: MonId, cx: &mut App) {
-    card::toggle::<MissionView>(mon, cx);
+struct MissionHost {
+    handle: WindowHandle<MissionView>,
+    hwnd: isize,
+}
+impl Global for MissionHost {}
+
+pub fn is_open(cx: &App) -> bool {
+    cx.has_global::<MissionHost>()
+}
+
+pub fn toggle_home(cx: &mut App) {
+    toggle(MonId::HOME, cx);
+}
+
+pub fn toggle(_mon: MonId, cx: &mut App) {
+    if is_open(cx) {
+        dismiss(cx);
+        return;
+    }
+    let Some(mon) = rf_win::switcher::monitor_at_cursor() else {
+        return;
+    };
+    let dark = host::is_dark(cx);
+    let scale = mon.scale().max(1.0);
+    let rect = mon.rect;
+    let logical_w = (rect.width().max(640) as f32) / scale;
+    let logical_h = (rect.height().max(480) as f32) / scale;
+
+    let listing = rf_win::switcher::list(ComRoute::ShellThread, Options::default());
+    let space_info = spaces::current();
+    let group_by_app = cx
+        .try_global::<crate::settings::Settings>()
+        .is_none_or(|s| s.mission_settings.group_windows_by_app);
+
+    let display = DisplayId::new(mon.handle as u64);
+    let bounds = Bounds::new(
+        point(px(rect.left as f32 / scale), px(rect.top as f32 / scale)),
+        size(px(logical_w), px(logical_h)),
+    );
+    let opts = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        display_id: Some(display),
+        titlebar: None,
+        focus: true,
+        show: true,
+        kind: WindowKind::PopUp,
+        window_background: WindowBackgroundAppearance::Transparent,
+        ..Default::default()
+    };
+
+    let items = listing.items;
+    let Ok(handle) = cx.open_window(opts, move |window, cx| {
+        let hwnd = crate::look::window::hwnd_of(window);
+        if hwnd != 0 {
+            let _ = island::place(hwnd, rect);
+            island::set_visible(hwnd, true);
+            rf_win::dock::launch::activate(hwnd);
+        }
+        cx.new(|cx| {
+            MissionView::new(
+                hwnd,
+                rect,
+                scale,
+                logical_w,
+                logical_h,
+                dark,
+                items,
+                space_info,
+                group_by_app,
+                cx,
+            )
+        })
+    }) else {
+        return;
+    };
+
+    let hwnd = handle.update(cx, |v, _, _| v.hwnd).unwrap_or(0);
+    cx.set_global(MissionHost { handle, hwnd });
 }
 
 pub fn dismiss(cx: &mut App) {
-    card::dismiss::<MissionView>(cx);
+    if let Some(h) = cx.try_global::<MissionHost>().map(|g| g.handle) {
+        let _ = cx.remove_global::<MissionHost>();
+        let _ = h.update(cx, |v, window, _| {
+            v.thumbs = None;
+            window.remove_window();
+        });
+    }
+}
+
+pub fn stop(cx: &mut App) {
+    dismiss(cx);
 }
 
 struct MissionView {
     hwnd: isize,
-    island: Rc<RefCell<IslandGlass>>,
+    scale: f32,
+    logical_w: f32,
+    logical_h: f32,
+    dark: bool,
+    items: Vec<SwitchItem>,
+    spaces: SpaceInfo,
+    group_by_app: bool,
+    rects: Vec<(f32, f32, f32, f32)>,
+    pictures: Vec<Picture>,
+    thumbs: Option<ThumbSet<Dwm>>,
     popup: Option<PopupGlass>,
     _watch: Option<Task<()>>,
-    open: bool,
-    group_by_app: bool,
-    spaces: Vec<String>,
-    active_space: usize,
-    snapshot: MissionSnapshot,
+    _esc_watch: Option<Task<()>>,
 }
 
 impl MissionView {
-    fn refresh(&mut self) {
-        let listing = rf_win::switcher::list(ComRoute::ShellThread, Options::default());
-        self.snapshot = mission::build_snapshot(listing.items, self.active_space, &self.spaces);
-    }
-
-    fn add_space(&mut self, cx: &mut Context<Self>) {
-        if self.spaces.len() < mission::MAX_SPACES {
-            self.spaces.push(format!("Desktop {}", self.spaces.len() + 1));
-            self.refresh();
-            cx.notify();
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        hwnd: isize,
+        _rect: Rect,
+        scale: f32,
+        logical_w: f32,
+        logical_h: f32,
+        dark: bool,
+        mut items: Vec<SwitchItem>,
+        spaces: SpaceInfo,
+        group_by_app: bool,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        if group_by_app {
+            let clusters = mission::cluster_by_app(items);
+            items = clusters.into_iter().flat_map(|c| c.windows).collect();
         }
-    }
-}
+        let rects = mission::spread_layout(items.len(), logical_w, logical_h, TOP_BAR_H);
 
-impl Card for MissionView {
-    const SIZE: (f32, f32) = (CARD_W, CARD_H);
-    const TYPES: bool = false;
+        // Register one live DWM thumbnail per window card (unregistered automatically when `thumbs` is dropped).
+        let (thumbs, pictures) = if hwnd != 0 && !items.is_empty() {
+            let mut set = ThumbSet::new(Dwm, hwnd);
+            let cards: Vec<(isize, bool, Rect)> = items
+                .iter()
+                .zip(rects.iter())
+                .map(|(item, &(x, y, w, h))| {
+                    let pic_h = (h - LABEL_H).max(40.0);
+                    let r = Rect::from_xywh(
+                        (x * scale).round() as i32,
+                        (y * scale).round() as i32,
+                        (w * scale).round() as i32,
+                        (pic_h * scale).round() as i32,
+                    );
+                    (item.hwnd, item.minimized, r)
+                })
+                .collect();
+            let pics = set.show(&cards);
+            (Some(set), pics)
+        } else {
+            (None, vec![Picture::Icon; items.len()])
+        };
 
-    fn make(hwnd: isize, island: Rc<RefCell<IslandGlass>>, _window: &mut Window, _cx: &mut Context<Self>) -> Self {
+        let popup = (hwnd != 0).then(|| PopupGlass::start_dock_panel(hwnd, dark));
+        let watch = (hwnd != 0).then(|| glass_watch::watch(cx, |this: &mut Self| this.popup.as_mut()));
+        let esc_watch = Some(cx.spawn(async move |_, cx| {
+            cx.background_executor().timer(Duration::from_millis(160)).await;
+            let mut prev_esc = unsafe { (GetAsyncKeyState(VK_ESCAPE.0 as i32) as u16 & 0x8000) != 0 };
+            loop {
+                cx.background_executor().timer(Duration::from_millis(30)).await;
+                let esc = unsafe { (GetAsyncKeyState(VK_ESCAPE.0 as i32) as u16 & 0x8000) != 0 };
+                let edge = esc && !prev_esc;
+                prev_esc = esc;
+                if edge {
+                    let _ = cx.update(dismiss);
+                    break;
+                }
+            }
+        }));
+
         Self {
             hwnd,
-            island,
-            popup: None,
-            _watch: None,
-            open: false,
-            group_by_app: true,
-            spaces: vec!["Desktop 1".to_string(), "Desktop 2".to_string()],
-            active_space: 0,
-            snapshot: MissionSnapshot::default(),
+            scale,
+            logical_w,
+            logical_h,
+            dark,
+            items,
+            spaces,
+            group_by_app,
+            rects,
+            pictures,
+            thumbs,
+            popup,
+            _watch: watch,
+            _esc_watch: esc_watch,
         }
     }
 
-    fn opened(&mut self, dark: bool, _window: &mut Window, cx: &mut Context<Self>) {
-        self.open = true;
-        self.refresh();
-        if self.popup.is_none() && self.hwnd != 0 {
-            self.popup = Some(PopupGlass::start_dock_panel(self.hwnd, dark));
-            self._watch = Some(glass_watch::watch(cx, |this: &mut Self| this.popup.as_mut()));
+    fn relayout(&mut self) {
+        if self.group_by_app {
+            let clusters = mission::cluster_by_app(self.items.clone());
+            self.items = clusters.into_iter().flat_map(|c| c.windows).collect();
         }
-        cx.notify();
-    }
-
-    fn closed(&mut self, cx: &mut Context<Self>) {
-        self.open = false;
-        self._watch = None;
-        self.popup = None;
-        cx.notify();
+        self.rects = mission::spread_layout(self.items.len(), self.logical_w, self.logical_h, TOP_BAR_H);
+        self.thumbs = None;
+        if self.hwnd != 0 && !self.items.is_empty() {
+            let mut set = ThumbSet::new(Dwm, self.hwnd);
+            let cards: Vec<(isize, bool, Rect)> = self
+                .items
+                .iter()
+                .zip(self.rects.iter())
+                .map(|(item, &(x, y, w, h))| {
+                    let pic_h = (h - LABEL_H).max(40.0);
+                    let r = Rect::from_xywh(
+                        (x * self.scale).round() as i32,
+                        (y * self.scale).round() as i32,
+                        (w * self.scale).round() as i32,
+                        (pic_h * self.scale).round() as i32,
+                    );
+                    (item.hwnd, item.minimized, r)
+                })
+                .collect();
+            self.pictures = set.show(&cards);
+            self.thumbs = Some(set);
+        }
     }
 }
 
 impl Render for MissionView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if !self.open {
-            return div().size_full().into_any_element();
-        }
-        let (pal, _) = host::frame_palette_raw(&self.island, window);
-        let dark = pal.mix < 0.5;
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let dark = self.dark;
         let theme = if dark { crate::theme::Palette::dark() } else { crate::theme::Palette::light() };
-        let fallback = self.popup.as_ref().is_none_or(|g| g.fallback());
-        let fill = glass_watch::dock_panel_fill(dark, fallback);
-        let (btn, hover) = card::buttons(dark);
-        let sep = pal.separator().hsla();
-        let text = pal.text().hsla();
-        let secondary = pal.text_secondary().hsla();
+        let mac_blue: Hsla = rgb(0x0A84FF).into();
+        let backdrop = if dark { rgba(0x0A0E18CC) } else { rgba(0x1B2B449E) };
+        let bar_bg = if dark { rgba(0x121826B8) } else { rgba(0xFFFFFF44) };
+        let bar_border = if dark { rgba(0xFFFFFF26) } else { rgba(0xFFFFFF66) };
+        let card_bg = if dark { rgba(0xFFFFFF16) } else { rgba(0xFFFFFF2E) };
+        let card_border = if dark { rgba(0xFFFFFF28) } else { rgba(0xFFFFFF55) };
+        let fg: Hsla = rgb(0xF8FAFC).into();
+        let muted: Hsla = rgba(0xE2E8F0CC).into();
 
-        let desktops = self.snapshot.desktops.clone();
-        let current = self.snapshot.current_windows.clone();
-        let minimized = self.snapshot.minimized_windows.clone();
-        let group_by_app = self.group_by_app;
-        let can_add_space = self.spaces.len() < mission::MAX_SPACES;
+        let current_idx = self.spaces.index;
+        let space_names = if self.spaces.names.is_empty() {
+            vec!["Desktop 1".to_string()]
+        } else {
+            self.spaces.names.clone()
+        };
+        let can_add = space_names.len() < mission::MAX_SPACES;
+        let group_on = self.group_by_app;
 
-        let all_windows: Vec<_> = current.clone().into_iter().chain(minimized.clone()).collect();
-        let clusters = if group_by_app { mission::cluster_by_app(all_windows.clone()) } else { Vec::new() };
-
-        let body = v_flex()
+        let mut root = div()
+            .id("mission-fullscreen")
+            .relative()
             .size_full()
-            .p(px(16.0))
-            .gap(px(14.0))
-            .rounded(px(24.0))
-            .bg(fill)
-            .border_1()
-            .border_color(if dark { rgba(0xFFFFFF38) } else { rgba(0xFFFFFFD0) })
-            .text_color(text)
-            .child(
-                h_flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .gap(px(8.0))
-                            .child(Icon::new(L::LayoutGrid).size(px(16.0)).text_color(theme.accent))
-                            .child(div().text_sm().font_weight(FontWeight::BOLD).child("Mission Control")),
-                    )
-                    .child(
-                        h_flex()
-                            .gap(px(6.0))
-                            .items_center()
-                            .child(
+            .bg(backdrop)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.defer(dismiss));
+
+        // Top translucent macOS 26 Tahoe Spaces bar
+        root = root.child(
+            h_flex()
+                .id("mission-topbar")
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .h(px(TOP_BAR_H))
+                .px(px(28.0))
+                .gap(px(16.0))
+                .bg(bar_bg)
+                .border_b_1()
+                .border_color(bar_border)
+                .items_center()
+                .justify_between()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                // Left: Mission Control label + Grouped/Spread pill
+                .child(
+                    h_flex()
+                        .gap(px(10.0))
+                        .items_center()
+                        .child(Icon::new(L::LayoutGrid).size(px(17.0)).text_color(mac_blue))
+                        .child(div().text_sm().font_weight(FontWeight::BOLD).text_color(fg).child("Mission Control"))
+                        .child(
+                            div()
+                                .id("mission-group-btn")
+                                .px(px(10.0))
+                                .py(px(4.0))
+                                .rounded_full()
+                                .bg(if group_on { mac_blue } else { card_bg.into() })
+                                .border_1()
+                                .border_color(if group_on { mac_blue } else { card_border.into() })
+                                .text_size(px(11.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(fg)
+                                .cursor_pointer()
+                                .on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| {
+                                    cx.stop_propagation();
+                                    me.group_by_app = !me.group_by_app;
+                                    me.relayout();
+                                    cx.notify();
+                                }))
+                                .child(if group_on { "Grouped" } else { "Spread" }),
+                        ),
+                )
+                // Center: Real Windows Virtual Desktop Spaces thumbnails
+                .child(
+                    h_flex()
+                        .gap(px(14.0))
+                        .items_center()
+                        .children(space_names.into_iter().enumerate().map(|(idx, label)| {
+                            let active = idx == current_idx;
+                            v_flex()
+                                .id(("mission-space-thumb", idx))
+                                .gap(px(5.0))
+                                .items_center()
+                                .cursor_pointer()
+                                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                    cx.stop_propagation();
+                                    spaces::switch_to_index(current_idx, idx);
+                                    cx.defer(dismiss);
+                                })
+                                .child(
+                                    div()
+                                        .w(px(116.0))
+                                        .h(px(62.0))
+                                        .rounded(px(10.0))
+                                        .bg(if active { rgba(0x0A84FF38) } else { rgba(0xFFFFFF18) })
+                                        .border_2()
+                                        .border_color(if active { mac_blue } else { card_border.into() })
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(
+                                            div()
+                                                .text_size(px(11.0))
+                                                .font_weight(FontWeight::BOLD)
+                                                .text_color(fg)
+                                                .child(format!("{}", idx + 1)),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.0))
+                                        .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
+                                        .text_color(if active { fg } else { muted })
+                                        .child(label),
+                                )
+                        })),
+                )
+                // Right: circular + New Desktop button & Close button
+                .child(
+                    h_flex()
+                        .gap(px(10.0))
+                        .items_center()
+                        .when(can_add, |r| {
+                            r.child(
                                 div()
-                                    .id("mission-group-toggle")
-                                    .px(px(10.0))
-                                    .py(px(4.0))
+                                    .id("mission-new-desktop")
+                                    .w(px(36.0))
+                                    .h(px(36.0))
                                     .rounded_full()
-                                    .bg(if group_by_app { theme.selection } else { btn })
+                                    .bg(card_bg)
                                     .border_1()
-                                    .border_color(if group_by_app { theme.accent } else { sep })
-                                    .text_size(px(11.0))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .cursor_pointer()
-                                    .hover(move |s| s.bg(hover))
-                                    .on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| {
-                                        cx.stop_propagation();
-                                        me.group_by_app = !me.group_by_app;
-                                        cx.notify();
-                                    }))
-                                    .child(if group_by_app { "Grouped" } else { "Spread" }),
-                            )
-                            .child(
-                                div()
-                                    .id("mission-close")
-                                    .w(px(26.0))
-                                    .h(px(26.0))
-                                    .rounded_full()
-                                    .bg(btn)
+                                    .border_color(card_border)
                                     .flex()
                                     .items_center()
                                     .justify_center()
                                     .cursor_pointer()
-                                    .hover(move |s| s.bg(hover))
-                                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.defer(dismiss))
-                                    .child(Icon::new(L::X).size(px(13.0)).text_color(secondary)),
-                            ),
-                    ),
-            )
-            // macOS 26 Tahoe translucent top Spaces bar with 2px blue active outline & circular + button
-            .child(
-                h_flex()
-                    .w_full()
-                    .p(px(8.0))
-                    .gap(px(10.0))
-                    .rounded(px(16.0))
-                    .bg(if dark { rgba(0xFFFFFF10) } else { rgba(0x0F172A0A) })
-                    .border_1()
-                    .border_color(if dark { rgba(0xFFFFFF1F) } else { rgba(0xFFFFFFAA) })
-                    .items_center()
-                    .children(desktops.into_iter().map(|d| {
-                        let idx = d.index;
-                        v_flex()
-                            .id(("mission-space", idx))
-                            .flex_1()
-                            .min_w_0()
-                            .p(px(8.0))
-                            .gap(px(4.0))
-                            .rounded(px(11.0))
-                            .bg(if d.active { theme.selection } else { btn })
-                            .border_2()
-                            .border_color(if d.active { theme.accent } else { sep })
-                            .items_center()
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(hover))
-                            .on_mouse_down(MouseButton::Left, cx.listener(move |me, _, _, cx| {
-                                cx.stop_propagation();
-                                me.active_space = idx;
-                                me.refresh();
-                                cx.notify();
-                            }))
-                            .child(div().truncate().text_xs().font_weight(FontWeight::SEMIBOLD).child(d.name))
-                            .child(div().text_size(px(10.0)).text_color(secondary).child(format!("{} windows", d.window_count)))
-                    }))
-                    .when(can_add_space, |row| {
-                        row.child(
+                                    .hover(|s| s.bg(rgba(0xFFFFFF38)))
+                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                        cx.stop_propagation();
+                                        spaces::create_desktop();
+                                        cx.defer(dismiss);
+                                    })
+                                    .child(Icon::new(L::Plus).size(px(17.0)).text_color(fg)),
+                            )
+                        })
+                        .child(
                             div()
-                                .id("mission-add-space")
-                                .w(px(34.0))
-                                .h(px(34.0))
+                                .id("mission-close-btn")
+                                .w(px(36.0))
+                                .h(px(36.0))
                                 .rounded_full()
-                                .bg(btn)
+                                .bg(card_bg)
                                 .border_1()
-                                .border_color(if dark { rgba(0xFFFFFF30) } else { rgba(0xFFFFFFCC) })
+                                .border_color(card_border)
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .flex_shrink_0()
                                 .cursor_pointer()
-                                .hover(move |s| s.bg(hover))
-                                .on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| {
+                                .hover(|s| s.bg(rgba(0xFFFFFF38)))
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                     cx.stop_propagation();
-                                    me.add_space(cx);
-                                }))
-                                .child(Icon::new(L::Plus).size(px(15.0)).text_color(text)),
-                        )
-                    }),
-            )
-            // Clustered or spread window cards
-            .child(
-                v_flex()
-                    .id("mission-windows")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .gap(px(8.0))
-                    .when(all_windows.is_empty(), |d| {
-                        d.child(div().text_xs().text_color(secondary).py(px(28.0)).child("No open windows"))
-                    })
-                    .when(group_by_app, |d| {
-                        d.children(clusters.into_iter().enumerate().map(|(ci, cl)| {
-                            v_flex()
-                                .id(("mission-cluster", ci))
-                                .w_full()
-                                .p(px(10.0))
-                                .gap(px(6.0))
-                                .rounded(px(14.0))
-                                .bg(if dark { rgba(0xFFFFFF0C) } else { rgba(0x0F172A06) })
-                                .border_1()
-                                .border_color(sep)
-                                .child(
-                                    h_flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .child(div().text_xs().font_weight(FontWeight::BOLD).child(cl.label))
-                                        .child(
-                                            div()
-                                                .px(px(6.0))
-                                                .py(px(1.0))
-                                                .rounded_full()
-                                                .bg(theme.selection)
-                                                .text_size(px(10.0))
-                                                .text_color(theme.accent)
-                                                .child(cl.windows.len().to_string()),
-                                        ),
-                                )
-                                .children(cl.windows.into_iter().map(|w| {
-                                    let hwnd = w.hwnd;
-                                    let title = if w.title.is_empty() { format!("Window {hwnd}") } else { w.title };
-                                    let state = if w.minimized { "Minimized" } else { "Open" };
-                                    h_flex()
-                                        .id(("mission-win-c", hwnd as usize))
-                                        .w_full()
-                                        .px(px(10.0))
-                                        .py(px(7.0))
-                                        .rounded(px(10.0))
-                                        .bg(btn)
-                                        .items_center()
-                                        .justify_between()
-                                        .gap(px(8.0))
-                                        .cursor_pointer()
-                                        .hover(move |s| s.bg(hover))
-                                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                                            cx.stop_propagation();
-                                            let _ = rf_win::switcher::activate::activate(&mut rf_win::switcher::activate::Win32Ops, hwnd);
-                                            cx.defer(dismiss);
-                                        })
-                                        .child(div().flex_1().min_w_0().truncate().text_xs().child(title))
-                                        .child(div().text_size(px(10.5)).text_color(secondary).child(state))
-                                }))
-                        }))
-                    })
-                    .when(!group_by_app, |d| {
-                        d.children(all_windows.into_iter().map(|w| {
-                            let hwnd = w.hwnd;
-                            let title = if w.title.is_empty() { format!("Window {hwnd}") } else { w.title };
-                            let state = if w.minimized { "Minimized" } else { "Open" };
-                            h_flex()
-                                .id(("mission-win", hwnd as usize))
-                                .w_full()
-                                .px(px(12.0))
-                                .py(px(9.0))
-                                .rounded(px(12.0))
-                                .bg(btn)
-                                .border_1()
-                                .border_color(sep)
-                                .items_center()
-                                .justify_between()
-                                .gap(px(8.0))
-                                .cursor_pointer()
-                                .hover(move |s| s.bg(hover))
-                                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                                    cx.stop_propagation();
-                                    let _ = rf_win::switcher::activate::activate(&mut rf_win::switcher::activate::Win32Ops, hwnd);
                                     cx.defer(dismiss);
                                 })
-                                .child(div().flex_1().min_w_0().truncate().text_xs().child(title))
-                                .child(div().text_size(px(10.5)).text_color(secondary).child(state))
-                        }))
-                    }),
-            );
+                                .child(Icon::new(L::X).size(px(16.0)).text_color(fg)),
+                        ),
+                ),
+        );
 
-        card::appear::<MissionView>(body, cx)
+        // Spread window cards (DWM paints live previews over each picture box region)
+        if self.items.is_empty() {
+            root = root.child(
+                div()
+                    .size_full()
+                    .pt(px(TOP_BAR_H))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_base()
+                    .text_color(muted)
+                    .child("No open windows on this desktop"),
+            );
+        } else {
+            for ((item, &(x, y, w, h)), pic) in self.items.iter().zip(self.rects.iter()).zip(self.pictures.iter()) {
+                let hwnd = item.hwnd;
+                let title = if item.title.is_empty() {
+                    format!("Window {hwnd}")
+                } else {
+                    item.title.clone()
+                };
+                let has_live = matches!(pic, Picture::Live(_));
+                let pic_h = (h - LABEL_H).max(40.0);
+                root = root.child(
+                    v_flex()
+                        .id(("mission-live-card", hwnd as usize))
+                        .absolute()
+                        .left(px(x))
+                        .top(px(y))
+                        .w(px(w))
+                        .h(px(h))
+                        .rounded(px(14.0))
+                        .cursor_pointer()
+                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                            cx.stop_propagation();
+                            let _ = rf_win::switcher::activate::activate(&mut rf_win::switcher::activate::Win32Ops, hwnd);
+                            cx.defer(dismiss);
+                        })
+                        .child(
+                            div()
+                                .w(px(w))
+                                .h(px(pic_h))
+                                .rounded(px(12.0))
+                                .bg(if has_live { transparent_black() } else { card_bg.into() })
+                                .border_1()
+                                .border_color(card_border)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .when(!has_live, |d| {
+                                    d.child(
+                                        v_flex()
+                                            .gap(px(6.0))
+                                            .items_center()
+                                            .child(Icon::new(L::AppWindow).size(px(28.0)).text_color(theme.accent))
+                                            .child(div().text_xs().text_color(muted).child(if item.minimized { "Minimized" } else { "Preview unavailable" })),
+                                    )
+                                }),
+                        )
+                        .child(
+                            h_flex()
+                                .h(px(LABEL_H))
+                                .px(px(6.0))
+                                .items_center()
+                                .justify_center()
+                                .child(
+                                    div()
+                                        .max_w_full()
+                                        .truncate()
+                                        .text_xs()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(fg)
+                                        .child(title),
+                                ),
+                        ),
+                );
+            }
+        }
+
+        root
     }
 }

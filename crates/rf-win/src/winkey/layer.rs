@@ -26,7 +26,7 @@
 
 use std::sync::Arc;
 
-use super::machine::{VK_B, VK_D, VK_E, VK_LWIN, VK_OEM_PERIOD, VK_R, VK_RWIN, VK_S, VK_V, WinMachine, WinOutcome};
+use super::machine::{VK_B, VK_D, VK_E, VK_LWIN, VK_OEM_PERIOD, VK_R, VK_RWIN, VK_S, VK_TAB, VK_V, WinMachine, WinOutcome};
 use super::mask::MaskSender;
 use super::queue::Posted;
 use super::service::KeyProbe;
@@ -60,7 +60,7 @@ pub struct KeyLayer {
     given_up: bool,
     held: Held,
     /// The keys whose press was swallowed and whose release is still to come, indexed by `combo_slot`.
-    combo_down: [bool; 16],
+    combo_down: [bool; 17],
     /// The mask key was sent for the current Windows-key hold because a chord of ours took a key.
     combo_masked: bool,
     /// The keyboard's own state, asked once at the press of E or D (see `on_event`); `None` in the layer's unit tests that do not need it.
@@ -78,7 +78,7 @@ impl KeyLayer {
             seq: 0,
             given_up: false,
             held: Held { lwin: win_left, rwin: win_right, ..Held::default() },
-            combo_down: [false; 16],
+            combo_down: [false; 17],
             combo_masked: false,
             probe: None,
         }
@@ -130,11 +130,12 @@ impl KeyLayer {
         // (with only Win+E wanted the Windows key is watched for that chord alone: its tap stays Windows')
         let win_key = self.shared.win_on();
         let win_v = self.shared.win_v_on();
-        if (win_key || self.shared.win_e_on() || win_v) && !stale {
+        let win_tab = self.shared.win_tab_on();
+        if (win_key || self.shared.win_e_on() || win_v || win_tab) && !stale {
             let shell_combos = win_key && self.shared.combos_on();
             // About to decide on a chord with a Windows key believed down: ask the keyboard once.
             // If neither Windows key is down, the belief is stale, so let the typing pass.
-            if k.down && !k.injected() && combo_slot(k.vk).is_some() && (shell_combos || !matches!(k.vk, VK_OEM_PERIOD) && (k.vk != VK_V || win_v)) &&
+            if k.down && !k.injected() && combo_slot(k.vk).is_some() && (shell_combos || !matches!(k.vk, VK_OEM_PERIOD) && (k.vk != VK_V || win_v) && (k.vk != VK_TAB || win_tab)) &&
                 self.win.any_down() && let Some(p) = &self.probe && !p.down(VK_LWIN) && !p.down(VK_RWIN) {
                 self.win.forget_held();
                 self.held.lwin = false;
@@ -145,7 +146,7 @@ impl KeyLayer {
             let modifier_held = k.mods.shift() || k.mods.ctrl() || alt;
             // (Win+Shift+S needs to know that Shift is the ONLY modifier held)
             let shift_only = k.mods.shift() && !k.mods.ctrl() && !alt;
-            let input_panels = shell_combos || (k.vk == VK_V && win_v);
+            let input_panels = shell_combos || (k.vk == VK_V && win_v) || (k.vk == VK_TAB && win_tab);
             match self.win.feed_ex(k.vk, k.down, k.injected(), modifier_held, shift_only, input_panels) {
                 WinOutcome::Tap if win_key => {
                     // the mask goes in BEFORE the release is let through; in log-only mode nothing is sent
@@ -156,6 +157,7 @@ impl KeyLayer {
                     if shell_combos
                         || (c == super::machine::Combo::Explorer && self.shared.win_e_on())
                         || (c == super::machine::Combo::InputPanel(crate::shellhost::input_panel::View::Clipboard) && win_v)
+                        || (c == super::machine::Combo::MissionControl && win_tab)
                         || (matches!(c, super::machine::Combo::App(_)) && win_key && self.shared.digits_on()) =>
                 {
                     // one mask for the hold: the system will see the Windows key go down and up with nothing between
@@ -271,6 +273,7 @@ fn combo_slot(vk: u32) -> Option<usize> {
         // (Win+R, issue 1075)
         VK_R => Some(14),
         VK_B => Some(15),
+        VK_TAB => Some(16),
         _ => None,
     }
 }

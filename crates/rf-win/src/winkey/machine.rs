@@ -41,6 +41,8 @@ pub enum Combo {
     App(u8),
     /// Win+B: the keyboard goes to the tray's icons, as on Windows' taskbar.
     Tray,
+    /// Win+Tab (and Windows Precision Touchpad 3-finger swipe up): EasyMission (Mission Control).
+    MissionControl,
 }
 
 pub const VK_E: u32 = 0x45;
@@ -49,6 +51,7 @@ pub const VK_B: u32 = 0x42;
 pub const VK_R: u32 = 0x52;
 pub const VK_S: u32 = 0x53;
 pub const VK_V: u32 = 0x56;
+pub const VK_TAB: u32 = 0x09;
 pub const VK_OEM_PERIOD: u32 = 0xBE;
 pub const VK_SHIFT: u32 = 0x10;
 pub const VK_LSHIFT: u32 = 0xA0;
@@ -69,6 +72,7 @@ const fn combo_of(vk: u32, input_panels: bool) -> Option<Combo> {
         VK_R => Some(Combo::Run),
         VK_OEM_PERIOD if input_panels => Some(Combo::InputPanel(View::Emoji)),
         VK_V if input_panels => Some(Combo::InputPanel(View::Clipboard)),
+        VK_TAB if input_panels => Some(Combo::MissionControl),
         0x31..=0x39 => Some(Combo::App((vk - 0x31) as u8)),
         _ => None,
     }

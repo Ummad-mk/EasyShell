@@ -87,7 +87,11 @@ fn run_action(action: HotCornerAction, cx: &mut App) {
         HotCornerAction::None => {}
         HotCornerAction::ShowDesktop => crate::shell::keylayer::toggle_show_desktop(),
         HotCornerAction::EasySwitcher => {
-            rf_win::dock::spaces::open_task_view();
+            if cx.try_global::<crate::settings::Settings>().is_none_or(|s| s.mission_settings.win_tab_replace) {
+                super::mission_panel::toggle_home(cx);
+            } else {
+                rf_win::dock::spaces::open_task_view();
+            }
         }
         HotCornerAction::EasyStart => {
             super::host::bring_up(mon, cx);

@@ -123,6 +123,33 @@ pub fn step(delta: isize) {
     });
 }
 
+/// Switches directly from `current` virtual desktop index to `target` using `Win + Ctrl + Arrow`.
+pub fn switch_to_index(current: usize, target: usize) {
+    let delta = target as isize - current as isize;
+    if delta != 0 {
+        step(delta);
+    }
+}
+
+/// Creates a new Windows virtual desktop (`Win + Ctrl + D`).
+pub fn create_desktop() {
+    std::thread::spawn(|| {
+        const VK_D: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY =
+            windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY(0x44);
+        let seq = [
+            send_key(VK_LWIN, false),
+            send_key(VK_CONTROL, false),
+            send_key(VK_D, false),
+            send_key(VK_D, true),
+            send_key(VK_CONTROL, true),
+            send_key(VK_LWIN, true),
+        ];
+        unsafe {
+            let _ = SendInput(&seq, std::mem::size_of::<INPUT>() as i32);
+        }
+    });
+}
+
 /// Opens Windows Task View (`Win + Tab`) to manage, add, or reorder desktops.
 pub fn open_task_view() {
     std::thread::spawn(|| {
