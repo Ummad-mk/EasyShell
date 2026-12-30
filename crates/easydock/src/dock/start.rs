@@ -1263,6 +1263,32 @@ impl StartView {
         self.notice = None;
         let footer = self.page_focus.is_focused(window) || self.settings_focus.is_focused(window) || self.power_focus.is_focused(window);
 
+        // Quick 1 / 2 / 3 switching between Launchpad, Applications, and Actions (when search is empty, or with Alt/Control anytime).
+        let is_mac = cx
+            .try_global::<crate::settings::Settings>()
+            .is_none_or(|s| s.dock_start_style == crate::settings::StartStyle::MacOS);
+        if is_mac && self.power == PowerMenu::Closed {
+            let search_empty = self.query.is_empty();
+            let switch_allowed = search_empty || m.alt || m.control;
+            if switch_allowed {
+                let target = match key {
+                    "1" => Some(mac::MacTab::Launchpad),
+                    "2" => Some(mac::MacTab::Apps),
+                    "3" => Some(mac::MacTab::Actions),
+                    _ => None,
+                };
+                if let Some(tab) = target {
+                    self.mac_tab = tab;
+                    self.spot = None;
+                    self.mac_hi = None;
+                    self.mac_scroll = ScrollHandle::new();
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
+            }
+        }
+
         // the power menu and the app menu take the keys while they are open
         if self.power != PowerMenu::Closed {
             match (self.power, key) {

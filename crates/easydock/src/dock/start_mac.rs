@@ -116,47 +116,62 @@ enum QuickAction {
 }
 
 impl StartView {
-    /// Authentic macOS frosted segmented control (`Apps` · `Launchpad` · `Actions`).
+    /// Authentic macOS 26 Tahoe frosted segmented control (`1 Launchpad` · `2 Applications` · `3 Actions`).
     pub(super) fn render_mac_tabs(&self, pal: Palette, _theme: ThemePalette, cx: &mut Context<Self>) -> AnyElement {
         let dark = pal.mix < 0.5;
         let mac_blue: Hsla = rgb(0x0A84FF).into();
-        let track_bg: Hsla = if dark { rgba(0xFFFFFF12).into() } else { rgba(0x0000000C).into() };
-        let track_border: Hsla = if dark { rgba(0xFFFFFF1A).into() } else { rgba(0x00000012).into() };
-        let active_bg: Hsla = if dark { rgba(0xFFFFFF28).into() } else { rgba(0xFFFFFFF2).into() };
-        let active_border: Hsla = if dark { rgba(0xFFFFFF32).into() } else { rgba(0x00000010).into() };
+        let track_top: Hsla = if dark { rgba(0xFFFFFF1C).into() } else { rgba(0x0000000E).into() };
+        let track_bot: Hsla = if dark { rgba(0xFFFFFF0E).into() } else { rgba(0x00000008).into() };
+        let track_border: Hsla = if dark { rgba(0xFFFFFF28).into() } else { rgba(0x00000014).into() };
+        let active_bg: Hsla = if dark { rgba(0x0A84FF30).into() } else { rgba(0xFFFFFFFA).into() };
+        let active_border: Hsla = if dark { rgba(0x5AC8FA66).into() } else { rgba(0x0A84FF55).into() };
+        let keycap_bg_on: Hsla = if dark { rgba(0x0A84FF48).into() } else { rgba(0x0A84FF1E).into() };
+        let keycap_bg_off: Hsla = if dark { rgba(0xFFFFFF14).into() } else { rgba(0x0000000D).into() };
         let text = pal.text().hsla();
         let secondary = pal.text_secondary().hsla();
 
-        let tabs: [(MacTab, L, &'static str); 3] = [
-            (MacTab::Launchpad, L::LayoutGrid, "Launchpad"),
-            (MacTab::Apps, L::Grid2x2, "Applications"),
-            (MacTab::Actions, L::Sparkles, "Actions"),
+        let tabs: [(MacTab, L, &'static str, &'static str); 3] = [
+            (MacTab::Launchpad, L::LayoutGrid, "Launchpad", "1"),
+            (MacTab::Apps, L::Grid2x2, "Applications", "2"),
+            (MacTab::Actions, L::Sparkles, "Actions", "3"),
         ];
 
         let mut bar = h_flex()
             .id("mac-start-tabs")
-            .p(px(2.5))
-            .gap(px(2.0))
+            .p(px(3.5))
+            .gap(px(3.0))
             .rounded_full()
-            .bg(track_bg)
+            .bg(linear_gradient(
+                180.0,
+                linear_color_stop(track_top, 0.0),
+                linear_color_stop(track_bot, 1.0),
+            ))
             .border_1()
             .border_color(track_border)
+            .shadow(vec![BoxShadow::new(px(0.0), px(4.0), rgba(0x00000028).into()).blur_radius(px(14.0))])
             .items_center();
 
-        for (tab, icon, label) in tabs {
+        for (tab, icon, label, keycap) in tabs {
             let on = self.mac_tab == tab;
             bar = bar.child(
                 h_flex()
                     .id(("mac-tab", tab as usize))
-                    .px(px(14.0))
-                    .h(px(26.0))
-                    .gap(px(6.0))
+                    .pl(px(12.0))
+                    .pr(px(9.0))
+                    .h(px(30.0))
+                    .gap(px(7.0))
                     .rounded_full()
                     .items_center()
                     .cursor_pointer()
                     .border_1()
                     .border_color(if on { active_border } else { transparent_black() })
-                    .when(on, |d| d.bg(active_bg).shadow_xs())
+                    .when(on, |d| {
+                        d.bg(active_bg).shadow(vec![BoxShadow::new(px(0.0), px(2.0), rgba(0x0A84FF33).into()).blur_radius(px(8.0))])
+                    })
+                    .when(!on, |d| {
+                        let hover_bg = if dark { rgba(0xFFFFFF12) } else { rgba(0x0000000A) };
+                        d.hover(move |s| s.bg(hover_bg))
+                    })
                     .on_mouse_down(MouseButton::Left, cx.listener(move |me, _, _, cx| {
                         cx.stop_propagation();
                         me.mac_tab = tab;
@@ -165,13 +180,29 @@ impl StartView {
                         me.mac_scroll = ScrollHandle::new();
                         cx.notify();
                     }))
-                    .child(Icon::new(icon).size(px(12.0)).text_color(if on { mac_blue } else { secondary }))
+                    .child(Icon::new(icon).size(px(13.0)).text_color(if on { mac_blue } else { secondary }))
                     .child(
                         div()
-                            .text_size(px(11.8))
+                            .text_size(px(12.0))
                             .font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
                             .text_color(if on { text } else { secondary })
                             .child(label),
+                    )
+                    .child(
+                        div()
+                            .w(px(17.0))
+                            .h(px(17.0))
+                            .rounded(px(5.0))
+                            .bg(if on { keycap_bg_on } else { keycap_bg_off })
+                            .border_1()
+                            .border_color(if on { active_border } else { track_border })
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(px(10.0))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(if on { mac_blue } else { secondary })
+                            .child(keycap),
                     ),
             );
         }
@@ -180,7 +211,7 @@ impl StartView {
             .w_full()
             .flex_shrink_0()
             .pt(px(2.0))
-            .pb(px(10.0))
+            .pb(px(11.0))
             .items_center()
             .justify_center()
             .child(bar)
