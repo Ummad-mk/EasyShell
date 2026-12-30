@@ -489,9 +489,14 @@ static STARTED: AtomicBool = AtomicBool::new(false);
 static RECORDING: AtomicBool = AtomicBool::new(true);
 static IGNORE_SEQ: AtomicU32 = AtomicU32::new(0);
 static LAST_SEQ: AtomicU64 = AtomicU64::new(0);
+static SUPPRESS_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
 static EXCLUDE_FMT: AtomicU32 = AtomicU32::new(0);
 static CAN_HISTORY_FMT: AtomicU32 = AtomicU32::new(0);
 static PNG_FMT: AtomicU32 = AtomicU32::new(0);
+
+fn now_millis() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
 
 fn store() -> &'static Mutex<ClipStore> {
     STORE.get_or_init(|| {
@@ -578,6 +583,10 @@ unsafe fn read_clipboard_bytes(fmt: u32, max_len: usize) -> Option<Vec<u8>> {
 
 unsafe fn read_clipboard_if_safe() -> Option<(ClipPayload, String)> {
     let seq = unsafe { GetClipboardSequenceNumber() };
+    if now_millis() < SUPPRESS_UNTIL_MS.load(Ordering::Relaxed) {
+        LAST_SEQ.store(u64::from(seq), Ordering::Relaxed);
+        return None;
+    }
     let ignore = IGNORE_SEQ.swap(0, Ordering::Relaxed);
     if ignore != 0 && seq == ignore {
         return None;
@@ -804,32 +813,38 @@ pub fn copy_image_png_to_clipboard(png_bytes: &[u8]) -> bool {
         if !open_clipboard() {
             return false;
         }
-        let _guard = ClipboardGuard;
-        if EmptyClipboard().is_err() {
-            return false;
-        }
-        let mut ok = false;
-        if png_fmt != 0
-            && let Ok(hmem) = GlobalAlloc(GMEM_MOVEABLE, png_bytes.len())
-        {
-            let dst = GlobalLock(hmem);
-            if !dst.is_null() {
-                std::ptr::copy_nonoverlapping(png_bytes.as_ptr(), dst as *mut u8, png_bytes.len());
-                let _ = GlobalUnlock(hmem);
-                ok |= SetClipboardData(png_fmt, Some(windows::Win32::Foundation::HANDLE(hmem.0 as *mut c_void))).is_ok();
+        let ok = {
+            let _guard = ClipboardGuard;
+            if EmptyClipboard().is_err() {
+                return false;
             }
-        }
-        if let Some(dib) = dib
-            && let Ok(hmem) = GlobalAlloc(GMEM_MOVEABLE, dib.len())
-        {
-            let dst = GlobalLock(hmem);
-            if !dst.is_null() {
-                std::ptr::copy_nonoverlapping(dib.as_ptr(), dst as *mut u8, dib.len());
-                let _ = GlobalUnlock(hmem);
-                ok |= SetClipboardData(CF_DIB, Some(windows::Win32::Foundation::HANDLE(hmem.0 as *mut c_void))).is_ok();
+            let mut ok = false;
+            if png_fmt != 0
+                && let Ok(hmem) = GlobalAlloc(GMEM_MOVEABLE, png_bytes.len())
+            {
+                let dst = GlobalLock(hmem);
+                if !dst.is_null() {
+                    std::ptr::copy_nonoverlapping(png_bytes.as_ptr(), dst as *mut u8, png_bytes.len());
+                    let _ = GlobalUnlock(hmem);
+                    ok |= SetClipboardData(png_fmt, Some(windows::Win32::Foundation::HANDLE(hmem.0 as *mut c_void))).is_ok();
+                }
             }
-        }
-        IGNORE_SEQ.store(GetClipboardSequenceNumber(), Ordering::Relaxed);
+            if let Some(dib) = dib
+                && let Ok(hmem) = GlobalAlloc(GMEM_MOVEABLE, dib.len())
+            {
+                let dst = GlobalLock(hmem);
+                if !dst.is_null() {
+                    std::ptr::copy_nonoverlapping(dib.as_ptr(), dst as *mut u8, dib.len());
+                    let _ = GlobalUnlock(hmem);
+                    ok |= SetClipboardData(CF_DIB, Some(windows::Win32::Foundation::HANDLE(hmem.0 as *mut c_void))).is_ok();
+                }
+            }
+            ok
+        };
+        let seq = GetClipboardSequenceNumber();
+        IGNORE_SEQ.store(seq, Ordering::Relaxed);
+        LAST_SEQ.store(u64::from(seq), Ordering::Relaxed);
+        SUPPRESS_UNTIL_MS.store(now_millis().saturating_add(450), Ordering::Relaxed);
         ok
     }
 }
@@ -842,22 +857,27 @@ pub fn copy_text_to_clipboard(text: &str) -> bool {
         if !open_clipboard() {
             return false;
         }
-        let _guard = ClipboardGuard;
-        if EmptyClipboard().is_err() {
-            return false;
-        }
-        let Ok(hmem) = GlobalAlloc(GMEM_MOVEABLE, byte_len) else {
-            return false;
+        let ok = {
+            let _guard = ClipboardGuard;
+            if EmptyClipboard().is_err() {
+                return false;
+            }
+            let Ok(hmem) = GlobalAlloc(GMEM_MOVEABLE, byte_len) else {
+                return false;
+            };
+            let dst = GlobalLock(hmem);
+            if dst.is_null() {
+                return false;
+            }
+            std::ptr::copy_nonoverlapping(wide.as_ptr() as *const u8, dst as *mut u8, byte_len);
+            let _ = GlobalUnlock(hmem);
+            SetClipboardData(CF_UNICODETEXT, Some(windows::Win32::Foundation::HANDLE(hmem.0 as *mut c_void))).is_ok()
         };
-        let dst = GlobalLock(hmem);
-        if dst.is_null() {
-            return false;
-        }
-        std::ptr::copy_nonoverlapping(wide.as_ptr() as *const u8, dst as *mut u8, byte_len);
-        let _ = GlobalUnlock(hmem);
-        let res = SetClipboardData(CF_UNICODETEXT, Some(windows::Win32::Foundation::HANDLE(hmem.0 as *mut c_void)));
-        IGNORE_SEQ.store(GetClipboardSequenceNumber(), Ordering::Relaxed);
-        res.is_ok()
+        let seq = GetClipboardSequenceNumber();
+        IGNORE_SEQ.store(seq, Ordering::Relaxed);
+        LAST_SEQ.store(u64::from(seq), Ordering::Relaxed);
+        SUPPRESS_UNTIL_MS.store(now_millis().saturating_add(450), Ordering::Relaxed);
+        ok
     }
 }
 

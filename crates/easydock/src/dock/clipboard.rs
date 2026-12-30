@@ -95,6 +95,17 @@ fn close_quick_look(cx: &mut App) {
     }
 }
 
+fn update_quick_look(entry: ClipEntry, cx: &mut App) {
+    if let Some(h) = cx.try_global::<QuickLookHost>().map(|g| g.handle) {
+        let _ = h.update(cx, |v, _, cx| {
+            if v.entry.id != entry.id {
+                v.entry = entry;
+                cx.notify();
+            }
+        });
+    }
+}
+
 fn open_quick_look(entry: ClipEntry, clip_hwnd: isize, target_hwnd: isize, cx: &mut App) {
     close_quick_look(cx);
     let dark = host::is_dark(cx);
@@ -434,8 +445,24 @@ impl ClipView {
         let row = list.get(self.at.min(list.len().saturating_sub(1))).map(|e| e.id);
         match (ks.key.as_str(), row) {
             ("escape", _) => cx.defer(dismiss),
-            ("up", _) => self.at = self.at.saturating_sub(1),
-            ("down", _) => self.at = (self.at + 1).min(list.len().saturating_sub(1)),
+            ("up", _) => {
+                self.at = self.at.saturating_sub(1);
+                self.hovered_id = None;
+                if quick_look_open(cx)
+                    && let Some(selected) = list.get(self.at).cloned()
+                {
+                    update_quick_look(selected, cx);
+                }
+            }
+            ("down", _) => {
+                self.at = (self.at + 1).min(list.len().saturating_sub(1));
+                self.hovered_id = None;
+                if quick_look_open(cx)
+                    && let Some(selected) = list.get(self.at).cloned()
+                {
+                    update_quick_look(selected, cx);
+                }
+            }
             ("enter", Some(id)) => copy_and_close(id, self.target_hwnd, cx),
             ("p", Some(id)) if ks.modifiers.control => {
                 clipboard::toggle_pin(id);
@@ -516,13 +543,11 @@ impl ClipView {
                             close_quick_look(cx);
                         } else if let Some((entry, target_hwnd)) = entity
                             .read_with(cx, |me, cx| {
+                                let list = me.shown(cx);
                                 let entry = me
                                     .hovered_id
-                                    .and_then(|hid| me.entries.iter().find(|e| e.id == hid).cloned())
-                                    .or_else(|| {
-                                        let list = me.shown(cx);
-                                        list.get(me.at.min(list.len().saturating_sub(1))).cloned()
-                                    })?;
+                                    .and_then(|hid| list.iter().find(|e| e.id == hid).cloned())
+                                    .or_else(|| list.get(me.at.min(list.len().saturating_sub(1))).cloned())?;
                                 Some((entry, me.target_hwnd))
                             })
                             .ok()
@@ -728,6 +753,8 @@ impl Render for ClipView {
                             entry.source_app.clone()
                         };
                         let meta = format!("{from}  ·  {}", ago(now.saturating_sub(entry.copied_unix_secs)));
+                        let entry_for_hover = entry.clone();
+                        let entry_for_move = entry.clone();
                         h_flex()
                             .id(("clip-row", id as usize))
                             .w_full()
@@ -741,11 +768,26 @@ impl Render for ClipView {
                             .border_color(if pinned { accent } else { sep })
                             .cursor_pointer()
                             .hover(move |s| s.bg(hover))
-                            .on_hover(cx.listener(move |me, hovered: &bool, _, _| {
+                            .on_hover(cx.listener(move |me, hovered: &bool, _, cx| {
                                 if *hovered {
                                     me.hovered_id = Some(id);
+                                    me.at = row;
+                                    if quick_look_open(cx) {
+                                        update_quick_look(entry_for_hover.clone(), cx);
+                                    }
+                                    cx.notify();
                                 } else if me.hovered_id == Some(id) {
                                     me.hovered_id = None;
+                                }
+                            }))
+                            .on_mouse_move(cx.listener(move |me, _, _, cx| {
+                                if me.hovered_id != Some(id) || me.at != row {
+                                    me.hovered_id = Some(id);
+                                    me.at = row;
+                                    if quick_look_open(cx) {
+                                        update_quick_look(entry_for_move.clone(), cx);
+                                    }
+                                    cx.notify();
                                 }
                             }))
                             .on_mouse_down(MouseButton::Left, move |_, _, cx| {
