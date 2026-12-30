@@ -6,6 +6,8 @@
 //! - Modes: `Overview`, `AppExpose` (active app's windows), and `ShowDesktop`.
 //! - Mission Control settings matching macOS System Settings > Desktop & Dock > Mission Control.
 
+use std::path::PathBuf;
+
 use serde::{Deserialize, Serialize};
 
 use crate::switcher::SwitchItem;
@@ -162,6 +164,124 @@ pub fn grid_dimensions(count: usize, max_cols: usize) -> (usize, usize) {
     (cols, rows)
 }
 
+/// Reads the user's current desktop wallpaper image path from the Windows registry
+/// (`HKCU\Control Panel\Desktop\WallPaper`), falling back to `TranscodedWallpaper`.
+pub fn current_wallpaper_path() -> Option<PathBuf> {
+    if let Ok(key) = windows_registry::CURRENT_USER.open(r"Control Panel\Desktop")
+        && let Ok(raw) = key.get_string("WallPaper")
+    {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            let p = PathBuf::from(trimmed);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        let p = PathBuf::from(appdata).join(r"Microsoft\Windows\Themes\TranscodedWallpaper");
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+/// Computes an organic macOS Exposé-style layout that preserves each window's aspect ratio,
+/// distributes windows across balanced rows, maximizes total drawn area, and centers the spread
+/// inside `(area_w, area_h)` between `top_bar_h` and `bottom_pad`.
+pub fn expose_layout(
+    aspects: &[f32],
+    area_w: f32,
+    area_h: f32,
+    top_bar_h: f32,
+    bottom_pad: f32,
+) -> Vec<(f32, f32, f32, f32)> {
+    let n = aspects.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    let clamped: Vec<f32> = aspects.iter().map(|a| a.clamp(0.65, 2.4)).collect();
+    let pad_x = 44.0_f32;
+    let pad_y = 26.0_f32;
+    let gap = 26.0_f32;
+    let avail_w = (area_w - pad_x * 2.0).max(160.0);
+    let avail_h = (area_h - top_bar_h - bottom_pad - pad_y * 2.0).max(140.0);
+    let max_rows = match n {
+        1..=2 => 1,
+        3..=6 => 2,
+        7..=12 => 3,
+        _ => 4,
+    }
+    .min(n);
+
+    let total_aspect: f32 = clamped.iter().sum();
+    let mut best_area = -1.0_f32;
+    let mut best_rows: Vec<Vec<usize>> = Vec::new();
+    let mut best_row_h = 0.0_f32;
+
+    for num_rows in 1..=max_rows {
+        let target_sum = total_aspect / num_rows as f32;
+        let mut rows: Vec<Vec<usize>> = vec![Vec::new(); num_rows];
+        let mut row_sums = vec![0.0_f32; num_rows];
+        let mut cur = 0usize;
+
+        for (i, &a) in clamped.iter().enumerate() {
+            let remaining_items = n - i;
+            let remaining_rows = num_rows - cur;
+            if cur + 1 < num_rows
+                && !rows[cur].is_empty()
+                && (remaining_items == remaining_rows
+                    || (row_sums[cur] + a * 0.5 > target_sum))
+            {
+                cur += 1;
+            }
+            rows[cur].push(i);
+            row_sums[cur] += a;
+        }
+
+        let max_by_h = ((avail_h - gap * (num_rows.saturating_sub(1)) as f32) / num_rows as f32)
+            .min(avail_h * 0.68)
+            .max(20.0);
+        let mut max_by_w = f32::INFINITY;
+        for (r, indices) in rows.iter().enumerate() {
+            if indices.is_empty() {
+                continue;
+            }
+            let usable_w = (avail_w - gap * (indices.len().saturating_sub(1)) as f32).max(20.0);
+            max_by_w = max_by_w.min(usable_w / row_sums[r].max(0.1));
+        }
+
+        let row_h = max_by_h.min(max_by_w).max(20.0);
+        let area = row_h * row_h * total_aspect;
+        if area > best_area {
+            best_area = area;
+            best_rows = rows;
+            best_row_h = row_h;
+        }
+    }
+
+    let non_empty_rows: Vec<&Vec<usize>> = best_rows.iter().filter(|r| !r.is_empty()).collect();
+    let num_rows = non_empty_rows.len();
+    let total_h = num_rows as f32 * best_row_h + (num_rows.saturating_sub(1)) as f32 * gap;
+    let mut y = top_bar_h + pad_y + ((avail_h - total_h) / 2.0).max(0.0);
+    let mut out = vec![(0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32); n];
+
+    for indices in non_empty_rows {
+        let row_w: f32 = indices.iter().map(|&i| clamped[i] * best_row_h).sum::<f32>()
+            + gap * (indices.len().saturating_sub(1)) as f32;
+        let mut x = pad_x + ((avail_w - row_w) / 2.0).max(0.0);
+        for &i in indices {
+            let w = clamped[i] * best_row_h;
+            out[i] = (x, y, w, best_row_h);
+            x += w + gap;
+        }
+        y += best_row_h + gap;
+    }
+
+    out
+}
+
 /// Computes non-overlapping centered card rectangles for the full-screen Mission Control spread canvas.
 /// Returns logical coordinates `(x, y, width, height)` inside an overlay of size `(area_w, area_h)` below `top_bar_h`.
 pub fn spread_layout(count: usize, area_w: f32, area_h: f32, top_bar_h: f32) -> Vec<(f32, f32, f32, f32)> {
@@ -268,5 +388,20 @@ mod tests {
         let snap = build_snapshot(vec![], 20, &many);
         assert_eq!(snap.desktops.len(), MAX_SPACES);
         assert!(snap.desktops[MAX_SPACES - 1].active);
+    }
+
+    #[test]
+    fn expose_layout_preserves_aspects_and_stays_inside_canvas() {
+        let aspects = [1.8, 0.75, 1.6, 1.33, 2.2];
+        let (aw, ah, top, bot) = (1440.0, 900.0, 112.0, 76.0);
+        let rects = expose_layout(&aspects, aw, ah, top, bot);
+        assert_eq!(rects.len(), aspects.len());
+        for ((x, y, w, h), &a) in rects.iter().zip(aspects.iter()) {
+            assert!(*w > 0.0 && *h > 0.0);
+            assert!(*x >= 43.0 && *x + *w <= aw - 43.0);
+            assert!(*y >= top + 25.0 && *y + *h <= ah - bot - 25.0);
+            let got = *w / *h;
+            assert!((got - a).abs() < 0.01, "expected aspect {a}, got {got}");
+        }
     }
 }
