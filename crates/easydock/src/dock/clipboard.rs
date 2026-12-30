@@ -16,7 +16,7 @@ use rf_win::dock::island;
 use rf_win::dock::layout::Rect;
 use rf_win::dock::panel as geo;
 use rf_win::sysstatus::clipboard::{self, ClipEntry, ClipKind};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE, VK_LBUTTON, VK_RBUTTON, VK_SPACE};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_ESCAPE, VK_LBUTTON, VK_RBUTTON, VK_SPACE};
 
 use super::card::{self, Card};
 use super::backdrop::IslandGlass;
@@ -121,25 +121,31 @@ fn open_quick_look(entry: ClipEntry, clip_hwnd: isize, target_hwnd: isize, cx: &
             point(px(x as f32 / scale), px(y as f32 / scale)),
             size(px(QL_W), px(QL_H)),
         ))),
+        display_id: cx.primary_display().map(|d| d.id()),
         titlebar: None,
         focus: false,
-        show: true,
+        show: false,
         kind: WindowKind::PopUp,
+        is_movable: false,
+        is_resizable: false,
+        is_minimizable: false,
         window_background: WindowBackgroundAppearance::Transparent,
         ..Default::default()
     };
     let Ok(handle) = cx.open_window(opts, move |window, cx| {
         let hwnd = crate::look::window::hwnd_of(window);
-        if hwnd != 0 {
-            let _ = island::place(hwnd, rect);
-            island::set_visible(hwnd, true);
-        }
         cx.new(|cx| QuickLookView::new(hwnd, entry, target_hwnd, dark, cx))
     }) else {
         return;
     };
     let hwnd = handle.update(cx, |v, _, _| v.hwnd).unwrap_or(0);
     cx.set_global(QuickLookHost { handle, hwnd });
+    if hwnd != 0 {
+        host::on_message_loop(cx, move || {
+            let _ = island::place(hwnd, rect);
+            island::set_visible(hwnd, true);
+        });
+    }
 }
 
 struct QuickLookView {
@@ -176,9 +182,9 @@ impl Render for QuickLookView {
         let src = if self.entry.source_app.is_empty() { "EasyClip".to_string() } else { self.entry.source_app.clone() };
 
         let (title, meta, body): (String, String, AnyElement) = match &self.entry.kind {
-            ClipKind::Image { width, height, bytes_len, preview_path, .. } => {
+            ClipKind::Image { width: _, height: _, bytes_len, preview_path, .. } => {
                 let kb = (*bytes_len).div_ceil(1024);
-                let title = format!("Screenshot {width}×{height}");
+                let title = "Screenshot".to_string();
                 let meta = format!("{src}  ·  {kb} KB  ·  {time_label}");
                 let el = if let Some(p) = preview_path {
                     div()
@@ -240,10 +246,11 @@ impl Render for QuickLookView {
             .size_full()
             .p(px(14.0))
             .gap(px(10.0))
-            .rounded(px(18.0))
+            .rounded(crate::theme::RADIUS)
+            .overflow_hidden()
             .bg(fill)
             .border_1()
-            .border_color(if dark { rgba(0xFFFFFF36) } else { rgba(0xFFFFFFD0) })
+            .border_color(sep)
             .text_color(text)
             .child(
                 h_flex()
@@ -306,7 +313,7 @@ impl Render for QuickLookView {
                 div()
                     .text_size(px(10.5))
                     .text_color(secondary)
-                    .child("Space · Esc to close   ·   Quick Look"),
+                    .child("Ctrl+Space · Esc to close   ·   Quick Look"),
             )
     }
 }
@@ -472,7 +479,10 @@ impl ClipView {
             let mut prev_l = unsafe { (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0 };
             let mut prev_r = unsafe { (GetAsyncKeyState(VK_RBUTTON.0 as i32) as u16 & 0x8000) != 0 };
             let mut prev_esc = unsafe { (GetAsyncKeyState(VK_ESCAPE.0 as i32) as u16 & 0x8000) != 0 };
-            let mut prev_space = unsafe { (GetAsyncKeyState(VK_SPACE.0 as i32) as u16 & 0x8000) != 0 };
+            let mut prev_ql_combo = unsafe {
+                (GetAsyncKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0
+                    && (GetAsyncKeyState(VK_SPACE.0 as i32) as u16 & 0x8000) != 0
+            };
             loop {
                 cx.background_executor().timer(Duration::from_millis(30)).await;
                 let esc_down = unsafe { (GetAsyncKeyState(VK_ESCAPE.0 as i32) as u16 & 0x8000) != 0 };
@@ -494,18 +504,25 @@ impl ClipView {
                     continue;
                 }
 
-                // Spacebar Quick Look toggle (like macOS Finder): closes if open, opens for hovered entry if closed.
+                // Ctrl+Space Quick Look toggle: closes if open, opens for hovered entry (or selected row) if closed.
+                let ctrl_down = unsafe { (GetAsyncKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0 };
                 let space_down = unsafe { (GetAsyncKeyState(VK_SPACE.0 as i32) as u16 & 0x8000) != 0 };
-                let space_edge = space_down && !prev_space;
-                prev_space = space_down;
-                if space_edge {
+                let ql_combo = ctrl_down && space_down;
+                let ql_edge = ql_combo && !prev_ql_combo;
+                prev_ql_combo = ql_combo;
+                if ql_edge {
                     let _ = cx.update(|cx| {
                         if quick_look_open(cx) {
                             close_quick_look(cx);
                         } else if let Some((entry, target_hwnd)) = entity
-                            .read_with(cx, |me, _| {
-                                let hid = me.hovered_id?;
-                                let entry = me.entries.iter().find(|e| e.id == hid)?.clone();
+                            .read_with(cx, |me, cx| {
+                                let entry = me
+                                    .hovered_id
+                                    .and_then(|hid| me.entries.iter().find(|e| e.id == hid).cloned())
+                                    .or_else(|| {
+                                        let list = me.shown(cx);
+                                        list.get(me.at.min(list.len().saturating_sub(1))).cloned()
+                                    })?;
                                 Some((entry, me.target_hwnd))
                             })
                             .ok()
@@ -663,27 +680,6 @@ impl Render for ClipView {
                                         cx.notify();
                                     }))
                                     .child(t!("Temizle")),
-                            )
-                            .child(
-                                div()
-                                    .id("clip-windows")
-                                    .px(px(7.0))
-                                    .py(px(3.0))
-                                    .rounded_full()
-                                    .bg(field)
-                                    .text_size(px(11.0))
-                                    .text_color(secondary)
-                                    .cursor_pointer()
-                                    .hover(move |s| s.bg(hover))
-                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                        cx.stop_propagation();
-                                        // (after the click: a window cannot be hidden from inside its own event)
-                                        cx.defer(|cx| {
-                                            dismiss(cx);
-                                            rf_win::dock::triggers::clipboard_history();
-                                        });
-                                    })
-                                    .child("Win+V"),
                             ),
                     ),
             )
@@ -718,9 +714,9 @@ impl Render for ClipView {
                         };
                         let preview: String = match &entry.kind {
                             ClipKind::Text => entry.text.lines().take(2).collect::<Vec<_>>().join(" ").chars().take(120).collect(),
-                            ClipKind::Image { width, height, bytes_len, .. } => {
+                            ClipKind::Image { width: _, height: _, bytes_len, .. } => {
                                 let kb = (*bytes_len).div_ceil(1024);
-                                format!("Screenshot {width}×{height} · {kb} KB")
+                                format!("Screenshot · {kb} KB")
                             }
                         };
                         let from = if entry.source_app.is_empty() {
@@ -818,7 +814,7 @@ impl Render for ClipView {
                             )
                     })),
             )
-            .child(div().text_size(px(11.0)).text_color(secondary).child("Space preview  ·  ↑↓  ·  Enter  ·  Ctrl+P  ·  Shift+Del"))
+            .child(div().text_size(px(11.0)).text_color(secondary).child("Ctrl+Space preview  ·  ↑↓  ·  Enter  ·  Ctrl+P  ·  Shift+Del"))
             .map(|el| card::appear::<ClipView>(el, cx))
     }
 }
