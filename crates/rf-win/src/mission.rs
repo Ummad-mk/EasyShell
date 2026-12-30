@@ -1,12 +1,54 @@
-//! EasyMission: overview model for open windows and virtual desktops.
+//! EasyMission: macOS Mission Control-style overview for open windows and virtual desktops.
 //!
-//! Pure-core data structures and grouping/layout helpers built on top of [`crate::switcher::SwitchItem`],
-//! allowing EasyShell to present a Mission Control-style overview of current-desktop windows,
-//! minimized windows, and windows placed on other virtual desktops.
+//! Includes:
+//! - Virtual desktop Spaces strip (up to 16 Desktop Spaces) with `+ New Space`.
+//! - Window clustering by application (`group_windows_by_app`) and individual spread.
+//! - Modes: `Overview`, `AppExpose` (active app's windows), and `ShowDesktop`.
+//! - Mission Control settings matching macOS System Settings > Desktop & Dock > Mission Control.
 
 use serde::{Deserialize, Serialize};
 
 use crate::switcher::SwitchItem;
+
+/// Maximum virtual desktop Spaces supported in the Mission Control strip (matching macOS).
+pub const MAX_SPACES: usize = 16;
+
+/// Mission Control settings mirroring macOS Desktop & Dock > Mission Control.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MissionSettings {
+    pub auto_rearrange_spaces: bool,
+    pub switch_space_on_app_activate: bool,
+    pub group_windows_by_app: bool,
+    pub displays_have_separate_spaces: bool,
+}
+
+impl Default for MissionSettings {
+    fn default() -> Self {
+        Self {
+            auto_rearrange_spaces: false,
+            switch_space_on_app_activate: true,
+            group_windows_by_app: true,
+            displays_have_separate_spaces: true,
+        }
+    }
+}
+
+/// Active Mission Control view mode.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub enum MissionMode {
+    #[default]
+    Overview,
+    AppExpose { app_group: String },
+    ShowDesktop,
+}
+
+/// A cluster of windows belonging to the same application.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppCluster {
+    pub group: String,
+    pub label: String,
+    pub windows: Vec<SwitchItem>,
+}
 
 /// A virtual desktop entry shown in the EasyMission strip.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -26,7 +68,7 @@ pub struct MissionSnapshot {
     pub other_desktop_windows: Vec<SwitchItem>,
 }
 
-/// Builds an [`MissionSnapshot`] from a window listing (from `switcher::list`).
+/// Builds a [`MissionSnapshot`] from a window listing (from `switcher::list`).
 pub fn build_snapshot(items: Vec<SwitchItem>, active_desktop_index: usize, desktop_names: &[String]) -> MissionSnapshot {
     let mut current_windows = Vec::new();
     let mut minimized_windows = Vec::new();
@@ -42,7 +84,7 @@ pub fn build_snapshot(items: Vec<SwitchItem>, active_desktop_index: usize, deskt
         }
     }
 
-    let count = desktop_names.len().max(1);
+    let count = desktop_names.len().clamp(1, MAX_SPACES);
     let active = active_desktop_index.min(count - 1);
     let desktops = (0..count)
         .map(|i| {
@@ -75,6 +117,31 @@ pub fn build_snapshot(items: Vec<SwitchItem>, active_desktop_index: usize, deskt
     }
 }
 
+/// Clusters windows by application group while preserving recency order.
+pub fn cluster_by_app(windows: Vec<SwitchItem>) -> Vec<AppCluster> {
+    let mut clusters: Vec<AppCluster> = Vec::new();
+    for w in windows {
+        let label = w
+            .exe
+            .as_ref()
+            .and_then(|p| p.file_stem())
+            .and_then(|s| s.to_str())
+            .unwrap_or(&w.group)
+            .to_string();
+        if let Some(c) = clusters.iter_mut().find(|c| c.group == w.group) {
+            c.windows.push(w);
+        } else {
+            clusters.push(AppCluster { group: w.group.clone(), label, windows: vec![w] });
+        }
+    }
+    clusters
+}
+
+/// Filters windows down to a single application for App Exposé mode.
+pub fn filter_expose(windows: Vec<SwitchItem>, app_group: &str) -> Vec<SwitchItem> {
+    windows.into_iter().filter(|w| w.group == app_group).collect()
+}
+
 /// Computes a balanced `(columns, rows)` grid for displaying `count` overview cards.
 pub fn grid_dimensions(count: usize, max_cols: usize) -> (usize, usize) {
     if count == 0 {
@@ -91,14 +158,14 @@ pub fn grid_dimensions(count: usize, max_cols: usize) -> (usize, usize) {
 mod tests {
     use super::*;
 
-    fn fake_item(hwnd: isize, minimized: bool, other_desktop: bool) -> SwitchItem {
+    fn fake_item(hwnd: isize, group: &str, minimized: bool, other_desktop: bool) -> SwitchItem {
         SwitchItem {
             hwnd,
             title: format!("Win {hwnd}"),
             pid: hwnd as u32,
             exe: None,
             app_id: None,
-            group: format!("app-{hwnd}"),
+            group: group.into(),
             minimized,
             suspended: false,
             other_desktop,
@@ -108,9 +175,9 @@ mod tests {
     #[test]
     fn snapshot_buckets_windows_and_counts_desktops() {
         let items = vec![
-            fake_item(1, false, false),
-            fake_item(2, true, false),
-            fake_item(3, false, true),
+            fake_item(1, "code", false, false),
+            fake_item(2, "code", true, false),
+            fake_item(3, "chrome", false, true),
         ];
         let snap = build_snapshot(items, 0, &["Work".into(), "Focus".into()]);
         assert_eq!(snap.current_windows.len(), 1);
@@ -124,11 +191,33 @@ mod tests {
     }
 
     #[test]
+    fn clusters_by_app_and_filters_expose() {
+        let items = vec![
+            fake_item(1, "code", false, false),
+            fake_item(2, "chrome", false, false),
+            fake_item(3, "code", false, false),
+        ];
+        let clusters = cluster_by_app(items.clone());
+        assert_eq!(clusters.len(), 2);
+        assert_eq!(clusters[0].group, "code");
+        assert_eq!(clusters[0].windows.len(), 2);
+        assert_eq!(filter_expose(items, "chrome").len(), 1);
+    }
+
+    #[test]
     fn grid_dimensions_handles_empty_and_caps_columns() {
         assert_eq!(grid_dimensions(0, 4), (0, 0));
         assert_eq!(grid_dimensions(1, 4), (1, 1));
         assert_eq!(grid_dimensions(4, 4), (2, 2));
         assert_eq!(grid_dimensions(9, 4), (3, 3));
         assert_eq!(grid_dimensions(25, 4), (4, 7));
+    }
+
+    #[test]
+    fn caps_spaces_at_macos_max_16() {
+        let many: Vec<String> = (1..=25).map(|i| format!("Space {i}")).collect();
+        let snap = build_snapshot(vec![], 20, &many);
+        assert_eq!(snap.desktops.len(), MAX_SPACES);
+        assert!(snap.desktops[MAX_SPACES - 1].active);
     }
 }
