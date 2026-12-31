@@ -47,17 +47,42 @@ fn apply(c: DotCount, cx: &mut App) {
     if !cx.has_global::<NotifState>() {
         return;
     }
-    let right = {
+    let (right, increased) = {
         let s = cx.global_mut::<NotifState>();
         // (a count that arrives after the setting went off is not shown)
         if s.dot.is_none() || (s.access == c.access && s.count == c.count) {
             return;
         }
+        let increased = s.access != Access::NotAsked && c.access.may_read() && c.count > s.count;
         s.access = c.access;
         s.count = c.count;
-        s.right.clone()
+        (s.right.clone(), increased)
     };
     redraw_bells(right, cx);
+    if increased {
+        let island_on = cx
+            .try_global::<crate::settings::Settings>()
+            .is_none_or(|st| st.dock_top_pill.menu_bar_mode && st.dock_top_pill.island_notifications);
+        if island_on {
+            cx.spawn(async move |cx| {
+                let toast = cx
+                    .background_executor()
+                    .spawn(async move {
+                        if rf_win::power_lifecycle::is_suspended() {
+                            return None;
+                        }
+                        rf_win::toasts::listener::latest_toast()
+                    })
+                    .await;
+                if let Some(t) = toast {
+                    let _ = cx.update(|cx| {
+                        super::easy_island::push_notification(&t.app, &t.title, &t.body, cx);
+                    });
+                }
+            })
+            .detach();
+        }
+    }
 }
 
 /// Every dock's bell draws again (the badge is read from here by the right island of each monitor's dock, not only by the home one's).

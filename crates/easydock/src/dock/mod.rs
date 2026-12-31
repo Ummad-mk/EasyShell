@@ -45,6 +45,7 @@ mod band_backdrop;
 pub mod osd;
 pub mod clipboard;
 pub mod drop_pocket;
+pub mod easy_island;
 pub mod mission_panel;
 pub mod quick_note;
 pub mod weather_view;

@@ -1127,6 +1127,7 @@ pub fn shutdown(cx: &mut App) {
     super::tray_tip::shutdown(cx);
     super::tray_strip::shutdown(cx);
     super::now_playing::hide(cx);
+    super::easy_island::stop(cx);
     super::widgets::stop(cx);
     if !cx.has_global::<PanelHost>() {
         return;
@@ -1146,6 +1147,7 @@ pub fn only_panels_left(cx: &App) -> bool {
     mine.extend(super::hover_preview::window_ids(cx));
     mine.extend(super::tray_tip::window_ids(cx));
     mine.extend(super::now_playing::window_ids(cx));
+    mine.extend(super::easy_island::window_ids(cx));
     mine.extend(super::widgets::window_ids(cx));
     mine.extend(super::clipboard::window_ids(cx));
     mine.extend(super::drop_pocket::window_ids(cx));

@@ -1000,6 +1000,21 @@ pub struct TopPillSettings {
     #[serde(default = "default_true")]
     pub bar_show_bell: bool,
     pub bar_show_widgets: bool,
+    /// EasyIsland visual style: Adaptive (matches active EasyShell theme) or ClassicBlack (iOS pure black).
+    #[serde(default)]
+    pub island_style: rf_win::island_model::IslandStyle,
+    /// Capture hardware/system events (Volume, Brightness, Caps/Num/Scroll Lock, Charger) in EasyIsland.
+    #[serde(default = "default_true")]
+    pub island_system_osds: bool,
+    /// Show transient banners for incoming notifications from any app inside EasyIsland (respects DND).
+    #[serde(default = "default_true")]
+    pub island_notifications: bool,
+    /// Show AI token usage across multiple apps and accounts in EasyIsland.
+    #[serde(default = "default_true")]
+    pub island_token_usage: bool,
+    /// Show unified Focus/Pomodoro & quick countdown timers in EasyIsland.
+    #[serde(default = "default_true")]
+    pub island_timers: bool,
 }
 
 fn default_true() -> bool {
@@ -1153,6 +1168,11 @@ impl Default for TopPillSettings {
             bar_show_clock: true,
             bar_show_bell: true,
             bar_show_widgets: true,
+            island_style: rf_win::island_model::IslandStyle::Adaptive,
+            island_system_osds: true,
+            island_notifications: true,
+            island_token_usage: true,
+            island_timers: true,
         }
     }
 }

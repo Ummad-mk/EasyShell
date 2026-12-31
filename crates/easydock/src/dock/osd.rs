@@ -732,6 +732,20 @@ pub(super) fn start(cx: &mut App) {
                 let top_bar = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_top_pill.menu_bar_mode);
                 if let Some(ev) = incoming {
                     last_seq = ev.seq;
+                    // Route all non-Undoable OSDs directly into EasyIsland when EasyBar is active
+                    // so every event shares one unified Dynamic Island capsule.
+                    if top_bar && !matches!(ev.kind, OsdKind::Undoable(..)) {
+                        super::easy_island::push_alert(
+                            ev.kind.icon(),
+                            ev.kind.label(),
+                            String::new(),
+                            ev.kind.fraction(),
+                            false,
+                            matches!(ev.kind, OsdKind::Failed(..)),
+                            cx,
+                        );
+                        return true;
+                    }
                     hide_at = Some(Instant::now() + Duration::from_millis(ev.kind.hold_ms() + FADE_MS));
                     if !matches!(ev.kind, OsdKind::Undoable(..)) {
                         cx.set_global(Undo::default());
