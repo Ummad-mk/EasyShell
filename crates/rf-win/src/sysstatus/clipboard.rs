@@ -81,6 +81,9 @@ pub struct ClipPolicy {
     /// Optional Win+V replacement preference (defaults to false so native Windows clipboard stays intact).
     #[serde(default)]
     pub win_v_replace: bool,
+    /// Optional EasyConnect cross-device clipboard sync (false by default).
+    #[serde(default)]
+    pub easyconnect_sync: bool,
 }
 
 impl Default for ClipPolicy {
@@ -92,6 +95,7 @@ impl Default for ClipPolicy {
             filter_secrets: true,
             extra_excluded_apps: Vec::new(),
             win_v_replace: true,
+            easyconnect_sync: false,
         }
     }
 }
@@ -105,7 +109,13 @@ pub struct ClipEntry {
     pub pinned: bool,
     #[serde(default)]
     pub kind: ClipKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin_device: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_event_id: Option<String>,
 }
+
+const MAX_SEEN_REMOTE_EVENTS: usize = 200;
 
 #[derive(Default, Serialize, Deserialize)]
 pub struct ClipStore {
@@ -113,11 +123,13 @@ pub struct ClipStore {
     next_id: u64,
     #[serde(default)]
     policy: ClipPolicy,
+    #[serde(default)]
+    seen_remote_events: VecDeque<String>,
 }
 
 impl ClipStore {
     pub fn with_policy(policy: ClipPolicy) -> Self {
-        Self { entries: VecDeque::new(), next_id: 0, policy }
+        Self { entries: VecDeque::new(), next_id: 0, policy, seen_remote_events: VecDeque::new() }
     }
 
     pub fn policy(&self) -> &ClipPolicy {
@@ -169,9 +181,57 @@ impl ClipStore {
             copied_unix_secs: now_secs,
             pinned: false,
             kind: ClipKind::Text,
+            origin_device: None,
+            remote_event_id: None,
         });
         self.enforce_limit();
         true
+    }
+
+    /// Inserts an incoming remote clipboard text entry without touching the live Windows clipboard.
+    pub fn push_remote(
+        &mut self,
+        text: String,
+        origin_name: String,
+        event_id: String,
+        expires_unix: u64,
+        now_secs: u64,
+    ) -> bool {
+        if event_id.trim().is_empty() || text.trim().is_empty() || text.len() > MAX_CLIP_LEN_BYTES {
+            return false;
+        }
+        if expires_unix != 0 && now_secs >= expires_unix {
+            return false;
+        }
+        if self.policy.filter_secrets && is_sensitive_text(&text) {
+            return false;
+        }
+        if self.seen_remote_events.iter().any(|e| e == &event_id)
+            || self.entries.iter().any(|e| e.remote_event_id.as_deref() == Some(event_id.as_str()))
+        {
+            return false;
+        }
+        self.next_id += 1;
+        let id = self.next_id;
+        let device = if origin_name.trim().is_empty() { "Remote".to_string() } else { origin_name };
+        self.entries.push_front(ClipEntry {
+            id,
+            text,
+            source_app: device.clone(),
+            copied_unix_secs: now_secs,
+            pinned: false,
+            kind: ClipKind::Text,
+            origin_device: Some(device),
+            remote_event_id: Some(event_id.clone()),
+        });
+        self.seen_remote_events.push_front(event_id);
+        self.seen_remote_events.truncate(MAX_SEEN_REMOTE_EVENTS);
+        self.enforce_limit();
+        true
+    }
+
+    pub fn has_seen_remote_event(&self, event_id: &str) -> bool {
+        self.seen_remote_events.iter().any(|e| e == event_id)
     }
 
     pub fn push_image(
@@ -234,6 +294,8 @@ impl ClipStore {
             copied_unix_secs: now_secs,
             pinned: false,
             kind: ClipKind::Image { width, height, bytes_len, preview_path, content_hash },
+            origin_device: None,
+            remote_event_id: None,
         });
         self.enforce_limit();
         true
@@ -883,6 +945,13 @@ pub fn copy_text_to_clipboard(text: &str) -> bool {
 
 pub fn copy_entry_id(id: u64) -> Option<String> {
     let entry = store().lock().ok()?.list().into_iter().find(|e| e.id == id)?;
+    if let Some(ref ev_id) = entry.remote_event_id
+        && let Ok(mut g) = store().lock()
+        && !g.seen_remote_events.iter().any(|s| s == ev_id)
+    {
+        g.seen_remote_events.push_front(ev_id.clone());
+        g.seen_remote_events.truncate(MAX_SEEN_REMOTE_EVENTS);
+    }
     match &entry.kind {
         ClipKind::Text => copy_text_to_clipboard(&entry.text).then_some(entry.text),
         ClipKind::Image { preview_path: Some(p), .. } => {
@@ -891,6 +960,29 @@ pub fn copy_entry_id(id: u64) -> Option<String> {
         }
         ClipKind::Image { preview_path: None, .. } => None,
     }
+}
+
+/// Merges incoming remote clipboard items from EasyConnect without touching the live Windows clipboard.
+pub fn merge_remote_entries(items: &[crate::easyconnect_ipc::IncomingClipboardItem]) -> usize {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let mut added = 0usize;
+    if let Ok(mut g) = store().lock() {
+        for item in items {
+            let origin = item
+                .origin_name
+                .clone()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| item.origin_device.clone());
+            if g.push_remote(item.text.clone(), origin, item.event_id.clone(), item.expires_at_unix, now) {
+                added += 1;
+            }
+        }
+        if added > 0 {
+            g.prune_expired(now);
+            save_if_enabled(&g);
+        }
+    }
+    added
 }
 
 /// Copies the entry to the clipboard, returns focus to `target_hwnd` (if known), and sends `Ctrl+V`
@@ -986,6 +1078,7 @@ mod tests {
             filter_secrets: true,
             extra_excluded_apps: vec![],
             win_v_replace: false,
+            easyconnect_sync: false,
         });
         assert!(s.push("old unpinned".into(), "notepad.exe".into(), 1_000));
         assert!(s.push("old pinned".into(), "notepad.exe".into(), 1_000));
@@ -1029,5 +1122,28 @@ mod tests {
         assert_eq!(loaded.list().len(), 1);
         assert_eq!(loaded.list()[0].text, "persist me");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn push_remote_dedupes_expires_and_filters_secrets() {
+        let mut s = ClipStore::default();
+        assert!(s.push_remote("from phone".into(), "PhoneB".into(), "ev-1".into(), 500, 100));
+        assert!(!s.push_remote("from phone".into(), "PhoneB".into(), "ev-1".into(), 500, 101));
+        assert!(!s.push_remote("expired".into(), "PhoneB".into(), "ev-2".into(), 50, 100));
+        assert!(!s.push_remote("ghp_1234567890abcdefghij1234567890".into(), "PhoneB".into(), "ev-3".into(), 500, 100));
+        assert_eq!(s.list().len(), 1);
+        assert_eq!(s.list()[0].origin_device.as_deref(), Some("PhoneB"));
+        assert_eq!(s.list()[0].remote_event_id.as_deref(), Some("ev-1"));
+        assert!(s.has_seen_remote_event("ev-1"));
+    }
+
+    #[test]
+    fn clip_entry_deserializes_without_remote_fields() {
+        let legacy = r#"{"entries":[{"id":1,"text":"old","source_app":"notepad.exe","copied_unix_secs":10,"pinned":false}],"next_id":1}"#;
+        let store: ClipStore = serde_json::from_str(legacy).unwrap();
+        assert_eq!(store.list().len(), 1);
+        assert_eq!(store.list()[0].origin_device, None);
+        assert_eq!(store.list()[0].remote_event_id, None);
+        assert!(!store.policy().easyconnect_sync);
     }
 }

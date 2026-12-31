@@ -346,6 +346,10 @@ struct ClipView {
     /// The row the keys are on, in the list as it is shown.
     at: usize,
     scroll: ScrollHandle,
+    ec_available: bool,
+    ec_peers: Vec<rf_win::easyconnect_ipc::PeerSummary>,
+    ec_status_msg: Option<(u64, String, bool)>,
+    _ec_task: Option<Task<()>>,
 }
 
 impl ClipView {
@@ -373,6 +377,10 @@ impl ClipView {
             dragging: false,
             entries: clipboard::entries(),
             filter_pins_only: false,
+            ec_available: false,
+            ec_peers: Vec::new(),
+            ec_status_msg: None,
+            _ec_task: None,
         }
     }
 
@@ -488,8 +496,46 @@ impl ClipView {
             self.target_hwnd = fg;
         }
         self.open = true;
+        self.ec_status_msg = None;
         self.refresh_entries();
         self.at = 0;
+        // Poll optional EasyConnect agent strictly off the UI thread; zero impact when absent.
+        let ec_entity = cx.entity().downgrade();
+        self._ec_task = Some(cx.spawn(async move |_, cx| {
+            let (available, trusted_peers, merged) = cx
+                .background_executor()
+                .spawn(async move {
+                    if rf_win::power_lifecycle::is_suspended() {
+                        return (false, Vec::new(), 0usize);
+                    }
+                    if rf_win::easyconnect_ipc::status().is_err() {
+                        return (false, Vec::new(), 0usize);
+                    }
+                    let peers = rf_win::easyconnect_ipc::list_peers()
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter(|p| p.trusted)
+                        .collect::<Vec<_>>();
+                    let merged = rf_win::easyconnect_ipc::list_incoming_clipboard()
+                        .map(|items| clipboard::merge_remote_entries(&items))
+                        .unwrap_or(0);
+                    (true, peers, merged)
+                })
+                .await;
+            let _ = cx.update(|cx| {
+                let _ = ec_entity.update(cx, |me, cx| {
+                    let changed = me.ec_available != available || me.ec_peers != trusted_peers || merged > 0;
+                    me.ec_available = available;
+                    me.ec_peers = trusted_peers;
+                    if merged > 0 {
+                        me.refresh_entries();
+                    }
+                    if changed {
+                        cx.notify();
+                    }
+                });
+            });
+        }));
         self.search.update(cx, |s, cx| {
             s.set_value("", window, cx);
             s.focus(window, cx);
@@ -592,6 +638,8 @@ impl ClipView {
         self.open = false;
         self.dragging = false;
         self.hovered_id = None;
+        self.ec_status_msg = None;
+        self._ec_task = None;
         self._esc_watch = None;
         self._watch = None;
         self.popup = None;
@@ -629,6 +677,8 @@ impl Render for ClipView {
         let at = self.at.min(list.len().saturating_sub(1));
         let none = if self.entries.is_empty() { t!("Pano geçmişi boş") } else { t!("Eşleşen yok") };
         let now = now_secs();
+        let ec_target_peer = if self.ec_available { self.ec_peers.first().cloned() } else { None };
+        let ec_status_msg = self.ec_status_msg.clone();
 
         let target_hwnd = self.target_hwnd;
         v_flex()
@@ -752,6 +802,14 @@ impl Render for ClipView {
                         } else {
                             entry.source_app.clone()
                         };
+                        let origin_device = entry.origin_device.clone();
+                        let is_text = matches!(entry.kind, ClipKind::Text);
+                        let text_for_send = if is_text { entry.text.clone() } else { String::new() };
+                        let send_peer = if is_text { ec_target_peer.clone() } else { None };
+                        let row_status = ec_status_msg
+                            .as_ref()
+                            .filter(|(eid, _, _)| *eid == id)
+                            .map(|(_, msg, ok)| (msg.clone(), *ok));
                         let meta = format!("{from}  ·  {}", ago(now.saturating_sub(entry.copied_unix_secs)));
                         let entry_for_hover = entry.clone();
                         let entry_for_move = entry.clone();
@@ -818,8 +876,92 @@ impl Render for ClipView {
                                             .text_ellipsis()
                                             .child(preview),
                                     )
-                                    .child(div().text_size(px(11.0)).text_color(secondary).child(meta)),
+                                    .child(
+                                        h_flex()
+                                            .gap(px(6.0))
+                                            .items_center()
+                                            .min_w_0()
+                                            .when_some(origin_device, |h, dev| {
+                                                h.child(
+                                                    div()
+                                                        .px(px(5.0))
+                                                        .py(px(1.0))
+                                                        .rounded_full()
+                                                        .bg(Hsla { a: 0.16, ..accent })
+                                                        .text_size(px(10.0))
+                                                        .font_weight(FontWeight::SEMIBOLD)
+                                                        .text_color(accent)
+                                                        .flex_shrink_0()
+                                                        .child(format!("from {dev}")),
+                                                )
+                                            })
+                                            .child(div().text_size(px(11.0)).text_color(secondary).truncate().child(meta)),
+                                    )
+                                    .when_some(row_status, |v, (msg, ok)| {
+                                        v.child(
+                                            div()
+                                                .text_size(px(10.0))
+                                                .text_color(if ok { rgb(0x34D399) } else { rgb(0xF87171) })
+                                                .truncate()
+                                                .child(msg),
+                                        )
+                                    }),
                             )
+                            .when_some(send_peer, |h, peer| {
+                                let send_text = text_for_send.clone();
+                                h.child(
+                                    div()
+                                        .id(("clip-send", id as usize))
+                                        .size(px(24.0))
+                                        .rounded(px(6.0))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .hover(move |s| s.bg(hover))
+                                        .on_mouse_down(MouseButton::Left, cx.listener(move |me, _, _, cx| {
+                                            cx.stop_propagation();
+                                            let Some(addr) = peer.last_addr.clone() else {
+                                                me.ec_status_msg = Some((id, "Peer address unavailable".to_string(), false));
+                                                cx.notify();
+                                                return;
+                                            };
+                                            let peer_id = peer.id.clone();
+                                            let peer_name = peer.name.clone();
+                                            let txt = send_text.clone();
+                                            let sensitive = clipboard::is_sensitive_text(&txt);
+                                            let entity = cx.entity().downgrade();
+                                            cx.spawn(async move |_, cx| {
+                                                let res = cx
+                                                    .background_executor()
+                                                    .spawn(async move {
+                                                        rf_win::easyconnect_ipc::send_clipboard(&peer_id, &addr, &txt, sensitive)
+                                                    })
+                                                    .await;
+                                                let (msg, ok) = match res {
+                                                    Ok(_) => (format!("Sent to {peer_name}"), true),
+                                                    Err(e) => (e.to_string(), false),
+                                                };
+                                                let _ = cx.update(|cx| {
+                                                    let _ = entity.update(cx, |me, cx| {
+                                                        me.ec_status_msg = Some((id, msg, ok));
+                                                        cx.notify();
+                                                    });
+                                                });
+                                                cx.background_executor().timer(Duration::from_millis(2500)).await;
+                                                let _ = cx.update(|cx| {
+                                                    let _ = entity.update(cx, |me, cx| {
+                                                        if me.ec_status_msg.as_ref().is_some_and(|(eid, _, _)| *eid == id) {
+                                                            me.ec_status_msg = None;
+                                                            cx.notify();
+                                                        }
+                                                    });
+                                                });
+                                            })
+                                            .detach();
+                                        }))
+                                        .child(Icon::new(L::Send).size(px(12.0)).text_color(accent)),
+                                )
+                            })
                             .child(
                                 div()
                                     .id(("clip-pin", id as usize))
@@ -907,7 +1049,7 @@ mod tests {
 
     #[test]
     fn the_search_ignores_capitals_and_pins_stand_first() {
-        let e = |id, text: &str, pinned| ClipEntry { id, text: text.into(), source_app: String::new(), copied_unix_secs: 0, pinned, kind: super::ClipKind::Text };
+        let e = |id, text: &str, pinned| ClipEntry { id, text: text.into(), source_app: String::new(), copied_unix_secs: 0, pinned, kind: super::ClipKind::Text, origin_device: None, remote_event_id: None };
         let all = [e(1, "Hello World", false), e(2, "other", false), e(3, "hello again", true)];
         let ids = |q: &str, pins| listed(&all, q, pins).iter().map(|e| e.id).collect::<Vec<_>>();
         assert_eq!(ids("", false), [3, 1, 2]);
