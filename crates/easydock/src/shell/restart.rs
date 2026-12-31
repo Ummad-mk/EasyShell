@@ -62,7 +62,7 @@ pub fn notice() {
     let log = crate::logfile::dir().map(|d| d.join(crate::logfile::DOCK_LOG).display().to_string()).unwrap_or_default();
     rf_win::single_instance::notice(
         "EasySpace",
-        &format!("EasySpace closed again after an error, so it was not started once more.\n\nThe reason is in the log:\n{log}\n\nYou can start EasyShell again from the Start menu."),
+        &format!("EasySpace closed again after an error, so it was not started once more.\n\nThe reason is in the log:\n{log}\n\nYou can start EasySpace again from the Start menu."),
     );
 }
 

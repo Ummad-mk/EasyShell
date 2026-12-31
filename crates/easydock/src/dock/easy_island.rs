@@ -250,13 +250,16 @@ fn sync_artwork(cx: &mut App) {
 }
 
 /// Notifies only EasyIsland's own right-island bar capsules and expanded panel (never every window in GPUI).
+/// Uses `cx.defer` so calls during `ensure_init` / `RightIsland::render` never re-entrantly borrow an entity.
 fn notify_island_surfaces(cx: &mut App) {
-    for right in host::right_islands(cx) {
-        right.update(cx, |_, cx| cx.notify());
-    }
-    if let Some(h) = cx.try_global::<IslandPanelHost>().map(|p| p.handle) {
-        let _ = h.update(cx, |_, _, cx| cx.notify());
-    }
+    cx.defer(|cx| {
+        for right in host::right_islands(cx) {
+            right.update(cx, |_, cx| cx.notify());
+        }
+        if let Some(h) = cx.try_global::<IslandPanelHost>().map(|p| p.handle) {
+            let _ = h.update(cx, |_, _, cx| cx.notify());
+        }
+    });
 }
 
 /// Keeps the animated waveform, live timer countdown, and spring morph smooth only when active.
