@@ -40,6 +40,7 @@ pub mod fastcopy;
 pub mod fastdelete;
 pub mod fastrecycle;
 pub mod fileops;
+pub mod flash_watch;
 pub mod everything;
 pub mod gestures;
 pub mod sysparams;
