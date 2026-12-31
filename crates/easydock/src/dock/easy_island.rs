@@ -1,19 +1,22 @@
-//! **EasyIsland**: EasyShell's unified macOS/iOS-style Dynamic Island.
+//! **EasyIsland**: EasyShell's Apple Dynamic Island-inspired unified capsule & expanded panel.
 //!
-//! Replaces the old Now Playing pill & floating OSD pill with a single morphing capsule inside
-//! EasyBar plus a sleek 4-tab expanded popup card (`Media · Timer · Usage · Alerts`).
-//!
-//! Features:
-//! - Form factors: `Idle`, `Compact`, `Split` (two live activities side by side), `Transient`
-//!   (preempting alert banner for OSDs & app notifications), and `Expanded`.
-//! - Visual style: `Adaptive` (follows active EasyShell theme/glass) or `ClassicBlack` (`#000000`).
-//! - Hardware OSDs: Volume, Brightness, Caps/Num/Scroll Lock, Charger, Power Mode, DND, Screenshot,
-//!   EasyPocket copy — all routed through `push_alert` with zero startup noise.
-//! - Notifications: transient ~4s banner morph triggered by Windows toast folder changes (respects DND).
-//! - Unified Timers: mirrors `cal_view`'s Focus/Pomodoro timer AND adds quick countdowns + stopwatch.
-//! - Multi-app & multi-account AI Token Usage: reads local JSONL logs & hook file strictly off the UI thread.
+//! Built with Apple HIG craft (`apple-design`):
+//! - Interruptible, velocity-preserving `SpringTrack` width/height morphing (critically damped by default,
+//!   honoring EasyShell's reduced-motion setting).
+//! - Quiet minimal `Idle` resting pill (no cluttered self-name label).
+//! - Real SMTC album artwork (`RenderImage` with proper `drop_image` cleanup) + 5-bar animated waveform.
+//! - True Apple `Split` mode (attached pill + detached circular bubble with `8 px` gap).
+//! - Authentic Apple `Expanded` card that dynamically sizes per tab:
+//!   - **Media** (`408×214`): 52×52 album art, bold title + artist, live coral waveform, scrub bar with
+//!     tabular elapsed/remaining timestamps, crisp transport buttons, and audio output switcher.
+//!   - **Timer** (`408×186`): Apple's iconic dark-amber Pause/Play + dark-gray Cancel circles beside
+//!     large thin tabular amber digits (`4:49`), plus compact quick countdown & stopwatch strip.
+//!   - **Usage** (`408×308`): Multi-app & multi-account AI token usage with provider color badges,
+//!     input/output/cache split, and daily budget bars.
+//!   - **Alerts** (`408×294`): Clean stream of recent OSDs and app notifications.
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::assets::IconName as L;
@@ -23,19 +26,45 @@ use gpui_kit::*;
 use rf_win::dock::island;
 use rf_win::dock::layout::Rect;
 use rf_win::island_model::{
-    IslandForm, IslandSignals, IslandStyle, IslandTab, format_duration, format_tokens, resolve_presentation,
+    IslandForm, IslandSignals, IslandStyle, IslandTab, format_countdown_short, format_duration, format_tokens,
+    resolve_presentation, waveform_bars,
 };
 use rf_win::system_osd_watch::{self, HardwareOsdState, SystemOsdEvent};
-use rf_win::sysstatus::media::Transport;
-use rf_win::token_usage::{self, UsageSummary};
+use rf_win::sysstatus::media::{self, Transport};
+use rf_win::token_usage::{self, ProviderKind, UsageSummary};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE};
 
 use super::host::{self, MonId};
+use super::split_motion::SpringTrack;
 use crate::glass_watch::{self, PopupGlass};
 
 const MAX_RECENT_ALERTS: usize = 24;
-const DEFAULT_ALERT_MS: u64 = 1_800;
+const DEFAULT_ALERT_MS: u64 = 1_850;
 const NOTIF_ALERT_MS: u64 = 4_000;
+const CORAL: u32 = 0xFF453A;
+const AMBER: u32 = 0xFF9F0A;
+const AMBER_BG: u32 = 0xFF9F0A38;
+const EMERALD: u32 = 0x30D158;
+const SKY: u32 = 0x0A84FF;
+
+fn provider_accent(p: ProviderKind) -> u32 {
+    match p {
+        ProviderKind::ClaudeCode | ProviderKind::AnthropicApi => 0xD97757,
+        ProviderKind::CodexCli | ProviderKind::OpenAiApi => 0x10A37F,
+        ProviderKind::GeminiCli | ProviderKind::Antigravity | ProviderKind::GoogleApi => 0x4285F4,
+        ProviderKind::Cursor => 0x7C6BF5,
+        ProviderKind::Custom => 0x64748B,
+    }
+}
+
+fn art_image(a: &media::Artwork) -> Option<Arc<RenderImage>> {
+    let buf = image::RgbaImage::from_raw(a.size, a.size, a.bgra.clone())?;
+    Some(Arc::new(RenderImage::new(vec![image::Frame::new(buf)])))
+}
+
+fn now_ms_since(epoch: Instant) -> u64 {
+    epoch.elapsed().as_millis() as u64
+}
 
 #[derive(Clone, Debug)]
 pub struct IslandAlertItem {
@@ -44,10 +73,10 @@ pub struct IslandAlertItem {
     pub title: String,
     pub detail: String,
     pub fraction: Option<f32>,
+    pub accent_hex: u32,
     pub is_notification: bool,
     pub is_critical: bool,
     pub expires_at: Instant,
-    pub created_unix: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -96,25 +125,26 @@ pub struct IslandState {
     pub stopwatch: StopwatchState,
     pub usage: UsageSummary,
     pub usage_refreshing: bool,
+    pub art: Option<(u64, Arc<RenderImage>)>,
+    pub epoch: Instant,
+    pub last_form: IslandForm,
+    pub width_track: SpringTrack,
+    pub height_track: SpringTrack,
     next_id: u64,
     _hw_watch: Option<Task<()>>,
     _usage_task: Option<Task<()>>,
     _alert_clear_task: Option<Task<()>>,
+    _wave_task: Option<Task<()>>,
 }
 
 impl Global for IslandState {}
 
 struct IslandPanelHost {
     handle: WindowHandle<IslandPanelView>,
+    mon: MonId,
     hwnd: isize,
 }
 impl Global for IslandPanelHost {}
-
-fn now_unix() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
-}
 
 pub fn is_open(cx: &App) -> bool {
     cx.has_global::<IslandPanelHost>()
@@ -130,6 +160,7 @@ pub fn ensure_init(cx: &mut App) {
     if cx.has_global::<IslandState>() {
         return;
     }
+    let idle = IslandForm::Idle.bar_geom();
     cx.set_global(IslandState {
         active_tab: IslandTab::Media,
         active_alert: None,
@@ -138,19 +169,98 @@ pub fn ensure_init(cx: &mut App) {
         stopwatch: StopwatchState::default(),
         usage: UsageSummary::default(),
         usage_refreshing: false,
+        art: None,
+        epoch: Instant::now(),
+        last_form: IslandForm::Idle,
+        width_track: SpringTrack::settled((idle.width / 320.0).clamp(0.0, 1.0)),
+        height_track: SpringTrack::settled(((idle.height - 18.0) / 12.0).clamp(0.0, 1.0)),
         next_id: 1,
         _hw_watch: None,
         _usage_task: None,
         _alert_clear_task: None,
+        _wave_task: None,
     });
     start_hardware_watcher(cx);
+    start_live_tick(cx);
     refresh_token_usage(cx);
+}
+
+fn sync_artwork(cx: &mut App) {
+    let incoming = cx
+        .try_global::<super::sysstate::SysState>()
+        .and_then(|s| s.media.as_ref())
+        .and_then(|m| m.session.as_ref())
+        .and_then(|s| s.artwork.as_ref())
+        .cloned();
+    if !cx.has_global::<IslandState>() {
+        return;
+    }
+    let cur_id = cx.global::<IslandState>().art.as_ref().map(|(id, _)| *id);
+    match incoming {
+        Some(ref a) if cur_id != Some(a.id) => {
+            let new = art_image(a).map(|img| (a.id, img));
+            let old = std::mem::replace(&mut cx.global_mut::<IslandState>().art, new);
+            super::now_playing::release_art(old, cx);
+        }
+        None if cur_id.is_some() => {
+            let old = cx.global_mut::<IslandState>().art.take();
+            super::now_playing::release_art(old, cx);
+        }
+        _ => {}
+    }
+}
+
+/// Keeps the animated waveform, live timer countdown, and spring morph smooth only when active.
+fn start_live_tick(cx: &mut App) {
+    let task = cx.spawn(async move |cx| {
+        loop {
+            cx.background_executor().timer(Duration::from_millis(85)).await;
+            if rf_win::power_lifecycle::is_suspended() {
+                continue;
+            }
+            let needs_redraw = cx.update(|cx| {
+                if !cx.has_global::<IslandState>() {
+                    return false;
+                }
+                sync_artwork(cx);
+                let anim_on = crate::settings::animations();
+                let sig = current_signals(cx);
+                let target_form = resolve_presentation(&sig).form;
+                let now_ms = now_ms_since(cx.global::<IslandState>().epoch);
+                let mut morphing = false;
+                {
+                    let st = cx.global_mut::<IslandState>();
+                    if st.last_form != target_form {
+                        let g = target_form.bar_geom();
+                        let (resp, bounce) = target_form.spring_params();
+                        st.width_track.retarget((g.width / 320.0).clamp(0.0, 1.0), resp, bounce, anim_on, now_ms);
+                        st.height_track.retarget(((g.height - 18.0) / 12.0).clamp(0.0, 1.0), resp, bounce, anim_on, now_ms);
+                        st.last_form = target_form;
+                        morphing = true;
+                    }
+                    let (_, _, ws) = st.width_track.sample(now_ms);
+                    let (_, _, hs) = st.height_track.sample(now_ms);
+                    if !ws || !hs {
+                        morphing = true;
+                    }
+                }
+                let active_wave = anim_on && sig.media_playing;
+                let active_timer = sig.has_active_timer;
+                morphing || active_wave || active_timer
+            });
+            if needs_redraw {
+                let _ = cx.update(|cx| cx.refresh_windows());
+            }
+        }
+    });
+    if cx.has_global::<IslandState>() {
+        cx.global_mut::<IslandState>()._wave_task = Some(task);
+    }
 }
 
 fn start_hardware_watcher(cx: &mut App) {
     let task = cx.spawn(async move |cx| {
         let mut hw = HardwareOsdState::default();
-        // Seed initial states without firing alerts.
         let (c, n, s) = system_osd_watch::read_lock_keys();
         let _ = hw.observe_locks(c, n, s);
         if let Some(plugged) = system_osd_watch::read_charger_plugged() {
@@ -162,11 +272,10 @@ fn start_hardware_watcher(cx: &mut App) {
             if rf_win::power_lifecycle::is_suspended() {
                 continue;
             }
-            let enabled = cx
-                .update(|cx| {
-                    cx.try_global::<crate::settings::Settings>()
-                        .is_none_or(|st| st.dock_top_pill.island_system_osds)
-                });
+            let enabled = cx.update(|cx| {
+                cx.try_global::<crate::settings::Settings>()
+                    .is_none_or(|st| st.dock_top_pill.island_system_osds)
+            });
             if !enabled {
                 continue;
             }
@@ -183,50 +292,46 @@ fn start_hardware_watcher(cx: &mut App) {
                 let _ = cx.update(|cx| {
                     for ev in events {
                         match ev {
-                            SystemOsdEvent::LockKey(name, on) => {
-                                push_alert(
-                                    L::Lock,
-                                    format!("{name} {}", if on { "ON" } else { "OFF" }),
-                                    String::new(),
-                                    None,
-                                    false,
-                                    false,
-                                    cx,
-                                );
-                            }
-                            SystemOsdEvent::Charger(plugged) => {
-                                push_alert(
-                                    if plugged { L::Zap } else { L::Battery },
-                                    if plugged { "Charging".into() } else { "On Battery".into() },
-                                    String::new(),
-                                    None,
-                                    false,
-                                    false,
-                                    cx,
-                                );
-                            }
-                            SystemOsdEvent::Volume(pct, muted) => {
-                                push_alert(
-                                    if muted { L::VolumeX } else { L::Volume2 },
-                                    if muted { "Muted".into() } else { format!("Volume {pct}%") },
-                                    String::new(),
-                                    Some(if muted { 0.0 } else { pct as f32 / 100.0 }),
-                                    false,
-                                    false,
-                                    cx,
-                                );
-                            }
-                            SystemOsdEvent::Brightness(pct) => {
-                                push_alert(
-                                    L::Sun,
-                                    format!("Brightness {pct}%"),
-                                    String::new(),
-                                    Some(pct as f32 / 100.0),
-                                    false,
-                                    false,
-                                    cx,
-                                );
-                            }
+                            SystemOsdEvent::LockKey(name, on) => push_alert_colored(
+                                L::Lock,
+                                format!("{name} {}", if on { "ON" } else { "OFF" }),
+                                String::new(),
+                                None,
+                                if on { AMBER } else { 0x94A3B8 },
+                                false,
+                                false,
+                                cx,
+                            ),
+                            SystemOsdEvent::Charger(plugged) => push_alert_colored(
+                                if plugged { L::Zap } else { L::Battery },
+                                if plugged { "Charging".into() } else { "On Battery".into() },
+                                String::new(),
+                                None,
+                                if plugged { EMERALD } else { AMBER },
+                                false,
+                                false,
+                                cx,
+                            ),
+                            SystemOsdEvent::Volume(pct, muted) => push_alert_colored(
+                                if muted { L::VolumeX } else { L::Volume2 },
+                                if muted { "Muted".into() } else { format!("Volume {pct}%") },
+                                String::new(),
+                                Some(if muted { 0.0 } else { pct as f32 / 100.0 }),
+                                if muted { CORAL } else { SKY },
+                                false,
+                                false,
+                                cx,
+                            ),
+                            SystemOsdEvent::Brightness(pct) => push_alert_colored(
+                                L::Sun,
+                                format!("Brightness {pct}%"),
+                                String::new(),
+                                Some(pct as f32 / 100.0),
+                                AMBER,
+                                false,
+                                false,
+                                cx,
+                            ),
                         }
                     }
                 });
@@ -266,12 +371,13 @@ pub fn refresh_token_usage(cx: &mut App) {
     cx.global_mut::<IslandState>()._usage_task = Some(task);
 }
 
-/// Pushes an alert or transient notification banner into EasyIsland.
-pub fn push_alert(
+#[allow(clippy::too_many_arguments)]
+pub fn push_alert_colored(
     icon: L,
     title: String,
     detail: String,
     fraction: Option<f32>,
+    accent_hex: u32,
     is_notification: bool,
     is_critical: bool,
     cx: &mut App,
@@ -279,9 +385,7 @@ pub fn push_alert(
     if !cx.has_global::<IslandState>() {
         ensure_init(cx);
     }
-    let dnd = cx
-        .try_global::<crate::settings::Settings>()
-        .is_some_and(|s| s.dock_dnd);
+    let dnd = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_dnd);
     let notif_enabled = cx
         .try_global::<crate::settings::Settings>()
         .is_none_or(|s| s.dock_top_pill.island_notifications);
@@ -298,10 +402,10 @@ pub fn push_alert(
         title,
         detail,
         fraction,
+        accent_hex,
         is_notification,
         is_critical,
         expires_at: Instant::now() + Duration::from_millis(hold_ms),
-        created_unix: now_unix(),
     };
     st.recent_alerts.push_front(item.clone());
     st.recent_alerts.truncate(MAX_RECENT_ALERTS);
@@ -321,13 +425,31 @@ pub fn push_alert(
     cx.refresh_windows();
 }
 
-/// Convenience helper for incoming app notifications (WhatsApp, Discord, Snipping Tool, etc.).
-pub fn push_notification(app: &str, title: &str, body: &str, cx: &mut App) {
-    let heading = if title.trim().is_empty() {
-        app.to_string()
+/// Pushes an alert or transient notification banner into EasyIsland (semantic accent chosen automatically).
+pub fn push_alert(
+    icon: L,
+    title: String,
+    detail: String,
+    fraction: Option<f32>,
+    is_notification: bool,
+    is_critical: bool,
+    cx: &mut App,
+) {
+    let lower = title.to_ascii_lowercase();
+    let hex = if is_critical || lower.contains("fail") || lower.contains("muted") {
+        CORAL
+    } else if lower.contains("brightness") || lower.contains("lock") || lower.contains("performance") {
+        AMBER
+    } else if lower.contains("copied") || lower.contains("done") || lower.contains("efficiency") || lower.contains("charg") {
+        EMERALD
     } else {
-        title.to_string()
+        SKY
     };
+    push_alert_colored(icon, title, detail, fraction, hex, is_notification, is_critical, cx);
+}
+
+pub fn push_notification(app: &str, title: &str, body: &str, cx: &mut App) {
+    let heading = if title.trim().is_empty() { app.to_string() } else { title.to_string() };
     let detail = if body.trim().is_empty() {
         app.to_string()
     } else if !app.trim().is_empty() && !title.trim().is_empty() {
@@ -335,10 +457,9 @@ pub fn push_notification(app: &str, title: &str, body: &str, cx: &mut App) {
     } else {
         body.to_string()
     };
-    push_alert(L::Bell, heading, detail, None, true, false, cx);
+    push_alert_colored(L::Bell, heading, detail, None, SKY, true, false, cx);
 }
 
-/// Returns active timer info `(label, remaining_secs, total_secs, running)` checking both Focus Timer and Quick Timer.
 pub fn active_timer_snapshot(cx: &App) -> Option<(String, u64, u64, bool)> {
     let (focus_rem, focus_tot, focus_run) = super::cal_view::focus_state();
     if focus_run {
@@ -396,11 +517,31 @@ pub fn quick_timer_start(label: &str, mins: u64, cx: &mut App) {
                     s.quick_timer.remaining_secs = 0;
                 }
             }
-            push_alert(L::Clock, format!("{lbl} done"), String::new(), None, true, true, cx);
+            push_alert_colored(L::Clock, format!("{lbl} done"), String::new(), None, AMBER, true, true, cx);
             rf_win::sound::notify();
         });
     })
     .detach();
+    cx.refresh_windows();
+}
+
+pub fn quick_timer_toggle(cx: &mut App) {
+    ensure_init(cx);
+    let st = cx.global_mut::<IslandState>();
+    if st.quick_timer.running {
+        st.quick_timer.remaining_secs = st
+            .quick_timer
+            .ends_at
+            .saturating_duration_since(Instant::now())
+            .as_millis()
+            .div_ceil(1000) as u64;
+        st.quick_timer.running = false;
+    } else if st.quick_timer.remaining_secs > 0 {
+        let rem = st.quick_timer.remaining_secs;
+        let lbl = st.quick_timer.label.clone();
+        quick_timer_start(&lbl, rem.div_ceil(60).max(1), cx);
+        return;
+    }
     cx.refresh_windows();
 }
 
@@ -435,7 +576,6 @@ pub fn stopwatch_reset(cx: &mut App) {
     }
 }
 
-/// Computes the current EasyIsland signals from live media, timer, alert, usage, and DND state.
 pub fn current_signals(cx: &App) -> IslandSignals {
     let media = cx
         .try_global::<super::sysstate::SysState>()
@@ -444,9 +584,7 @@ pub fn current_signals(cx: &App) -> IslandSignals {
     let has_media = media.is_some_and(|s| !s.title.trim().is_empty());
     let media_playing = media.is_some_and(|s| s.playing);
     let has_active_timer = active_timer_snapshot(cx).is_some();
-    let dnd_on = cx
-        .try_global::<crate::settings::Settings>()
-        .is_some_and(|s| s.dock_dnd);
+    let dnd_on = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_dnd);
     let st = cx.try_global::<IslandState>();
     let has_token_usage = cx
         .try_global::<crate::settings::Settings>()
@@ -466,90 +604,247 @@ pub fn current_signals(cx: &App) -> IslandSignals {
     }
 }
 
-/// Returns the capsule surface colors respecting `IslandStyle::Adaptive` vs `IslandStyle::ClassicBlack`.
 pub fn capsule_colors(dark: bool, style: IslandStyle) -> (Hsla, Hsla, Hsla) {
     match style {
-        IslandStyle::ClassicBlack => (
-            rgb(0x000000).into(),
-            rgba(0xFFFFFF2A).into(),
-            rgb(0xFFFFFF).into(),
-        ),
+        IslandStyle::ClassicBlack => (rgb(0x000000).into(), rgba(0xFFFFFF22).into(), rgb(0xFFFFFF).into()),
         IslandStyle::Adaptive => (
-            if dark { rgba(0x141820C8).into() } else { rgba(0xF8FAFCDA).into() },
-            if dark { rgba(0xFFFFFF28).into() } else { rgba(0x0F172A22).into() },
+            if dark { rgba(0x101319D8).into() } else { rgba(0xF8FAFCDE).into() },
+            if dark { rgba(0xFFFFFF26).into() } else { rgba(0x0F172A1E).into() },
             if dark { rgb(0xF8FAFC).into() } else { rgb(0x0F172A).into() },
         ),
     }
 }
 
-/// Renders the EasyIsland capsule inside EasyBar (`Idle`, `Compact`, `Split`, or `Transient`).
-pub fn render_bar_capsule(mon: MonId, dark: bool, accent: Hsla, cx: &App) -> AnyElement {
+fn render_waveform(bars: [f32; 5], color: Hsla, max_h: f32, bar_w: f32) -> impl IntoElement {
+    h_flex()
+        .gap(px(2.0))
+        .h(px(max_h))
+        .items_center()
+        .flex_shrink_0()
+        .children(bars.into_iter().map(move |frac| {
+            div()
+                .w(px(bar_w))
+                .h(px((max_h * frac).max(3.0)))
+                .rounded_full()
+                .bg(color)
+        }))
+}
+
+/// Renders the morphing EasyIsland capsule inside EasyBar (`Idle`, `Compact`, `Split`, `Transient`).
+pub fn render_bar_capsule(mon: MonId, dark: bool, _accent: Hsla, cx: &App) -> AnyElement {
     let style = cx
         .try_global::<crate::settings::Settings>()
         .map_or(IslandStyle::Adaptive, |s| s.dock_top_pill.island_style);
     let sig = current_signals(cx);
     let res = resolve_presentation(&sig);
-    let geom = res.form.bar_geom();
-    let (bg, border, fg) = capsule_colors(dark, style);
-    let muted = Hsla { a: 0.72, ..fg };
+    let target_geom = res.form.bar_geom();
+    let (bg, base_border, fg) = capsule_colors(dark, style);
     let st = cx.try_global::<IslandState>();
 
-    let (lead_icon, text_line, frac): (L, String, Option<f32>) = match res.form {
+    // Sample interruptible velocity-preserving springs for liquid width/height morphing.
+    let (cur_w, cur_h) = if let Some(s) = st {
+        let now_ms = now_ms_since(s.epoch);
+        let (wn, _, _) = s.width_track.sample(now_ms);
+        let (hn, _, _) = s.height_track.sample(now_ms);
+        ((wn * 320.0).clamp(64.0, 320.0), (18.0 + hn * 12.0).clamp(20.0, 28.0))
+    } else {
+        (target_geom.width, target_geom.height)
+    };
+    let cur_radius = cur_h * 0.5;
+    let phase = st.map_or(0.0, |s| s.epoch.elapsed().as_secs_f32());
+    let art_img = st.and_then(|s| s.art.as_ref()).map(|(_, img)| img.clone());
+
+    let (semantic_hex, border_col): (u32, Hsla) = match res.form {
         IslandForm::Transient => {
-            if let Some(a) = st.and_then(|s| s.active_alert.as_ref()) {
+            let hex = st.and_then(|s| s.active_alert.as_ref()).map_or(SKY, |a| a.accent_hex);
+            let tint: Hsla = rgb(hex).into();
+            (hex, Hsla { a: 0.42, ..tint })
+        }
+        _ => match res.primary {
+            IslandTab::Timer => (AMBER, if style == IslandStyle::ClassicBlack { Hsla { a: 0.30, ..rgb(AMBER).into() } } else { base_border }),
+            IslandTab::Media if sig.media_playing => (CORAL, base_border),
+            IslandTab::Usage => (0x10A37F, base_border),
+            _ => (SKY, base_border),
+        },
+    };
+    let sem: Hsla = rgb(semantic_hex).into();
+
+    let pill_content: AnyElement = match res.form {
+        IslandForm::Idle => h_flex()
+            .size_full()
+            .justify_center()
+            .items_center()
+            .gap(px(5.0))
+            .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(rgba(0xFFFFFF38)))
+            .child(div().w(px(22.0)).h(px(3.5)).rounded_full().bg(rgba(0xFFFFFF20)))
+            .into_any_element(),
+
+        IslandForm::Transient => {
+            let (icon, title, frac) = if let Some(a) = st.and_then(|s| s.active_alert.as_ref()) {
                 (a.icon, a.title.clone(), a.fraction)
             } else {
                 (L::Bell, "Alert".into(), None)
-            }
+            };
+            h_flex()
+                .size_full()
+                .px(px(9.0))
+                .gap(px(7.0))
+                .items_center()
+                .child(Icon::new(icon).size(px(13.0)).text_color(sem).flex_shrink_0())
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(11.5))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(fg)
+                        .child(title),
+                )
+                .when_some(frac, |h, f| {
+                    h.child(
+                        div()
+                            .w(px(58.0))
+                            .h(px(4.5))
+                            .rounded_full()
+                            .bg(Hsla { a: 0.22, ..fg })
+                            .overflow_hidden()
+                            .flex_shrink_0()
+                            .child(div().h_full().w(px(58.0 * f.clamp(0.0, 1.0))).rounded_full().bg(sem)),
+                    )
+                })
+                .into_any_element()
         }
+
         _ => match res.primary {
             IslandTab::Timer => {
-                if let Some((lbl, rem, _, _)) = active_timer_snapshot(cx) {
-                    (L::Clock, format!("{lbl} · {}", format_duration(rem)), None)
-                } else {
-                    (L::Clock, "Timer".into(), None)
-                }
+                let (rem, tot) = active_timer_snapshot(cx).map_or((0, 1), |(_, r, t, _)| (r, t.max(1)));
+                let pct = (rem as f32 / tot as f32).clamp(0.0, 1.0);
+                h_flex()
+                    .size_full()
+                    .px(px(8.0))
+                    .gap(px(7.0))
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .w(px(14.0))
+                            .h(px(14.0))
+                            .rounded_full()
+                            .border_2()
+                            .border_color(Hsla { a: 0.28, ..sem })
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .flex_shrink_0()
+                            .child(
+                                div()
+                                    .w(px((6.0 * pct).max(3.0)))
+                                    .h(px((6.0 * pct).max(3.0)))
+                                    .rounded_full()
+                                    .bg(sem),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(sem)
+                            .child(format_countdown_short(rem)),
+                    )
+                    .into_any_element()
             }
             IslandTab::Usage => {
                 let total = st.map_or(0, |s| s.usage.today_total);
-                let top = st
-                    .and_then(|s| s.usage.top_provider)
-                    .map_or("AI", |p| p.short_label());
-                (L::Sparkles, format!("{top} · {} tok", format_tokens(total)), None)
+                let top = st.and_then(|s| s.usage.top_provider).map_or("AI", |p| p.short_label());
+                h_flex()
+                    .size_full()
+                    .px(px(9.0))
+                    .gap(px(6.0))
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        h_flex()
+                            .gap(px(5.0))
+                            .items_center()
+                            .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(sem))
+                            .child(div().text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(top)),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(sem)
+                            .child(format_tokens(total)),
+                    )
+                    .into_any_element()
             }
             _ => {
-                if let Some(m) = cx
+                let media_s = cx
                     .try_global::<super::sysstate::SysState>()
                     .and_then(|s| s.media.as_ref())
-                    .and_then(|m| m.session.as_ref())
-                    .filter(|s| !s.title.trim().is_empty())
-                {
-                    let label = if m.artist.trim().is_empty() {
-                        m.title.clone()
+                    .and_then(|m| m.session.as_ref());
+                let playing = media_s.is_some_and(|s| s.playing);
+                let label = media_s
+                    .map(|m| m.title.clone())
+                    .unwrap_or_default();
+                let bars = waveform_bars(phase, playing);
+                h_flex()
+                    .size_full()
+                    .px(px(6.0))
+                    .gap(px(7.0))
+                    .items_center()
+                    .justify_between()
+                    .child(if let Some(im) = art_img {
+                        img(im)
+                            .w(px(16.0))
+                            .h(px(16.0))
+                            .rounded(px(4.5))
+                            .object_fit(ObjectFit::Cover)
+                            .flex_shrink_0()
+                            .into_any_element()
                     } else {
-                        format!("{} — {}", m.title, m.artist)
-                    };
-                    (if m.playing { L::Music } else { L::Pause }, label, None)
-                } else {
-                    (L::Sparkles, "EasyIsland".into(), None)
-                }
+                        div()
+                            .w(px(16.0))
+                            .h(px(16.0))
+                            .rounded(px(4.5))
+                            .bg(Hsla { a: 0.25, ..sem })
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .flex_shrink_0()
+                            .child(Icon::new(L::Music).size(px(10.0)).text_color(sem))
+                            .into_any_element()
+                    })
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(11.5))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(fg)
+                            .child(label),
+                    )
+                    .child(render_waveform(bars, sem, 12.0, 2.0))
+                    .into_any_element()
             }
         },
     };
 
-    let primary_pill = h_flex()
+    let primary_pill = div()
         .id("easyisland-capsule")
         .relative()
-        .w(px(geom.width))
-        .h(px(geom.height))
-        .px(px(10.0))
-        .gap(px(6.0))
-        .items_center()
-        .rounded(px(geom.radius))
+        .overflow_hidden()
+        .w(px(cur_w))
+        .h(px(cur_h))
+        .rounded(px(cur_radius))
         .bg(bg)
         .border_1()
-        .border_color(border)
+        .border_color(border_col)
         .cursor_pointer()
+        .hover(|s| s.opacity(0.95))
+        .active(|s| s.opacity(0.78))
         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
             cx.stop_propagation();
             toggle(mon, cx);
@@ -565,63 +860,66 @@ pub fn render_bar_capsule(mon: MonId, dark: bool, accent: Hsla, cx: &App) -> Any
                 cx.refresh_windows();
             }
         })
-        .child(Icon::new(lead_icon).size(px(12.0)).text_color(accent).flex_shrink_0())
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_size(px(11.5))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(if matches!(res.form, IslandForm::Idle) { muted } else { fg })
-                .child(text_line),
-        )
-        .when_some(frac, |h, f| {
-            h.child(
-                div()
-                    .w(px(52.0))
-                    .h(px(4.0))
-                    .rounded_full()
-                    .bg(Hsla { a: 0.22, ..fg })
-                    .overflow_hidden()
-                    .flex_shrink_0()
-                    .child(div().h_full().w(px(52.0 * f.clamp(0.0, 1.0))).rounded_full().bg(accent)),
-            )
-        });
+        .child(pill_content);
 
     if let Some(sec) = res.secondary {
-        let sec_icon = match sec {
-            IslandTab::Timer => L::Clock,
-            IslandTab::Media => L::Music,
-            IslandTab::Usage => L::Sparkles,
-            IslandTab::Alerts => L::Bell,
+        let (sec_icon, sec_hex) = match sec {
+            IslandTab::Timer => (L::Clock, AMBER),
+            IslandTab::Media => (L::Music, CORAL),
+            IslandTab::Usage => (L::Sparkles, 0x10A37F),
+            IslandTab::Alerts => (L::Bell, SKY),
         };
         h_flex()
-            .gap(px(geom.split_gap))
+            .gap(px(target_geom.split_gap))
             .items_center()
             .child(primary_pill)
             .child(
                 div()
                     .id("easyisland-split-bubble")
-                    .w(px(geom.bubble_size))
-                    .h(px(geom.bubble_size))
+                    .w(px(target_geom.bubble_size))
+                    .h(px(target_geom.bubble_size))
                     .rounded_full()
                     .bg(bg)
                     .border_1()
-                    .border_color(border)
+                    .border_color(Hsla { a: 0.34, ..rgb(sec_hex).into() })
                     .flex()
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
+                    .active(|s| s.opacity(0.72))
                     .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                         cx.stop_propagation();
                         open_tab(mon, sec, cx);
                     })
-                    .child(Icon::new(sec_icon).size(px(11.5)).text_color(accent)),
+                    .child(Icon::new(sec_icon).size(px(11.5)).text_color(rgb(sec_hex))),
             )
             .into_any_element()
     } else {
         primary_pill.into_any_element()
+    }
+}
+
+fn panel_rect_for(mon: MonId, tab: IslandTab, cx: &App) -> Option<(Rect, f32, f32, f32)> {
+    let (scale, work) = host::work_on(mon, cx)?;
+    let (pw, ph, _) = IslandForm::expanded_panel_geom_for(tab);
+    let w_px = (pw * scale).round() as i32;
+    let h_px = (ph * scale).round() as i32;
+    let x_px = work.left + (work.width() - w_px) / 2;
+    let y_px = work.top + (8.0 * scale).round() as i32;
+    Some((Rect::from_xywh(x_px, y_px, w_px.max(1), h_px.max(1)), scale, pw, ph))
+}
+
+fn resize_panel_for_tab(tab: IslandTab, cx: &mut App) {
+    let Some((mon, hwnd)) = cx.try_global::<IslandPanelHost>().map(|h| (h.mon, h.hwnd)) else {
+        return;
+    };
+    if hwnd == 0 {
+        return;
+    }
+    if let Some((rect, _, _, _)) = panel_rect_for(mon, tab, cx) {
+        host::on_message_loop(cx, move || {
+            let _ = island::place(hwnd, rect);
+        });
     }
 }
 
@@ -630,7 +928,8 @@ pub fn toggle(mon: MonId, cx: &mut App) {
     if is_open(cx) {
         dismiss(cx);
     } else {
-        let tab = cx.global::<IslandState>().active_tab;
+        let sig = current_signals(cx);
+        let tab = resolve_presentation(&IslandSignals { expanded: true, ..sig }).primary;
         open_tab(mon, tab, cx);
     }
 }
@@ -638,27 +937,21 @@ pub fn toggle(mon: MonId, cx: &mut App) {
 pub fn open_tab(mon: MonId, tab: IslandTab, cx: &mut App) {
     ensure_init(cx);
     cx.global_mut::<IslandState>().active_tab = tab;
-    if is_open(cx) {
-        cx.refresh_windows();
-        return;
-    }
     if matches!(tab, IslandTab::Usage) {
         refresh_token_usage(cx);
     }
-    let Some((scale, work)) = host::work_on(mon, cx) else {
+    if is_open(cx) {
+        resize_panel_for_tab(tab, cx);
+        cx.refresh_windows();
+        return;
+    }
+    let Some((rect, scale, pw, ph)) = panel_rect_for(mon, tab, cx) else {
         return;
     };
-    let (pw, ph, _) = IslandForm::expanded_panel_geom();
-    let w_px = (pw * scale).round() as i32;
-    let h_px = (ph * scale).round() as i32;
-    let x_px = work.left + (work.width() - w_px) / 2;
-    let y_px = work.top + (10.0 * scale).round() as i32;
-    let rect = Rect::from_xywh(x_px, y_px, w_px.max(1), h_px.max(1));
     let dark = host::is_dark(cx);
-
     let opts = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-            point(px(x_px as f32 / scale), px(y_px as f32 / scale)),
+            point(px(rect.left as f32 / scale), px(rect.top as f32 / scale)),
             size(px(pw), px(ph)),
         ))),
         display_id: cx.primary_display().map(|d| d.id()),
@@ -679,7 +972,7 @@ pub fn open_tab(mon: MonId, tab: IslandTab, cx: &mut App) {
         return;
     };
     let hwnd = handle.update(cx, |v, _, _| v.hwnd).unwrap_or(0);
-    cx.set_global(IslandPanelHost { handle, hwnd });
+    cx.set_global(IslandPanelHost { handle, mon, hwnd });
     if hwnd != 0 {
         host::on_message_loop(cx, move || {
             let _ = island::place(hwnd, rect);
@@ -735,28 +1028,49 @@ impl Render for IslandPanelView {
             .try_global::<crate::settings::Settings>()
             .map_or(IslandStyle::Adaptive, |s| s.dock_top_pill.island_style);
         let fallback = self.popup.as_ref().is_none_or(|g| g.fallback());
-        let (bg, border, fg): (Hsla, Hsla, Hsla) = match style {
-            IslandStyle::ClassicBlack => (rgb(0x000000).into(), rgba(0xFFFFFF2A).into(), rgb(0xFFFFFF).into()),
-            IslandStyle::Adaptive => (
-                glass_watch::dock_panel_fill(self.dark, fallback),
-                if self.dark { rgba(0xFFFFFF2E).into() } else { rgba(0x0F172A24).into() },
-                if self.dark { rgb(0xF8FAFC).into() } else { rgb(0x0F172A).into() },
-            ),
-        };
-        let muted = Hsla { a: 0.70, ..fg };
-        let accent: Hsla = rgb(0x0A84FF).into();
-        let chip_bg: Hsla = if self.dark || style == IslandStyle::ClassicBlack {
-            rgba(0xFFFFFF14).into()
+        let pure_black = style == IslandStyle::ClassicBlack;
+        let (bg, border, fg): (Hsla, Hsla, Hsla) = if pure_black {
+            (rgb(0x000000).into(), rgba(0xFFFFFF22).into(), rgb(0xFFFFFF).into())
         } else {
-            rgba(0x0F172A0E).into()
+            (
+                glass_watch::dock_panel_fill(self.dark, fallback),
+                if self.dark { rgba(0xFFFFFF28).into() } else { rgba(0x0F172A20).into() },
+                if self.dark { rgb(0xF8FAFC).into() } else { rgb(0x0F172A).into() },
+            )
         };
+        let muted = Hsla { a: 0.62, ..fg };
+        let chip_bg: Hsla = if self.dark || pure_black { rgba(0xFFFFFF16).into() } else { rgba(0x0F172A0E).into() };
         let active_tab = cx.try_global::<IslandState>().map_or(IslandTab::Media, |s| s.active_tab);
+        let (_, _, radius) = IslandForm::expanded_panel_geom_for(active_tab);
+        let anim_on = crate::settings::animations();
+        let tab_accent: Hsla = match active_tab {
+            IslandTab::Media => rgb(CORAL).into(),
+            IslandTab::Timer => rgb(AMBER).into(),
+            IslandTab::Usage => rgb(0x10A37F).into(),
+            IslandTab::Alerts => rgb(SKY).into(),
+        };
 
         let body: AnyElement = match active_tab {
-            IslandTab::Media => render_media_tab(fg, muted, accent, chip_bg, cx),
-            IslandTab::Timer => render_timer_tab(fg, muted, accent, chip_bg, cx),
-            IslandTab::Usage => render_usage_tab(fg, muted, accent, chip_bg, cx),
-            IslandTab::Alerts => render_alerts_tab(fg, muted, accent, chip_bg, cx),
+            IslandTab::Media => render_media_tab(fg, muted, chip_bg, cx),
+            IslandTab::Timer => render_timer_tab(fg, muted, chip_bg, cx),
+            IslandTab::Usage => render_usage_tab(fg, muted, chip_bg, cx),
+            IslandTab::Alerts => render_alerts_tab(fg, muted, chip_bg, cx),
+        };
+
+        let content = v_flex()
+            .flex_1()
+            .min_h_0()
+            .child(body);
+        let animated_body = if anim_on {
+            content
+                .with_animation(
+                    ("ei-body", active_tab as usize),
+                    Animation::new(Duration::from_millis(220)).with_easing(ease_out_quint()),
+                    |el, t| el.relative().top(px((1.0 - t) * 5.0)).opacity(0.25 + 0.75 * t),
+                )
+                .into_any_element()
+        } else {
+            content.into_any_element()
         };
 
         v_flex()
@@ -764,13 +1078,13 @@ impl Render for IslandPanelView {
             .size_full()
             .p(px(16.0))
             .gap(px(12.0))
-            .rounded(px(28.0))
+            .rounded(px(radius))
             .overflow_hidden()
             .bg(bg)
             .border_1()
-            .border_color(border)
+            .border_color(if pure_black { Hsla { a: 0.24, ..tab_accent } } else { border })
             .text_color(fg)
-            // Segmented 4-tab bar
+            // Compact concentric segmented tab strip
             .child(
                 h_flex()
                     .w_full()
@@ -778,8 +1092,8 @@ impl Render for IslandPanelView {
                     .justify_between()
                     .child(
                         h_flex()
-                            .p(px(3.0))
-                            .gap(px(3.0))
+                            .p(px(2.5))
+                            .gap(px(2.5))
                             .rounded_full()
                             .bg(chip_bg)
                             .children(IslandTab::ALL.into_iter().map(|tab| {
@@ -790,18 +1104,25 @@ impl Render for IslandPanelView {
                                     IslandTab::Usage => L::Sparkles,
                                     IslandTab::Alerts => L::Bell,
                                 };
+                                let sel_bg: Hsla = match tab {
+                                    IslandTab::Media => rgb(CORAL).into(),
+                                    IslandTab::Timer => rgb(AMBER).into(),
+                                    IslandTab::Usage => rgb(0x10A37F).into(),
+                                    IslandTab::Alerts => rgb(SKY).into(),
+                                };
                                 h_flex()
                                     .id(("ei-tab", tab as usize))
                                     .px(px(10.0))
-                                    .py(px(5.0))
-                                    .gap(px(5.0))
+                                    .py(px(4.5))
+                                    .gap(px(4.5))
                                     .items_center()
                                     .rounded_full()
-                                    .bg(if selected { accent } else { transparent_black().into() })
-                                    .text_size(px(11.5))
+                                    .bg(if selected { sel_bg } else { transparent_black().into() })
+                                    .text_size(px(11.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(if selected { gpui_kit::white() } else { muted })
                                     .cursor_pointer()
+                                    .active(|s| s.opacity(0.75))
                                     .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                                         cx.stop_propagation();
                                         if cx.has_global::<IslandState>() {
@@ -810,280 +1131,354 @@ impl Render for IslandPanelView {
                                         if matches!(tab, IslandTab::Usage) {
                                             refresh_token_usage(cx);
                                         }
+                                        resize_panel_for_tab(tab, cx);
                                         cx.refresh_windows();
                                     })
-                                    .child(Icon::new(icon).size(px(12.0)))
+                                    .child(Icon::new(icon).size(px(11.5)))
                                     .child(tab.label())
                             })),
                     )
                     .child(
                         div()
                             .id("ei-close")
-                            .w(px(28.0))
-                            .h(px(28.0))
+                            .w(px(26.0))
+                            .h(px(26.0))
                             .rounded_full()
                             .bg(chip_bg)
                             .flex()
                             .items_center()
                             .justify_center()
                             .cursor_pointer()
+                            .hover(|s| s.opacity(0.85))
+                            .active(|s| s.opacity(0.65))
                             .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                 cx.stop_propagation();
                                 cx.defer(dismiss);
                             })
-                            .child(Icon::new(L::X).size(px(13.0)).text_color(muted)),
+                            .child(Icon::new(L::X).size(px(12.5)).text_color(muted)),
                     ),
             )
-            .child(body)
+            .child(animated_body)
     }
 }
 
-fn render_media_tab(fg: Hsla, muted: Hsla, accent: Hsla, chip_bg: Hsla, cx: &App) -> AnyElement {
-    let media = cx
-        .try_global::<super::sysstate::SysState>()
-        .and_then(|s| s.media.as_ref())
-        .and_then(|m| m.session.as_ref());
-    let Some(s) = media.filter(|s| !s.title.trim().is_empty()) else {
+fn render_media_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, cx: &App) -> AnyElement {
+    let media_snap = cx.try_global::<super::sysstate::SysState>().and_then(|s| s.media.as_ref());
+    let Some(s) = media_snap.and_then(|m| m.session.as_ref()).filter(|s| !s.title.trim().is_empty()) else {
         return v_flex()
             .flex_1()
             .items_center()
             .justify_center()
             .gap(px(6.0))
             .child(Icon::new(L::Music).size(px(26.0)).text_color(muted))
-            .child(div().text_sm().text_color(muted).child("Nothing playing"))
+            .child(div().text_xs().text_color(muted).child("Nothing playing"))
             .into_any_element();
     };
     let playing = s.playing;
     let title = s.title.clone();
     let artist = if s.artist.trim().is_empty() { s.app.clone() } else { s.artist.clone() };
+    let art = cx.try_global::<IslandState>().and_then(|st| st.art.as_ref()).map(|(_, im)| im.clone());
+    let phase = cx.try_global::<IslandState>().map_or(0.0, |st| st.epoch.elapsed().as_secs_f32());
+    let coral: Hsla = rgb(CORAL).into();
+    let bars = waveform_bars(phase, playing);
+    let timeline = media_snap.and_then(|m| m.timeline);
+    let (frac, elapsed_lbl, remain_lbl) = if let Some(tl) = timeline {
+        let now = Instant::now();
+        let f = tl.fraction_at(now, playing).clamp(0.0, 1.0);
+        let dur_s = tl.duration_ms / 1000;
+        let pos_s = ((f * tl.duration_ms as f32) as u64) / 1000;
+        let rem_s = dur_s.saturating_sub(pos_s);
+        (f, format_countdown_short(pos_s), format!("-{}", format_countdown_short(rem_s)))
+    } else {
+        (0.0, "0:00".into(), "--:--".into())
+    };
+    let mon = cx.try_global::<IslandPanelHost>().map_or(MonId::HOME, |h| h.mon);
+
     v_flex()
         .flex_1()
         .justify_between()
-        .p(px(12.0))
-        .rounded(px(16.0))
-        .bg(chip_bg)
-        .child(
-            v_flex()
-                .gap(px(4.0))
-                .child(div().text_base().font_weight(FontWeight::BOLD).text_color(fg).truncate().child(title))
-                .child(div().text_xs().text_color(muted).truncate().child(artist)),
-        )
+        .gap(px(12.0))
+        // Top row: 52×52 album art + bold title / muted artist + animated coral waveform
         .child(
             h_flex()
                 .w_full()
-                .justify_center()
-                .gap(px(16.0))
+                .gap(px(12.0))
                 .items_center()
-                .child(
+                .child(if let Some(im) = art {
+                    img(im)
+                        .w(px(52.0))
+                        .h(px(52.0))
+                        .rounded(px(12.0))
+                        .object_fit(ObjectFit::Cover)
+                        .flex_shrink_0()
+                        .into_any_element()
+                } else {
                     div()
-                        .id("ei-media-prev")
-                        .w(px(38.0))
-                        .h(px(38.0))
-                        .rounded_full()
-                        .bg(chip_bg)
+                        .w(px(52.0))
+                        .h(px(52.0))
+                        .rounded(px(12.0))
+                        .bg(Hsla { a: 0.22, ..coral })
                         .flex()
                         .items_center()
                         .justify_center()
-                        .cursor_pointer()
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| super::sysstate::media_transport(Transport::Previous, cx))
-                        .child(Icon::new(L::SkipBack).size(px(16.0)).text_color(fg)),
+                        .flex_shrink_0()
+                        .child(Icon::new(L::Music).size(px(22.0)).text_color(coral))
+                        .into_any_element()
+                })
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(2.0))
+                        .child(div().text_sm().font_weight(FontWeight::BOLD).text_color(fg).truncate().child(title))
+                        .child(div().text_xs().text_color(muted).truncate().child(artist)),
+                )
+                .child(render_waveform(bars, coral, 20.0, 2.8)),
+        )
+        // Middle row: horizontal progress bar + tabular elapsed/remaining timestamps
+        .child(
+            h_flex()
+                .w_full()
+                .gap(px(8.0))
+                .items_center()
+                .child(div().text_size(px(10.5)).font_weight(FontWeight::MEDIUM).text_color(muted).child(elapsed_lbl))
+                .child(
+                    div()
+                        .flex_1()
+                        .h(px(5.0))
+                        .rounded_full()
+                        .bg(chip_bg)
+                        .overflow_hidden()
+                        .child(div().h_full().w(relative(frac)).rounded_full().bg(Hsla { a: 0.85, ..fg })),
+                )
+                .child(div().text_size(px(10.5)).font_weight(FontWeight::MEDIUM).text_color(muted).child(remain_lbl)),
+        )
+        // Bottom row: centered crisp transport buttons + audio output icon anchored right
+        .child(
+            h_flex()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .child(div().w(px(30.0)))
+                .child(
+                    h_flex()
+                        .gap(px(24.0))
+                        .items_center()
+                        .child(
+                            div()
+                                .id("ei-media-prev")
+                                .w(px(34.0))
+                                .h(px(34.0))
+                                .rounded_full()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .active(|s| s.opacity(0.60))
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| super::sysstate::media_transport(Transport::Previous, cx))
+                                .child(Icon::new(L::SkipBack).size(px(20.0)).text_color(fg)),
+                        )
+                        .child(
+                            div()
+                                .id("ei-media-play")
+                                .w(px(40.0))
+                                .h(px(40.0))
+                                .rounded_full()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .active(|s| s.opacity(0.60))
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| super::sysstate::media_transport(Transport::PlayPause, cx))
+                                .child(Icon::new(if playing { L::Pause } else { L::Play }).size(px(24.0)).text_color(fg)),
+                        )
+                        .child(
+                            div()
+                                .id("ei-media-next")
+                                .w(px(34.0))
+                                .h(px(34.0))
+                                .rounded_full()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .active(|s| s.opacity(0.60))
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| super::sysstate::media_transport(Transport::Next, cx))
+                                .child(Icon::new(L::SkipForward).size(px(20.0)).text_color(fg)),
+                        ),
                 )
                 .child(
                     div()
-                        .id("ei-media-play")
-                        .w(px(46.0))
-                        .h(px(46.0))
+                        .id("ei-media-output")
+                        .w(px(30.0))
+                        .h(px(30.0))
                         .rounded_full()
-                        .bg(accent)
                         .flex()
                         .items_center()
                         .justify_center()
                         .cursor_pointer()
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| super::sysstate::media_transport(Transport::PlayPause, cx))
-                        .child(Icon::new(if playing { L::Pause } else { L::Play }).size(px(19.0)).text_color(gpui_kit::white())),
-                )
-                .child(
-                    div()
-                        .id("ei-media-next")
-                        .w(px(38.0))
-                        .h(px(38.0))
-                        .rounded_full()
-                        .bg(chip_bg)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| super::sysstate::media_transport(Transport::Next, cx))
-                        .child(Icon::new(L::SkipForward).size(px(16.0)).text_color(fg)),
+                        .hover(|s| s.bg(chip_bg))
+                        .active(|s| s.opacity(0.65))
+                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                            cx.stop_propagation();
+                            super::audio_panel::toggle(mon, cx);
+                        })
+                        .child(Icon::new(L::Volume2).size(px(15.0)).text_color(muted)),
                 ),
         )
         .into_any_element()
 }
 
-fn render_timer_tab(fg: Hsla, muted: Hsla, accent: Hsla, chip_bg: Hsla, cx: &App) -> AnyElement {
+fn render_timer_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, cx: &App) -> AnyElement {
     let (focus_rem, _focus_tot, focus_run) = super::cal_view::focus_state();
-    let sw_secs = cx.try_global::<IslandState>().map_or(0, |s| s.stopwatch.elapsed_secs());
-    let sw_run = cx.try_global::<IslandState>().is_some_and(|s| s.stopwatch.running);
     let qt = cx.try_global::<IslandState>().map(|s| s.quick_timer.clone()).unwrap_or_default();
     let qt_rem = if qt.running {
         qt.ends_at.saturating_duration_since(Instant::now()).as_millis().div_ceil(1000) as u64
     } else {
         qt.remaining_secs
     };
+    let sw_secs = cx.try_global::<IslandState>().map_or(0, |s| s.stopwatch.elapsed_secs());
+    let sw_run = cx.try_global::<IslandState>().is_some_and(|s| s.stopwatch.running);
+    let amber: Hsla = rgb(AMBER).into();
+    let amber_circle: Hsla = rgba(AMBER_BG).into();
+
+    // Primary hero readout prioritizes whichever timer is live.
+    let (hero_label, hero_secs, hero_running, is_qt): (String, u64, bool, bool) = if qt.running {
+        (qt.label.clone(), qt_rem, true, true)
+    } else if focus_run {
+        ("Focus".into(), focus_rem, true, false)
+    } else if sw_run {
+        ("Stopwatch".into(), sw_secs, true, false)
+    } else {
+        ("Timer".into(), focus_rem, false, false)
+    };
 
     v_flex()
         .flex_1()
+        .justify_between()
         .gap(px(10.0))
-        // Focus / Pomodoro timer
+        // Authentic Apple Expanded Timer row: circular Pause/Play + Cancel left, label + large amber digits right
         .child(
             h_flex()
-                .p(px(12.0))
-                .rounded(px(14.0))
-                .bg(chip_bg)
+                .w_full()
                 .items_center()
                 .justify_between()
                 .child(
-                    v_flex()
-                        .gap(px(2.0))
-                        .child(div().text_xs().text_color(muted).child("Focus Timer"))
-                        .child(div().text_lg().font_weight(FontWeight::BOLD).text_color(fg).child(format_duration(focus_rem))),
-                )
-                .child(
                     h_flex()
-                        .gap(px(6.0))
-                        .child(
-                            div()
-                                .id("ei-focus-toggle")
-                                .px(px(12.0))
-                                .py(px(5.0))
-                                .rounded_full()
-                                .bg(accent)
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(gpui_kit::white())
-                                .cursor_pointer()
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                    super::cal_view::focus_toggle(cx);
-                                    cx.refresh_windows();
-                                })
-                                .child(if focus_run { "Pause" } else { "Start" }),
-                        )
-                        .child(
-                            div()
-                                .id("ei-focus-reset")
-                                .px(px(10.0))
-                                .py(px(5.0))
-                                .rounded_full()
-                                .bg(chip_bg)
-                                .text_xs()
-                                .text_color(muted)
-                                .cursor_pointer()
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                    super::cal_view::focus_reset();
-                                    cx.refresh_windows();
-                                })
-                                .child("Reset"),
-                        ),
-                ),
-        )
-        // Quick countdown presets
-        .child(
-            v_flex()
-                .p(px(12.0))
-                .rounded(px(14.0))
-                .bg(chip_bg)
-                .gap(px(8.0))
-                .child(
-                    h_flex()
-                        .justify_between()
+                        .gap(px(10.0))
                         .items_center()
-                        .child(div().text_xs().text_color(muted).child("Quick Countdown"))
-                        .child(div().text_sm().font_weight(FontWeight::BOLD).text_color(fg).child(format_duration(qt_rem))),
-                )
-                .child(
-                    h_flex()
-                        .gap(px(6.0))
-                        .children([1u64, 5, 15, 25].into_iter().map(|m| {
-                            div()
-                                .id(("ei-qt", m as usize))
-                                .px(px(10.0))
-                                .py(px(4.0))
-                                .rounded_full()
-                                .bg(Hsla { a: 0.16, ..accent })
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(accent)
-                                .cursor_pointer()
-                                .on_mouse_down(MouseButton::Left, move |_, _, cx| quick_timer_start(&format!("{m}m"), m, cx))
-                                .child(format!("{m}m"))
-                        }))
                         .child(
                             div()
-                                .id("ei-qt-reset")
-                                .px(px(10.0))
-                                .py(px(4.0))
+                                .id("ei-timer-hero-toggle")
+                                .w(px(48.0))
+                                .h(px(48.0))
                                 .rounded_full()
-                                .bg(chip_bg)
-                                .text_xs()
-                                .text_color(muted)
+                                .bg(amber_circle)
+                                .flex()
+                                .items_center()
+                                .justify_center()
                                 .cursor_pointer()
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| quick_timer_reset(cx))
-                                .child("Stop"),
-                        ),
-                ),
-        )
-        // Stopwatch
-        .child(
-            h_flex()
-                .p(px(12.0))
-                .rounded(px(14.0))
-                .bg(chip_bg)
-                .items_center()
-                .justify_between()
-                .child(
-                    v_flex()
-                        .gap(px(2.0))
-                        .child(div().text_xs().text_color(muted).child("Stopwatch"))
-                        .child(div().text_lg().font_weight(FontWeight::BOLD).text_color(fg).child(format_duration(sw_secs))),
-                )
-                .child(
-                    h_flex()
-                        .gap(px(6.0))
-                        .child(
-                            div()
-                                .id("ei-sw-toggle")
-                                .px(px(12.0))
-                                .py(px(5.0))
-                                .rounded_full()
-                                .bg(accent)
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(gpui_kit::white())
-                                .cursor_pointer()
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| stopwatch_toggle(cx))
-                                .child(if sw_run { "Pause" } else { "Start" }),
+                                .active(|s| s.opacity(0.72))
+                                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                    if is_qt {
+                                        quick_timer_toggle(cx);
+                                    } else if sw_run {
+                                        stopwatch_toggle(cx);
+                                    } else {
+                                        super::cal_view::focus_toggle(cx);
+                                        cx.refresh_windows();
+                                    }
+                                })
+                                .child(Icon::new(if hero_running { L::Pause } else { L::Play }).size(px(20.0)).text_color(amber)),
                         )
                         .child(
                             div()
-                                .id("ei-sw-reset")
-                                .px(px(10.0))
-                                .py(px(5.0))
+                                .id("ei-timer-hero-reset")
+                                .w(px(48.0))
+                                .h(px(48.0))
                                 .rounded_full()
                                 .bg(chip_bg)
-                                .text_xs()
-                                .text_color(muted)
+                                .flex()
+                                .items_center()
+                                .justify_center()
                                 .cursor_pointer()
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| stopwatch_reset(cx))
-                                .child("Reset"),
+                                .active(|s| s.opacity(0.72))
+                                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                    if is_qt {
+                                        quick_timer_reset(cx);
+                                    } else if sw_run {
+                                        stopwatch_reset(cx);
+                                    } else {
+                                        super::cal_view::focus_reset();
+                                        cx.refresh_windows();
+                                    }
+                                })
+                                .child(Icon::new(L::X).size(px(20.0)).text_color(fg)),
                         ),
+                )
+                .child(
+                    h_flex()
+                        .gap(px(8.0))
+                        .items_end()
+                        .child(div().pb(px(5.0)).text_xs().font_weight(FontWeight::MEDIUM).text_color(amber).child(hero_label))
+                        .child(
+                            div()
+                                .text_size(px(36.0))
+                                .line_height(px(38.0))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(amber)
+                                .child(format_countdown_short(hero_secs)),
+                        ),
+                ),
+        )
+        // Compact quick countdown presets + stopwatch strip
+        .child(
+            h_flex()
+                .w_full()
+                .gap(px(6.0))
+                .items_center()
+                .justify_between()
+                .children([1u64, 5, 15, 25].into_iter().map(|m| {
+                    div()
+                        .id(("ei-qt", m as usize))
+                        .px(px(11.0))
+                        .py(px(5.0))
+                        .rounded_full()
+                        .bg(chip_bg)
+                        .text_size(px(11.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(fg)
+                        .cursor_pointer()
+                        .active(|s| s.opacity(0.72))
+                        .on_mouse_down(MouseButton::Left, move |_, _, cx| quick_timer_start(&format!("{m}m"), m, cx))
+                        .child(format!("{m}m"))
+                }))
+                .child(
+                    h_flex()
+                        .id("ei-sw-pill")
+                        .px(px(10.0))
+                        .py(px(5.0))
+                        .gap(px(5.0))
+                        .items_center()
+                        .rounded_full()
+                        .bg(if sw_run { amber_circle } else { chip_bg })
+                        .text_size(px(11.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(if sw_run { amber } else { muted })
+                        .cursor_pointer()
+                        .active(|s| s.opacity(0.72))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| stopwatch_toggle(cx))
+                        .child(Icon::new(L::Clock).size(px(11.0)))
+                        .child(format_duration(sw_secs)),
                 ),
         )
         .into_any_element()
 }
 
-fn render_usage_tab(fg: Hsla, muted: Hsla, accent: Hsla, chip_bg: Hsla, cx: &App) -> AnyElement {
+fn render_usage_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, cx: &App) -> AnyElement {
     let sum = cx.try_global::<IslandState>().map(|s| s.usage.clone()).unwrap_or_default();
     let refreshing = cx.try_global::<IslandState>().is_some_and(|s| s.usage_refreshing);
+    let emerald: Hsla = rgb(0x10A37F).into();
 
     v_flex()
         .id("ei-usage-scroll")
@@ -1093,34 +1488,35 @@ fn render_usage_tab(fg: Hsla, muted: Hsla, accent: Hsla, chip_bg: Hsla, cx: &App
         .gap(px(8.0))
         .child(
             h_flex()
-                .p(px(10.0))
-                .rounded(px(12.0))
+                .p(px(12.0))
+                .rounded(px(16.0))
                 .bg(chip_bg)
                 .items_center()
                 .justify_between()
                 .child(
                     v_flex()
-                        .gap(px(1.0))
-                        .child(div().text_xs().text_color(muted).child("Today · 7-Day Total"))
+                        .gap(px(2.0))
+                        .child(div().text_size(px(11.0)).text_color(muted).child(format!("Today · {} active apps", sum.active_app_count)))
                         .child(
-                            div()
-                                .text_base()
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(fg)
-                                .child(format!("{}  ·  {} tok", format_tokens(sum.today_total), format_tokens(sum.week_total))),
+                            h_flex()
+                                .gap(px(8.0))
+                                .items_end()
+                                .child(div().text_lg().font_weight(FontWeight::BOLD).text_color(fg).child(format!("{} tok", format_tokens(sum.today_total))))
+                                .child(div().pb(px(2.0)).text_xs().text_color(muted).child(format!("{} / 7d", format_tokens(sum.week_total)))),
                         ),
                 )
                 .child(
                     div()
                         .id("ei-usage-refresh")
-                        .px(px(10.0))
-                        .py(px(4.0))
+                        .px(px(11.0))
+                        .py(px(5.0))
                         .rounded_full()
-                        .bg(Hsla { a: 0.16, ..accent })
-                        .text_xs()
+                        .bg(Hsla { a: 0.18, ..emerald })
+                        .text_size(px(11.0))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(accent)
+                        .text_color(emerald)
                         .cursor_pointer()
+                        .active(|s| s.opacity(0.72))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| refresh_token_usage(cx))
                         .child(if refreshing { "Syncing…" } else { "Refresh" }),
                 ),
@@ -1129,39 +1525,58 @@ fn render_usage_tab(fg: Hsla, muted: Hsla, accent: Hsla, chip_bg: Hsla, cx: &App
             v.child(
                 div()
                     .p(px(14.0))
-                    .rounded(px(12.0))
+                    .rounded(px(14.0))
                     .bg(chip_bg)
                     .text_xs()
                     .text_color(muted)
-                    .child("No AI usage accounts found yet. Local logs (Claude Code, Codex CLI) and %LOCALAPPDATA%\\EasyShell\\token_usage_hook.jsonl are auto-detected."),
+                    .child("Auto-detects Claude Code, Codex CLI, Gemini CLI logs and %LOCALAPPDATA%\\EasyShell\\token_usage_hook.jsonl for multi-account tracking."),
             )
         })
         .children(sum.accounts.into_iter().enumerate().map(|(i, acc)| {
+            let dot_hex = provider_accent(acc.provider);
+            let dot: Hsla = rgb(dot_hex).into();
             let pct = acc.budget_fraction().unwrap_or(0.0).clamp(0.0, 1.0);
-            let bar_color: Hsla = if pct > 0.9 { rgb(0xF87171).into() } else if pct > 0.7 { rgb(0xFBBF24).into() } else { accent };
+            let bar_col: Hsla = if pct > 0.9 { rgb(CORAL).into() } else if pct > 0.7 { rgb(AMBER).into() } else { dot };
             v_flex()
                 .id(("ei-acc", i))
                 .p(px(10.0))
                 .gap(px(5.0))
-                .rounded(px(12.0))
+                .rounded(px(14.0))
                 .bg(chip_bg)
                 .child(
                     h_flex()
                         .justify_between()
                         .items_center()
                         .child(
-                            div()
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(fg)
-                                .child(format!("{} · {}", acc.provider.display_name(), acc.label)),
+                            h_flex()
+                                .gap(px(7.0))
+                                .items_center()
+                                .child(div().w(px(8.0)).h(px(8.0)).rounded_full().bg(dot))
+                                .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(fg).child(acc.provider.display_name()))
+                                .child(
+                                    div()
+                                        .px(px(6.0))
+                                        .py(px(1.0))
+                                        .rounded_full()
+                                        .bg(Hsla { a: 0.16, ..dot })
+                                        .text_size(px(10.0))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(dot)
+                                        .child(acc.label),
+                                ),
                         )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(muted)
-                                .child(format!("{} today", format_tokens(acc.today_tokens))),
-                        ),
+                        .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(fg).child(format_tokens(acc.today_tokens))),
+                )
+                .child(
+                    div()
+                        .text_size(px(10.5))
+                        .text_color(muted)
+                        .child(format!(
+                            "In {}  ·  Out {}  ·  Cache {}",
+                            format_tokens(acc.input_tokens),
+                            format_tokens(acc.output_tokens),
+                            format_tokens(acc.cache_tokens),
+                        )),
                 )
                 .when(acc.daily_budget_tokens.is_some(), |col| {
                     col.child(
@@ -1171,14 +1586,14 @@ fn render_usage_tab(fg: Hsla, muted: Hsla, accent: Hsla, chip_bg: Hsla, cx: &App
                             .rounded_full()
                             .bg(Hsla { a: 0.16, ..fg })
                             .overflow_hidden()
-                            .child(div().h_full().w(relative(pct)).rounded_full().bg(bar_color)),
+                            .child(div().h_full().w(relative(pct)).rounded_full().bg(bar_col)),
                     )
                 })
         }))
         .into_any_element()
 }
 
-fn render_alerts_tab(fg: Hsla, muted: Hsla, accent: Hsla, chip_bg: Hsla, cx: &App) -> AnyElement {
+fn render_alerts_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, cx: &App) -> AnyElement {
     let alerts: Vec<IslandAlertItem> = cx
         .try_global::<IslandState>()
         .map(|s| s.recent_alerts.iter().cloned().collect())
@@ -1193,7 +1608,9 @@ fn render_alerts_tab(fg: Hsla, muted: Hsla, accent: Hsla, chip_bg: Hsla, cx: &Ap
         .when(!alerts.is_empty(), |v| {
             v.child(
                 h_flex()
-                    .justify_end()
+                    .justify_between()
+                    .items_center()
+                    .child(div().text_size(px(11.0)).text_color(muted).child(format!("{} recent", alerts.len())))
                     .child(
                         div()
                             .id("ei-alerts-clear")
@@ -1201,9 +1618,11 @@ fn render_alerts_tab(fg: Hsla, muted: Hsla, accent: Hsla, chip_bg: Hsla, cx: &Ap
                             .py(px(3.0))
                             .rounded_full()
                             .bg(chip_bg)
-                            .text_xs()
+                            .text_size(px(11.0))
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(muted)
                             .cursor_pointer()
+                            .active(|s| s.opacity(0.72))
                             .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                 if cx.has_global::<IslandState>() {
                                     let s = cx.global_mut::<IslandState>();
@@ -1222,21 +1641,33 @@ fn render_alerts_tab(fg: Hsla, muted: Hsla, accent: Hsla, chip_bg: Hsla, cx: &Ap
                     .flex_1()
                     .items_center()
                     .justify_center()
-                    .py(px(40.0))
+                    .py(px(36.0))
                     .gap(px(6.0))
                     .child(Icon::new(L::Bell).size(px(24.0)).text_color(muted))
                     .child(div().text_xs().text_color(muted).child("No recent alerts or notifications")),
             )
         })
         .children(alerts.into_iter().map(|a| {
+            let tint: Hsla = rgb(a.accent_hex).into();
             h_flex()
                 .id(("ei-alert", a.id as usize))
                 .p(px(9.0))
-                .gap(px(8.0))
+                .gap(px(9.0))
                 .items_center()
-                .rounded(px(11.0))
+                .rounded(px(13.0))
                 .bg(chip_bg)
-                .child(Icon::new(a.icon).size(px(14.0)).text_color(accent).flex_shrink_0())
+                .child(
+                    div()
+                        .w(px(28.0))
+                        .h(px(28.0))
+                        .rounded_full()
+                        .bg(Hsla { a: 0.18, ..tint })
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .flex_shrink_0()
+                        .child(Icon::new(a.icon).size(px(13.5)).text_color(tint)),
+                )
                 .child(
                     v_flex()
                         .flex_1()

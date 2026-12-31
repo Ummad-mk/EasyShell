@@ -103,28 +103,66 @@ impl IslandForm {
     /// Logical bar-capsule dimensions aligned with Apple Dynamic Island proportions.
     pub const fn bar_geom(self) -> IslandGeom {
         match self {
-            Self::Idle => IslandGeom { width: 126.0, height: 22.0, radius: 11.0, split_gap: 0.0, bubble_size: 0.0 },
-            Self::Compact => IslandGeom { width: 244.0, height: 24.0, radius: 12.0, split_gap: 0.0, bubble_size: 0.0 },
-            Self::Split => IslandGeom { width: 214.0, height: 24.0, radius: 12.0, split_gap: 8.0, bubble_size: 24.0 },
-            Self::Transient => IslandGeom { width: 312.0, height: 26.0, radius: 13.0, split_gap: 0.0, bubble_size: 0.0 },
-            Self::Expanded => IslandGeom { width: 244.0, height: 24.0, radius: 12.0, split_gap: 0.0, bubble_size: 0.0 },
+            Self::Idle => IslandGeom { width: 68.0, height: 20.0, radius: 10.0, split_gap: 0.0, bubble_size: 0.0 },
+            Self::Compact => IslandGeom { width: 218.0, height: 24.0, radius: 12.0, split_gap: 0.0, bubble_size: 0.0 },
+            Self::Split => IslandGeom { width: 190.0, height: 24.0, radius: 12.0, split_gap: 8.0, bubble_size: 24.0 },
+            Self::Transient => IslandGeom { width: 304.0, height: 26.0, radius: 13.0, split_gap: 0.0, bubble_size: 0.0 },
+            Self::Expanded => IslandGeom { width: 218.0, height: 24.0, radius: 12.0, split_gap: 0.0, bubble_size: 0.0 },
         }
     }
 
-    /// Expanded floating panel dimensions `(width, height, radius)` (matching continuous squircle ratios).
+    /// Expanded floating panel dimensions `(width, height, radius)` tailored per tab
+    /// so Media & Timer feel tight and horizontal like Apple's Dynamic Island.
+    pub const fn expanded_panel_geom_for(tab: IslandTab) -> (f32, f32, f32) {
+        match tab {
+            IslandTab::Media => (408.0, 214.0, 30.0),
+            IslandTab::Timer => (408.0, 186.0, 30.0),
+            IslandTab::Usage => (408.0, 308.0, 28.0),
+            IslandTab::Alerts => (408.0, 294.0, 28.0),
+        }
+    }
+
+    /// Default expanded floating panel dimensions `(width, height, radius)`.
     pub const fn expanded_panel_geom() -> (f32, f32, f32) {
-        (408.0, 356.0, 28.0)
+        Self::expanded_panel_geom_for(IslandTab::Media)
     }
 
-    /// Spring morph config `(duration_ms, damping_ratio)` tuned to Apple HIG Dynamic Island springs.
-    pub const fn spring_timing(self) -> (u64, f32) {
+    /// Critically damped Apple HIG spring config `(response_ms, bounce)`.
+    pub const fn spring_params(self) -> (f32, f32) {
         match self {
-            Self::Idle => (280, 0.86),
-            Self::Compact => (300, 0.78),
-            Self::Split => (320, 0.76),
-            Self::Transient => (260, 0.70),
-            Self::Expanded => (400, 0.68),
+            Self::Idle => (300.0, 0.0),
+            Self::Compact => (320.0, 0.0),
+            Self::Split => (340.0, 0.06),
+            Self::Transient => (260.0, 0.08),
+            Self::Expanded => (360.0, 0.05),
         }
+    }
+}
+
+/// Computes normalized bar heights (`0.22..=1.0`) for the 5-bar Dynamic Island audio waveform.
+pub fn waveform_bars(phase_secs: f32, playing: bool) -> [f32; 5] {
+    if !playing {
+        return [0.22, 0.22, 0.22, 0.22, 0.22];
+    }
+    let freqs = [5.1_f32, 7.3, 6.2, 8.1, 5.7];
+    let offsets = [0.0_f32, 1.1, 2.3, 3.7, 4.9];
+    let mut out = [0.22_f32; 5];
+    for i in 0..5 {
+        let wave = ((phase_secs * freqs[i] + offsets[i]).sin() * 0.5 + 0.5).clamp(0.0, 1.0);
+        out[i] = 0.24 + wave * 0.76;
+    }
+    out
+}
+
+/// Short iOS-style countdown formatting (`4:49`, `0:08`, `1:02:03`) without unnecessary leading zero.
+pub fn format_countdown_short(secs: u64) -> String {
+    let h = secs / 3600;
+    let m = (secs % 3600) / 60;
+    let s = secs % 60;
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m}:{s:02}")
     }
 }
 
@@ -324,5 +362,10 @@ mod tests {
         assert_eq!(format_tokens(450), "450");
         assert_eq!(format_tokens(12_450), "12.4K");
         assert_eq!(format_tokens(2_350_000), "2.4M");
+        assert_eq!(format_countdown_short(289), "4:49");
+        assert_eq!(format_countdown_short(8), "0:08");
+        assert_eq!(waveform_bars(1.0, false), [0.22; 5]);
+        assert!(waveform_bars(1.0, true).iter().all(|&h| (0.24..=1.0).contains(&h)));
+        assert!(IslandForm::expanded_panel_geom_for(IslandTab::Timer).1 < IslandForm::expanded_panel_geom_for(IslandTab::Usage).1);
     }
 }

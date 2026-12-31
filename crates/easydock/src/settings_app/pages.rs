@@ -454,6 +454,115 @@ pub(super) fn rows() -> Vec<Row> {
         row(C::BarAndDock, "sa-next-event", L::Calendar, t!("Çubukta sıradaki toplantı"), t!("Bir saat içinde başlayan etkinlik tarihin yerinde görünür"), Switch(|s| s.dock_bar_next_event, |st, v| st.dock_bar_next_event = v)),
         row(C::BarAndDock, "sa-show-desk", L::Monitor, t!("Masaüstünü göster şeridi"), t!("Çubuğun ucunda tıklama alanı"), Switch(|s| s.dock_show_desktop, |st, v| st.dock_show_desktop = v)),
         row(C::BarAndDock, "sa-island-h", L::Sparkles, "EasyIsland (Dynamic Island)", "", Heading),
+        row(C::BarAndDock, "sa-island-preview", L::Eye, "EasyIsland preview", "Idle, compact media, split, and timer form factors", Block(|c, _| {
+            let pure = c.s.dock_top_pill.island_style == rf_win::island_model::IslandStyle::ClassicBlack;
+            let (bg, border, fg): (Hsla, Hsla, Hsla) = if pure {
+                (rgb(0x000000).into(), rgba(0xFFFFFF28).into(), rgb(0xFFFFFF).into())
+            } else {
+                (c.p.card_bg, c.p.border, c.p.text)
+            };
+            let coral: Hsla = rgb(0xFF453A).into();
+            let amber: Hsla = rgb(0xFF9F0A).into();
+            h_flex()
+                .w_full()
+                .p_3()
+                .gap_3()
+                .items_center()
+                .justify_center()
+                .flex_wrap()
+                .rounded(px(12.))
+                .bg(c.p.content_bg)
+                .border_1()
+                .border_color(c.p.border)
+                // Idle
+                .child(
+                    h_flex()
+                        .w(px(64.))
+                        .h(px(22.))
+                        .rounded_full()
+                        .bg(bg)
+                        .border_1()
+                        .border_color(border)
+                        .items_center()
+                        .justify_center()
+                        .gap(px(4.))
+                        .child(div().w(px(5.)).h(px(5.)).rounded_full().bg(Hsla { a: 0.35, ..fg }))
+                        .child(div().w(px(20.)).h(px(3.)).rounded_full().bg(Hsla { a: 0.22, ..fg })),
+                )
+                // Compact Media
+                .child(
+                    h_flex()
+                        .w(px(164.))
+                        .h(px(26.))
+                        .px(px(7.))
+                        .gap(px(6.))
+                        .rounded_full()
+                        .bg(bg)
+                        .border_1()
+                        .border_color(border)
+                        .items_center()
+                        .justify_between()
+                        .child(div().w(px(14.)).h(px(14.)).rounded(px(4.)).bg(Hsla { a: 0.30, ..coral }).flex().items_center().justify_center().child(Icon::new(L::Music).size(px(9.)).text_color(coral)))
+                        .child(div().flex_1().truncate().text_size(px(10.5)).font_weight(FontWeight::MEDIUM).text_color(fg).child("Now Playing"))
+                        .child(
+                            h_flex().gap(px(1.5)).items_center()
+                                .child(div().w(px(2.)).h(px(6.)).rounded_full().bg(coral))
+                                .child(div().w(px(2.)).h(px(11.)).rounded_full().bg(coral))
+                                .child(div().w(px(2.)).h(px(7.)).rounded_full().bg(coral))
+                                .child(div().w(px(2.)).h(px(9.)).rounded_full().bg(coral)),
+                        ),
+                )
+                // Split (Media + detached Timer bubble)
+                .child(
+                    h_flex()
+                        .gap(px(6.))
+                        .items_center()
+                        .child(
+                            h_flex()
+                                .w(px(88.))
+                                .h(px(26.))
+                                .px(px(7.))
+                                .gap(px(5.))
+                                .rounded_full()
+                                .bg(bg)
+                                .border_1()
+                                .border_color(border)
+                                .items_center()
+                                .child(div().w(px(12.)).h(px(12.)).rounded(px(3.)).bg(Hsla { a: 0.30, ..coral }))
+                                .child(div().text_size(px(10.5)).font_weight(FontWeight::MEDIUM).text_color(fg).child("Split")),
+                        )
+                        .child(
+                            div()
+                                .w(px(26.))
+                                .h(px(26.))
+                                .rounded_full()
+                                .bg(bg)
+                                .border_1()
+                                .border_color(Hsla { a: 0.40, ..amber })
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(Icon::new(L::Clock).size(px(11.)).text_color(amber)),
+                        ),
+                )
+                // Compact Timer
+                .child(
+                    h_flex()
+                        .w(px(86.))
+                        .h(px(26.))
+                        .px(px(8.))
+                        .gap(px(6.))
+                        .rounded_full()
+                        .bg(bg)
+                        .border_1()
+                        .border_color(if pure { Hsla { a: 0.36, ..amber } } else { border })
+                        .items_center()
+                        .justify_between()
+                        .child(div().w(px(12.)).h(px(12.)).rounded_full().border_2().border_color(amber))
+                        .child(div().text_size(px(11.)).font_weight(FontWeight::SEMIBOLD).text_color(amber).child("4:49")),
+                )
+                .into_any_element()
+        })),
         row(C::BarAndDock, "sa-island-style", L::Palette, "Island style", "Adaptive matches your EasyShell theme; Classic Black is pure iOS black", Control(|c, _| dropdown(
             "sa-island-style",
             c.p,
