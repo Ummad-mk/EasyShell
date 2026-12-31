@@ -347,13 +347,15 @@ impl ClipStore {
         }
         let json = serde_json::to_vec_pretty(self)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+        let sealed = crate::vault::protect(&json);
         let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, json)?;
+        std::fs::write(&tmp, sealed)?;
         std::fs::rename(&tmp, path)
     }
 
     pub fn load_from_path(path: &Path) -> std::io::Result<Self> {
-        let bytes = std::fs::read(path)?;
+        let raw = std::fs::read(path)?;
+        let bytes = crate::vault::unprotect(&raw)?;
         serde_json::from_slice(&bytes)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
     }
