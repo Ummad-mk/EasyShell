@@ -501,8 +501,9 @@ impl WidgetView {
     }
 
     fn new(id: MacWidgetId, hwnd: isize, size: (f32, f32), dark: bool, cx: &mut Context<Self>) -> Self {
-        let popup = (hwnd != 0).then(|| PopupGlass::start_dock_panel(hwnd, dark));
-        let glass_watch = (hwnd != 0).then(|| glass_watch::watch(cx, |this: &mut Self| this.popup.as_mut()));
+        let allow_glass = hwnd != 0 && !rf_win::power_lifecycle::is_energy_saver();
+        let popup = allow_glass.then(|| PopupGlass::start_dock_panel(hwnd, dark));
+        let glass_watch = allow_glass.then(|| glass_watch::watch(cx, |this: &mut Self| this.popup.as_mut()));
         Self { id, hwnd, size, drag: None, popup, _glass_watch: glass_watch, removing: None }
     }
 
@@ -609,7 +610,7 @@ impl WidgetView {
                         let dark = host::is_dark(cx);
                         let _ = this.update(cx, |v, cx| {
                             v.drag = None;
-                            if v.hwnd != 0 {
+                            if v.hwnd != 0 && !rf_win::power_lifecycle::is_energy_saver() {
                                 v.popup = Some(PopupGlass::start_dock_panel(v.hwnd, dark));
                                 v._glass_watch = Some(glass_watch::watch(cx, |this: &mut Self| this.popup.as_mut()));
                             }
