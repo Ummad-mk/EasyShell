@@ -85,6 +85,7 @@ mod jump_source;
 mod left;
 pub(crate) mod look;
 mod middle;
+pub(crate) mod motion;
 mod notif_model;
 mod notif_state;
 mod notif_view;
