@@ -1,7 +1,9 @@
 //! rf-core: platform-independent model for rustyfiles (entries, sorting, filtering, navigation).
 
 pub mod ical;
+pub mod alt_calendars;
 pub mod clip_utils;
+pub mod lyrics;
 pub mod addrcmd;
 pub mod entry;
 pub mod format;
