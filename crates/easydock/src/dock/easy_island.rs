@@ -32,7 +32,7 @@ use rf_win::island_model::{
 use rf_win::system_osd_watch::{self, HardwareOsdState, SystemOsdEvent};
 use rf_win::sysstatus::media::{self, Transport};
 use rf_win::token_usage::{self, ProviderKind, UsageSummary};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE, VK_LBUTTON, VK_RBUTTON};
 
 use super::host::{self, MonId};
 use super::split_motion::SpringTrack;
@@ -281,6 +281,13 @@ fn start_hardware_watcher(cx: &mut App) {
             }
             let (c, n, s) = system_osd_watch::read_lock_keys();
             let mut events = hw.observe_locks(c, n, s);
+            let live_audio = cx.update(|cx| super::sysstate::audio(cx));
+            if let Some(a) = live_audio
+                && a.available
+                && let Some(ev) = hw.observe_volume(rf_win::sysstatus::audio::percent(a.volume), a.muted)
+            {
+                events.push(ev);
+            }
             tick = tick.wrapping_add(1);
             if tick.is_multiple_of(8)
                 && let Some(plugged) = system_osd_watch::read_charger_plugged()
@@ -680,10 +687,10 @@ pub fn render_bar_capsule(mon: MonId, dark: bool, _accent: Hsla, cx: &App) -> An
             .into_any_element(),
 
         IslandForm::Transient => {
-            let (icon, title, frac) = if let Some(a) = st.and_then(|s| s.active_alert.as_ref()) {
-                (a.icon, a.title.clone(), a.fraction)
+            let (icon, title, detail, frac) = if let Some(a) = st.and_then(|s| s.active_alert.as_ref()) {
+                (a.icon, a.title.clone(), a.detail.clone(), a.fraction)
             } else {
-                (L::Bell, "Alert".into(), None)
+                (L::Bell, "Alert".into(), String::new(), None)
             };
             h_flex()
                 .size_full()
@@ -692,14 +699,30 @@ pub fn render_bar_capsule(mon: MonId, dark: bool, _accent: Hsla, cx: &App) -> An
                 .items_center()
                 .child(Icon::new(icon).size(px(13.0)).text_color(sem).flex_shrink_0())
                 .child(
-                    div()
+                    h_flex()
                         .flex_1()
                         .min_w_0()
-                        .truncate()
-                        .text_size(px(11.5))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(fg)
-                        .child(title),
+                        .gap(px(5.0))
+                        .items_center()
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(11.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(fg)
+                                .child(title),
+                        )
+                        .when(!detail.is_empty() && frac.is_none(), |h| {
+                            h.child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(px(10.5))
+                                    .text_color(Hsla { a: 0.68, ..fg })
+                                    .child(detail),
+                            )
+                        }),
                 )
                 .when_some(frac, |h, f| {
                     h.child(
@@ -1007,14 +1030,32 @@ impl IslandPanelView {
         let esc_watch = Some(cx.spawn(async move |_, cx| {
             cx.background_executor().timer(Duration::from_millis(160)).await;
             let mut prev_esc = unsafe { (GetAsyncKeyState(VK_ESCAPE.0 as i32) as u16 & 0x8000) != 0 };
+            let mut prev_l = unsafe { (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0 };
+            let mut prev_r = unsafe { (GetAsyncKeyState(VK_RBUTTON.0 as i32) as u16 & 0x8000) != 0 };
             loop {
                 cx.background_executor().timer(Duration::from_millis(30)).await;
                 let esc = unsafe { (GetAsyncKeyState(VK_ESCAPE.0 as i32) as u16 & 0x8000) != 0 };
-                let edge = esc && !prev_esc;
+                let esc_edge = esc && !prev_esc;
                 prev_esc = esc;
-                if edge {
+                if esc_edge {
                     let _ = cx.update(dismiss);
                     break;
+                }
+                let l = unsafe { (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0 };
+                let r = unsafe { (GetAsyncKeyState(VK_RBUTTON.0 as i32) as u16 & 0x8000) != 0 };
+                let click_edge = (l && !prev_l) || (r && !prev_r);
+                prev_l = l;
+                prev_r = r;
+                if click_edge
+                    && hwnd != 0
+                    && let Some((cx_px, cy_px)) = rf_win::dock::panel::cursor()
+                    && let Some(rect) = island::rect(hwnd)
+                {
+                    let inside = cx_px >= rect.left && cx_px <= rect.right && cy_px >= rect.top && cy_px <= rect.bottom;
+                    if !inside {
+                        let _ = cx.update(dismiss);
+                        break;
+                    }
                 }
             }
         }));
@@ -1235,8 +1276,10 @@ fn render_media_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, cx: &App) -> AnyElemen
                 )
                 .child(render_waveform(bars, coral, 20.0, 2.8)),
         )
-        // Middle row: horizontal progress bar + tabular elapsed/remaining timestamps
-        .child(
+        // Middle row: interactive horizontal scrub bar + tabular elapsed/remaining timestamps
+        .child({
+            let dur_ms = timeline.map_or(0, |t| t.duration_ms);
+            let can_seek = s.can_seek && dur_ms > 0;
             h_flex()
                 .w_full()
                 .gap(px(8.0))
@@ -1244,15 +1287,33 @@ fn render_media_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, cx: &App) -> AnyElemen
                 .child(div().text_size(px(10.5)).font_weight(FontWeight::MEDIUM).text_color(muted).child(elapsed_lbl))
                 .child(
                     div()
+                        .id("ei-media-scrub")
                         .flex_1()
-                        .h(px(5.0))
-                        .rounded_full()
-                        .bg(chip_bg)
-                        .overflow_hidden()
-                        .child(div().h_full().w(relative(frac)).rounded_full().bg(Hsla { a: 0.85, ..fg })),
+                        .h(px(12.0))
+                        .flex()
+                        .items_center()
+                        .when(can_seek, |d| d.cursor_pointer())
+                        .on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, window, cx| {
+                            if can_seek {
+                                cx.stop_propagation();
+                                let bar_w = (f32::from(window.viewport_size().width) - 120.0).max(80.0);
+                                let rel_x = (f32::from(ev.position.x) - 60.0).clamp(0.0, bar_w);
+                                let target_ms = ((rel_x / bar_w) as f64 * dur_ms as f64) as u64;
+                                super::sysstate::media_seek(target_ms, cx);
+                            }
+                        })
+                        .child(
+                            div()
+                                .w_full()
+                                .h(px(5.0))
+                                .rounded_full()
+                                .bg(chip_bg)
+                                .overflow_hidden()
+                                .child(div().h_full().w(relative(frac)).rounded_full().bg(Hsla { a: 0.85, ..fg })),
+                        ),
                 )
-                .child(div().text_size(px(10.5)).font_weight(FontWeight::MEDIUM).text_color(muted).child(remain_lbl)),
-        )
+                .child(div().text_size(px(10.5)).font_weight(FontWeight::MEDIUM).text_color(muted).child(remain_lbl))
+        })
         // Bottom row: centered crisp transport buttons + audio output icon anchored right
         .child(
             h_flex()
@@ -1506,19 +1567,57 @@ fn render_usage_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, cx: &App) -> AnyElemen
                         ),
                 )
                 .child(
-                    div()
-                        .id("ei-usage-refresh")
-                        .px(px(11.0))
-                        .py(px(5.0))
-                        .rounded_full()
-                        .bg(Hsla { a: 0.18, ..emerald })
-                        .text_size(px(11.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(emerald)
-                        .cursor_pointer()
-                        .active(|s| s.opacity(0.72))
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| refresh_token_usage(cx))
-                        .child(if refreshing { "Syncing…" } else { "Refresh" }),
+                    h_flex()
+                        .gap(px(6.0))
+                        .items_center()
+                        .when_some(sum.codex_rate_limit_percent, |h, rl| {
+                            let rl_col: Hsla = if rl > 85.0 { rgb(CORAL).into() } else if rl > 65.0 { rgb(AMBER).into() } else { emerald };
+                            h.child(
+                                div()
+                                    .px(px(8.0))
+                                    .py(px(4.0))
+                                    .rounded_full()
+                                    .bg(Hsla { a: 0.16, ..rl_col })
+                                    .text_size(px(10.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rl_col)
+                                    .child(format!("{rl:.0}% limit")),
+                            )
+                        })
+                        .child(
+                            div()
+                                .id("ei-usage-add")
+                                .px(px(9.0))
+                                .py(px(4.0))
+                                .rounded_full()
+                                .bg(chip_bg)
+                                .text_size(px(11.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(fg)
+                                .cursor_pointer()
+                                .active(|s| s.opacity(0.72))
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                    cx.stop_propagation();
+                                    let _ = token_usage::add_account_to_store(ProviderKind::ClaudeCode, "Work", Some(100_000));
+                                    refresh_token_usage(cx);
+                                })
+                                .child("+ Account"),
+                        )
+                        .child(
+                            div()
+                                .id("ei-usage-refresh")
+                                .px(px(10.0))
+                                .py(px(4.0))
+                                .rounded_full()
+                                .bg(Hsla { a: 0.18, ..emerald })
+                                .text_size(px(11.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(emerald)
+                                .cursor_pointer()
+                                .active(|s| s.opacity(0.72))
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| refresh_token_usage(cx))
+                                .child(if refreshing { "Syncing…" } else { "Refresh" }),
+                        ),
                 ),
         )
         .when(sum.accounts.is_empty(), |v| {
@@ -1565,7 +1664,31 @@ fn render_usage_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, cx: &App) -> AnyElemen
                                         .child(acc.label),
                                 ),
                         )
-                        .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(fg).child(format_tokens(acc.today_tokens))),
+                        .child(
+                            h_flex()
+                                .gap(px(6.0))
+                                .items_center()
+                                .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(fg).child(format_tokens(acc.today_tokens)))
+                                .child({
+                                    let rm_id = acc.account_id.clone();
+                                    div()
+                                        .id(("ei-acc-rm", i))
+                                        .w(px(18.0))
+                                        .h(px(18.0))
+                                        .rounded_full()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .cursor_pointer()
+                                        .hover(|s| s.bg(chip_bg))
+                                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                            cx.stop_propagation();
+                                            let _ = token_usage::remove_account_from_store(&rm_id);
+                                            refresh_token_usage(cx);
+                                        })
+                                        .child(Icon::new(L::X).size(px(10.0)).text_color(muted))
+                                }),
+                        ),
                 )
                 .child(
                     div()

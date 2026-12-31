@@ -137,7 +137,7 @@ impl UsageRecord {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct AccountTotal {
     pub account_id: String,
     pub provider: ProviderKind,
@@ -148,6 +148,7 @@ pub struct AccountTotal {
     pub output_tokens: u64,
     pub cache_tokens: u64,
     pub daily_budget_tokens: Option<u64>,
+    pub rate_limit_percent: Option<f32>,
 }
 
 impl AccountTotal {
@@ -157,13 +158,14 @@ impl AccountTotal {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct UsageSummary {
     pub today_total: u64,
     pub week_total: u64,
     pub accounts: Vec<AccountTotal>,
     pub active_app_count: usize,
     pub top_provider: Option<ProviderKind>,
+    pub codex_rate_limit_percent: Option<f32>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -270,6 +272,7 @@ impl TokenUsageStore {
             accounts,
             active_app_count,
             top_provider,
+            codex_rate_limit_percent: None,
         }
     }
 
@@ -516,8 +519,136 @@ pub fn discover_local_accounts() -> Vec<UsageAccount> {
     out
 }
 
-/// Reads the persisted store (or initializes with discovered local accounts) and ingests any hook lines.
-/// Call off the UI thread.
+const MAX_LOG_FILES_PER_ACCOUNT: usize = 12;
+const MAX_TAIL_BYTES: u64 = 256 * 1024;
+
+fn collect_jsonl_files(root: &Path, out: &mut Vec<(std::time::SystemTime, PathBuf)>, depth: usize) {
+    if depth > 4 {
+        return;
+    }
+    let Ok(rd) = std::fs::read_dir(root) else {
+        return;
+    };
+    for entry in rd.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_jsonl_files(&path, out, depth + 1);
+        } else if path.extension().and_then(|s| s.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("jsonl")) {
+            let mtime = entry.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
+            out.push((mtime, path));
+        }
+    }
+}
+
+fn read_tail_utf8(path: &Path, max_bytes: u64) -> Option<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(path).ok()?;
+    let len = f.metadata().ok()?.len();
+    let start = len.saturating_sub(max_bytes);
+    let _ = f.seek(SeekFrom::Start(start));
+    let mut buf = Vec::with_capacity((len - start).min(max_bytes) as usize);
+    f.read_to_end(&mut buf).ok()?;
+    let mut text = String::from_utf8_lossy(&buf).into_owned();
+    if start > 0
+        && let Some(pos) = text.find('\n')
+    {
+        text.drain(..=pos);
+    }
+    Some(text)
+}
+
+/// Scans a local AI CLI log folder (newest files, bounded tail bytes) into `store`.
+/// Returns `(records_added, latest_codex_rate_limit_percent)`.
+pub fn scan_local_log_dir(
+    store: &mut TokenUsageStore,
+    account: &UsageAccount,
+    dir: &Path,
+    now_unix: u64,
+) -> (usize, Option<f32>) {
+    let mut files = Vec::new();
+    collect_jsonl_files(dir, &mut files, 0);
+    files.sort_by(|a, b| b.0.cmp(&a.0));
+    files.truncate(MAX_LOG_FILES_PER_ACCOUNT);
+    let mut added = 0usize;
+    let mut rate_limit: Option<f32> = None;
+    for (_, path) in files {
+        let Some(text) = read_tail_utf8(&path, MAX_TAIL_BYTES) else {
+            continue;
+        };
+        for line in text.lines() {
+            match account.provider {
+                ProviderKind::ClaudeCode => {
+                    if let Some(rec) = parse_claude_jsonl_line(line, &account.id, &account.label, now_unix)
+                        && store.record(rec)
+                    {
+                        added += 1;
+                    }
+                }
+                ProviderKind::CodexCli => {
+                    if let Some(rl) = parse_codex_rate_limit_percent(line) {
+                        rate_limit = Some(rl);
+                    }
+                    if let Some(rec) = parse_codex_jsonl_line(line, &account.id, &account.label, now_unix)
+                        && store.record(rec)
+                    {
+                        added += 1;
+                    }
+                }
+                _ => {
+                    if let Some(rec) = parse_hook_jsonl_line(line, now_unix)
+                        && store.record(rec)
+                    {
+                        added += 1;
+                    }
+                }
+            }
+        }
+    }
+    (added, rate_limit)
+}
+
+/// Adds a user-labeled account (e.g., multiple accounts for the same provider) to the local store.
+pub fn add_account_to_store(provider: ProviderKind, label: &str, daily_budget_tokens: Option<u64>) -> Option<UsageAccount> {
+    let path = default_store_path()?;
+    let mut store = TokenUsageStore::load_from_path(&path).unwrap_or_default();
+    if store.accounts.is_empty() {
+        store.accounts = discover_local_accounts();
+    }
+    let clean_label = if label.trim().is_empty() { "Account" } else { label.trim() };
+    let slug: String = clean_label
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    let id = format!("{}:{slug}:{}", provider.short_label().to_ascii_lowercase(), store.accounts.len() + 1);
+    let acc = UsageAccount {
+        id,
+        provider,
+        label: clean_label.to_string(),
+        enabled: true,
+        source: AccountSource::Manual,
+        daily_budget_tokens,
+    };
+    store.add_account(acc.clone());
+    let _ = store.save_to_path(&path);
+    Some(acc)
+}
+
+/// Removes an account and its records from the persisted local store.
+pub fn remove_account_from_store(account_id: &str) -> bool {
+    let Some(path) = default_store_path() else {
+        return false;
+    };
+    let mut store = TokenUsageStore::load_from_path(&path).unwrap_or_default();
+    let removed = store.remove_account(account_id);
+    if removed {
+        let _ = store.save_to_path(&path);
+    }
+    removed
+}
+
+/// Reads the persisted store (or initializes with discovered local accounts), tails local
+/// Claude Code / Codex CLI logs, and ingests any hook lines. Call off the UI thread.
 pub fn load_and_summarize() -> UsageSummary {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let mut store = default_store_path()
@@ -527,6 +658,25 @@ pub fn load_and_summarize() -> UsageSummary {
         store.accounts = discover_local_accounts();
     }
     let mut changed = false;
+    let mut codex_rl: Option<f32> = None;
+    let accounts_snapshot = store.accounts.clone();
+    for acc in &accounts_snapshot {
+        if !acc.enabled {
+            continue;
+        }
+        if let AccountSource::LocalLog { ref path } = acc.source {
+            let dir = Path::new(path);
+            if dir.is_dir() {
+                let (added, rl) = scan_local_log_dir(&mut store, acc, dir, now);
+                if added > 0 {
+                    changed = true;
+                }
+                if rl.is_some() {
+                    codex_rl = rl;
+                }
+            }
+        }
+    }
     if let Some(hook_path) = default_hook_path()
         && let Ok(text) = std::fs::read_to_string(&hook_path)
     {
@@ -543,7 +693,16 @@ pub fn load_and_summarize() -> UsageSummary {
     {
         let _ = store.save_to_path(&path);
     }
-    store.summarize(now)
+    let mut sum = store.summarize(now);
+    sum.codex_rate_limit_percent = codex_rl;
+    if let Some(rl) = codex_rl {
+        for acc in &mut sum.accounts {
+            if acc.provider == ProviderKind::CodexCli {
+                acc.rate_limit_percent = Some(rl);
+            }
+        }
+    }
+    sum
 }
 
 #[cfg(test)]
@@ -657,6 +816,29 @@ mod tests {
         let back = TokenUsageStore::load_from_path(&path).unwrap();
         assert_eq!(back.accounts.len(), 1);
         assert_eq!(back.accounts[0].provider, ProviderKind::Antigravity);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn scans_local_claude_and_codex_log_dirs() {
+        let dir = std::env::temp_dir().join(format!("easyshell_usage_scan_{}", std::process::id()));
+        let codex_dir = dir.join("codex");
+        let _ = std::fs::create_dir_all(&codex_dir);
+        let line1 = r#"{"timestamp_unix":1000,"payload":{"response_id":"r1","model":"gpt-5-codex","usage":{"input_tokens":400,"output_tokens":100}}}"#;
+        let line2 = r#"{"type":"event_msg","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":37.0}}}}"#;
+        std::fs::write(codex_dir.join("rollout-test.jsonl"), format!("{line1}\n{line2}\n")).unwrap();
+        let mut store = TokenUsageStore::default();
+        let acc = UsageAccount {
+            id: "codex:local".into(),
+            provider: ProviderKind::CodexCli,
+            label: "Local".into(),
+            enabled: true,
+            source: AccountSource::LocalLog { path: codex_dir.to_string_lossy().into_owned() },
+            daily_budget_tokens: None,
+        };
+        let (added, rl) = scan_local_log_dir(&mut store, &acc, &codex_dir, 1010);
+        assert_eq!(added, 1);
+        assert_eq!(rl, Some(37.0));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -45,6 +45,8 @@ pub struct MacWidgetFeed {
     pub dim_mode: WidgetDimMode,
     pub adaptive_wallpaper_tint: bool,
     pub wallpaper_tint_rgb: Option<u32>,
+    /// True when a real HyperGlass backdrop (`PopupGlass`) is actively blurring behind this widget window.
+    pub glass_live: bool,
     pub opacity: f32,
     /// The first day of the week, 0 Monday .. 6 Sunday.
     pub first_dow: u8,
@@ -366,6 +368,48 @@ pub(super) fn widget_surface(feed: &MacWidgetFeed) -> WidgetSurface {
 pub fn mac_card_themed(id: MacWidgetId, feed: &MacWidgetFeed, width: f32, height: f32, body: AnyElement) -> AnyElement {
     let s = widget_surface(feed);
     let r = s.radius;
+    let effective_style = match feed.surface_style {
+        WidgetThemeStyle::FollowTheme => match feed.theme {
+            ThemePref::Light => WidgetThemeStyle::Light,
+            ThemePref::Dark => WidgetThemeStyle::Dark,
+            ThemePref::Black => WidgetThemeStyle::Black,
+            ThemePref::Translucent => WidgetThemeStyle::Translucent,
+            ThemePref::Acrylic => WidgetThemeStyle::Acrylic,
+            ThemePref::Emperor => WidgetThemeStyle::Emperor,
+            ThemePref::EmperorDark => WidgetThemeStyle::EmperorDark,
+            ThemePref::System => if feed.dark { WidgetThemeStyle::Dark } else { WidgetThemeStyle::Light },
+        },
+        other => other,
+    };
+    let card_bg = if feed.glass_live {
+        let op = feed.opacity.clamp(0.15, 0.85);
+        let c = |h: u32| Hsla::from(rgb(h));
+        match effective_style {
+            WidgetThemeStyle::Clear => {
+                if feed.dark { with_alpha(c(0x0E121B), (op * 0.42).clamp(0.12, 0.34)) }
+                else { with_alpha(c(0xFFFFFF), (op * 0.50).clamp(0.16, 0.38)) }
+            }
+            WidgetThemeStyle::Glass => {
+                if feed.dark { with_alpha(c(0x121622), (op * 0.58).clamp(0.18, 0.42)) }
+                else { with_alpha(c(0xFFFFFF), (op * 0.72).clamp(0.24, 0.52)) }
+            }
+            WidgetThemeStyle::Translucent => {
+                if feed.dark { with_alpha(c(0x14171F), (op * 0.50).clamp(0.14, 0.38)) }
+                else { with_alpha(c(0xFFFFFF), (op * 0.62).clamp(0.20, 0.48)) }
+            }
+            WidgetThemeStyle::Acrylic => {
+                if feed.dark { with_alpha(c(0x181B24), (op * 0.72).clamp(0.28, 0.56)) }
+                else { with_alpha(c(0xF6F8FC), (op * 0.82).clamp(0.36, 0.62)) }
+            }
+            WidgetThemeStyle::Tinted => {
+                let tint = feed.wallpaper_tint_rgb.map(c).unwrap_or(s.accent);
+                with_alpha(tint, if feed.dark { 0.36 } else { 0.42 })
+            }
+            _ => s.bg,
+        }
+    } else {
+        s.bg
+    };
     let shadow = vec![BoxShadow::new(px(0.0), px(8.0), with_alpha(s.shadow_color, s.shadow_alpha)).blur_radius(px(22.0))];
     div()
         .id(("mac-widget", id.index()))
@@ -373,7 +417,7 @@ pub fn mac_card_themed(id: MacWidgetId, feed: &MacWidgetFeed, width: f32, height
         .w(px(width))
         .h(px(height))
         .rounded(px(r))
-        .bg(s.bg)
+        .bg(card_bg)
         .border_1()
         .border_color(s.border)
         .shadow(shadow)
@@ -1053,6 +1097,7 @@ pub fn assemble_feed(dark: bool, bg: BgWidgetSnapshot, cx: &App) -> MacWidgetFee
         dim_mode: s.map(|st| st.dock_widgets.dim_mode).unwrap_or_default(),
         adaptive_wallpaper_tint: s.is_none_or(|st| st.dock_widgets.adaptive_wallpaper_tint),
         wallpaper_tint_rgb: None,
+        glass_live: false,
         opacity: super::host::effective_panel_opacity(cx),
         first_dow: calendar::first_day_of_week(),
         more: MoreFeed { bg: bg.more, ..MoreFeed::default() },
@@ -1123,6 +1168,7 @@ mod redraw_tests {
             dim_mode: Default::default(),
             adaptive_wallpaper_tint: true,
             wallpaper_tint_rgb: None,
+            glass_live: false,
             opacity: 0.5,
             h24: true,
             first_dow: 0,

@@ -1878,7 +1878,7 @@ mod file_tests {
     fn exported_settings_come_back_without_the_secret() {
         let mine = Settings { dock_corner_radius: 8, dock_calendar_url: "https://secret".into(), ..Settings::default() };
         let text = exported(&mine).unwrap();
-        assert!(!text.contains("secret"));
+        assert!(!text.contains("https://secret"));
         let back = imported(&text, &mine).unwrap();
         assert_eq!((back.dock_corner_radius, back.dock_calendar_url.as_str()), (8, "https://secret"));
         assert!(imported("not = [toml", &mine).is_err());

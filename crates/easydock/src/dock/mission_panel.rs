@@ -31,7 +31,7 @@ const BOTTOM_DOCK_PAD: f32 = 76.0;
 
 struct MissionHost {
     handle: WindowHandle<MissionView>,
-    hwnd: isize,
+    _hwnd: isize,
 }
 impl Global for MissionHost {}
 
@@ -118,7 +118,7 @@ pub fn toggle(_mon: MonId, cx: &mut App) {
     };
 
     let hwnd = handle.update(cx, |v, _, _| v.hwnd).unwrap_or(0);
-    cx.set_global(MissionHost { handle, hwnd });
+    cx.set_global(MissionHost { handle, _hwnd: hwnd });
 }
 
 pub fn dismiss(cx: &mut App) {

@@ -18,6 +18,7 @@ use super::more_widgets;
 use super::mac_widgets::{MacWidgetFeed, NeedBgFeeds, assemble_feed, cached_fallback_feed, read_bg_snapshot_for, render_widget};
 use super::plan;
 use crate::fluent_menu::{Item, Menu, MenuIcon};
+use crate::glass_watch::{self, PopupGlass};
 use crate::settings::{EasyWidgetsSettings, MacWidgetId, WidgetSize};
 use crate::t;
 
@@ -36,6 +37,7 @@ struct WidgetsHost {
     feed_task: Option<Task<()>>,
     feed: Option<MacWidgetFeed>,
     dragging: Option<MacWidgetId>,
+    wallpaper_tint_rgb: Option<u32>,
 }
 impl Global for WidgetsHost {}
 
@@ -232,6 +234,7 @@ fn sync(cx: &mut App) {
             feed_task: None,
             feed: None,
             dragging: None,
+            wallpaper_tint_rgb: None,
         });
     }
 
@@ -316,7 +319,8 @@ fn sync(cx: &mut App) {
                         if id == MacWidgetId::NowPlaying {
                             cx.observe_global::<super::sysstate::SysState>(|_, cx| cx.notify()).detach();
                         }
-                        WidgetView::new(id, hwnd, sz)
+                        let dark = host::is_dark(cx);
+                        WidgetView::new(id, hwnd, sz, dark, cx)
                     })
                 }) {
                     let hwnd = handle.update(cx, |v, _, _| v.hwnd).unwrap_or(0);
@@ -414,21 +418,30 @@ fn sync(cx: &mut App) {
                     15
                 };
                 if (!need_sec || tick % 3 == 0) && !rf_win::power_lifecycle::in_wake_window(rf_win::power_lifecycle::Wake::Widgets.ms()) {
-                    let (dark, bg) = cx
+                    let (dark, bg, wp_tint) = cx
                         .background_executor()
                         .spawn(async move {
                             let dark = emp_dark || rf_win::accent::system_is_dark();
                             let bg = read_bg_snapshot_for(city_idxs, need);
-                            (dark, bg)
+                            let wp_tint = rf_win::mission::current_wallpaper_path()
+                                .and_then(|p| rf_win::wallpaper_accent::extract_from_wallpaper_file(&p))
+                                .map(|pal| if dark { pal.window_tint_dark } else { pal.window_tint_light });
+                            (dark, bg, wp_tint)
                         })
                         .await;
                     cx.update(|cx| {
                         let mut next = assemble_feed(dark, bg, cx);
+                        next.wallpaper_tint_rgb = wp_tint;
                         more_widgets::live(&mut next.more, cx);
                         if !cx.has_global::<WidgetsHost>() {
                             return;
                         }
-                        let old = cx.update_global::<WidgetsHost, _>(|h, _| h.feed.replace(next.clone()));
+                        let old = cx.update_global::<WidgetsHost, _>(|h, _| {
+                            if wp_tint.is_some() {
+                                h.wallpaper_tint_rgb = wp_tint;
+                            }
+                            h.feed.replace(next.clone())
+                        });
                         // the digital clock every time; another widget only when its own data changed
                         redraw(cx, |id| id == MacWidgetId::DigitalClock || old.as_ref().is_none_or(|old| next.differs_for(old, id)));
                     });
@@ -465,6 +478,8 @@ struct WidgetView {
     hwnd: isize,
     size: (f32, f32),
     drag: Option<DragState>,
+    popup: Option<PopupGlass>,
+    _glass_watch: Option<Task<()>>,
     /// The X was clicked: the widget leaves when this runs out, unless "Undo" drops it first.
     removing: Option<Task<()>>,
 }
@@ -485,8 +500,10 @@ impl WidgetView {
         cx.notify();
     }
 
-    fn new(id: MacWidgetId, hwnd: isize, size: (f32, f32)) -> Self {
-        Self { id, hwnd, size, drag: None, removing: None }
+    fn new(id: MacWidgetId, hwnd: isize, size: (f32, f32), dark: bool, cx: &mut Context<Self>) -> Self {
+        let popup = (hwnd != 0).then(|| PopupGlass::start_dock_panel(hwnd, dark));
+        let glass_watch = (hwnd != 0).then(|| glass_watch::watch(cx, |this: &mut Self| this.popup.as_mut()));
+        Self { id, hwnd, size, drag: None, popup, _glass_watch: glass_watch, removing: None }
     }
 
     /// Right-click: the sizes the kind offers, its settings, remove.
@@ -548,6 +565,9 @@ impl WidgetView {
         let fallback = placement(&cfg, self.id, self.size, (scale, work), &monitors::displays());
         let (sx, sy) = island::rect(self.hwnd).map_or((fallback.left, fallback.top), |r| (r.left, r.top));
         self.drag = Some(DragState { start_cursor: c0, start_win_xy: (sx, sy) });
+        // Release the HyperGlass backdrop while dragging so no stale blurred frame lags behind.
+        self._glass_watch = None;
+        self.popup = None;
         if cx.has_global::<WidgetsHost>() {
             let drag_id = self.id;
             cx.update_global::<WidgetsHost, _>(|h, _| h.dragging = Some(drag_id));
@@ -586,8 +606,13 @@ impl WidgetView {
                         return false;
                     };
                     if !down {
+                        let dark = host::is_dark(cx);
                         let _ = this.update(cx, |v, cx| {
                             v.drag = None;
+                            if v.hwnd != 0 {
+                                v.popup = Some(PopupGlass::start_dock_panel(v.hwnd, dark));
+                                v._glass_watch = Some(glass_watch::watch(cx, |this: &mut Self| this.popup.as_mut()));
+                            }
                             cx.notify();
                         });
                         if !moved {
@@ -649,6 +674,10 @@ impl Render for WidgetView {
             .unwrap_or_else(|| cached_fallback_feed(dark, cx));
         feed.local = rf_win::dock::clock::local_time();
         feed.dark = dark;
+        feed.glass_live = self.popup.as_ref().is_some_and(|g| !g.fallback());
+        if feed.wallpaper_tint_rgb.is_none() {
+            feed.wallpaper_tint_rgb = cx.try_global::<WidgetsHost>().and_then(|h| h.wallpaper_tint_rgb);
+        }
         more_widgets::live(&mut feed.more, cx);
 
         let id = self.id;

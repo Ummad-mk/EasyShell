@@ -1141,7 +1141,7 @@ impl Render for NpView {
                     .w_full()
                     .h(px(44.0))
                     .when(can_seek && dur_ms_val > 0, |d| {
-                        d.on_scroll_wheel(move |ev: &ScrollWheelEvent, _, cx| {
+                        d.on_scroll(move |ev: &ScrollEvent, _, cx| {
                             cx.stop_propagation();
                             let up = f32::from(ev.delta.pixel_delta(px(20.0)).y);
                             if up != 0.0 {
