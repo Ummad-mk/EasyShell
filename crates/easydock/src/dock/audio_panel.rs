@@ -156,6 +156,7 @@ impl Render for AudioView {
                                     .rounded_full()
                                     .bg(if muted { theme.selection } else { hover })
                                     .cursor_pointer()
+                                    .active(|s| s.opacity(super::motion::PRESS_OPACITY))
                                     .on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| {
                                         me.dispatch(AudioAction::ToggleMasterMute, cx);
                                     }))
@@ -197,6 +198,7 @@ impl Render for AudioView {
                             .justify_between()
                             .cursor_pointer()
                             .hover(move |s| s.bg(hover))
+                            .active(|s| s.opacity(super::motion::PRESS_CARD_OPACITY))
                             .on_mouse_down(MouseButton::Left, cx.listener(move |me, _, _, cx| {
                                 me.dispatch(AudioAction::SelectOutput { device_id: id.clone() }, cx);
                             }))

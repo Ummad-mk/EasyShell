@@ -1531,6 +1531,7 @@ fn tab_btn(
         .justify_center()
         .cursor_pointer()
         .hover(move |s| s.bg(if active { active_bg } else { hover_bg }))
+        .active(|s| s.opacity(super::motion::PRESS_OPACITY))
         .on_mouse_down(MouseButton::Left, on_click)
         .child(Icon::new(icon).size(px(12.5)).text_color(icon_col))
         .child(
@@ -1669,6 +1670,7 @@ impl Render for SysMonView {
                                     .border_color(Hsla { a: 0.40, ..badge_fg })
                                     .items_center()
                                     .cursor_pointer()
+                                    .active(|s| s.opacity(super::motion::PRESS_OPACITY))
                                     .on_mouse_down(
                                         MouseButton::Left,
                                         cx.listener(|me, _, _, cx| {
@@ -1772,7 +1774,19 @@ impl Render for SysMonView {
                         d.child(crate::text_menu::input(&self.process_search))
                     })
                     // Active Component View
-                    .child(div().id("stats-content").w_full().flex_1().min_h_0().overflow_y_scroll().child(body)),
+                    .child(
+                        div()
+                            .id("stats-content")
+                            .w_full()
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .child(super::motion::enter_tab(
+                                body,
+                                SharedString::from(format!("stats-tab-anim-{}", self.tab as usize)),
+                                5.0,
+                            )),
+                    ),
             )
     }
 }

@@ -821,7 +821,7 @@ pub fn render(
                         .items_center()
                         .when(!c.supported, |d| d.opacity(0.4))
                         .when(c.supported, |d| {
-                            d.cursor_pointer().on_mouse_down(
+                            d.cursor_pointer().active(|s| s.opacity(super::motion::PRESS_OPACITY)).on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(|me, _, _, cx| {
                                     cx.stop_propagation();
@@ -859,7 +859,7 @@ pub fn render(
                         .items_center()
                         .when(!c.supported, |d| d.opacity(0.4))
                         .when(c.supported, |d| {
-                            d.cursor_pointer().on_mouse_down(
+                            d.cursor_pointer().active(|s| s.opacity(super::motion::PRESS_OPACITY)).on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(|me, _, _, cx| {
                                     cx.stop_propagation();
@@ -897,6 +897,7 @@ pub fn render(
                         .items_center()
                         .justify_center()
                         .cursor_pointer()
+                        .active(|s| s.opacity(super::motion::PRESS_OPACITY))
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|me, _, _, cx| {
@@ -1135,6 +1136,7 @@ pub fn render(
                         .justify_center()
                         .cursor_pointer()
                         .hover(move |s| s.bg(Hsla { a: 0.20, ..rgb(CYAN_RGB).into() }))
+                        .active(|s| s.opacity(super::motion::PRESS_OPACITY))
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|me, _, _, cx| {
@@ -1188,6 +1190,7 @@ pub fn render(
                                     .justify_center()
                                     .cursor_pointer()
                                     .hover(move |s| s.bg(tile_hover))
+                                    .active(|s| s.opacity(super::motion::PRESS_OPACITY))
                                     .on_mouse_down(
                                         MouseButton::Left,
                                         cx.listener(|me, _, _, cx| {
@@ -1212,6 +1215,7 @@ pub fn render(
                                     .justify_center()
                                     .cursor_pointer()
                                     .hover(move |s| s.bg(tile_hover))
+                                    .active(|s| s.opacity(super::motion::PRESS_OPACITY))
                                     .on_mouse_down(
                                         MouseButton::Left,
                                         cx.listener(|me, _, _, cx| {
@@ -1236,6 +1240,7 @@ pub fn render(
                                     .justify_center()
                                     .cursor_pointer()
                                     .hover(move |s| s.bg(tile_hover))
+                                    .active(|s| s.opacity(super::motion::PRESS_OPACITY))
                                     .on_mouse_down(
                                         MouseButton::Left,
                                         cx.listener(|me, _, _, cx| {
