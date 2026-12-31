@@ -119,14 +119,15 @@ impl StartView {
     /// Authentic macOS 26 Tahoe frosted segmented control (`1 Launchpad` · `2 Applications` · `3 Actions`).
     pub(super) fn render_mac_tabs(&self, pal: Palette, _theme: ThemePalette, cx: &mut Context<Self>) -> AnyElement {
         let dark = pal.mix < 0.5;
-        let mac_blue: Hsla = rgb(0x0A84FF).into();
-        let track_top: Hsla = if dark { rgba(0xFFFFFF1C).into() } else { rgba(0x0000000E).into() };
-        let track_bot: Hsla = if dark { rgba(0xFFFFFF0E).into() } else { rgba(0x00000008).into() };
-        let track_border: Hsla = if dark { rgba(0xFFFFFF28).into() } else { rgba(0x00000014).into() };
-        let active_bg: Hsla = if dark { rgba(0x0A84FF30).into() } else { rgba(0xFFFFFFFA).into() };
-        let active_border: Hsla = if dark { rgba(0x5AC8FA66).into() } else { rgba(0x0A84FF55).into() };
-        let keycap_bg_on: Hsla = if dark { rgba(0x0A84FF48).into() } else { rgba(0x0A84FF1E).into() };
-        let keycap_bg_off: Hsla = if dark { rgba(0xFFFFFF14).into() } else { rgba(0x0000000D).into() };
+        let soft_blue: Hsla = if dark { rgb(0x7CC4FF).into() } else { rgb(0x2B82F6).into() };
+        let track_top: Hsla = if dark { rgba(0xFFFFFF16).into() } else { rgba(0x0000000C).into() };
+        let track_bot: Hsla = if dark { rgba(0xFFFFFF0B).into() } else { rgba(0x00000007).into() };
+        let track_border: Hsla = if dark { rgba(0xFFFFFF22).into() } else { rgba(0x00000012).into() };
+        let active_bg: Hsla = if dark { rgba(0x7CC4FF1E).into() } else { rgba(0xFFFFFFF2).into() };
+        let active_border: Hsla = if dark { rgba(0x90CAF942).into() } else { rgba(0x2B82F636).into() };
+        let keycap_bg_on: Hsla = if dark { rgba(0x7CC4FF24).into() } else { rgba(0x2B82F614).into() };
+        let keycap_bg_off: Hsla = if dark { rgba(0xFFFFFF12).into() } else { rgba(0x0000000A).into() };
+        let keycap_border_on: Hsla = if dark { rgba(0x90CAF940).into() } else { rgba(0x2B82F630).into() };
         let text = pal.text().hsla();
         let secondary = pal.text_secondary().hsla();
 
@@ -138,8 +139,9 @@ impl StartView {
 
         let mut bar = h_flex()
             .id("mac-start-tabs")
-            .p(px(3.5))
-            .gap(px(3.0))
+            .flex_shrink_0()
+            .p(px(3.0))
+            .gap(px(2.0))
             .rounded_full()
             .bg(linear_gradient(
                 180.0,
@@ -148,7 +150,7 @@ impl StartView {
             ))
             .border_1()
             .border_color(track_border)
-            .shadow(vec![BoxShadow::new(px(0.0), px(4.0), rgba(0x00000028).into()).blur_radius(px(14.0))])
+            .shadow(vec![BoxShadow::new(px(0.0), px(3.0), rgba(0x0000001E).into()).blur_radius(px(12.0))])
             .items_center();
 
         for (tab, icon, label, keycap) in tabs {
@@ -156,22 +158,24 @@ impl StartView {
             bar = bar.child(
                 h_flex()
                     .id(("mac-tab", tab as usize))
-                    .pl(px(12.0))
-                    .pr(px(9.0))
-                    .h(px(30.0))
-                    .gap(px(7.0))
+                    .flex_shrink_0()
+                    .pl(px(10.0))
+                    .pr(px(7.0))
+                    .h(px(28.0))
+                    .gap(px(6.0))
                     .rounded_full()
                     .items_center()
                     .cursor_pointer()
                     .border_1()
                     .border_color(if on { active_border } else { transparent_black() })
                     .when(on, |d| {
-                        d.bg(active_bg).shadow(vec![BoxShadow::new(px(0.0), px(2.0), rgba(0x0A84FF33).into()).blur_radius(px(8.0))])
+                        d.bg(active_bg).shadow(vec![BoxShadow::new(px(0.0), px(1.0), rgba(0x0000001A).into()).blur_radius(px(6.0))])
                     })
                     .when(!on, |d| {
-                        let hover_bg = if dark { rgba(0xFFFFFF12) } else { rgba(0x0000000A) };
+                        let hover_bg = if dark { rgba(0xFFFFFF10) } else { rgba(0x00000008) };
                         d.hover(move |s| s.bg(hover_bg))
                     })
+                    .active(|s| s.opacity(0.74))
                     .on_mouse_down(MouseButton::Left, cx.listener(move |me, _, _, cx| {
                         cx.stop_propagation();
                         me.mac_tab = tab;
@@ -180,28 +184,30 @@ impl StartView {
                         me.mac_scroll = ScrollHandle::new();
                         cx.notify();
                     }))
-                    .child(Icon::new(icon).size(px(13.0)).text_color(if on { mac_blue } else { secondary }))
+                    .child(Icon::new(icon).size(px(12.5)).text_color(if on { soft_blue } else { secondary }))
                     .child(
                         div()
-                            .text_size(px(12.0))
+                            .flex_shrink_0()
+                            .text_size(px(11.5))
                             .font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
                             .text_color(if on { text } else { secondary })
                             .child(label),
                     )
                     .child(
                         div()
-                            .w(px(17.0))
-                            .h(px(17.0))
-                            .rounded(px(5.0))
+                            .flex_shrink_0()
+                            .w(px(16.0))
+                            .h(px(16.0))
+                            .rounded(px(4.5))
                             .bg(if on { keycap_bg_on } else { keycap_bg_off })
                             .border_1()
-                            .border_color(if on { active_border } else { track_border })
+                            .border_color(if on { keycap_border_on } else { track_border })
                             .flex()
                             .items_center()
                             .justify_center()
-                            .text_size(px(10.0))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(if on { mac_blue } else { secondary })
+                            .text_size(px(9.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(if on { soft_blue } else { secondary })
                             .child(keycap),
                     ),
             );
@@ -210,6 +216,7 @@ impl StartView {
         h_flex()
             .w_full()
             .flex_shrink_0()
+            .px(px(2.0))
             .pt(px(2.0))
             .pb(px(11.0))
             .items_center()
@@ -262,12 +269,14 @@ impl StartView {
 
     pub(super) fn render_mac_apps(&mut self, pal: Palette, theme: ThemePalette, cx: &mut Context<Self>) -> AnyElement {
         let dark = pal.mix < 0.5;
-        let mac_blue: Hsla = rgb(0x0A84FF).into();
+        let chip_on_bg: Hsla = if dark { rgba(0x7CC4FF28).into() } else { rgba(0x2B82F61A).into() };
+        let chip_on_border: Hsla = if dark { rgba(0x90CAF94D).into() } else { rgba(0x2B82F640).into() };
+        let chip_on_fg: Hsla = if dark { rgb(0xEAF4FF).into() } else { rgb(0x1659B8).into() };
         let text = pal.text().hsla();
         let secondary = pal.text_secondary().hsla();
-        let hover_bg: Hsla = if dark { rgba(0xFFFFFF14).into() } else { rgba(0x0000000C).into() };
-        let divider: Hsla = if dark { rgba(0xFFFFFF14).into() } else { rgba(0x0000000E).into() };
-        let chip_hover: Hsla = if dark { rgba(0xFFFFFF10).into() } else { rgba(0x00000008).into() };
+        let hover_bg: Hsla = if dark { rgba(0xFFFFFF12).into() } else { rgba(0x0000000A).into() };
+        let divider: Hsla = if dark { rgba(0xFFFFFF12).into() } else { rgba(0x0000000C).into() };
+        let chip_hover: Hsla = if dark { rgba(0xFFFFFF0E).into() } else { rgba(0x00000007).into() };
 
         // Authentic macOS pill category filter row
         let mut cat_row = h_flex()
@@ -287,18 +296,22 @@ impl StartView {
             cat_row = cat_row.child(
                 div()
                     .id(("mac-cat", cat as usize))
-                    .px(px(9.5))
+                    .flex_shrink_0()
+                    .px(px(9.0))
                     .h(px(22.0))
                     .rounded_full()
+                    .border_1()
+                    .border_color(if on { chip_on_border } else { transparent_black() })
                     .flex()
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
-                    .bg(if on { mac_blue } else { transparent_black() })
+                    .bg(if on { chip_on_bg } else { transparent_black() })
                     .when(!on, |d| d.hover(move |s| s.bg(chip_hover)))
+                    .active(|s| s.opacity(0.72))
                     .text_size(px(11.0))
                     .font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
-                    .text_color(if on { gpui_kit::white() } else { secondary })
+                    .text_color(if on { chip_on_fg } else { secondary })
                     .on_mouse_down(MouseButton::Left, cx.listener(move |me, _, _, cx| {
                         cx.stop_propagation();
                         me.mac_cat = cat;
@@ -354,6 +367,7 @@ impl StartView {
                             .rounded(px(14.0))
                             .cursor_pointer()
                             .hover(move |s| s.bg(hover_bg))
+                            .active(|s| s.opacity(0.76))
                             .when(self.mac_hi == Some(idx), |d| d.bg(theme.selection))
                             .child(icon)
                             .child(
@@ -383,12 +397,22 @@ impl StartView {
             }
         }
 
+        let grid_el: AnyElement = if crate::settings::animations() {
+            let anim = Animation::new(Duration::from_millis(180)).with_easing(ease_out_quint());
+            grid.with_animation(SharedString::from(format!("mac-cat-grid-{}", self.mac_cat as usize)), anim, |el, t| {
+                el.relative().top(px((1.0 - t) * 5.0)).opacity(0.35 + 0.65 * t)
+            })
+            .into_any_element()
+        } else {
+            grid.into_any_element()
+        };
+
         v_flex()
             .size_full()
             .min_h_0()
             .overflow_hidden()
             .child(cat_row)
-            .child(grid)
+            .child(grid_el)
             .into_any_element()
     }
 
@@ -398,7 +422,7 @@ impl StartView {
         let dark = pal.mix < 0.5;
         let text = pal.text().hsla();
         let secondary = pal.text_secondary().hsla();
-        let row_hover: Hsla = if dark { rgba(0x0A84FF38).into() } else { rgba(0x0A84FF1C).into() };
+        let row_hover: Hsla = if dark { rgba(0x7CC4FF22).into() } else { rgba(0x2B82F614).into() };
         let sep: Hsla = if dark { rgba(0xFFFFFF12).into() } else { rgba(0x0000000C).into() };
         let group_bg: Hsla = if dark { rgba(0xFFFFFF08).into() } else { rgba(0x00000005).into() };
         let group_border: Hsla = if dark { rgba(0xFFFFFF12).into() } else { rgba(0x0000000E).into() };
@@ -432,6 +456,7 @@ impl StartView {
                     .when(idx + 1 < total, |d| d.border_b_1().border_color(sep))
                     .flex_shrink_0()
                     .hover(move |s| s.bg(row_hover))
+                    .active(|s| s.opacity(0.76))
                     .when(self.mac_hi == Some(idx), |d| d.bg(theme.selection))
                     .on_mouse_down(MouseButton::Left, cx.listener(move |me, _, _, cx| {
                         cx.stop_propagation();
