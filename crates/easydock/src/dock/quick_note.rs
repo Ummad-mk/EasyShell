@@ -805,6 +805,7 @@ impl Render for NoteView {
                     .border_1()
                     .border_color(if on { text_col } else { transparent_black() })
                     .cursor_pointer()
+                    .active(|s| s.opacity(super::motion::PRESS_OPACITY))
                     .on_mouse_down(MouseButton::Left, cx.listener(move |me, _, _, cx| {
                         cx.stop_propagation();
                         me.data.tag = t;
@@ -836,6 +837,7 @@ impl Render for NoteView {
                             .items_center()
                             .justify_center()
                             .cursor_pointer()
+                            .active(|s| s.opacity(super::motion::PRESS_OPACITY))
                             .on_mouse_down(MouseButton::Left, cx.listener(move |me, _, _, cx| {
                                 cx.stop_propagation();
                                 me.data.text = toggle_task_line(&me.data.text, i);
@@ -989,6 +991,7 @@ impl Render for NoteView {
                                     .justify_center()
                                     .cursor_pointer()
                                     .hover(move |s| s.bg(btn_hover))
+                                    .active(|s| s.opacity(super::motion::PRESS_OPACITY))
                                     .on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, _| {
                                         rf_win::sysstatus::clipboard::copy_text_to_clipboard(&me.data.text);
                                         super::osd::show(super::osd::OsdKind::Done(L::Copy, t!("EasyNote kopyalandı"), true));
@@ -1006,6 +1009,7 @@ impl Render for NoteView {
                                     .justify_center()
                                     .cursor_pointer()
                                     .hover(move |s| s.bg(btn_hover))
+                                    .active(|s| s.opacity(super::motion::PRESS_OPACITY))
                                     .on_mouse_down(MouseButton::Left, cx.listener(|me, _, window, cx| {
                                         // one of several notes goes as a whole
                                         if me.data.count() > 1 {
@@ -1064,6 +1068,7 @@ impl Render for NoteView {
                             .items_center()
                             .cursor_pointer()
                             .hover(move |s| s.bg(btn_hover))
+                            .active(|s| s.opacity(super::motion::PRESS_OPACITY))
                             .on_mouse_down(MouseButton::Left, cx.listener(|me, _, window, cx| {
                                 cx.stop_propagation();
                                 me.insert_task(window, cx);
@@ -1098,6 +1103,7 @@ impl Render for NoteView {
                                 .justify_center()
                                 .cursor_pointer()
                                 .hover(move |s| s.bg(btn_hover))
+                                .active(|s| s.opacity(super::motion::PRESS_OPACITY))
                                 .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip).build(w, cx))
                                 .child(Icon::new(icon).size(px(12.0)).text_color(secondary))
                         };
@@ -1127,29 +1133,33 @@ impl Render for NoteView {
             )
             .when_some(search_results, |d, results| d.child(results))
             .when(self.search.is_none(), |d| d.child(
-                div()
-                    .id("note-editor-scroll")
-                    .flex_1()
-                    .w_full()
-                    .min_h_0()
-                    .p(px(11.0))
-                    .rounded(px(10.0))
-                    .bg(field_bg)
-                    .border_1()
-                    .border_color(sep)
-                    .cursor_text()
-                    .map(|d| match self.editor.as_ref().filter(|_| self.editing) {
-                        Some(editor) => d.child(crate::text_menu::textarea(editor).appearance(false).bordered(false).h(relative(1.0)).text_size(px(12.2)).text_color(text_col)),
-                        None => d
-                            .overflow_y_scroll()
-                            .track_scroll(&self.checklist_scroll)
-                            .on_mouse_down(MouseButton::Left, cx.listener(|me, _, window, cx| {
-                                if me.row_editor.is_none() {
-                                    me.edit(None, window, cx);
-                                }
-                            }))
-                            .child(editor_lines),
-                    }),
+                super::motion::enter_tab_flex(
+                    div()
+                        .id("note-editor-scroll")
+                        .flex_1()
+                        .w_full()
+                        .min_h_0()
+                        .p(px(11.0))
+                        .rounded(px(10.0))
+                        .bg(field_bg)
+                        .border_1()
+                        .border_color(sep)
+                        .cursor_text()
+                        .map(|d| match self.editor.as_ref().filter(|_| self.editing) {
+                            Some(editor) => d.child(crate::text_menu::textarea(editor).appearance(false).bordered(false).h(relative(1.0)).text_size(px(12.2)).text_color(text_col)),
+                            None => d
+                                .overflow_y_scroll()
+                                .track_scroll(&self.checklist_scroll)
+                                .on_mouse_down(MouseButton::Left, cx.listener(|me, _, window, cx| {
+                                    if me.row_editor.is_none() {
+                                        me.edit(None, window, cx);
+                                    }
+                                }))
+                                .child(editor_lines),
+                        }),
+                    SharedString::from(format!("note-page-{}", self.data.before.len())),
+                    5.0,
+                ),
             ))
             .when(self.unsaved, |d| d.child(div().id("retry-save-note").cursor_pointer()
                 .child("Unsaved changes ? Retry")

@@ -143,6 +143,7 @@ impl Render for WeatherView {
                     .justify_center()
                     .cursor_pointer()
                     .hover(move |s| s.bg(btn_hover))
+                    .active(|s| s.opacity(super::motion::PRESS_OPACITY))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| {
                         cx.stop_propagation();
                         // (after the click: a window cannot be hidden from inside its own event)
@@ -285,6 +286,7 @@ impl Render for WeatherView {
                     .text_color(text)
                     .cursor_pointer()
                     .hover(move |s| s.bg(btn_hover))
+                    .active(|s| s.opacity(super::motion::PRESS_OPACITY))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| {
                         cx.stop_propagation();
                         cx.defer(dismiss);
