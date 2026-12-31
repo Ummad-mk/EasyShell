@@ -3155,6 +3155,9 @@ pub static SCROLLBAR_ALWAYS: std::sync::atomic::AtomicBool = std::sync::atomic::
 /// Whether UI animations play (Settings → Appearance → Animations; "System" follows Windows'
 /// Animation effects, read each time: it's one cheap call and may change while we run).
 pub fn animations() -> bool {
+    if rf_win::power_lifecycle::is_energy_saver() {
+        return false;
+    }
     match ANIM.load(Ordering::Relaxed) {
         x if x == AnimPref::On as u8 => true,
         x if x == AnimPref::Off as u8 => false,

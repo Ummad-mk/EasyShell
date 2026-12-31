@@ -26,6 +26,30 @@ pub fn entries(query: &str, local: &[Item]) -> Vec<Entry> {
         let detail = t!("Kopyalamak için Enter").to_string();
         local.push(Item { target: Target::Calc { result: result.clone() }, title: result, detail, section: Section::Calc, score: 0 });
     }
+    // Inline date arithmetic ("today + 90", "2026-12-31 - today") and quick timer commands ("timer 10").
+    let today = chrono::Local::now().date_naive();
+    if let Some(ans) = rf_core::search_smart::eval_smart_query(query, today) {
+        match ans {
+            rf_core::search_smart::SmartAnswer::DateResult { title, value } => {
+                local.push(Item {
+                    target: Target::Calc { result: value.clone() },
+                    title: value,
+                    detail: format!("{title} · {}", t!("Kopyalamak için Enter")),
+                    section: Section::Calc,
+                    score: 0,
+                });
+            }
+            rf_core::search_smart::SmartAnswer::StartTimer { seconds, label } => {
+                local.push(Item {
+                    target: Target::Calc { result: format!("{label} ({seconds}s)") },
+                    title: label,
+                    detail: "EasyIsland timer · Enter copies label".to_string(),
+                    section: Section::Calc,
+                    score: 0,
+                });
+            }
+        }
+    }
     merge(query, local, Vec::new()).into_iter().map(Entry::Item).collect()
 }
 
