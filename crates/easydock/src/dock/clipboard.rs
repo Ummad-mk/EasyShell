@@ -5,6 +5,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::assets::IconName as L;
@@ -29,16 +30,70 @@ const CARD_H: f32 = 436.0;
 const QL_W: f32 = 520.0;
 const QL_H: f32 = 420.0;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+enum ClipFilter {
+    #[default]
+    All,
+    Images,
+    Text,
+    Files,
+}
+
+impl ClipFilter {
+    fn next(self) -> Self {
+        match self {
+            ClipFilter::All => ClipFilter::Images,
+            ClipFilter::Images => ClipFilter::Text,
+            ClipFilter::Text => ClipFilter::Files,
+            ClipFilter::Files => ClipFilter::All,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            ClipFilter::All => "All",
+            ClipFilter::Images => "Images",
+            ClipFilter::Text => "Text",
+            ClipFilter::Files => "Files",
+        }
+    }
+
+    fn matches(self, e: &ClipEntry) -> bool {
+        match self {
+            ClipFilter::All => true,
+            ClipFilter::Images => matches!(e.kind, ClipKind::Image { .. }),
+            ClipFilter::Text => matches!(e.kind, ClipKind::Text) && !rf_core::clip_utils::is_file_path_text(&e.text),
+            ClipFilter::Files => matches!(e.kind, ClipKind::Text) && rf_core::clip_utils::is_file_path_text(&e.text),
+        }
+    }
+}
+
 /// The entries the list shows: those with every letter of `query` (capitals do not matter), pinned ones first.
 fn listed(entries: &[ClipEntry], query: &str, pins_only: bool) -> Vec<ClipEntry> {
+    listed_filtered(entries, query, pins_only, ClipFilter::All)
+}
+
+fn listed_filtered(entries: &[ClipEntry], query: &str, pins_only: bool, kind_filter: ClipFilter) -> Vec<ClipEntry> {
     let query = query.trim().to_lowercase();
     let mut list: Vec<ClipEntry> = entries
         .iter()
-        .filter(|e| (!pins_only || e.pinned) && (query.is_empty() || e.text.to_lowercase().contains(&query)))
+        .filter(|e| (!pins_only || e.pinned) && kind_filter.matches(e) && (query.is_empty() || e.text.to_lowercase().contains(&query)))
         .cloned()
         .collect();
     list.sort_by_key(|e| !e.pinned);
     list
+}
+
+fn qr_image_for_url(url: &str) -> Option<Arc<RenderImage>> {
+    let matrix = rf_core::clip_utils::encode_qr(url)?;
+    let scale = if matrix.size <= 29 { 6 } else if matrix.size <= 41 { 5 } else { 4 };
+    let (w, h, mut rgba) = matrix.render_rgba(scale, 3);
+    // GPUI RenderImage expects BGRA byte order.
+    for px in rgba.chunks_exact_mut(4) {
+        px.swap(0, 2);
+    }
+    let buf = image::RgbaImage::from_raw(w, h, rgba)?;
+    Some(Arc::new(RenderImage::new(vec![image::Frame::new(buf)])))
 }
 
 /// How long ago something was copied.
@@ -99,11 +154,23 @@ fn update_quick_look(entry: ClipEntry, cx: &mut App) {
     if let Some(h) = cx.try_global::<QuickLookHost>().map(|g| g.handle) {
         let _ = h.update(cx, |v, _, cx| {
             if v.entry.id != entry.id {
+                v.qr_cache = build_qr_cache(&entry);
+                v.status_msg = None;
+                v.ocr_busy = false;
                 v.entry = entry;
                 cx.notify();
             }
         });
     }
+}
+
+fn build_qr_cache(entry: &ClipEntry) -> Option<(String, Arc<RenderImage>)> {
+    if !matches!(entry.kind, ClipKind::Text) {
+        return None;
+    }
+    let url = rf_core::clip_utils::extract_url(&entry.text)?;
+    let img = qr_image_for_url(url)?;
+    Some((url.to_string(), img))
 }
 
 fn open_quick_look(entry: ClipEntry, clip_hwnd: isize, target_hwnd: isize, cx: &mut App) {
@@ -166,18 +233,58 @@ struct QuickLookView {
     dark: bool,
     popup: Option<PopupGlass>,
     _watch: Option<Task<()>>,
+    qr_cache: Option<(String, Arc<RenderImage>)>,
+    ocr_busy: bool,
+    status_msg: Option<(String, bool)>,
 }
 
 impl QuickLookView {
     fn new(hwnd: isize, entry: ClipEntry, target_hwnd: isize, dark: bool, cx: &mut Context<Self>) -> Self {
         let popup = (hwnd != 0).then(|| PopupGlass::start_dock_panel(hwnd, dark));
         let watch = (hwnd != 0).then(|| glass_watch::watch(cx, |this: &mut Self| this.popup.as_mut()));
-        Self { hwnd, entry, target_hwnd, dark, popup, _watch: watch }
+        let qr_cache = build_qr_cache(&entry);
+        Self { hwnd, entry, target_hwnd, dark, popup, _watch: watch, qr_cache, ocr_busy: false, status_msg: None }
+    }
+
+    fn run_ocr(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
+        if self.ocr_busy {
+            return;
+        }
+        self.ocr_busy = true;
+        self.status_msg = Some(("Reading text…".to_string(), true));
+        cx.notify();
+        let entity = cx.entity().downgrade();
+        let expected_id = self.entry.id;
+        cx.spawn(async move |_, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move { rf_win::dock::snip_ocr::ocr_image_file(&path) })
+                .await;
+            let (msg, ok) = match res {
+                Ok(text) if !text.is_empty() => {
+                    let copied = clipboard::copy_text_to_clipboard(&text);
+                    let chars = text.chars().count();
+                    if copied { (format!("Copied {chars} chars"), true) } else { ("Copy failed".to_string(), false) }
+                }
+                Ok(_) => ("No text found in image".to_string(), false),
+                Err(e) => (e, false),
+            };
+            let _ = cx.update(|cx| {
+                let _ = entity.update(cx, |me, cx| {
+                    if me.entry.id == expected_id {
+                        me.ocr_busy = false;
+                        me.status_msg = Some((msg, ok));
+                        cx.notify();
+                    }
+                });
+            });
+        })
+        .detach();
     }
 }
 
 impl Render for QuickLookView {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let dark = self.dark;
         let theme = if dark { crate::theme::Palette::dark() } else { crate::theme::Palette::light() };
         let fallback = self.popup.as_ref().is_none_or(|g| g.fallback());
@@ -191,6 +298,11 @@ impl Render for QuickLookView {
         let now = now_secs();
         let time_label = ago(now.saturating_sub(self.entry.copied_unix_secs));
         let src = if self.entry.source_app.is_empty() { "EasyClip".to_string() } else { self.entry.source_app.clone() };
+        let ocr_path = match &self.entry.kind {
+            ClipKind::Image { preview_path: Some(p), .. } => Some(std::path::PathBuf::from(p)),
+            _ => None,
+        };
+        let status_msg = self.status_msg.clone();
 
         let (title, meta, body): (String, String, AnyElement) = match &self.entry.kind {
             ClipKind::Image { width: _, height: _, bytes_len, preview_path, .. } => {
@@ -230,25 +342,137 @@ impl Render for QuickLookView {
                 (title, meta, el)
             }
             ClipKind::Text => {
-                let chars = self.entry.text.chars().count();
-                let lines = self.entry.text.lines().count().max(1);
-                let title = "Text Preview".to_string();
-                let meta = format!("{src}  ·  {lines} lines  ·  {chars} chars  ·  {time_label}");
-                let full_text = self.entry.text.clone();
-                let el = v_flex()
-                    .id("ql-text-scroll")
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .overflow_y_scroll()
-                    .p(px(12.0))
-                    .rounded(px(12.0))
-                    .bg(if dark { rgba(0xFFFFFF0C) } else { rgba(0x0F172A08) })
-                    .border_1()
-                    .border_color(sep)
-                    .child(div().text_xs().line_height(px(18.0)).text_color(text).child(full_text))
-                    .into_any_element();
-                (title, meta, el)
+                if let Some((url, qr_img)) = self.qr_cache.clone() {
+                    let title = "Link Preview · QR Code".to_string();
+                    let meta = format!("{src}  ·  {} chars  ·  {time_label}", url.chars().count());
+                    let el = v_flex()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .p(px(14.0))
+                        .gap(px(12.0))
+                        .rounded(px(12.0))
+                        .bg(if dark { rgba(0xFFFFFF0C) } else { rgba(0x0F172A08) })
+                        .border_1()
+                        .border_color(sep)
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            div()
+                                .p(px(10.0))
+                                .rounded(px(14.0))
+                                .bg(rgb(0xFFFFFF))
+                                .shadow_md()
+                                .child(img(qr_img).size(px(196.0)).object_fit(ObjectFit::Contain)),
+                        )
+                        .child(div().text_size(px(11.0)).font_weight(FontWeight::MEDIUM).text_color(secondary).child("Scan with your phone"))
+                        .child(
+                            div()
+                                .w_full()
+                                .px(px(10.0))
+                                .py(px(6.0))
+                                .rounded(px(8.0))
+                                .bg(if dark { rgba(0x00000038) } else { rgba(0x0F172A0A) })
+                                .text_xs()
+                                .text_color(text)
+                                .truncate()
+                                .text_center()
+                                .child(url),
+                        )
+                        .into_any_element();
+                    (title, meta, el)
+                } else if let Some((r, g, b)) = rf_core::clip_utils::parse_hex_color(&self.entry.text) {
+                    let swatch_hex = ((r as u32) << 16) | ((g as u32) << 8) | (b as u32);
+                    let rgb_str = rf_core::clip_utils::format_rgb(r, g, b);
+                    let hsl_str = rf_core::clip_utils::format_hsl(r, g, b);
+                    let rgb_copy = rgb_str.clone();
+                    let hsl_copy = hsl_str.clone();
+                    let title = format!("Color · {}", self.entry.text.trim());
+                    let meta = format!("{src}  ·  {rgb_str}  ·  {time_label}");
+                    let el = v_flex()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .p(px(16.0))
+                        .gap(px(14.0))
+                        .rounded(px(12.0))
+                        .bg(if dark { rgba(0xFFFFFF0C) } else { rgba(0x0F172A08) })
+                        .border_1()
+                        .border_color(sep)
+                        .items_center()
+                        .justify_center()
+                        .child(div().w(px(180.0)).h(px(110.0)).rounded(px(16.0)).bg(rgb(swatch_hex)).border_1().border_color(sep).shadow_md())
+                        .child(
+                            h_flex()
+                                .gap(px(8.0))
+                                .child(
+                                    div()
+                                        .id("ql-copy-rgb")
+                                        .px(px(12.0))
+                                        .py(px(6.0))
+                                        .rounded_full()
+                                        .bg(btn)
+                                        .border_1()
+                                        .border_color(sep)
+                                        .text_xs()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .cursor_pointer()
+                                        .hover(move |s| s.bg(hover))
+                                        .active(|s| s.opacity(super::motion::PRESS_OPACITY))
+                                        .on_mouse_down(MouseButton::Left, cx.listener(move |me, _, _, cx| {
+                                            cx.stop_propagation();
+                                            let _ = clipboard::copy_text_to_clipboard(&rgb_copy);
+                                            me.status_msg = Some((format!("Copied {rgb_copy}"), true));
+                                            cx.notify();
+                                        }))
+                                        .child(rgb_str),
+                                )
+                                .child(
+                                    div()
+                                        .id("ql-copy-hsl")
+                                        .px(px(12.0))
+                                        .py(px(6.0))
+                                        .rounded_full()
+                                        .bg(btn)
+                                        .border_1()
+                                        .border_color(sep)
+                                        .text_xs()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .cursor_pointer()
+                                        .hover(move |s| s.bg(hover))
+                                        .active(|s| s.opacity(super::motion::PRESS_OPACITY))
+                                        .on_mouse_down(MouseButton::Left, cx.listener(move |me, _, _, cx| {
+                                            cx.stop_propagation();
+                                            let _ = clipboard::copy_text_to_clipboard(&hsl_copy);
+                                            me.status_msg = Some((format!("Copied {hsl_copy}"), true));
+                                            cx.notify();
+                                        }))
+                                        .child(hsl_str),
+                                ),
+                        )
+                        .into_any_element();
+                    (title, meta, el)
+                } else {
+                    let chars = self.entry.text.chars().count();
+                    let lines = self.entry.text.lines().count().max(1);
+                    let title = "Text Preview".to_string();
+                    let meta = format!("{src}  ·  {lines} lines  ·  {chars} chars  ·  {time_label}");
+                    let full_text = self.entry.text.clone();
+                    let el = v_flex()
+                        .id("ql-text-scroll")
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .overflow_y_scroll()
+                        .p(px(12.0))
+                        .rounded(px(12.0))
+                        .bg(if dark { rgba(0xFFFFFF0C) } else { rgba(0x0F172A08) })
+                        .border_1()
+                        .border_color(sep)
+                        .child(div().text_xs().line_height(px(18.0)).text_color(text).child(full_text))
+                        .into_any_element();
+                    (title, meta, el)
+                }
             }
         };
 
@@ -279,6 +503,29 @@ impl Render for QuickLookView {
                     .child(
                         h_flex()
                             .gap(px(6.0))
+                            .when_some(ocr_path, |h, p| {
+                                h.child(
+                                    div()
+                                        .id("ql-ocr")
+                                        .px(px(10.0))
+                                        .py(px(4.0))
+                                        .rounded_full()
+                                        .bg(btn)
+                                        .border_1()
+                                        .border_color(sep)
+                                        .text_size(px(11.0))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(text)
+                                        .cursor_pointer()
+                                        .hover(move |s| s.bg(hover))
+                                        .active(|s| s.opacity(super::motion::PRESS_OPACITY))
+                                        .on_mouse_down(MouseButton::Left, cx.listener(move |me, _, _, cx| {
+                                            cx.stop_propagation();
+                                            me.run_ocr(p.clone(), cx);
+                                        }))
+                                        .child(if self.ocr_busy { "Reading…" } else { "Copy Text" }),
+                                )
+                            })
                             .child(
                                 div()
                                     .id("ql-paste")
@@ -290,6 +537,7 @@ impl Render for QuickLookView {
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(gpui_kit::white())
                                     .cursor_pointer()
+                                    .active(|s| s.opacity(super::motion::PRESS_OPACITY))
                                     .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                                         cx.stop_propagation();
                                         cx.defer(move |cx| {
@@ -311,6 +559,7 @@ impl Render for QuickLookView {
                                     .justify_center()
                                     .cursor_pointer()
                                     .hover(move |s| s.bg(hover))
+                                    .active(|s| s.opacity(super::motion::PRESS_OPACITY))
                                     .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                         cx.stop_propagation();
                                         cx.defer(close_quick_look);
@@ -321,10 +570,15 @@ impl Render for QuickLookView {
             )
             .child(body)
             .child(
-                div()
+                h_flex()
+                    .justify_between()
+                    .items_center()
                     .text_size(px(10.5))
                     .text_color(secondary)
-                    .child("Ctrl+Space · Esc to close   ·   Quick Look"),
+                    .child("Ctrl+Space · Esc to close   ·   Quick Look")
+                    .when_some(status_msg, |h, (msg, ok)| {
+                        h.child(div().font_weight(FontWeight::SEMIBOLD).text_color(if ok { rgb(0x34D399) } else { rgb(0xF87171) }).child(msg))
+                    }),
             )
     }
 }
@@ -341,6 +595,7 @@ struct ClipView {
     dragging: bool,
     entries: Vec<ClipEntry>,
     filter_pins_only: bool,
+    type_filter: ClipFilter,
     search: Entity<InputState>,
     _search_events: Subscription,
     /// The row the keys are on, in the list as it is shown.
@@ -377,6 +632,7 @@ impl ClipView {
             dragging: false,
             entries: clipboard::entries(),
             filter_pins_only: false,
+            type_filter: ClipFilter::All,
             ec_available: false,
             ec_peers: Vec::new(),
             ec_status_msg: None,
@@ -444,7 +700,7 @@ impl ClipView {
     }
 
     fn shown(&self, cx: &App) -> Vec<ClipEntry> {
-        listed(&self.entries, &self.search.read(cx).value(), self.filter_pins_only)
+        listed_filtered(&self.entries, &self.search.read(cx).value(), self.filter_pins_only, self.type_filter)
     }
 
     fn on_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
@@ -453,6 +709,10 @@ impl ClipView {
         let row = list.get(self.at.min(list.len().saturating_sub(1))).map(|e| e.id);
         match (ks.key.as_str(), row) {
             ("escape", _) => cx.defer(dismiss),
+            ("tab", _) if ks.modifiers.control => {
+                self.type_filter = self.type_filter.next();
+                self.at = 0;
+            }
             ("up", _) => {
                 self.at = self.at.saturating_sub(1);
                 self.hovered_id = None;
@@ -718,6 +978,27 @@ impl Render for ClipView {
                             .gap(px(4.0))
                             .child(
                                 div()
+                                    .id("clip-type-filter")
+                                    .px(px(7.0))
+                                    .py(px(3.0))
+                                    .rounded_full()
+                                    .bg(if self.type_filter != ClipFilter::All { Hsla { a: 0.22, ..accent } } else { field })
+                                    .text_size(px(11.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(if self.type_filter != ClipFilter::All { accent } else { secondary })
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(hover))
+                                    .active(|s| s.opacity(super::motion::PRESS_OPACITY))
+                                    .on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| {
+                                        cx.stop_propagation();
+                                        me.type_filter = me.type_filter.next();
+                                        me.at = 0;
+                                        cx.notify();
+                                    }))
+                                    .child(self.type_filter.label()),
+                            )
+                            .child(
+                                div()
                                     .id("clip-pins-filter")
                                     .px(px(7.0))
                                     .py(px(3.0))
@@ -806,6 +1087,10 @@ impl Render for ClipView {
                         };
                         let origin_device = entry.origin_device.clone();
                         let is_text = matches!(entry.kind, ClipKind::Text);
+                        let img_ocr_path = match &entry.kind {
+                            ClipKind::Image { preview_path: Some(p), .. } => Some(std::path::PathBuf::from(p)),
+                            _ => None,
+                        };
                         let text_for_send = if is_text { entry.text.clone() } else { String::new() };
                         let send_peer = if is_text { ec_target_peer.clone() } else { None };
                         let row_status = ec_status_msg
@@ -909,6 +1194,51 @@ impl Render for ClipView {
                                         )
                                     }),
                             )
+                            .when_some(img_ocr_path, |h, path| {
+                                h.child(
+                                    div()
+                                        .id(("clip-ocr", id as usize))
+                                        .size(px(24.0))
+                                        .rounded(px(6.0))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .hover(move |s| s.bg(hover))
+                                        .active(|s| s.opacity(super::motion::PRESS_OPACITY))
+                                        .on_mouse_down(MouseButton::Left, cx.listener(move |me, _, _, cx| {
+                                            cx.stop_propagation();
+                                            let p = path.clone();
+                                            me.ec_status_msg = Some((id, "Reading text…".to_string(), true));
+                                            cx.notify();
+                                            let entity = cx.entity().downgrade();
+                                            cx.spawn(async move |_, cx| {
+                                                let res = cx
+                                                    .background_executor()
+                                                    .spawn(async move { rf_win::dock::snip_ocr::ocr_image_file(&p) })
+                                                    .await;
+                                                let (msg, ok) = match res {
+                                                    Ok(t) if !t.is_empty() => {
+                                                        if clipboard::copy_text_to_clipboard(&t) {
+                                                            (format!("OCR copied ({} chars)", t.chars().count()), true)
+                                                        } else {
+                                                            ("Copy failed".to_string(), false)
+                                                        }
+                                                    }
+                                                    Ok(_) => ("No text found".to_string(), false),
+                                                    Err(e) => (e, false),
+                                                };
+                                                let _ = cx.update(|cx| {
+                                                    let _ = entity.update(cx, |me, cx| {
+                                                        me.ec_status_msg = Some((id, msg, ok));
+                                                        cx.notify();
+                                                    });
+                                                });
+                                            })
+                                            .detach();
+                                        }))
+                                        .child(Icon::new(L::ScanText).size(px(12.0)).text_color(accent)),
+                                )
+                            })
                             .when_some(send_peer, |h, peer| {
                                 let send_text = text_for_send.clone();
                                 h.child(
@@ -1000,7 +1330,7 @@ impl Render for ClipView {
                             )
                     })),
             )
-            .child(div().text_size(px(11.0)).text_color(secondary).child("Ctrl+Space preview  ·  ↑↓  ·  Enter  ·  Ctrl+P  ·  Shift+Del"))
+            .child(div().text_size(px(10.5)).text_color(secondary).child("Ctrl+Space preview · Ctrl+Tab filter · ↑↓ · Enter · Ctrl+P · Shift+Del"))
             .map(|el| card::appear::<ClipView>(el, cx))
     }
 }
@@ -1047,7 +1377,7 @@ impl Card for ClipView {
 
 #[cfg(test)]
 mod tests {
-    use super::{ClipEntry, listed};
+    use super::{ClipEntry, ClipFilter, listed, listed_filtered};
 
     #[test]
     fn the_search_ignores_capitals_and_pins_stand_first() {
@@ -1057,5 +1387,19 @@ mod tests {
         assert_eq!(ids("", false), [3, 1, 2]);
         assert_eq!(ids(" HELLO ", false), [3, 1]);
         assert_eq!(ids("world", true), [] as [u64; 0]);
+    }
+
+    #[test]
+    fn type_filter_separates_images_text_and_files() {
+        let text = ClipEntry { id: 1, text: "hello".into(), source_app: String::new(), copied_unix_secs: 0, pinned: false, kind: super::ClipKind::Text, origin_device: None, remote_event_id: None };
+        let file = ClipEntry { id: 2, text: r"C:\Temp\a.png".into(), source_app: String::new(), copied_unix_secs: 0, pinned: false, kind: super::ClipKind::Text, origin_device: None, remote_event_id: None };
+        let shot = ClipEntry { id: 3, text: "Screenshot".into(), source_app: String::new(), copied_unix_secs: 0, pinned: false, kind: super::ClipKind::Image { width: 10, height: 10, bytes_len: 100, preview_path: None, content_hash: None }, origin_device: None, remote_event_id: None };
+        let all = [text, file, shot];
+        let ids = |f| listed_filtered(&all, "", false, f).iter().map(|e| e.id).collect::<Vec<_>>();
+        assert_eq!(ids(ClipFilter::All), [1, 2, 3]);
+        assert_eq!(ids(ClipFilter::Images), [3]);
+        assert_eq!(ids(ClipFilter::Text), [1]);
+        assert_eq!(ids(ClipFilter::Files), [2]);
+        assert_eq!(ClipFilter::All.next().next().next().next(), ClipFilter::All);
     }
 }

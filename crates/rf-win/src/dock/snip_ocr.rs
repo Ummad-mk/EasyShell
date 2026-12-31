@@ -256,6 +256,27 @@ impl CapturedScreen {
     }
 }
 
+/// Runs offline Windows `Windows.Media.Ocr` directly on an image file (PNG/JPEG/BMP/WebP).
+/// Blocking: call from a background worker thread, never the UI thread.
+pub fn ocr_image_file(path: &Path) -> Result<String, String> {
+    let img = image::ImageReader::open(path)
+        .map_err(|e| format!("Could not open image: {e}"))?
+        .with_guessed_format()
+        .map_err(|e| format!("Could not detect image format: {e}"))?
+        .decode()
+        .map_err(|e| format!("Could not decode image: {e}"))?
+        .to_rgba8();
+    let (w, h) = (img.width() as i32, img.height() as i32);
+    if w < 4 || h < 4 {
+        return Err("Image is too small for OCR".to_string());
+    }
+    let mut bgra = img.into_raw();
+    for px in bgra.chunks_exact_mut(4) {
+        px.swap(0, 2);
+    }
+    run_windows_ocr(&bgra, w, h)
+}
+
 fn run_windows_ocr(bgra: &[u8], width: i32, height: i32) -> Result<String, String> {
     crate::sysstatus::init_mta();
     let engine = OcrEngine::TryCreateFromUserProfileLanguages().map_err(|e| format!("Windows OCR unavailable: {e}"))?;
