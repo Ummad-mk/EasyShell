@@ -783,8 +783,9 @@ pub fn load_and_summarize() -> UsageSummary {
         .unwrap_or_default();
     let mut changed = false;
     if store.schema_version < CURRENT_SCHEMA_VERSION {
-        // Purge legacy v1 records that double-counted Codex `token_count` events and cached KV reads.
-        store.records.clear();
+        // Purge legacy v1 Codex records that double-counted `token_count` events while keeping
+        // hook records (whose `total_tokens()` now cleanly excludes `cache_read_tokens`).
+        store.records.retain(|r| !r.id.starts_with("codex:"));
         store.schema_version = CURRENT_SCHEMA_VERSION;
         changed = true;
     }

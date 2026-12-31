@@ -823,7 +823,7 @@ impl Default for EasyWidgetsSettings {
             mac_positions: default_mac_positions(),
             world_cities: default_world_cities(),
             widgets: WidgetRecords::default(),
-            surface_style: WidgetThemeStyle::FollowTheme,
+            surface_style: WidgetThemeStyle::Glass,
             dim_mode: WidgetDimMode::Automatically,
             adaptive_wallpaper_tint: true,
             grid: false,

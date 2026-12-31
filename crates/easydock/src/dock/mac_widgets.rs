@@ -370,14 +370,14 @@ pub fn mac_card_themed(id: MacWidgetId, feed: &MacWidgetFeed, width: f32, height
     let r = s.radius;
     let effective_style = match feed.surface_style {
         WidgetThemeStyle::FollowTheme => match feed.theme {
-            ThemePref::Light => WidgetThemeStyle::Light,
-            ThemePref::Dark => WidgetThemeStyle::Dark,
+            ThemePref::Light => WidgetThemeStyle::Glass,
+            ThemePref::Dark => WidgetThemeStyle::Glass,
             ThemePref::Black => WidgetThemeStyle::Black,
             ThemePref::Translucent => WidgetThemeStyle::Translucent,
             ThemePref::Acrylic => WidgetThemeStyle::Acrylic,
             ThemePref::Emperor => WidgetThemeStyle::Emperor,
             ThemePref::EmperorDark => WidgetThemeStyle::EmperorDark,
-            ThemePref::System => if feed.dark { WidgetThemeStyle::Dark } else { WidgetThemeStyle::Light },
+            ThemePref::System => WidgetThemeStyle::Glass,
         },
         other => other,
     };
@@ -386,24 +386,24 @@ pub fn mac_card_themed(id: MacWidgetId, feed: &MacWidgetFeed, width: f32, height
         let c = |h: u32| Hsla::from(rgb(h));
         match effective_style {
             WidgetThemeStyle::Clear => {
-                if feed.dark { with_alpha(c(0x0E121B), (op * 0.42).clamp(0.12, 0.34)) }
-                else { with_alpha(c(0xFFFFFF), (op * 0.50).clamp(0.16, 0.38)) }
+                if feed.dark { with_alpha(c(0x0E121B), (op * 0.28).clamp(0.10, 0.24)) }
+                else { with_alpha(c(0xFFFFFF), (op * 0.36).clamp(0.14, 0.30)) }
             }
             WidgetThemeStyle::Glass => {
-                if feed.dark { with_alpha(c(0x121622), (op * 0.54).clamp(0.16, 0.40)) }
-                else { with_alpha(c(0xFFFFFF), (op * 0.66).clamp(0.22, 0.48)) }
+                if feed.dark { with_alpha(c(0x121622), (op * 0.38).clamp(0.14, 0.32)) }
+                else { with_alpha(c(0xFFFFFF), (op * 0.48).clamp(0.18, 0.38)) }
             }
             WidgetThemeStyle::LiquidGlass => {
-                if feed.dark { with_alpha(c(0x0F131E), (op * 0.46).clamp(0.14, 0.36)) }
-                else { with_alpha(c(0xF8FBFF), (op * 0.56).clamp(0.18, 0.44)) }
+                if feed.dark { with_alpha(c(0x0F131E), (op * 0.32).clamp(0.12, 0.26)) }
+                else { with_alpha(c(0xF8FBFF), (op * 0.42).clamp(0.14, 0.34)) }
             }
             WidgetThemeStyle::Translucent => {
-                if feed.dark { with_alpha(c(0x14171F), (op * 0.50).clamp(0.14, 0.38)) }
-                else { with_alpha(c(0xFFFFFF), (op * 0.62).clamp(0.20, 0.48)) }
+                if feed.dark { with_alpha(c(0x14171F), (op * 0.36).clamp(0.14, 0.30)) }
+                else { with_alpha(c(0xFFFFFF), (op * 0.46).clamp(0.18, 0.36)) }
             }
             WidgetThemeStyle::Acrylic => {
-                if feed.dark { with_alpha(c(0x181B24), (op * 0.72).clamp(0.28, 0.56)) }
-                else { with_alpha(c(0xF6F8FC), (op * 0.82).clamp(0.36, 0.62)) }
+                if feed.dark { with_alpha(c(0x181B24), (op * 0.56).clamp(0.24, 0.46)) }
+                else { with_alpha(c(0xF6F8FC), (op * 0.68).clamp(0.30, 0.54)) }
             }
             WidgetThemeStyle::Tinted => {
                 let tint = feed.wallpaper_tint_rgb.map(c).unwrap_or(s.accent);
@@ -855,18 +855,18 @@ fn render_screen_time(feed: &MacWidgetFeed) -> AnyElement {
 
     h_flex()
         .size_full()
-        .p(px(14.0))
-        .gap(px(14.0))
+        .p(px(12.0))
+        .gap(px(12.0))
         .items_stretch()
         // Left glass hero + detailed 24-hour frosted bar chart
         .child(
             v_flex()
-                .w(px(152.0))
+                .w(px(148.0))
                 .flex_shrink_0()
                 .justify_between()
                 .child(
                     v_flex()
-                        .gap(px(3.0))
+                        .gap(px(2.0))
                         .child(
                             h_flex()
                                 .items_center()
@@ -894,8 +894,8 @@ fn render_screen_time(feed: &MacWidgetFeed) -> AnyElement {
                         )
                         .child(
                             div()
-                                .text_size(px(28.0))
-                                .line_height(px(32.0))
+                                .text_size(px(26.0))
+                                .line_height(px(30.0))
                                 .font_weight(FontWeight::BOLD)
                                 .child(format!("{}h {}m", st.total_minutes / 60, st.total_minutes % 60)),
                         )
@@ -912,7 +912,7 @@ fn render_screen_time(feed: &MacWidgetFeed) -> AnyElement {
                         .child(
                             div()
                                 .w_full()
-                                .h(px(46.0))
+                                .h(px(42.0))
                                 .child(
                                     canvas(
                                         |_, _, _| {},
@@ -954,7 +954,7 @@ fn render_screen_time(feed: &MacWidgetFeed) -> AnyElement {
                         ),
                 ),
         )
-        // Right frosted breakdown panel: top 4 apps with color dots, % share, bars & 8h focus meter
+        // Right frosted breakdown panel: top 3 apps with color dots, % share, bars & 8h focus meter (fits cleanly inside 172px)
         .child(
             v_flex()
                 .flex_1()
@@ -962,7 +962,7 @@ fn render_screen_time(feed: &MacWidgetFeed) -> AnyElement {
                 .justify_between()
                 .child(
                     v_flex()
-                        .gap(px(5.0))
+                        .gap(px(4.5))
                         .when(st.top_apps.is_empty(), |d| {
                             d.child(
                                 div()
@@ -974,31 +974,31 @@ fn render_screen_time(feed: &MacWidgetFeed) -> AnyElement {
                                     .child(caption(&s, t!("Kullanım verisi toplanıyor"))),
                             )
                         })
-                        .children(st.top_apps.iter().take(4).enumerate().map(|(idx, app)| {
+                        .children(st.top_apps.iter().take(3).enumerate().map(|(idx, app)| {
                             let share = (app.minutes as f32 / longest as f32).clamp(0.08, 1.0);
                             let pct_of_day = ((app.minutes as f32 / total_m as f32) * 100.0).round() as u32;
                             let app_col = screen_time_accent(&app.name, idx);
                             v_flex()
                                 .w_full()
                                 .px(px(7.0))
-                                .py(px(4.5))
-                                .gap(px(3.0))
-                                .rounded(px(9.0))
+                                .py(px(4.0))
+                                .gap(px(2.5))
+                                .rounded(px(8.5))
                                 .bg(chip_bg)
                                 .border_1()
                                 .border_color(chip_border)
                                 .child(
                                     h_flex()
                                         .w_full()
-                                        .gap(px(6.0))
+                                        .gap(px(5.5))
                                         .items_center()
-                                        .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(app_col).flex_shrink_0())
+                                        .child(div().w(px(5.5)).h(px(5.5)).rounded_full().bg(app_col).flex_shrink_0())
                                         .child(
                                             div()
                                                 .flex_1()
                                                 .min_w_0()
                                                 .truncate()
-                                                .text_size(px(11.5))
+                                                .text_size(px(11.0))
                                                 .font_weight(FontWeight::MEDIUM)
                                                 .child(app.name.clone()),
                                         )
@@ -1010,7 +1010,7 @@ fn render_screen_time(feed: &MacWidgetFeed) -> AnyElement {
                                         )
                                         .child(
                                             div()
-                                                .text_size(px(10.5))
+                                                .text_size(px(10.0))
                                                 .font_weight(FontWeight::SEMIBOLD)
                                                 .child(format_mins(app.minutes)),
                                         ),
@@ -1018,7 +1018,7 @@ fn render_screen_time(feed: &MacWidgetFeed) -> AnyElement {
                                 .child(
                                     div()
                                         .w_full()
-                                        .h(px(3.5))
+                                        .h(px(3.0))
                                         .rounded_full()
                                         .bg(s.faint)
                                         .overflow_hidden()

@@ -24,6 +24,7 @@ use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use rf_win::dock::grow;
+use rf_win::dock::hit;
 use rf_win::dock::island;
 use rf_win::dock::layout::Rect;
 use rf_win::island_model::{
@@ -205,7 +206,7 @@ pub fn ensure_init(cx: &mut App) {
         last_target_w: idle.width,
         last_target_h: idle.height,
         width_track: SpringTrack::settled((idle.width / 348.0).clamp(0.0, 1.0)),
-        height_track: SpringTrack::settled(((idle.height - 18.0) / 16.0).clamp(0.0, 1.0)),
+        height_track: SpringTrack::settled(((idle.height - 18.0) / 10.0).clamp(0.0, 1.0)),
         slider_track: SpringTrack::settled(0.0),
         split_track: SpringTrack::settled(0.0),
         next_id: 1,
@@ -303,7 +304,7 @@ fn start_live_tick(cx: &mut App) {
                 {
                     let st = cx.global_mut::<IslandState>();
                     let (target_w, target_h) = if slider_active {
-                        (336.0, 32.0)
+                        (336.0, 25.0)
                     } else {
                         let g = target_form.bar_geom();
                         (g.width, g.height)
@@ -312,7 +313,7 @@ fn start_live_tick(cx: &mut App) {
                     if st.last_form != target_form || geom_changed {
                         let (resp, bounce) = target_form.spring_params();
                         st.width_track.retarget((target_w / 348.0).clamp(0.0, 1.0), resp, bounce, anim_on, now_ms);
-                        st.height_track.retarget(((target_h - 18.0) / 16.0).clamp(0.0, 1.0), resp, bounce, anim_on, now_ms);
+                        st.height_track.retarget(((target_h - 18.0) / 10.0).clamp(0.0, 1.0), resp, bounce, anim_on, now_ms);
                         st.split_track.retarget(if res.secondary.is_some() { 1.0 } else { 0.0 }, 300.0, 0.06, anim_on, now_ms);
                         st.last_form = target_form;
                         st.last_target_w = target_w;
@@ -1049,14 +1050,14 @@ pub fn render_bar_capsule(mon: MonId, dark: bool, _accent: Hsla, cx: &App) -> An
         let (wn, _, _) = s.width_track.sample(now_ms);
         let (hn, _, _) = s.height_track.sample(now_ms);
         let w = (wn * 348.0).clamp(64.0, 348.0);
-        let h = (18.0 + hn * 16.0).clamp(20.0, 34.0);
+        let h = (18.0 + hn * 10.0).clamp(20.0, 26.0);
         if active_slider.is_some() {
-            (w.max(324.0), h.max(30.0))
+            (w.max(324.0), h.clamp(24.0, 26.0))
         } else {
             (w, h)
         }
     } else if active_slider.is_some() {
-        (336.0, 32.0)
+        (336.0, 25.0)
     } else {
         (target_geom.width, target_geom.height)
     };
@@ -1541,8 +1542,18 @@ fn panel_rect_for(mon: MonId, tab: IslandTab, cx: &App) -> Option<(Rect, f32, f3
     let (pw, ph, _) = IslandForm::expanded_panel_geom_for(tab);
     let w_px = (pw * scale).round() as i32;
     let h_px = (ph * scale).round() as i32;
-    let x_px = work.left + (work.width() - w_px) / 2;
-    let y_px = work.top + (8.0 * scale).round() as i32;
+    // Anchor strictly below the top bar / EasyBar so expanding never overlaps or clips into the bar
+    // (even in `--try` preview mode or Top Pill mode where `work.top` equals `monitor.top`).
+    let bar_rect = host::island_window_on(mon, super::host::Kind::Right, cx)
+        .and_then(|(_, hwnd)| (hwnd != 0).then(|| island::rect(hwnd)).flatten())
+        .filter(|r| r.top <= work.top + (24.0 * scale).round() as i32 && r.height() <= (72.0 * scale).round() as i32);
+    let (anchor_x, anchor_top) = match bar_rect {
+        Some(br) => (br.left + (br.width() - w_px) / 2, br.bottom.max(work.top)),
+        None => (work.left + (work.width() - w_px) / 2, work.top),
+    };
+    let gap = (6.0 * scale).round() as i32;
+    let x_px = anchor_x.clamp(work.left + gap, (work.right - w_px - gap).max(work.left + gap));
+    let y_px = anchor_top + gap;
     Some((Rect::from_xywh(x_px, y_px, w_px.max(1), h_px.max(1)), scale, pw, ph))
 }
 
@@ -1556,15 +1567,19 @@ fn resize_panel_for_tab(tab: IslandTab, cx: &mut App) {
     if let Some((rect, scale, pw, ph)) = panel_rect_for(mon, tab, cx) {
         let (_, _, radius) = IslandForm::expanded_panel_geom_for(tab);
         let dark = host::is_dark(cx);
+        let w_f = (pw * scale).round().max(1.0);
+        let h_f = (ph * scale).round().max(1.0);
         let opts = rf_win::glass::GlassOptions {
             dark,
             radius_px: Some(radius * scale),
             cut_corners: true,
-            shape: Some([0.0, 0.0, (pw * scale).round().max(1.0), (ph * scale).round().max(1.0)]),
+            shape: Some([0.0, 0.0, w_f, h_f]),
             shadow: None,
         };
+        let parts = hit::parts([0.0, 0.0, w_f, h_f], radius * scale, &[], w_f as i32, h_f as i32);
         host::on_message_loop(cx, move || {
             let _ = island::place(hwnd, rect);
+            hit::set_region(hwnd, &parts);
             rf_win::glass::set_options(hwnd, opts);
         });
     }
@@ -1623,8 +1638,13 @@ pub fn open_tab(mon: MonId, tab: IslandTab, cx: &mut App) {
     let hwnd = handle.update(cx, |v, _, _| v.hwnd).unwrap_or(0);
     cx.set_global(IslandPanelHost { handle, mon, hwnd });
     if hwnd != 0 {
+        let (_, _, radius) = IslandForm::expanded_panel_geom_for(tab);
+        let w_f = (pw * scale).round().max(1.0);
+        let h_f = (ph * scale).round().max(1.0);
+        let parts = hit::parts([0.0, 0.0, w_f, h_f], radius * scale, &[], w_f as i32, h_f as i32);
         host::on_message_loop(cx, move || {
             let _ = island::place(hwnd, rect);
+            hit::set_region(hwnd, &parts);
             island::set_visible(hwnd, true);
         });
     }
@@ -1832,7 +1852,7 @@ impl Render for IslandPanelView {
                 .with_animation(
                     "ei-panel-open",
                     Animation::new(Duration::from_millis(super::motion::PANEL_MS)).with_easing(ease_out_quint()),
-                    |d, t| d.relative().top(px((1.0 - t) * -10.0)).opacity(0.35 + 0.65 * t),
+                    |d, t| d.opacity(0.35 + 0.65 * t),
                 )
                 .into_any_element()
         } else {

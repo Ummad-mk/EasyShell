@@ -8,6 +8,7 @@ use gpui_kit::assets::IconName as L;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use rf_win::dock::grow;
+use rf_win::dock::hit;
 use rf_win::dock::island;
 use rf_win::dock::layout::Rect;
 use rf_win::dock::monitors;
@@ -57,6 +58,14 @@ pub(super) fn desktop_widget_rects(cx: &App) -> Vec<(u64, Rect)> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+pub(super) fn current_feed(dark: bool, cx: &mut App) -> Option<MacWidgetFeed> {
+    let mut feed = cx.try_global::<WidgetsHost>()?.feed.clone()?;
+    feed.local = rf_win::dock::clock::local_time();
+    feed.dark = dark;
+    more_widgets::live(&mut feed.more, cx);
+    Some(feed)
 }
 
 pub(super) fn on_settings(cx: &mut App) {
@@ -190,18 +199,21 @@ fn set_size(id: MacWidgetId, size: WidgetSize, cx: &mut App) {
     });
 }
 
-/// A click on a card opens the panel that says more about it (plan 7.7). There is no weather panel: there the click swaps the
-/// medium card for the large one with the rest of the reading, and back.
+/// A click on a card opens focused details for *that* widget (never dumping straight into EasyStats).
 fn clicked(id: MacWidgetId, cx: &mut App) {
     let home = host::MonId::HOME;
+    let near = cx
+        .try_global::<WidgetsHost>()
+        .and_then(|h| h.slots.iter().find(|s| s.id == id))
+        .and_then(|s| island::rect(s.hwnd).or(Some(s.rect)));
     match id {
         MacWidgetId::DigitalClock | MacWidgetId::MonthCalendar | MacWidgetId::WorldClock => super::panel::toggle_calendar_on(home, cx),
-        MacWidgetId::Batteries => super::sysmon_panel::open_tab(home, super::sysmon_panel::Tab::EasyBattery, cx),
-        MacWidgetId::ScreenTime => super::sysmon_panel::open_tab(home, super::sysmon_panel::Tab::Combined, cx),
-        MacWidgetId::Weather => {
-            let large = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_widgets.size_of(id) == WidgetSize::Large);
-            set_size(id, if large { WidgetSize::Medium } else { WidgetSize::Large }, cx);
-        }
+        MacWidgetId::ScreenTime
+        | MacWidgetId::Batteries
+        | MacWidgetId::Weather
+        | MacWidgetId::System
+        | MacWidgetId::Network
+        | MacWidgetId::Storage => super::widget_detail::open_for(id, near, cx),
         _ => more_widgets::clicked(id, cx),
     }
 }
@@ -289,6 +301,7 @@ fn sync(cx: &mut App) {
                         let r_log = widget_radius_for(cfg.surface_style);
                         let w_px = (sz.0 * scale).round().max(1.0);
                         let h_px = (sz.1 * scale).round().max(1.0);
+                        let hwnd_v = v.hwnd;
                         let opts = rf_win::glass::GlassOptions {
                             dark: host::is_dark(cx),
                             radius_px: Some(r_log * scale),
@@ -296,7 +309,11 @@ fn sync(cx: &mut App) {
                             shape: Some([0.0, 0.0, w_px, h_px]),
                             shadow: None,
                         };
-                        rf_win::glass::set_options(v.hwnd, opts);
+                        rf_win::glass::set_options(hwnd_v, opts);
+                        let parts = hit::parts([0.0, 0.0, w_px, h_px], r_log * scale, &[], w_px as i32, h_px as i32);
+                        host::on_message_loop(cx, move || {
+                            hit::set_region(hwnd_v, &parts);
+                        });
                     }
                     cx.notify();
                 });
@@ -510,15 +527,20 @@ fn widget_radius_for(style: crate::settings::WidgetThemeStyle) -> f32 {
 }
 
 fn attach_shaped_widget_glass(hwnd: isize, sz: (f32, f32), dark: bool, cx: &App) -> Option<PopupGlass> {
-    if hwnd == 0 || rf_win::power_lifecycle::is_energy_saver() {
+    if hwnd == 0 {
         return None;
     }
     let scale = host::home_work(cx).map_or(1.0, |(s, _)| s);
-    let style = cx.try_global::<crate::settings::Settings>().map_or(crate::settings::WidgetThemeStyle::FollowTheme, |s| s.dock_widgets.surface_style);
+    let style = cx.try_global::<crate::settings::Settings>().map_or(crate::settings::WidgetThemeStyle::Glass, |s| s.dock_widgets.surface_style);
     let r_log = widget_radius_for(style);
     let w_px = (sz.0 * scale).round().max(1.0);
     let h_px = (sz.1 * scale).round().max(1.0);
     grow::set_frameless(hwnd, true);
+    let parts = hit::parts([0.0, 0.0, w_px, h_px], r_log * scale, &[], w_px as i32, h_px as i32);
+    hit::set_region(hwnd, &parts);
+    if rf_win::power_lifecycle::is_energy_saver() {
+        return None;
+    }
     Some(PopupGlass::start_dock_panel_shaped(hwnd, dark, [0.0, 0.0, w_px, h_px], r_log * scale))
 }
 
@@ -588,12 +610,17 @@ impl WidgetView {
                             if slot.hwnd != 0 {
                                 let w_px = (slot.size.0 * scale).round().max(1.0);
                                 let h_px = (slot.size.1 * scale).round().max(1.0);
-                                rf_win::glass::set_options(slot.hwnd, rf_win::glass::GlassOptions {
+                                let sh = slot.hwnd;
+                                rf_win::glass::set_options(sh, rf_win::glass::GlassOptions {
                                     dark,
                                     radius_px: Some(r_log * scale),
                                     cut_corners: true,
                                     shape: Some([0.0, 0.0, w_px, h_px]),
                                     shadow: None,
+                                });
+                                let parts = hit::parts([0.0, 0.0, w_px, h_px], r_log * scale, &[], w_px as i32, h_px as i32);
+                                host::on_message_loop(cx, move || {
+                                    hit::set_region(sh, &parts);
                                 });
                             }
                         }

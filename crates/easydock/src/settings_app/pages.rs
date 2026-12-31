@@ -689,6 +689,16 @@ pub(super) fn rows() -> Vec<Row> {
         row(C::Start, "sa-win-key", L::Command, t!("Windows tuşu EasyStart'ı açar"), "", Switch(|s| s.shell_win_key, |st, v| st.shell_win_key = v)),
         // ------------------------------------------------------------- Widgets
         row(C::Widgets, "sa-gallery", L::LayoutGrid, t!("Araç galerisi"), t!("Masaüstü araçları: saat, takvim, pil, hava durumu, müzik, sistem"), Block(widget_gallery)),
+        row(C::Widgets, "sa-widget-theme", L::Sparkles, "Widget surface theme", "Glass, Liquid Glass, Clear, Tinted, Translucent, or solid themes", Control(|c, _| dropdown(
+            "sa-widget-theme",
+            c.p,
+            c.s.dock_widgets.surface_style,
+            crate::settings::WidgetThemeStyle::ALL
+                .iter()
+                .map(|&s| (s, s.label().into()))
+                .collect(),
+            |st, v| st.dock_widgets.surface_style = v,
+        ))),
         row(C::Widgets, "sa-weather-city", L::MapPin, t!("Hava durumu şehri"), t!("Yazıp Enter'a basın"), Control(|c, _| text_box(&c.hub.city_input, c.p))),
         row(C::Widgets, "sa-wd-loc", L::MapPin, t!("Windows konumunu kullan"), t!("Hava durumu için şehri kendisi bulur"), Switch(|s| s.dock_weather_location, |st, v| st.dock_weather_location = v)),
         row(C::Widgets, "sa-calendar-url", L::Calendar, t!("Takvim bağlantısı"), t!("Takviminizin gizli iCal (.ics) adresi"), Control(|c, _| text_box(&c.hub.calendar_input, c.p))),
