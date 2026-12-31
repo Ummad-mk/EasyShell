@@ -120,8 +120,20 @@ fn arm_alarm(cx: &mut App) {
         }
         super::osd::show(super::osd::OsdKind::Info(L::Clock, t!("Odak süresi doldu").to_string()));
         rf_win::sound::notify();
+        let _ = cx.update(|cx| super::easy_island::poke_live_tick(cx));
     })
     .detach();
+}
+
+/// Milliseconds left until `FOCUS_TIMER` reaches zero, if actively running.
+pub(super) fn focus_remaining_ms() -> Option<u64> {
+    let g = FOCUS_TIMER.lock().unwrap_or_else(|e| e.into_inner());
+    let st = g.as_ref()?;
+    if !st.running {
+        return None;
+    }
+    let left = st.ends_at.saturating_duration_since(Instant::now()).as_millis() as u64;
+    (left > 0).then_some(left)
 }
 
 fn timer_snapshot() -> FocusTimerState {
@@ -177,6 +189,7 @@ pub(super) fn focus_state() -> (u64, u64, bool) {
 pub(super) fn focus_toggle(cx: &mut App) {
     timer_toggle();
     arm_alarm(cx);
+    super::easy_island::poke_live_tick(cx);
 }
 
 pub(super) fn focus_reset() {

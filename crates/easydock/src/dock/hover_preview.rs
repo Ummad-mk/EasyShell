@@ -365,7 +365,7 @@ fn show_now(key: String, started: Instant, cx: &mut App) {
         let pointer = geo::cursor().map(|(x, y)| ((x - rect.left) as f32 / scale, (y - rect.top) as f32 / scale));
         cx.update(|cx| {
             let live = handle.update(cx, |v, _, cx| v.on_shown(dark, pointer, cx)).unwrap_or(0);
-            log::info!(
+            log::debug!(
                 "dock: hover preview shown in {:?} at x={anchor} ({count} cards, {live} live pictures, shapes asked in {probe_took:?}, {unknown} of unknown shape{}{})",
                 started.elapsed(),
                 if hidden > 0 { format!(", {hidden} windows not shown") } else { String::new() },
@@ -567,7 +567,7 @@ impl PreviewView {
         let boxes: Vec<(isize, bool, Rect)> =
             self.cards.iter().enumerate().map(|(i, c)| (c.win.hwnd, c.minimized, preview::to_device(self.layout.card(i).picture, self.scale))).collect();
         if let Some(first) = boxes.first() {
-            log::info!(
+            log::debug!(
                 "dock: hover preview pictures: {} boxes, the first {}x{} at ({}, {}) in client px, client area starts at {:?} in the window",
                 boxes.len(),
                 first.2.width(),

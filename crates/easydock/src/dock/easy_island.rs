@@ -19,6 +19,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use futures::{FutureExt, StreamExt};
 use gpui_kit::assets::IconName as L;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -33,7 +34,7 @@ use rf_win::island_model::{
 };
 use rf_win::github_activity::{self, GitHubActivity};
 use rf_win::system_osd_watch::{self, HardwareOsdState, SystemOsdEvent};
-use rf_win::sysstatus::clipboard::{self, ClipKind};
+use rf_win::sysstatus::clipboard;
 use rf_win::sysstatus::media::{self, Transport};
 use rf_win::token_usage::{self, ProviderKind, UsageSummary};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE, VK_LBUTTON, VK_RBUTTON};
@@ -203,6 +204,10 @@ pub struct IslandState {
     quick_timer_task: Option<Task<()>>,
     bluetooth_watch: Option<Task<()>>,
     _wave_task: Option<Task<()>>,
+    live_wake_tx: Option<futures::channel::mpsc::UnboundedSender<()>>,
+    hw_wake_tx: Option<futures::channel::mpsc::UnboundedSender<HwEvent>>,
+    hw_sys: HardwareOsdState,
+    hw_sys_seeded: bool,
 }
 
 impl Global for IslandState {}
@@ -263,7 +268,26 @@ pub fn ensure_init(cx: &mut App) {
         quick_timer_task: None,
         bluetooth_watch: None,
         _wave_task: None,
+        live_wake_tx: None,
+        hw_wake_tx: None,
+        hw_sys: HardwareOsdState::default(),
+        hw_sys_seeded: false,
     });
+    cx.observe_global::<super::sysstate::SysState>(|cx| {
+        if island_surface_enabled(cx) {
+            sync_artwork(cx);
+            handle_sysstate_osds(cx);
+            poke_live_tick(cx);
+        }
+    })
+    .detach();
+    cx.observe_global::<crate::settings::Settings>(|cx| {
+        sync_bluetooth(cx);
+        poke_hw_watcher(cx);
+        poke_live_tick(cx);
+    })
+    .detach();
+    sync_bluetooth(cx);
     start_hardware_watcher(cx);
     start_live_tick(cx);
     refresh_token_usage(cx);
@@ -343,9 +367,7 @@ fn sync_artwork(cx: &mut App) {
     }
 }
 
-/// Notifies only EasyIsland's own right-island bar capsules and expanded panel (never every window in GPUI).
-/// Uses `cx.defer` so calls during `ensure_init` / `RightIsland::render` never re-entrantly borrow an entity.
-fn notify_island_surfaces(cx: &mut App) {
+fn redraw_island_surfaces(cx: &mut App) {
     cx.defer(|cx| {
         for right in host::right_islands(cx) {
             right.update(cx, |_, cx| cx.notify());
@@ -356,9 +378,76 @@ fn notify_island_surfaces(cx: &mut App) {
     });
 }
 
+/// Wakes EasyIsland's event-driven animation/timer tick without polling.
+pub fn poke_live_tick(cx: &App) {
+    if let Some(tx) = cx.try_global::<IslandState>().and_then(|s| s.live_wake_tx.as_ref()) {
+        let _ = tx.unbounded_send(());
+    }
+}
+
+/// Notifies only EasyIsland's own right-island bar capsules and expanded panel (never every window in GPUI),
+/// and wakes the spring/timer loop if a transition or active countdown started.
+fn notify_island_surfaces(cx: &mut App) {
+    poke_live_tick(cx);
+    redraw_island_surfaces(cx);
+}
+
+fn island_surface_enabled(cx: &App) -> bool {
+    is_open(cx)
+        || cx.try_global::<crate::settings::Settings>().is_some_and(|s| {
+            s.dock_layout_mode == crate::settings::DockLayoutMode::EdgeAndTopPill && s.dock_top_pill.menu_bar_mode
+        })
+}
+
+fn next_timer_deadline_wait(cx: &App) -> Option<u64> {
+    if let Some(left_ms) = super::cal_view::focus_remaining_ms() {
+        let rem = left_ms % 1000;
+        let step = if rem == 0 { 1000 } else { rem };
+        return Some(step.clamp(25, 1000));
+    }
+    let st = cx.try_global::<IslandState>()?;
+    if st.quick_timer.running {
+        let left_ms = st.quick_timer.ends_at.saturating_duration_since(Instant::now()).as_millis() as u64;
+        if left_ms > 0 {
+            let rem = left_ms % 1000;
+            let step = if rem == 0 { 1000 } else { rem };
+            return Some(step.clamp(25, 1000));
+        }
+    }
+    if st.stopwatch.running {
+        let extra = st.stopwatch.started_at.map_or(0, |t| t.elapsed().as_millis() as u64);
+        let total = st.stopwatch.elapsed_before_ms + extra;
+        let step = 1000 - (total % 1000);
+        return Some(step.clamp(25, 1000));
+    }
+    None
+}
+
+fn live_tick_deadline_ms(
+    island_enabled: bool,
+    saver: bool,
+    morphing: bool,
+    active_wave: bool,
+    next_timer_ms: Option<u64>,
+    next_minute_ms: Option<u64>,
+) -> Option<u64> {
+    if !island_enabled {
+        return None;
+    }
+    if morphing || active_wave {
+        return Some(if saver { 1000 } else { 16 });
+    }
+    match (next_timer_ms, next_minute_ms) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
+    }
+}
+
 /// Keeps the animated waveform, live timer countdown, and spring morph smooth only when active.
-/// Sleeps completely via `power_lifecycle::resumed().await` while suspended (zero wakeups asleep)
-/// and honors post-wake settle + Energy Saver throttling.
+/// Sleeps indefinitely (zero timer wakeups, zero CPU) when settled or disabled; runs at 60 FPS only during
+/// active springs or playing media waveform, or schedules the exact next countdown second for active timers.
 fn island_animations() -> bool {
     crate::settings::animations() && rf_win::sysparams::client_area_animation()
 }
@@ -377,12 +466,16 @@ fn next_calendar_event() -> Option<(chrono::NaiveDateTime, String)> {
 }
 
 fn start_live_tick(cx: &mut App) {
+    let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
+    if cx.has_global::<IslandState>() {
+        cx.global_mut::<IslandState>().live_wake_tx = Some(tx);
+    }
     let task = cx.spawn(async move |cx| {
-        let mut high_fps = false;
         let mut last_timer = None;
         let mut calendar_minute = None;
         loop {
             if rf_win::power_lifecycle::is_suspended() {
+                calendar_minute = None;
                 rf_win::power_lifecycle::resumed().await;
                 continue;
             }
@@ -390,22 +483,22 @@ fn start_live_tick(cx: &mut App) {
                 cx.background_executor().timer(wait).await;
                 continue;
             }
-            let saver = rf_win::power_lifecycle::is_energy_saver();
-            // Run at ~60 FPS (16 ms) while springs or waveforms are actively moving; relax when settled.
-            let tick_ms = if saver {
-                1000
-            } else if high_fps {
-                16
-            } else {
-                120
-            };
-            cx.background_executor().timer(Duration::from_millis(tick_ms)).await;
-            if rf_win::power_lifecycle::is_suspended() {
+            while rx.try_recv().is_ok() {}
+            let (enabled, calendar_on) = cx.update(|cx| {
+                let on = island_surface_enabled(cx);
+                let cal = on && cx.try_global::<crate::settings::Settings>()
+                    .is_some_and(|s| s.dock_top_pill.island_up_next);
+                (on, cal)
+            });
+            if !enabled {
+                calendar_minute = None;
+                if rx.next().await.is_none() {
+                    break;
+                }
                 continue;
             }
-            let calendar_on = cx.update(|cx| cx.try_global::<crate::settings::Settings>()
-                .is_some_and(|s| s.dock_top_pill.island_up_next));
-            let minute = rf_win::toasts::now_unix() / 60;
+            let now_unix = rf_win::toasts::now_unix().max(0) as u64;
+            let minute = now_unix / 60;
             if !calendar_on {
                 calendar_minute = None;
             } else if calendar_minute != Some(minute) {
@@ -414,15 +507,15 @@ fn start_live_tick(cx: &mut App) {
                 cx.update(|cx| {
                     if cx.has_global::<IslandState>() && cx.global::<IslandState>().upcoming_event != next {
                         cx.global_mut::<IslandState>().upcoming_event = next;
-                        notify_island_surfaces(cx);
+                        redraw_island_surfaces(cx);
                     }
                 });
             }
-            let (needs_redraw, want_60fps) = cx.update(|cx| {
+            let saver = rf_win::power_lifecycle::is_energy_saver();
+            let (needs_redraw, deadline_ms) = cx.update(|cx| {
                 if !cx.has_global::<IslandState>() {
-                    return (false, false);
+                    return (false, None);
                 }
-                sync_artwork(cx);
                 let anim_on = island_animations();
                 let idle_pin = cx
                     .try_global::<crate::settings::Settings>()
@@ -456,7 +549,9 @@ fn start_live_tick(cx: &mut App) {
                         st.last_form = target_form;
                         st.last_target_w = target_w;
                         st.last_target_h = target_h;
-                        morphing = true;
+                        if anim_on {
+                            morphing = true;
+                        }
                     }
                     let (_, _, ws) = st.width_track.sample(now_ms);
                     let (_, _, hs) = st.height_track.sample(now_ms);
@@ -469,11 +564,39 @@ fn start_live_tick(cx: &mut App) {
                 let active_wave = anim_on && !saver && sig.media_playing && !host::is_fullscreen(cx);
                 let timer = active_timer_snapshot(cx).map(|(_, seconds, _, _)| seconds);
                 let timer_changed = std::mem::replace(&mut last_timer, timer) != timer;
-                (morphing || active_wave || timer_changed, morphing || active_wave)
+                let next_timer_ms = next_timer_deadline_wait(cx);
+                let next_minute_ms = calendar_on.then(|| (60 - (now_unix % 60)).saturating_mul(1000).max(500));
+                let wait_ms = live_tick_deadline_ms(
+                    true,
+                    saver,
+                    morphing,
+                    active_wave,
+                    next_timer_ms,
+                    next_minute_ms,
+                );
+                (morphing || active_wave || timer_changed, wait_ms)
             });
-            high_fps = want_60fps;
             if needs_redraw {
-                let _ = cx.update(notify_island_surfaces);
+                let _ = cx.update(redraw_island_surfaces);
+            }
+            match deadline_ms {
+                None => {
+                    if rx.next().await.is_none() {
+                        break;
+                    }
+                }
+                Some(ms) => {
+                    let timer_fut = cx.background_executor().timer(Duration::from_millis(ms)).fuse();
+                    futures::pin_mut!(timer_fut);
+                    futures::select! {
+                        ev = rx.next().fuse() => {
+                            if ev.is_none() {
+                                break;
+                            }
+                        }
+                        _ = timer_fut => {}
+                    }
+                }
             }
         }
     });
@@ -488,43 +611,211 @@ fn screenshots_dir() -> Option<std::path::PathBuf> {
     p.is_dir().then_some(p)
 }
 
-fn latest_clipboard_image_id() -> u64 {
-    clipboard::entries()
-        .into_iter()
-        .filter(|e| matches!(e.kind, ClipKind::Image { .. }))
-        .map(|e| e.id)
-        .max()
-        .unwrap_or(0)
+enum HwEvent {
+    Wake,
+    DownloadChanges(rf_win::watch::Changes),
+    ScreenshotChanges(rf_win::watch::Changes),
+    RecheckDownload(String),
+    RecheckScreenshot(String),
+    ClipboardImage(clipboard::ImageAlertMeta),
 }
 
+fn poke_hw_watcher(cx: &App) {
+    if let Some(tx) = cx.try_global::<IslandState>().and_then(|s| s.hw_wake_tx.as_ref()) {
+        let _ = tx.unbounded_send(HwEvent::Wake);
+    }
+}
+
+fn hw_gates(cx: &App, side_by_side: bool) -> (bool, bool, bool) {
+    if side_by_side || host::is_fullscreen(cx) {
+        return (false, false, false);
+    }
+    let Some(st) = cx.try_global::<crate::settings::Settings>() else {
+        return (false, false, false);
+    };
+    if st.dock_layout_mode != crate::settings::DockLayoutMode::EdgeAndTopPill || !st.dock_top_pill.menu_bar_mode {
+        return (false, false, false);
+    }
+    let osd_on = st.dock_top_pill.island_system_osds;
+    let status_on = st.dock_top_pill.island_status_alerts;
+    let notifs_on = st.dock_top_pill.island_notifications && !st.dock_dnd && !super::right::is_dnd();
+    (osd_on, status_on, notifs_on)
+}
+
+fn emit_osd_events(events: Vec<SystemOsdEvent>, cx: &mut App) {
+    for ev in events {
+        match ev {
+            SystemOsdEvent::LockKey(name, on) => push_alert_colored(
+                L::Lock,
+                format!("{name} {}", if on { "ON" } else { "OFF" }),
+                String::new(),
+                None,
+                if on { AMBER } else { 0x94A3B8 },
+                false,
+                false,
+                cx,
+            ),
+            SystemOsdEvent::Charger(plugged) => push_alert_colored(
+                if plugged { L::Zap } else { L::Battery },
+                if plugged { "Charging".into() } else { "On Battery".into() },
+                String::new(),
+                None,
+                if plugged { EMERALD } else { AMBER },
+                false,
+                false,
+                cx,
+            ),
+            SystemOsdEvent::Volume(pct, muted) => push_slider_alert(
+                if muted || pct == 0 { L::VolumeX } else if pct < 50 { L::Volume1 } else { L::Volume2 },
+                "Volume".into(),
+                if muted { "MUTED".into() } else { format!("{pct}%") },
+                if muted { 0.0 } else { pct as f32 / 100.0 },
+                SliderKind::Volume,
+                if muted { CORAL } else { SKY },
+                cx,
+            ),
+            SystemOsdEvent::Brightness(pct) => push_slider_alert(
+                L::Sun,
+                "Brightness".into(),
+                if pct >= 100 { "MAX".into() } else { format!("{pct}%") },
+                pct as f32 / 100.0,
+                SliderKind::Brightness,
+                AMBER,
+                cx,
+            ),
+        }
+    }
+}
+
+fn handle_sysstate_osds(cx: &mut App) {
+    let side_by_side = std::env::args().any(|arg| arg == "--try");
+    let (osd_on, status_on, _) = hw_gates(cx, side_by_side);
+    if !osd_on && !status_on {
+        if let Some(st) = cx.try_global::<IslandState>()
+            && st.hw_sys_seeded
+        {
+            cx.global_mut::<IslandState>().hw_sys_seeded = false;
+        }
+        return;
+    }
+    if rf_win::power_lifecycle::is_suspended()
+        || rf_win::power_lifecycle::in_wake_window(rf_win::power_lifecycle::Wake::Volume.ms())
+    {
+        return;
+    }
+    let live_audio = osd_on
+        .then(|| super::sysstate::audio(cx))
+        .flatten()
+        .filter(|a| a.available)
+        .map(|a| (rf_win::sysstatus::audio::percent(a.volume), a.muted));
+    let battery = status_on
+        .then(|| cx.try_global::<super::sysstate::SysState>().map(|s| s.battery))
+        .flatten()
+        .filter(|b| b.present)
+        .map(|b| b.on_ac);
+    if !cx.has_global::<IslandState>() {
+        return;
+    }
+    let events = {
+        let st = cx.global_mut::<IslandState>();
+        let suppress = !st.hw_sys_seeded;
+        st.hw_sys_seeded = true;
+        let mut evs = Vec::new();
+        if let Some((pct, muted)) = live_audio {
+            evs.extend(st.hw_sys.observe_volume(pct, muted));
+        }
+        if let Some(on_ac) = battery {
+            evs.extend(st.hw_sys.observe_charger(on_ac));
+        }
+        if suppress { Vec::new() } else { evs }
+    };
+    if !events.is_empty() {
+        emit_osd_events(events, cx);
+    }
+}
+
+fn emit_completed_downloads(new_dls: Vec<rf_win::downloads_watch::CompletedDownload>, cx: &mut App) {
+    for dl in new_dls {
+        let kb = dl.size_bytes.div_ceil(1024);
+        let action = if dl.is_executable {
+            AlertAction::RevealFile(dl.path)
+        } else {
+            AlertAction::OpenFile(dl.path)
+        };
+        let detail = if dl.is_executable {
+            format!("{kb} KB · click to reveal in folder")
+        } else {
+            format!("{kb} KB · click to open")
+        };
+        push_alert_full(
+            L::Download,
+            dl.file_name,
+            detail,
+            "Downloads".into(),
+            Some(action),
+            None,
+            EMERALD,
+            true,
+            false,
+            cx,
+        );
+    }
+}
+
+fn emit_saved_screenshots(new_shots: Vec<rf_win::downloads_watch::CompletedDownload>, cx: &mut App) {
+    for shot in new_shots {
+        let ext = shot.path.extension().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
+        if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "bmp") {
+            continue;
+        }
+        push_alert_full(
+            L::Camera,
+            "Screenshot saved".into(),
+            shot.file_name,
+            "Screenshots".into(),
+            Some(AlertAction::OpenFile(shot.path)),
+            None,
+            SKY,
+            true,
+            false,
+            cx,
+        );
+    }
+}
+
+/// Wakes on real events (DirWatch on Downloads/Screenshots, clipboard image listener, SysState audio/power,
+/// Settings/visibility changes). When disabled, suspended, or settled without laptop brightness/lock-key watches,
+/// awaits indefinitely with zero periodic timer wakeups or filesystem scans.
 fn start_hardware_watcher(cx: &mut App) {
+    let (tx, mut rx) = futures::channel::mpsc::unbounded::<HwEvent>();
+    if cx.has_global::<IslandState>() {
+        cx.global_mut::<IslandState>().hw_wake_tx = Some(tx.clone());
+    }
     let task = cx.spawn(async move |cx| {
         let side_by_side = std::env::args().any(|arg| arg == "--try");
         let mut hw = HardwareOsdState::default();
-        let (c, n, s) = system_osd_watch::read_lock_keys();
-        let _ = hw.observe_locks(c, n, s);
-        if let Some(plugged) = system_osd_watch::read_charger_plugged() {
-            let _ = hw.observe_charger(plugged);
-        }
-        if let Some(pct) = rf_win::sysstatus::brightness::read_laptop_brightness_percent() {
-            let _ = hw.observe_brightness(pct);
-        }
-        let mut tick = 0u64;
+        let mut lock_seeded = false;
+        let mut brightness_seeded = false;
+        let mut lcd_supported: Option<bool> = None;
+
         let dl_dir = rf_win::downloads_watch::downloads_dir();
         let mut seen_downloads = std::collections::HashSet::new();
-        if let Some(ref d) = dl_dir {
-            // Seed existing downloads on startup so old files do not trigger alerts.
-            let _ = rf_win::downloads_watch::detect_new_downloads(d, &mut seen_downloads, Duration::from_secs(0));
-        }
+        let mut dl_watch: Option<rf_win::watch::DirWatch> = None;
+
         let shot_dir = screenshots_dir();
         let mut seen_shots = std::collections::HashSet::new();
-        if let Some(ref d) = shot_dir {
-            let _ = rf_win::downloads_watch::detect_new_downloads(d, &mut seen_shots, Duration::from_secs(0));
-        }
-        let mut last_clip_img_id = latest_clipboard_image_id();
+        let mut shot_watch: Option<rf_win::watch::DirWatch> = None;
+
+        let mut clip_watch: Option<clipboard::ImageWatch> = None;
         let mut last_osd_hide_on: Option<bool> = None;
+        let mut first_ev: Option<HwEvent> = None;
+
         loop {
             if rf_win::power_lifecycle::is_suspended() {
+                dl_watch = None;
+                shot_watch = None;
+                clip_watch = None;
+                first_ev = None;
                 rf_win::power_lifecycle::resumed().await;
                 continue;
             }
@@ -532,65 +823,139 @@ fn start_hardware_watcher(cx: &mut App) {
                 cx.background_executor().timer(wait).await;
                 continue;
             }
-            let poll_ms = if rf_win::power_lifecycle::is_energy_saver() { 900 } else { 220 };
-            cx.background_executor().timer(Duration::from_millis(poll_ms)).await;
-            if rf_win::power_lifecycle::is_suspended() {
-                continue;
+
+            let (enabled, status_alerts, notifs_on) = cx.update(|cx| hw_gates(cx, side_by_side));
+            if last_osd_hide_on != Some(enabled) {
+                last_osd_hide_on = Some(enabled);
+                rf_win::native_osd_hide::set_enabled(enabled);
             }
-            tick = tick.wrapping_add(1);
-            // Poll completed downloads off the UI thread, deferred well past wake (8s+, matching Smooth).
-            if tick.is_multiple_of(12)
-                && !rf_win::power_lifecycle::in_wake_window(rf_win::power_lifecycle::Wake::Tray.ms())
-                && let Some(ref d) = dl_dir
-            {
-                let new_dls = rf_win::downloads_watch::detect_new_downloads(d, &mut seen_downloads, Duration::from_secs(120));
-                if !new_dls.is_empty() {
-                    let _ = cx.update(|cx| {
-                        for dl in new_dls {
-                            let kb = dl.size_bytes.div_ceil(1024);
-                            let action = if dl.is_executable {
-                                AlertAction::RevealFile(dl.path)
-                            } else {
-                                AlertAction::OpenFile(dl.path)
-                            };
-                            let detail = if dl.is_executable {
-                                format!("{kb} KB · click to reveal in folder")
-                            } else {
-                                format!("{kb} KB · click to open")
-                            };
-                            push_alert_full(
-                                L::Download,
-                                dl.file_name,
-                                detail,
-                                "Downloads".into(),
-                                Some(action),
-                                None,
-                                EMERALD,
-                                true,
-                                false,
-                                cx,
-                            );
-                        }
-                    });
+
+            if notifs_on {
+                if dl_watch.is_none() && let Some(ref d) = dl_dir {
+                    if seen_downloads.is_empty() {
+                        let d_seed = d.clone();
+                        seen_downloads = cx
+                            .background_executor()
+                            .spawn(async move {
+                                let mut s = std::collections::HashSet::new();
+                                let _ = rf_win::downloads_watch::detect_new_downloads(&d_seed, &mut s, Duration::from_secs(0));
+                                s
+                            })
+                            .await;
+                    }
+                    let tx_dl = tx.clone();
+                    match rf_win::watch::watch_dir_changes(d, Duration::from_millis(250), move |changes| {
+                        let _ = tx_dl.unbounded_send(HwEvent::DownloadChanges(changes));
+                    }) {
+                        Ok(w) => dl_watch = Some(w),
+                        Err(e) => log::warn!("easy_island: downloads watch failed: {e}"),
+                    }
+                }
+                if shot_watch.is_none() && let Some(ref d) = shot_dir {
+                    if seen_shots.is_empty() {
+                        let d_seed = d.clone();
+                        seen_shots = cx
+                            .background_executor()
+                            .spawn(async move {
+                                let mut s = std::collections::HashSet::new();
+                                let _ = rf_win::downloads_watch::detect_new_downloads(&d_seed, &mut s, Duration::from_secs(0));
+                                s
+                            })
+                            .await;
+                    }
+                    let tx_sh = tx.clone();
+                    match rf_win::watch::watch_dir_changes(d, Duration::from_millis(250), move |changes| {
+                        let _ = tx_sh.unbounded_send(HwEvent::ScreenshotChanges(changes));
+                    }) {
+                        Ok(w) => shot_watch = Some(w),
+                        Err(e) => log::warn!("easy_island: screenshots watch failed: {e}"),
+                    }
+                }
+                if clip_watch.is_none() {
+                    let tx_cl = tx.clone();
+                    clip_watch = Some(clipboard::subscribe_images(move |meta| {
+                        let _ = tx_cl.unbounded_send(HwEvent::ClipboardImage(meta));
+                    }));
+                }
+            } else {
+                dl_watch = None;
+                shot_watch = None;
+                clip_watch = None;
+            }
+
+            if enabled && lcd_supported.is_none() {
+                let pct = cx
+                    .background_executor()
+                    .spawn(async { rf_win::sysstatus::brightness::read_laptop_brightness_percent() })
+                    .await;
+                lcd_supported = Some(pct.is_some());
+                if let Some(v) = pct {
+                    let _ = hw.observe_brightness(v);
+                    brightness_seeded = true;
                 }
             }
-            // Detect screenshots copied via Win+Shift+S / Snipping Tool or saved to Pictures\Screenshots.
-            if tick.is_multiple_of(4)
-                && !rf_win::power_lifecycle::in_wake_window(rf_win::power_lifecycle::Wake::Volume.ms())
-            {
-                let clip_entries = clipboard::entries();
-                if let Some(newest_img) = clip_entries.into_iter().find(|e| matches!(e.kind, ClipKind::Image { .. }))
-                    && newest_img.id > last_clip_img_id
-                {
-                    last_clip_img_id = newest_img.id;
-                    let (dims, preview) = match newest_img.kind {
-                        ClipKind::Image { width, height, preview_path, .. } => {
-                            (format!("{width}×{height} · Saved to EasyClip"), preview_path.map(std::path::PathBuf::from))
+
+            let mut pending_dl_names = Vec::<String>::new();
+            let mut rescan_dl = false;
+            let mut pending_shot_names = Vec::<String>::new();
+            let mut rescan_shots = false;
+            let mut pending_clip = Vec::<clipboard::ImageAlertMeta>::new();
+
+            for ev in first_ev.take().into_iter().chain(std::iter::from_fn(|| rx.try_recv().ok())) {
+                match ev {
+                    HwEvent::Wake => {}
+                    HwEvent::DownloadChanges(c) => {
+                        if c.rescan { rescan_dl = true; }
+                        pending_dl_names.extend(c.names);
+                    }
+                    HwEvent::ScreenshotChanges(c) => {
+                        if c.rescan { rescan_shots = true; }
+                        pending_shot_names.extend(c.names);
+                    }
+                    HwEvent::RecheckDownload(name) => pending_dl_names.push(name),
+                    HwEvent::RecheckScreenshot(name) => pending_shot_names.push(name),
+                    HwEvent::ClipboardImage(meta) => pending_clip.push(meta),
+                }
+            }
+
+            if notifs_on && (!pending_dl_names.is_empty() || rescan_dl) && let Some(ref d) = dl_dir {
+                let d_cl = d.clone();
+                let mut seen_cl = std::mem::take(&mut seen_downloads);
+                let (new_dls, recheck, seen_back) = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let (mut found, rc) = if rescan_dl {
+                            (rf_win::downloads_watch::detect_new_downloads(&d_cl, &mut seen_cl, Duration::from_secs(120)), Vec::new())
+                        } else {
+                            rf_win::downloads_watch::detect_changed_downloads(&d_cl, &pending_dl_names, &mut seen_cl, Duration::from_secs(120))
+                        };
+                        if rescan_dl && found.is_empty() && !pending_dl_names.is_empty() {
+                            let (extra, rc2) = rf_win::downloads_watch::detect_changed_downloads(&d_cl, &pending_dl_names, &mut seen_cl, Duration::from_secs(120));
+                            found.extend(extra);
+                            return (found, rc2, seen_cl);
                         }
-                        ClipKind::Text => ("Saved to EasyClip".into(), None),
-                    };
-                    let action = preview.map(AlertAction::OpenFile);
-                    let _ = cx.update(|cx| {
+                        (found, rc, seen_cl)
+                    })
+                    .await;
+                seen_downloads = seen_back;
+                for name in recheck {
+                    let tx_rc = tx.clone();
+                    cx.spawn(async move |cx| {
+                        cx.background_executor().timer(Duration::from_millis(700)).await;
+                        let _ = tx_rc.unbounded_send(HwEvent::RecheckDownload(name));
+                    })
+                    .detach();
+                }
+                if !new_dls.is_empty() {
+                    let _ = cx.update(|cx| emit_completed_downloads(new_dls, cx));
+                }
+            }
+
+            if notifs_on && !pending_clip.is_empty() {
+                let _ = cx.update(|cx| {
+                    for meta in pending_clip {
+                        let dims = format!("{}×{} · Saved to EasyClip", meta.width, meta.height);
+                        let action = meta.preview_path.map(std::path::PathBuf::from).map(AlertAction::OpenFile);
                         push_alert_full(
                             L::Camera,
                             "Screenshot captured".into(),
@@ -603,112 +968,85 @@ fn start_hardware_watcher(cx: &mut App) {
                             false,
                             cx,
                         );
-                    });
-                }
-                if let Some(ref d) = shot_dir {
-                    let new_shots = rf_win::downloads_watch::detect_new_downloads(d, &mut seen_shots, Duration::from_secs(30));
-                    for shot in new_shots {
-                        let ext = shot.path.extension().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
-                        if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "bmp") {
-                            continue;
-                        }
-                        let _ = cx.update(|cx| {
-                            push_alert_full(
-                                L::Camera,
-                                "Screenshot saved".into(),
-                                shot.file_name,
-                                "Screenshots".into(),
-                                Some(AlertAction::OpenFile(shot.path)),
-                                None,
-                                SKY,
-                                true,
-                                false,
-                                cx,
-                            );
-                        });
-                    }
-                }
-            }
-            let (enabled, status_alerts) = cx.update(|cx| {
-                let visible = !side_by_side && !host::is_fullscreen(cx);
-                cx.try_global::<crate::settings::Settings>().map_or((false, false), |st| {
-                    let settings = &st.dock_top_pill;
-                    let visible = visible && settings.menu_bar_mode;
-                    (visible && settings.island_system_osds, visible && settings.island_status_alerts)
-                })
-            });
-            if last_osd_hide_on != Some(enabled) {
-                last_osd_hide_on = Some(enabled);
-                rf_win::native_osd_hide::set_enabled(enabled);
-            }
-            if !enabled && !status_alerts {
-                continue;
-            }
-            let (c, n, s) = system_osd_watch::read_lock_keys();
-            let mut events = if status_alerts { hw.observe_locks(c, n, s) } else { Vec::new() };
-            let live_audio = enabled.then(|| cx.update(|cx| super::sysstate::audio(cx))).flatten();
-            if let Some(a) = live_audio
-                && a.available
-                && let Some(ev) = hw.observe_volume(rf_win::sysstatus::audio::percent(a.volume), a.muted)
-            {
-                events.push(ev);
-            }
-            if enabled && let Some(pct) = rf_win::sysstatus::brightness::read_laptop_brightness_percent()
-                && let Some(ev) = hw.observe_brightness(pct)
-            {
-                events.push(ev);
-            }
-            if status_alerts && tick.is_multiple_of(8)
-                && let Some(plugged) = system_osd_watch::read_charger_plugged()
-                && let Some(ev) = hw.observe_charger(plugged)
-            {
-                events.push(ev);
-            }
-            if !events.is_empty() {
-                let _ = cx.update(|cx| {
-                    for ev in events {
-                        match ev {
-                            SystemOsdEvent::LockKey(name, on) => push_alert_colored(
-                                L::Lock,
-                                format!("{name} {}", if on { "ON" } else { "OFF" }),
-                                String::new(),
-                                None,
-                                if on { AMBER } else { 0x94A3B8 },
-                                false,
-                                false,
-                                cx,
-                            ),
-                            SystemOsdEvent::Charger(plugged) => push_alert_colored(
-                                if plugged { L::Zap } else { L::Battery },
-                                if plugged { "Charging".into() } else { "On Battery".into() },
-                                String::new(),
-                                None,
-                                if plugged { EMERALD } else { AMBER },
-                                false,
-                                false,
-                                cx,
-                            ),
-                            SystemOsdEvent::Volume(pct, muted) => push_slider_alert(
-                                if muted || pct == 0 { L::VolumeX } else if pct < 50 { L::Volume1 } else { L::Volume2 },
-                                if muted { "Volume".into() } else { "Volume".into() },
-                                if muted { "MUTED".into() } else { format!("{pct}%") },
-                                if muted { 0.0 } else { pct as f32 / 100.0 },
-                                SliderKind::Volume,
-                                if muted { CORAL } else { SKY },
-                                cx,
-                            ),
-                            SystemOsdEvent::Brightness(pct) => push_slider_alert(
-                                L::Sun,
-                                "Brightness".into(),
-                                if pct >= 100 { "MAX".into() } else { format!("{pct}%") },
-                                pct as f32 / 100.0,
-                                SliderKind::Brightness,
-                                AMBER,
-                                cx,
-                            ),
-                        }
                     }
                 });
+            }
+
+            if notifs_on && (!pending_shot_names.is_empty() || rescan_shots) && let Some(ref d) = shot_dir {
+                let d_cl = d.clone();
+                let mut seen_cl = std::mem::take(&mut seen_shots);
+                let (new_shots, recheck, seen_back) = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let (found, rc) = if rescan_shots {
+                            (rf_win::downloads_watch::detect_new_downloads(&d_cl, &mut seen_cl, Duration::from_secs(30)), Vec::new())
+                        } else {
+                            rf_win::downloads_watch::detect_changed_downloads(&d_cl, &pending_shot_names, &mut seen_cl, Duration::from_secs(30))
+                        };
+                        (found, rc, seen_cl)
+                    })
+                    .await;
+                seen_shots = seen_back;
+                for name in recheck {
+                    let tx_rc = tx.clone();
+                    cx.spawn(async move |cx| {
+                        cx.background_executor().timer(Duration::from_millis(700)).await;
+                        let _ = tx_rc.unbounded_send(HwEvent::RecheckScreenshot(name));
+                    })
+                    .detach();
+                }
+                if !new_shots.is_empty() {
+                    let _ = cx.update(|cx| emit_saved_screenshots(new_shots, cx));
+                }
+            }
+
+            let mut events = Vec::new();
+            if status_alerts {
+                let (c, n, s) = system_osd_watch::read_lock_keys();
+                let evs = hw.observe_locks(c, n, s);
+                if lock_seeded {
+                    events.extend(evs);
+                } else {
+                    lock_seeded = true;
+                }
+            } else {
+                lock_seeded = false;
+            }
+
+            if enabled && lcd_supported == Some(true) {
+                if let Some(pct) = rf_win::sysstatus::brightness::read_laptop_brightness_percent() {
+                    let evs = hw.observe_brightness(pct);
+                    if brightness_seeded {
+                        events.extend(evs);
+                    } else {
+                        brightness_seeded = true;
+                    }
+                }
+            } else {
+                brightness_seeded = false;
+            }
+
+            if !events.is_empty() {
+                let _ = cx.update(|cx| emit_osd_events(events, cx));
+            }
+
+            let need_key_or_lcd_poll = status_alerts || (enabled && lcd_supported == Some(true));
+            if !need_key_or_lcd_poll {
+                // Zero-wakeup sleep until Settings / visibility / DirWatch / ClipboardImage fires.
+                let Some(ev) = rx.next().await else { break };
+                first_ev = Some(ev);
+                continue;
+            }
+
+            let poll_ms = if rf_win::power_lifecycle::is_energy_saver() { 900 } else { 320 };
+            let timer_fut = cx.background_executor().timer(Duration::from_millis(poll_ms)).fuse();
+            futures::pin_mut!(timer_fut);
+            futures::select! {
+                ev = rx.next().fuse() => {
+                    let Some(ev) = ev else { break };
+                    first_ev = Some(ev);
+                }
+                _ = timer_fut => {}
             }
         }
     });
@@ -722,8 +1060,11 @@ pub fn refresh_token_usage(cx: &mut App) {
     if !cx.has_global::<IslandState>() {
         return;
     }
-    let enabled = cx.try_global::<crate::settings::Settings>()
-        .is_none_or(|s| s.dock_top_pill.island_token_usage);
+    let panel_usage_open = is_open(cx) && cx.global::<IslandState>().active_tab == IslandTab::Usage;
+    let enabled = panel_usage_open
+        || (island_surface_enabled(cx)
+            && cx.try_global::<crate::settings::Settings>()
+                .is_some_and(|s| s.dock_top_pill.island_token_usage));
     let state = cx.global_mut::<IslandState>();
     if !enabled {
         state._usage_task = None;
@@ -773,6 +1114,13 @@ pub fn refresh_github(force: bool, cx: &mut App) {
         .and_then(|s| s.island_github_username.clone())
         .map(|s| s.trim().trim_start_matches('@').to_string())
         .filter(|s| !s.is_empty());
+    let panel_github_open = is_open(cx) && cx.global::<IslandState>().active_tab == IslandTab::GitHub;
+    let pinned_gh = cx
+        .try_global::<crate::settings::Settings>()
+        .is_some_and(|s| s.dock_top_pill.island_idle_pin == IslandIdlePin::GitHub);
+    if !force && !panel_github_open && !(island_surface_enabled(cx) && (user.is_some() || pinned_gh)) {
+        return;
+    }
     let req_id = {
         let st = cx.global_mut::<IslandState>();
         if let Some(user) = &user && st.github.as_ref().is_some_and(|cached| !cached.username.eq_ignore_ascii_case(user)) {
@@ -1112,7 +1460,7 @@ pub fn quick_timer_toggle(cx: &mut App) {
         resume_quick_timer(cx);
         return;
     }
-    cx.refresh_windows();
+    notify_island_surfaces(cx);
 }
 
 pub fn quick_timer_reset(cx: &mut App) {
@@ -1121,7 +1469,7 @@ pub fn quick_timer_reset(cx: &mut App) {
         s.quick_timer.running = false;
         s.quick_timer.remaining = Duration::from_secs(s.quick_timer.total_secs);
         s.quick_timer_task = None;
-        cx.refresh_windows();
+        notify_island_surfaces(cx);
     }
 }
 
@@ -1137,13 +1485,13 @@ pub fn stopwatch_toggle(cx: &mut App) {
         st.stopwatch.started_at = Some(Instant::now());
         st.stopwatch.running = true;
     }
-    cx.refresh_windows();
+    notify_island_surfaces(cx);
 }
 
 pub fn stopwatch_reset(cx: &mut App) {
     if cx.has_global::<IslandState>() {
         cx.global_mut::<IslandState>().stopwatch = StopwatchState::default();
-        cx.refresh_windows();
+        notify_island_surfaces(cx);
     }
 }
 
@@ -1901,6 +2249,7 @@ pub fn dismiss(cx: &mut App) {
     if restore_focus {
         rf_win::window::bring_to_front_quietly(host.previous_window);
     }
+    poke_live_tick(cx);
 }
 
 pub(super) fn layout_changed(cx: &mut App) {
@@ -1910,6 +2259,7 @@ pub(super) fn layout_changed(cx: &mut App) {
     } else {
         let tab = cx.global::<IslandState>().active_tab;
         resize_panel_for_tab(tab, cx);
+        poke_live_tick(cx);
     }
 }
 
@@ -2437,7 +2787,7 @@ fn render_timer_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, cx: &App) -> AnyElemen
                                         stopwatch_toggle(cx);
                                     } else {
                                         super::cal_view::focus_toggle(cx);
-                                        cx.refresh_windows();
+                                        notify_island_surfaces(cx);
                                     }
                                 })
                                 .child(Icon::new(if hero_running { L::Pause } else { L::Play }).size(px(20.0)).text_color(amber)),
@@ -2461,7 +2811,7 @@ fn render_timer_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, cx: &App) -> AnyElemen
                                         stopwatch_reset(cx);
                                     } else {
                                         super::cal_view::focus_reset();
-                                        cx.refresh_windows();
+                                        notify_island_surfaces(cx);
                                     }
                                 })
                                 .child(Icon::new(L::X).size(px(20.0)).text_color(fg)),
@@ -3243,7 +3593,23 @@ fn render_alerts_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, cx: &App) -> AnyEleme
 
 #[cfg(test)]
 mod timer_tests {
-    use super::{Duration, Instant, QuickTimer};
+    use super::{Duration, Instant, QuickTimer, live_tick_deadline_ms};
+
+    #[test]
+    fn live_tick_sleeps_indefinitely_when_settled_or_disabled() {
+        // Completely settled desktop with Island visible -> no timer scheduled (0 Hz idle).
+        assert_eq!(live_tick_deadline_ms(true, false, false, false, None, None), None);
+        // Disabled -> no timer even if internal flags set.
+        assert_eq!(live_tick_deadline_ms(false, false, true, true, Some(500), Some(10_000)), None);
+        // Spring morph or waveform active -> 60 FPS normal, 1 Hz Energy Saver.
+        assert_eq!(live_tick_deadline_ms(true, false, true, false, Some(500), Some(10_000)), Some(16));
+        assert_eq!(live_tick_deadline_ms(true, false, false, true, None, None), Some(16));
+        assert_eq!(live_tick_deadline_ms(true, true, true, true, Some(500), None), Some(1000));
+        // Running countdown schedules exact next second boundary, winning over minute calendar check.
+        assert_eq!(live_tick_deadline_ms(true, false, false, false, Some(420), Some(30_000)), Some(420));
+        // Calendar Up Next without active timers schedules next minute rollover only.
+        assert_eq!(live_tick_deadline_ms(true, false, false, false, None, Some(42_000)), Some(42_000));
+    }
 
     #[test]
     fn resume_preserves_duration_and_rejects_an_obsolete_completion() {

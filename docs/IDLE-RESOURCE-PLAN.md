@@ -1,0 +1,23 @@
+# EasySpace idle resource fix plan
+
+## What is writing
+
+The running EasySpace process appended to `%LOCALAPPDATA%\EasyDock\rustyfiles.log`. Observed entries included repeated Explorer taskbar hides, periodic tray summaries, and hover-preview timings. The taskbar controller also saves `shell-state.json` when its recovery state changes. A file trace is needed to know whether that file was being rewritten during the measured interval.
+
+A 12-second Windows process-counter sample on v0.9.0 averaged about **173 B/s of writes** and **2.1 MB/s of reads** for the main EasySpace process. Reads were bursty, peaking around **25 MB/s** in one sample. The secondary EasySpace process registered zero reads and writes during that sample. These counters include cached and non-disk I/O. Task Manager's Disk column combines reads and writes, and the sample did not identify paths or establish a controlled idle CPU baseline.
+
+## Fix order
+
+1. **Trace file I/O and idle CPU.** Record a short file trace for the main EasySpace process and shell guard, grouped by path, operation, and bytes. Sample CPU at the same time. Compare a settled desktop with the Taskbar Hide switch on and off, then check a clipboard copy, a download, and a timer. Use the trace to rank file reads and writes by source before changing their frequency.
+2. **Stop repeat log and taskbar work.** Send tray summaries and hover timings to opt-in diagnostics. Log a taskbar visibility transition once and rate-limit repetitive messages while retaining failure and recovery logs. Save recovery state only when it changes, preserving the durable write before hiding Explorer. Test a taskbar-show event hook and retain a low-frequency recovery check if Windows misses events. The shell guard must continue to restore the taskbar after a crash, Explorer restart, or wake. [Logger](../crates/easydock/src/logfile.rs#L55), [Taskbar controller](../crates/rf-win/src/taskbar_hide.rs)
+3. **Stop the EasyIsland render timer when settled.** The current loop wakes every 120 ms at rest. Wake it from media, alert, settings, display, and visibility changes. Tick only while an animation or visible waveform is active. Schedule the next displayed countdown second directly, and keep timer completion on its existing deadline when the panel is hidden. Reduce artwork work to actual media changes. [Island live tick](../crates/easydock/src/dock/easy_island.rs#L379)
+4. **Replace on-disk polling with events.** The hardware loop currently scans Downloads about every 2.6 seconds and Screenshots about every 0.9 seconds at normal power. Watch those folders for changes through the existing Windows directory watcher, and schedule a short completion check only when a file is still changing. Subscribe to clipboard image changes through the existing clipboard listener. The current history getter starts the clipboard service and copies the whole history. Use an image event or lightweight metadata so Island alerts can avoid loading full history. Test repeated Snipping Tool events and temporary download renames. [Hardware watcher](../crates/easydock/src/dock/easy_island.rs#L500), [Clipboard history getter](../crates/rf-win/src/sysstatus/clipboard.rs#L829), [Directory watcher](../crates/rf-win/src/watch.rs#L30)
+5. **Tie other work to the feature that needs it.** Fetch GitHub and scan AI Usage when their tabs open, when enabled content is pinned, or when the user refreshes. Use existing audio and power events where available. Keep any required brightness fallback scoped to enabled, visible slider feedback. Audit widgets, telemetry, glass, and media probes against the CPU trace. A disabled feature should release its subscriptions, timers, and owned resources once its work finishes.
+
+## Release checks
+
+- In a two-minute settled desktop run, disabled features create zero periodic work, reads, writes, or network requests. A settled Island has no render timer, and unchanged state produces no writes attributed to the Island or repetitive logs.
+- Close a panel, enter fullscreen, and toggle a feature off while it is busy. Confirm timers, rendering, file watches, and refresh jobs stop when the last consumer goes away. Confirm a running timer still completes once and explicitly enabled alerts still arrive.
+- Compare process CPU, I/O counters, and file traces before and after on the same machine with the same settings. Report the steady period and individual event bursts. Repeat with Windows 10 and 11, Energy Saver, sleep and wake, Explorer restart, and mixed-DPI displays.
+
+A visible shell still needs memory for its windows and a listening path for enabled system events. The target is zero scheduled work and zero I/O for disabled features, with event-driven work for enabled features.

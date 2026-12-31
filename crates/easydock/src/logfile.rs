@@ -78,7 +78,11 @@ impl Write for Tee {
 
 /// Starts logging to stderr and to the file `name`. Does nothing when a logger is already set.
 pub fn init(name: &str) {
-    let mut builder = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"));
+    let diagnostics = std::env::var("EASYSPACE_DIAGNOSTICS")
+        .ok()
+        .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"));
+    let default_level = if diagnostics { "debug" } else { "info" };
+    let mut builder = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(default_level));
     if let Some(dir) = dir() {
         builder.target(env_logger::Target::Pipe(Box::new(Tee::open(dir.join(name), MAX_BYTES))));
     }

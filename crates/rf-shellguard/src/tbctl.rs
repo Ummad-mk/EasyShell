@@ -194,6 +194,8 @@ pub struct Controller {
     restore_pending: bool,
     restore_attempts: u32,
     next_restore_ms: u64,
+    /// Last hidden window count logged by `hide_pass`, to avoid repeating the same line on stubborn ticks.
+    last_hidden_log: Option<usize>,
 }
 
 impl Controller {
@@ -230,6 +232,7 @@ impl Controller {
             restore_pending: false,
             restore_attempts: 0,
             next_restore_ms: 0,
+            last_hidden_log: None,
         }
     }
 
@@ -598,17 +601,28 @@ impl Controller {
     }
 
     fn hide_pass(&mut self, w: &mut dyn HideWorld, live: &[LiveWindow], to_hide: Vec<Target>) {
-        // The record first: it must be on disk before any window is hidden.
-        let now = w.now_ms();
+        // The record first: it must be on disk before any window is hidden. Skip rewriting when identical targets + pending flag
+        // are already durably saved on disk (avoiding periodic timestamp-only rewrites and handle order churn).
         let mut st = w.load_state();
-        let rec: HideRecord = tbmodel::merge_record(st.hidden_taskbar().as_ref(), &to_hide, self.host_pid, self.host_start, now);
-        st.set_hidden_taskbar(&rec);
-        st.set_pending_restore(true);
-        let saved = match w.save_state(&st) {
-            Ok(()) => true,
-            Err(e) => {
-                w.warn(&format!("taskbar: the state file could not be written: {e}"));
-                false
+        let already_saved = st.pending_restore()
+            && st.hidden_taskbar().is_some_and(|existing| {
+                existing.host_pid == self.host_pid
+                    && existing.host_start == self.host_start
+                    && to_hide.iter().all(|t| existing.windows.contains(t))
+            });
+        let saved = if already_saved {
+            true
+        } else {
+            let now = w.now_ms();
+            let rec: HideRecord = tbmodel::merge_record(st.hidden_taskbar().as_ref(), &to_hide, self.host_pid, self.host_start, now);
+            st.set_hidden_taskbar(&rec);
+            st.set_pending_restore(true);
+            match w.save_state(&st) {
+                Ok(()) => true,
+                Err(e) => {
+                    w.warn(&format!("taskbar: the state file could not be written: {e}"));
+                    false
+                }
             }
         };
         let gate = Gate { setting_on: self.want, explorer_shell: true, guard: self.guard, record_saved: saved };
@@ -653,7 +667,11 @@ impl Controller {
         }
         if done > 0 {
             self.refusal = None;
-            w.log(&format!("taskbar: {done} Explorer taskbar window(s) hidden"));
+            let total_hidden = self.hidden.len();
+            if self.last_hidden_log != Some(total_hidden) {
+                self.last_hidden_log = Some(total_hidden);
+                w.log(&format!("taskbar: {done} Explorer taskbar window(s) hidden"));
+            }
         }
         if !self.hidden.is_empty() {
             self.drive_edge(w);
@@ -1011,6 +1029,7 @@ impl Controller {
         }
         self.hidden.clear();
         self.bars.clear();
+        self.last_hidden_log = None;
         Ok(shown)
     }
 

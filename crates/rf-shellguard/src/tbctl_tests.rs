@@ -580,3 +580,26 @@ fn a_guard_that_ended_says_lost_through_the_pause_and_then_what_the_next_try_fin
     c.tick(&mut w);
     assert_eq!(c.status(), Status::Waiting(Refusal::GuardMissing), "and it stays the reason inside the next pause");
 }
+
+#[test]
+fn repeat_hide_of_already_saved_targets_skips_state_rewrite_until_targets_change() {
+    let (mut c, mut w) = (ctl(), world());
+    on(&mut c, &mut w);
+    assert_eq!(c.status(), Status::Hidden(2));
+    let saves_after_initial = w.count("save");
+    assert_eq!(saves_after_initial, 1, "initial hide record written once");
+
+    // Explorer briefly shows an already-recorded handle again: re-hide works without rewriting shell-state.json.
+    w.desktop.borrow_mut()[0].visible = true;
+    w.now += 500;
+    c.tick(&mut w);
+    assert_eq!(w.count("save"), saves_after_initial, "unchanged record must not rewrite shell-state.json");
+    assert_eq!(visible_handles(&w.desktop), Vec::<isize>::new());
+
+    // If a new taskbar window appears (different handle), it must be durably written before hiding.
+    w.desktop.borrow_mut().push(window(999, SECONDARY, [1920, 1032, 3840, 1080]));
+    w.now += 500;
+    c.tick(&mut w);
+    assert!(w.count("save") > saves_after_initial, "new target must be persisted before hiding");
+    assert_eq!(visible_handles(&w.desktop), Vec::<isize>::new());
+}

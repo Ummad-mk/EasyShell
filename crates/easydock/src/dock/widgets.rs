@@ -594,11 +594,13 @@ impl WidgetView {
         if id == MacWidgetId::FocusTimer {
             items.push(Item::action(t!("Sıfırla"), MenuIcon::Lucide(L::RotateCcw), |_, cx| {
                 super::cal_view::focus_reset();
+                super::easy_island::poke_live_tick(cx);
                 poke(cx);
             }));
             for mins in [15u64, 25, 50] {
                 items.push(Item::action(t!("{n} dakika").replace("{n}", &mins.to_string()), MenuIcon::None, move |_, cx| {
                     super::cal_view::focus_set_mins(mins);
+                    super::easy_island::poke_live_tick(cx);
                     poke(cx);
                 }));
             }

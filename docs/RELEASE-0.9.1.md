@@ -1,0 +1,9 @@
+# EasySpace v0.9.1 Release Notes
+
+## Idle Resource Elimination & Event-Driven Runtime
+- **Zero-Log / Zero-Rewrite Steady State:** Moved noisy tray summary and hover-preview diagnostics behind opt-in `log::debug!` (`EASYSPACE_DIAGNOSTICS=1`), transition-gated taskbar hide logs, and skipped redundant `shell-state.json` rewrites in `rf-shellguard` when recorded taskbar targets are already durably persisted.
+- **Event-Driven Taskbar Watch:** Added a `SetWinEventHook(EVENT_OBJECT_SHOW)` hook in `rf_win::taskbar_hide` for Explorer taskbar classes and relaxed the fallback recovery timer to 30 s when confirmed hidden, preserving crash/wake/Explorer-restart restore safety.
+- **Event-Driven EasyIsland Render Loop:** Replaced the 120 ms idle render loop in `easy_island.rs` with an async wakeup channel (`poke_live_tick`), running at 60 FPS only during active springs or music waveform playback, scheduling exact next-second deadlines for active timers, and sleeping indefinitely when settled or disabled.
+- **Filesystem & Clipboard Event Watches:** Replaced periodic `Downloads` (~2.64 s) and `Pictures\Screenshots` (~0.88 s) directory polling with `rf_win::watch::watch_dir_changes` + targeted candidate stat checks (`detect_changed_downloads`) and single-shot delayed rechecks on zero-byte files, and added lightweight `rf_win::sysstatus::clipboard::subscribe_images` events instead of cloning full clipboard history.
+- **Strict Feature & Probe Gating:** Volume and charger OSDs react directly to `SysState` Core Audio and power events, desktop systems skip repeated `\\.\LCD` probes, Bar telemetry (`sysstate.rs`) sleeps indefinitely when all stats chips are disabled, and GitHub / AI token usage startup refreshes stay gated on enabled/active views.
+- **Measured Settled Idle Improvement (`EasySpace.exe --try`, 8 s window):** CPU dropped from `1859.38 ms` to `625.00 ms`, log writes dropped from `384 B` to `0 B`, and `shell-state.json` writes dropped to `False`.

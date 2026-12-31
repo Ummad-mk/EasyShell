@@ -427,7 +427,13 @@ struct Ctx {
     follow_ups: u8,
     /// Asked to end, but a restore is still owed: the thread lives until it is done (the timer retries it).
     stopping: bool,
+    /// Current `TIMER_TICK` period in ms (0 = stopped), to avoid redundant `SetTimer` resets.
+    tick_ms: std::cell::Cell<u32>,
+    /// True while `SetWinEventHook(EVENT_OBJECT_SHOW)` is installed on this thread.
+    hook_active: bool,
 }
+
+static SHOW_WATCH_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 
 const WM_CMD: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 1;
 const TIMER_TICK: usize = 1;
@@ -436,8 +442,13 @@ const TIMER_WORK: usize = 3;
 const TIMER_FOLLOW: usize = 4;
 /// While the dock lets go of its band: a short look, so that the work area is set within a fraction of a second.
 const TIMER_EDGE: usize = 5;
+/// Coalesces `EVENT_OBJECT_SHOW` notifications on Explorer taskbar classes before re-checking.
+const TIMER_SHOW_EVENT: usize = 6;
 const EDGE_LOOK_MS: u32 = 100;
 const TICK_MS: u32 = 2_000;
+/// Low-frequency recovery fallback while confirmed hidden and protected by the `EVENT_OBJECT_SHOW` hook.
+const RECOVERY_TICK_MS: u32 = 30_000;
+const SHOW_DEBOUNCE_MS: u32 = 60;
 const DISPLAY_DEBOUNCE_MS: u32 = 400;
 const WORK_DEBOUNCE_MS: u32 = 300;
 /// Explorer creates the secondary taskbars a moment after `TaskbarCreated`: look again after these.
@@ -481,17 +492,68 @@ impl Ctx {
 
 unsafe fn sync_timer(hwnd: HWND, ctx: &Ctx) {
     use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
+    let desired_tick = if !ctx.timer_needed() {
+        0
+    } else if ctx.hook_active
+        && ctx.wanted
+        && !ctx.ctl.restore_pending()
+        && !ctx.ctl.edge_waiting()
+        && matches!(ctx.ctl.status(), Status::Hidden(_))
+    {
+        RECOVERY_TICK_MS
+    } else {
+        TICK_MS
+    };
     // SAFETY: plain timer calls on our own window.
     unsafe {
-        if ctx.timer_needed() {
-            SetTimer(Some(hwnd), TIMER_TICK, TICK_MS, None);
-        } else {
-            let _ = KillTimer(Some(hwnd), TIMER_TICK);
+        if desired_tick != ctx.tick_ms.get() {
+            if desired_tick == 0 {
+                let _ = KillTimer(Some(hwnd), TIMER_TICK);
+            } else {
+                SetTimer(Some(hwnd), TIMER_TICK, desired_tick, None);
+            }
+            ctx.tick_ms.set(desired_tick);
         }
         if !ctx.dead && ctx.ctl.edge_waiting() {
             SetTimer(Some(hwnd), TIMER_EDGE, EDGE_LOOK_MS, None);
         } else {
             let _ = KillTimer(Some(hwnd), TIMER_EDGE);
+        }
+    }
+}
+
+unsafe extern "system" fn on_taskbar_show(
+    _hook: windows::Win32::UI::Accessibility::HWINEVENTHOOK,
+    _event: u32,
+    target: HWND,
+    id_object: i32,
+    id_child: i32,
+    _thread: u32,
+    _time: u32,
+) {
+    use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, OBJID_WINDOW, SetTimer};
+    if id_object != OBJID_WINDOW.0 || id_child != 0 || target.0.is_null() {
+        return;
+    }
+    if !HIDING.load(Ordering::Relaxed) {
+        return;
+    }
+    let watch_raw = SHOW_WATCH_HWND.load(Ordering::Relaxed);
+    if watch_raw == 0 {
+        return;
+    }
+    let mut buf = [0u16; 64];
+    // SAFETY: local stack buffer and external window handle checked non-null.
+    let len = unsafe { GetClassNameW(target, &mut buf) } as usize;
+    if len == 0 {
+        return;
+    }
+    let class = String::from_utf16_lossy(&buf[..len]);
+    if rf_shellguard::tbmodel::is_taskbar_class(&class) {
+        let watch = HWND(watch_raw as *mut c_void);
+        // SAFETY: our own message-loop watch window on this thread.
+        unsafe {
+            SetTimer(Some(watch), TIMER_SHOW_EVENT, SHOW_DEBOUNCE_MS, None);
         }
     }
 }
@@ -613,6 +675,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                             SetTimer(Some(hwnd), TIMER_FOLLOW, FOLLOW_MS[1], None);
                         }
                     }
+                    TIMER_SHOW_EVENT => {
+                        let _ = KillTimer(Some(hwnd), TIMER_SHOW_EVENT);
+                        if ctx.wanted && !ctx.dead {
+                            ctx.guarded(|c, w| c.tick(w));
+                            sync_timer(hwnd, ctx);
+                        }
+                    }
                     _ => {}
                 }
                 LRESULT(0)
@@ -666,6 +735,18 @@ fn run_thread(ctx: Box<Ctx>, tx: Sender<Result<isize, String>>) {
             }
         };
         let _ = tx.send(Ok(hwnd.0 as isize));
+        SHOW_WATCH_HWND.store(hwnd.0 as isize, Ordering::SeqCst);
+        let show_hook = windows::Win32::UI::Accessibility::SetWinEventHook(
+            windows::Win32::UI::WindowsAndMessaging::EVENT_OBJECT_SHOW,
+            windows::Win32::UI::WindowsAndMessaging::EVENT_OBJECT_SHOW,
+            None,
+            Some(on_taskbar_show),
+            0,
+            0,
+            windows::Win32::UI::WindowsAndMessaging::WINEVENT_OUTOFCONTEXT
+                | windows::Win32::UI::WindowsAndMessaging::WINEVENT_SKIPOWNPROCESS,
+        );
+        (*raw).hook_active = !show_hook.0.is_null();
         // A record left by a host that crashed or lost power is undone first, whatever the setting says now. On this thread, like
         // everything else that touches Explorer's windows.
         (*raw).guarded(|c, w| c.startup(w));
@@ -675,6 +756,10 @@ fn run_thread(ctx: Box<Ctx>, tx: Sender<Result<isize, String>>) {
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
+        }
+        SHOW_WATCH_HWND.store(0, Ordering::SeqCst);
+        if !show_hook.0.is_null() {
+            let _ = windows::Win32::UI::Accessibility::UnhookWinEvent(show_hook);
         }
     }
 }
@@ -728,7 +813,18 @@ impl TaskbarHider {
         let ctl = if cfg.band_known { ctl.with_band_on(cfg.band_px, edge) } else { ctl };
         let (tx, rx) = std::sync::mpsc::channel::<Cmd>();
         let status = Arc::new(Mutex::new(Status::Off));
-        let ctx = Box::new(Ctx { ctl, world: RealWorld::new(cfg), rx, status: status.clone(), wanted: false, dead: false, follow_ups: 0, stopping: false });
+        let ctx = Box::new(Ctx {
+            ctl,
+            world: RealWorld::new(cfg),
+            rx,
+            status: status.clone(),
+            wanted: false,
+            dead: false,
+            follow_ups: 0,
+            stopping: false,
+            tick_ms: std::cell::Cell::new(0),
+            hook_active: false,
+        });
         let (wtx, wrx) = std::sync::mpsc::channel();
         let (etx, ended) = std::sync::mpsc::channel::<()>();
         let thread = std::thread::Builder::new()

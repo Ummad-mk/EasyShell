@@ -70,6 +70,56 @@ pub fn detect_new_downloads(dir: &Path, seen: &mut HashSet<PathBuf>, max_age: Du
     found
 }
 
+/// Event-driven candidate check: inspects ONLY the listed changed filenames in `dir` instead of scanning
+/// the entire folder with `read_dir`. Returns `(completed, recheck_names)` where `recheck_names` are
+/// newly created zero-byte non-partial files that should be stat'd once more after a brief settle delay.
+pub fn detect_changed_downloads(
+    dir: &Path,
+    names: &[String],
+    seen: &mut HashSet<PathBuf>,
+    max_age: Duration,
+) -> (Vec<CompletedDownload>, Vec<String>) {
+    let now = SystemTime::now();
+    let mut found = Vec::new();
+    let mut recheck = Vec::new();
+    let mut checked = HashSet::new();
+    for name in names {
+        if !checked.insert(name.as_str()) {
+            continue;
+        }
+        let path = dir.join(name);
+        if is_partial_file(&path) || seen.contains(&path) {
+            continue;
+        }
+        let Ok(meta) = std::fs::metadata(&path) else { continue };
+        if !meta.is_file() {
+            continue;
+        }
+        let recent = meta
+            .modified()
+            .ok()
+            .and_then(|m| now.duration_since(m).ok())
+            .is_some_and(|age| age <= max_age);
+        if !recent {
+            seen.insert(path);
+            continue;
+        }
+        if meta.len() == 0 {
+            recheck.push(name.clone());
+            continue;
+        }
+        seen.insert(path.clone());
+        let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("Download").to_string();
+        found.push(CompletedDownload {
+            is_executable: is_executable_file(&path),
+            path,
+            file_name,
+            size_bytes: meta.len(),
+        });
+    }
+    (found, recheck)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -83,5 +133,41 @@ mod tests {
         assert!(is_executable_file(Path::new("installer.exe")));
         assert!(is_executable_file(Path::new("setup.MSI")));
         assert!(!is_executable_file(Path::new("photo.png")));
+    }
+
+    #[test]
+    fn candidate_check_ignores_partials_rechecks_zero_byte_and_dedups() {
+        let dir = std::env::temp_dir().join(format!("rf-dl-watch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut seen = HashSet::new();
+
+        // Browser partial file is ignored and not marked seen.
+        let part = dir.join("installer.exe.crdownload");
+        std::fs::write(&part, b"partial").unwrap();
+        let (found, recheck) = detect_changed_downloads(&dir, &["installer.exe.crdownload".into()], &mut seen, Duration::from_secs(60));
+        assert!(found.is_empty());
+        assert!(recheck.is_empty());
+
+        // Zero-byte placeholder asks for a delayed recheck without being lost in seen.
+        let final_shot = dir.join("Screenshot 2026.png");
+        std::fs::write(&final_shot, b"").unwrap();
+        let (found, recheck) = detect_changed_downloads(&dir, &["Screenshot 2026.png".into()], &mut seen, Duration::from_secs(60));
+        assert!(found.is_empty());
+        assert_eq!(recheck, vec!["Screenshot 2026.png".to_string()]);
+
+        // Once written, it fires once; duplicate modify notifications (e.g. Snipping Tool) are ignored.
+        std::fs::write(&final_shot, b"pngdata").unwrap();
+        let (found, recheck) = detect_changed_downloads(&dir, &["Screenshot 2026.png".into()], &mut seen, Duration::from_secs(60));
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].file_name, "Screenshot 2026.png");
+        assert!(!found[0].is_executable);
+        assert!(recheck.is_empty());
+
+        let (dup, recheck2) = detect_changed_downloads(&dir, &["Screenshot 2026.png".into()], &mut seen, Duration::from_secs(60));
+        assert!(dup.is_empty());
+        assert!(recheck2.is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

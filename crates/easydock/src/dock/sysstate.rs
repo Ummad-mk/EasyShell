@@ -6,7 +6,7 @@
 //! Everything else the control centre shows (media, Bluetooth, battery, brightness) runs only while the panel is open and lives in
 //! its view.
 
-use futures::StreamExt;
+use futures::{FutureExt, StreamExt};
 use gpui_kit::assets::IconName as L;
 use gpui_kit::*;
 use rf_win::sysstatus::Subscription;
@@ -115,10 +115,17 @@ pub fn start(right: Entity<RightIsland>, cx: &mut App) {
     });
     // Keep the ConsentStore registry watcher alive for the life of SysState without any polling.
     std::mem::forget(iu_watch);
+    // Wake the telemetry loop whenever Settings changes (so disabling stats puts it cleanly asleep).
+    let (stats_tx, mut stats_rx) = futures::channel::mpsc::unbounded::<()>();
+    cx.observe_global::<crate::settings::Settings>(move |_| {
+        let _ = stats_tx.unbounded_send(());
+    })
+    .detach();
     // Battery/tier-aware EasyBar telemetry + power mode sampler (no process/FPS/inuse polling on idle).
     cx.spawn(async move |cx| {
         let mut sampler: Option<rf_win::dock::sysmon::Sampler> = None;
         loop {
+            while stats_rx.try_recv().is_ok() {}
             if rf_win::power_lifecycle::is_suspended() || rf_win::power_lifecycle::in_wake_window(rf_win::power_lifecycle::Wake::Status.ms()) {
                 rf_win::power_lifecycle::resumed().await;
                 cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
@@ -205,12 +212,34 @@ pub fn start(right: Entity<RightIsland>, cx: &mut App) {
             } else {
                 sampler = None;
             }
-            let wait = rf_win::power_lifecycle::tier_duration(
-                std::time::Duration::from_secs(2),
-                std::time::Duration::from_secs(4),
-                std::time::Duration::from_secs(6),
-            );
-            cx.background_executor().timer(wait).await;
+            let wait = if mask_opt.is_none() && !want_power {
+                sampler = None;
+                let _ = cx.update(|cx| {
+                    if cx.try_global::<SysState>().is_some_and(|s| s.stats.is_some()) {
+                        cx.update_global::<SysState, _>(|s, _| s.stats = None);
+                    }
+                });
+                if stats_rx.next().await.is_none() {
+                    break;
+                }
+                continue;
+            } else {
+                rf_win::power_lifecycle::tier_duration(
+                    std::time::Duration::from_secs(2),
+                    std::time::Duration::from_secs(4),
+                    std::time::Duration::from_secs(6),
+                )
+            };
+            let timer_fut = cx.background_executor().timer(wait).fuse();
+            futures::pin_mut!(timer_fut);
+            futures::select! {
+                ev = stats_rx.next().fuse() => {
+                    if ev.is_none() {
+                        break;
+                    }
+                }
+                _ = timer_fut => {}
+            }
         }
     })
     .detach();

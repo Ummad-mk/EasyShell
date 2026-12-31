@@ -1,11 +1,11 @@
 #define MyAppName "EasySpace"
-#define MyAppVersion "0.9.0"
+#define MyAppVersion "0.9.1"
 #define MyAppPublisher "EasySpace"
 #define MyAppURL "https://github.com/Ummad-mk/EasySpace"
 #define MyAppExeName "EasySpace.exe"
 #define MyHubExeName "EasySpaceHub.exe"
 #define MyGuardExeName "easyshell-shellguard.exe"
-#define ReleaseDir "..\releases\0.9.0-stable"
+#define ReleaseDir "..\releases\0.9.1-stable"
 
 [Setup]
 AppId={{8D6B4F1A-7C9E-4A31-9B5E-2F41A6E0C813}

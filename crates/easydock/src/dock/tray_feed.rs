@@ -634,7 +634,7 @@ fn run_pump(feed: Arc<Feed>, port: Arc<dyn HostPort>, events: Receiver<TrayEvent
         if conv.counts() != said {
             said = conv.counts();
             let FeedCounts { shown, with_guid, of_explorer, left_out } = said;
-            log::info!("tray feed: {shown} icon(s) not hidden by their programs, {with_guid} with a GUID, {of_explorer} of Explorer, {left_out} left out as duplicates of the dock's own volume or network button");
+            log::debug!("tray feed: {shown} icon(s) not hidden by their programs, {with_guid} with a GUID, {of_explorer} of Explorer, {left_out} left out as duplicates of the dock's own volume or network button");
         }
         feed.publish(icons, conv.owners());
     };

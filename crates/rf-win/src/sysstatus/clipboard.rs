@@ -558,6 +558,54 @@ static EXCLUDE_FMT: AtomicU32 = AtomicU32::new(0);
 static CAN_HISTORY_FMT: AtomicU32 = AtomicU32::new(0);
 static PNG_FMT: AtomicU32 = AtomicU32::new(0);
 
+static IMAGE_LISTENERS: OnceLock<Mutex<Vec<(u64, std::sync::Arc<dyn Fn(ImageAlertMeta) + Send + Sync>)>>> = OnceLock::new();
+static NEXT_IMAGE_WATCH_ID: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImageAlertMeta {
+    pub id: u64,
+    pub width: u32,
+    pub height: u32,
+    pub preview_path: Option<String>,
+    pub source: String,
+}
+
+pub struct ImageWatch {
+    id: u64,
+}
+
+impl Drop for ImageWatch {
+    fn drop(&mut self) {
+        if let Some(m) = IMAGE_LISTENERS.get()
+            && let Ok(mut list) = m.lock()
+        {
+            list.retain(|(id, _)| *id != self.id);
+        }
+    }
+}
+
+/// Subscribes to newly captured non-duplicate clipboard images without cloning clipboard history.
+pub fn subscribe_images(cb: impl Fn(ImageAlertMeta) + Send + Sync + 'static) -> ImageWatch {
+    start();
+    let id = NEXT_IMAGE_WATCH_ID.fetch_add(1, Ordering::Relaxed);
+    let list = IMAGE_LISTENERS.get_or_init(|| Mutex::new(Vec::new()));
+    if let Ok(mut g) = list.lock() {
+        g.push((id, std::sync::Arc::new(cb)));
+    }
+    ImageWatch { id }
+}
+
+fn notify_image_listeners(meta: ImageAlertMeta) {
+    let Some(m) = IMAGE_LISTENERS.get() else { return };
+    let cbs: Vec<std::sync::Arc<dyn Fn(ImageAlertMeta) + Send + Sync>> = m
+        .lock()
+        .map(|g| g.iter().map(|(_, cb)| cb.clone()).collect())
+        .unwrap_or_default();
+    for cb in cbs {
+        cb(meta.clone());
+    }
+}
+
 fn now_millis() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
@@ -767,12 +815,29 @@ pub fn start() {
                                     });
                                 if !already_saved
                                     && let Some((w, h, len, path, hash)) = save_clipboard_image_png(&bytes, now)
-                                    && let Ok(mut g) = store().lock()
                                 {
-                                    let label = format!("Screenshot {w}×{h}");
-                                    if g.push_image_with_hash(label, w, h, len, Some(path.to_string_lossy().into_owned()), Some(hash), src, now) {
-                                        g.prune_expired(now);
-                                        save_if_enabled(&g);
+                                    let preview_str = path.to_string_lossy().into_owned();
+                                    let pushed_id = if let Ok(mut g) = store().lock() {
+                                        let label = format!("Screenshot {w}×{h}");
+                                        if g.push_image_with_hash(label, w, h, len, Some(preview_str.clone()), Some(hash), src.clone(), now) {
+                                            let id = g.entries.front().map_or(0, |e| e.id);
+                                            g.prune_expired(now);
+                                            save_if_enabled(&g);
+                                            Some(id)
+                                        } else {
+                                            None
+                                        }
+                                    } else {
+                                        None
+                                    };
+                                    if let Some(id) = pushed_id {
+                                        notify_image_listeners(ImageAlertMeta {
+                                            id,
+                                            width: w,
+                                            height: h,
+                                            preview_path: Some(preview_str),
+                                            source: src,
+                                        });
                                     }
                                 }
                             }

@@ -1738,6 +1738,7 @@ pub fn request_layout(cx: &mut App) {
     super::gaps::refresh(cx);
     super::band_backdrop::refresh(cx);
     super::widgets::refresh(cx);
+    super::easy_island::poke_live_tick(cx);
 }
 
 /// A middle island's frame of the animation: where its glass is inside its window (device px) and which parts of the window take the
@@ -1815,6 +1816,7 @@ fn apply_visibility(mon: MonId, cx: &mut App) {
     super::gaps::refresh(cx);
     super::band_backdrop::refresh(cx);
     super::widgets::refresh(cx);
+    super::easy_island::poke_live_tick(cx);
 }
 
 /// Per-monitor inputs for the maximised-dock backdrop animator (`band_backdrop.rs`).
