@@ -426,7 +426,16 @@ pub(super) fn rows() -> Vec<Row> {
                 .into_iter()
                 .map(|st| (st, st.label().into()))
                 .collect(),
-            |s, v| s.glass_folder_style = v,
+            |s, v| {
+                s.glass_folder_style = v;
+                if rf_win::glass_folders::is_active() {
+                    let c = rf_win::accent::color();
+                    let accent = (((c >> 16) & 0xFF) as u8, ((c >> 8) & 0xFF) as u8, (c & 0xFF) as u8);
+                    std::thread::spawn(move || {
+                        let _ = rf_win::glass_folders::apply_desktop_folders(v, accent);
+                    });
+                }
+            },
         ))),
         row(C::Appearance, "sa-glass-folder-apply", L::Check, "Apply glass icons to Desktop", "Generates crisp 16–256 px icons and backs up originals", Control(|c, _| {
             let style = c.s.glass_folder_style;

@@ -52,7 +52,7 @@ pub enum Part {
 pub fn parts(glass: [f32; 4], radius: f32, icons: &[[f32; 4]], window_w: i32, window_h: i32) -> Vec<Part> {
     let window = Rect::new(0, 0, window_w.max(0), window_h.max(0));
     // outward to whole pixels, then the slack, then the window
-    let grown = |r: [f32; 4]| -> Option<Rect> {
+    let grown = |r: [f32; 4]| -> Option<(Rect, bool)> {
         if !r.iter().all(|v| v.is_finite()) || r[2] <= 0.0 || r[3] <= 0.0 {
             return None;
         }
@@ -63,16 +63,18 @@ pub fn parts(glass: [f32; 4], radius: f32, icons: &[[f32; 4]], window_w: i32, wi
             (r[1] + r[3]).ceil() as i32 + EDGE_SLACK,
         );
         let c = Rect::new(g.left.max(window.left), g.top.max(window.top), g.right.min(window.right), g.bottom.min(window.bottom));
-        (c.width() > 0 && c.height() > 0).then_some(c)
+        (c.width() > 0 && c.height() > 0).then_some((c, c == g))
     };
     let mut out = Vec::with_capacity(1 + icons.len());
-    if let Some(r) = grown(glass) {
-        // the radius belongs to the outline; the slack grows it by as much
+    if let Some((r, unclipped)) = grown(glass) {
+        // the radius belongs to the outline; add EDGE_SLACK only when the box itself kept its slack,
+        // otherwise enlarging the radius inside an edge-clamped box pulls the GDI corner arc inward and slices the glass rim
         let max = (r.width().min(r.height()) / 2).max(0);
-        let radius = if radius.is_finite() { (radius.max(0.0).round() as i32 + EDGE_SLACK).min(max) } else { 0 };
+        let r_slack = if unclipped { EDGE_SLACK } else { 0 };
+        let radius = if radius.is_finite() { (radius.max(0.0).round() as i32 + r_slack).min(max) } else { 0 };
         out.push(Part::Round(RoundRect { rect: r, radius }));
     }
-    out.extend(icons.iter().filter_map(|&i| grown(i)).map(Part::Rect));
+    out.extend(icons.iter().filter_map(|&i| grown(i).map(|(r, _)| r)).map(Part::Rect));
     out
 }
 

@@ -1050,10 +1050,14 @@ impl SettingsAppView {
         .enumerate()
         {
             subs.push(cx.subscribe(input, move |_, state, ev: &InputEvent, cx| {
-                if matches!(ev, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                let save = match idx {
+                    2 => matches!(ev, InputEvent::Change | InputEvent::PressEnter { .. } | InputEvent::Blur),
+                    _ => matches!(ev, InputEvent::PressEnter { .. } | InputEvent::Blur),
+                };
+                if save {
                     let typed = state.read(cx).value().trim().to_string();
                     settings::update(cx, |st| set(st, typed));
-                    if idx == 2 {
+                    if idx == 2 && matches!(ev, InputEvent::PressEnter { .. } | InputEvent::Blur) {
                         crate::dock::easy_island::refresh_github(true, cx);
                     }
                 }

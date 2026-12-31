@@ -3445,12 +3445,15 @@ fn apply_reloaded(fresh: Option<Settings>, stamp: Option<SystemTime>, cx: &mut A
     let prev_temp = cx.try_global::<Settings>().map(|s| s.temp_unit_fahrenheit);
     let prev_city = cx.try_global::<Settings>().map(|s| (s.dock_weather_city.clone(), s.dock_weather_location));
     let prev_tray = cx.try_global::<Settings>().map(|s| (s.dock_tray_compact, s.dock_tray_two_rows));
+    let prev_github = cx.try_global::<Settings>().and_then(|s| s.island_github_username.clone());
     let new = Prefs::of(&fresh);
+    let github_changed = prev_github != fresh.island_github_username;
     let same_core = size_verdict.is_none()
         && prev_parts == Some(super::parts::run_flags(&fresh))
         && prev_temp == Some(fresh.temp_unit_fahrenheit)
         && prev_tray == Some((fresh.dock_tray_compact, fresh.dock_tray_two_rows))
         && prev_city.as_ref().is_some_and(|(c, l)| *c == fresh.dock_weather_city && *l == fresh.dock_weather_location)
+        && !github_changed
         && cx.try_global::<Settings>().is_some_and(|s| same_but_widgets(s, &fresh))
         && cx.try_global::<Host>().is_some_and(|h| changes(&h.prefs, &new) == Changes::NONE);
     if same_core && prev_widgets == Some(fresh.dock_widgets) {
@@ -3607,6 +3610,9 @@ fn apply_reloaded(fresh: Option<Settings>, stamp: Option<SystemTime>, cx: &mut A
     super::bin_feed::on_settings(cx);
     super::band_backdrop::on_settings(cx);
     super::weather_state::sync(cx);
+    if github_changed {
+        super::easy_island::refresh_github(true, cx);
+    }
     super::clipboard::sync(cx);
     super::widgets::on_settings(cx);
     super::osd::start(cx);

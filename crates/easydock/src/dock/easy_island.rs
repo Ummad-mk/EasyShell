@@ -148,6 +148,7 @@ pub struct IslandState {
     pub github: Option<GitHubActivity>,
     pub github_error: Option<String>,
     pub github_refreshing: bool,
+    pub github_req_id: u64,
     pub art: Option<(u64, Arc<RenderImage>)>,
     pub epoch: Instant,
     pub last_form: IslandForm,
@@ -200,6 +201,7 @@ pub fn ensure_init(cx: &mut App) {
         github: github_activity::load_cache(),
         github_error: None,
         github_refreshing: false,
+        github_req_id: 0,
         art: None,
         epoch: Instant::now(),
         last_form: IslandForm::Idle,
@@ -611,11 +613,21 @@ pub fn refresh_github(force: bool, cx: &mut App) {
     }
     let user = cx
         .try_global::<crate::settings::Settings>()
-        .and_then(|s| s.island_github_username.clone());
-    cx.global_mut::<IslandState>().github_refreshing = true;
-    cx.global_mut::<IslandState>().github_error = None;
+        .and_then(|s| s.island_github_username.clone())
+        .map(|s| s.trim().trim_start_matches('@').to_string())
+        .filter(|s| !s.is_empty());
+    let req_id = {
+        let st = cx.global_mut::<IslandState>();
+        st.github_req_id = st.github_req_id.wrapping_add(1);
+        st.github_refreshing = true;
+        st.github_error = None;
+        st.github_req_id
+    };
+    notify_island_surfaces(cx);
     let task = cx.spawn(async move |cx| {
-        if let Some(wait) = rf_win::power_lifecycle::post_wake_remaining(rf_win::power_lifecycle::Wake::Tray.ms()) {
+        if !force
+            && let Some(wait) = rf_win::power_lifecycle::post_wake_remaining(rf_win::power_lifecycle::Wake::Tray.ms())
+        {
             cx.background_executor().timer(wait).await;
         }
         let res = cx
@@ -630,6 +642,9 @@ pub fn refresh_github(force: bool, cx: &mut App) {
         let _ = cx.update(|cx| {
             if cx.has_global::<IslandState>() {
                 let st = cx.global_mut::<IslandState>();
+                if st.github_req_id != req_id {
+                    return;
+                }
                 st.github_refreshing = false;
                 match res {
                     Ok(act) => {
@@ -1537,11 +1552,14 @@ pub fn render_bar_capsule(mon: MonId, dark: bool, _accent: Hsla, cx: &App) -> An
     }
 }
 
-fn panel_rect_for(mon: MonId, tab: IslandTab, cx: &App) -> Option<(Rect, f32, f32, f32)> {
+const PANEL_MARGIN: f32 = 4.0;
+
+fn panel_rect_for(mon: MonId, tab: IslandTab, cx: &App) -> Option<(Rect, f32, f32, f32, i32)> {
     let (scale, work) = host::work_on(mon, cx)?;
     let (pw, ph, _) = IslandForm::expanded_panel_geom_for(tab);
     let w_px = (pw * scale).round() as i32;
     let h_px = (ph * scale).round() as i32;
+    let m_px = (PANEL_MARGIN * scale).round().max(1.0) as i32;
     // Anchor strictly below the top bar / EasyBar so expanding never overlaps or clips into the bar
     // (even in `--try` preview mode or Top Pill mode where `work.top` equals `monitor.top`).
     let bar_rect = host::island_window_on(mon, super::host::Kind::Right, cx)
@@ -1554,7 +1572,15 @@ fn panel_rect_for(mon: MonId, tab: IslandTab, cx: &App) -> Option<(Rect, f32, f3
     let gap = (6.0 * scale).round() as i32;
     let x_px = anchor_x.clamp(work.left + gap, (work.right - w_px - gap).max(work.left + gap));
     let y_px = anchor_top + gap;
-    Some((Rect::from_xywh(x_px, y_px, w_px.max(1), h_px.max(1)), scale, pw, ph))
+    // Expand the transparent outer window by `m_px` on every side so `hit::set_region` keeps
+    // `EDGE_SLACK` outside the glass outline and never slices HyperGlass's glossy corner glow.
+    Some((
+        Rect::from_xywh(x_px - m_px, y_px - m_px, (w_px + m_px * 2).max(1), (h_px + m_px * 2).max(1)),
+        scale,
+        pw,
+        ph,
+        m_px,
+    ))
 }
 
 fn resize_panel_for_tab(tab: IslandTab, cx: &mut App) {
@@ -1564,19 +1590,21 @@ fn resize_panel_for_tab(tab: IslandTab, cx: &mut App) {
     if hwnd == 0 {
         return;
     }
-    if let Some((rect, scale, pw, ph)) = panel_rect_for(mon, tab, cx) {
+    if let Some((rect, scale, pw, ph, m_px)) = panel_rect_for(mon, tab, cx) {
         let (_, _, radius) = IslandForm::expanded_panel_geom_for(tab);
         let dark = host::is_dark(cx);
+        let m_f = m_px as f32;
         let w_f = (pw * scale).round().max(1.0);
         let h_f = (ph * scale).round().max(1.0);
+        let shape = [m_f, m_f, w_f, h_f];
         let opts = rf_win::glass::GlassOptions {
             dark,
             radius_px: Some(radius * scale),
             cut_corners: true,
-            shape: Some([0.0, 0.0, w_f, h_f]),
+            shape: Some(shape),
             shadow: None,
         };
-        let parts = hit::parts([0.0, 0.0, w_f, h_f], radius * scale, &[], w_f as i32, h_f as i32);
+        let parts = hit::parts(shape, radius * scale, &[], rect.width(), rect.height());
         host::on_message_loop(cx, move || {
             let _ = island::place(hwnd, rect);
             hit::set_region(hwnd, &parts);
@@ -1609,14 +1637,16 @@ pub fn open_tab(mon: MonId, tab: IslandTab, cx: &mut App) {
         cx.refresh_windows();
         return;
     }
-    let Some((rect, scale, pw, ph)) = panel_rect_for(mon, tab, cx) else {
+    let Some((rect, scale, pw, ph, m_px)) = panel_rect_for(mon, tab, cx) else {
         return;
     };
     let dark = host::is_dark(cx);
+    let win_w = pw + PANEL_MARGIN * 2.0;
+    let win_h = ph + PANEL_MARGIN * 2.0;
     let opts = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::new(
             point(px(rect.left as f32 / scale), px(rect.top as f32 / scale)),
-            size(px(pw), px(ph)),
+            size(px(win_w), px(win_h)),
         ))),
         display_id: cx.primary_display().map(|d| d.id()),
         titlebar: None,
@@ -1631,7 +1661,7 @@ pub fn open_tab(mon: MonId, tab: IslandTab, cx: &mut App) {
     };
     let Ok(handle) = cx.open_window(opts, move |window, cx| {
         let hwnd = crate::look::window::hwnd_of(window);
-        cx.new(|cx| IslandPanelView::new(hwnd, dark, tab, scale, pw, ph, cx))
+        cx.new(|cx| IslandPanelView::new(hwnd, dark, tab, scale, pw, ph, m_px, cx))
     }) else {
         return;
     };
@@ -1639,10 +1669,12 @@ pub fn open_tab(mon: MonId, tab: IslandTab, cx: &mut App) {
     cx.set_global(IslandPanelHost { handle, mon, hwnd });
     if hwnd != 0 {
         let (_, _, radius) = IslandForm::expanded_panel_geom_for(tab);
+        let m_f = m_px as f32;
         let w_f = (pw * scale).round().max(1.0);
         let h_f = (ph * scale).round().max(1.0);
-        let parts = hit::parts([0.0, 0.0, w_f, h_f], radius * scale, &[], w_f as i32, h_f as i32);
+        let parts = hit::parts([m_f, m_f, w_f, h_f], radius * scale, &[], rect.width(), rect.height());
         host::on_message_loop(cx, move || {
+            let _ = island::make_frameless_popup(hwnd);
             let _ = island::place(hwnd, rect);
             hit::set_region(hwnd, &parts);
             island::set_visible(hwnd, true);
@@ -1671,11 +1703,12 @@ struct IslandPanelView {
 }
 
 impl IslandPanelView {
-    fn new(hwnd: isize, dark: bool, tab: IslandTab, scale: f32, pw: f32, ph: f32, cx: &mut Context<Self>) -> Self {
+    fn new(hwnd: isize, dark: bool, tab: IslandTab, scale: f32, pw: f32, ph: f32, m_px: i32, cx: &mut Context<Self>) -> Self {
         let popup = if hwnd != 0 {
             let (_, _, radius) = IslandForm::expanded_panel_geom_for(tab);
             grow::set_frameless(hwnd, true);
-            let shape = [0.0, 0.0, (pw * scale).round().max(1.0), (ph * scale).round().max(1.0)];
+            let m_f = m_px as f32;
+            let shape = [m_f, m_f, (pw * scale).round().max(1.0), (ph * scale).round().max(1.0)];
             Some(PopupGlass::start_dock_panel_shaped(hwnd, dark, shape, radius * scale))
         } else {
             None
@@ -1764,8 +1797,9 @@ impl Render for IslandPanelView {
             .rounded(px(radius))
             .overflow_hidden()
             .bg(bg)
-            .border_1()
-            .border_color(if pure_black { Hsla { a: 0.24, ..tab_accent } } else { border })
+            .when(pure_black || fallback, |d| {
+                d.border_1().border_color(if pure_black { Hsla { a: 0.24, ..tab_accent } } else { border })
+            })
             .text_color(fg)
             // Compact concentric segmented tab strip
             .child(
@@ -1847,7 +1881,7 @@ impl Render for IslandPanelView {
             )
             .child(animated_body);
 
-        if anim_on {
+        let card = if anim_on {
             shell
                 .with_animation(
                     "ei-panel-open",
@@ -1857,7 +1891,8 @@ impl Render for IslandPanelView {
                 .into_any_element()
         } else {
             shell.into_any_element()
-        }
+        };
+        div().size_full().p(px(PANEL_MARGIN)).child(card).into_any_element()
     }
 }
 

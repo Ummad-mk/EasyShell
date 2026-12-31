@@ -541,13 +541,16 @@ float4 PSGlass(float4 pos : SV_Position) : SV_Target
         float facing = dot(n, L);
         float lit = pow(max(0.0, facing), 1.6);
         float back = pow(max(0.0, -facing), 2.2) * 0.55;
+        float corner = saturate(2.0 * abs(nTrue.x * nTrue.y));
+        float cornerGlow = corner * corner * (0.45 + 0.55 * (lit + back));
         float Dd = DE * s;                          // device px
         float rw = max(uC.z * s, 1.0);              // line at least 1 device px wide (the sheet's 0.3 px hairline is under a pixel; deliberate deviation)
         float glow = 0.55 * B * s;
         float aa = saturate(Dd + 1.0);
-        float ln = exp(-(Dd / rw) * (Dd / rw)) * (0.22 + 0.78 * (lit + back));
-        float soft = exp(-Dd / glow) * 0.22 * (lit + 0.6 * back);
-        float alpha = min(1.0, (ln + soft) * aa * uC.y) * edgeRim;
+        float ln = exp(-(Dd / rw) * (Dd / rw)) * max(0.22 + 0.78 * (lit + back), 0.58 * corner);
+        float soft = exp(-Dd / glow) * (0.22 * (lit + 0.6 * back) + 0.42 * cornerGlow)
+            + exp(-Dd / max(2.2 * rw, 3.0)) * (0.48 * corner);
+        float alpha = min(1.0, (ln + soft) * aa * uC.y * (1.0 + 0.45 * corner)) * edgeRim;
         float dz = (Dd - 1.6 * rw) / (0.9 * rw);
         float lightUnder = bu * (1.0 - saturate(uEffect.w));
         float shadeGain = (lightUnder > 0.0) ? (uC.w * lerp(1.0, 2.5, lightUnder)) : uC.w;

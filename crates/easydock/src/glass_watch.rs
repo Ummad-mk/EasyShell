@@ -230,7 +230,7 @@ impl PopupGlass {
         if shaped.is_some() {
             // (the window cuts its own corners)
         } else if round {
-            rf_win::window::set_round_corners(hwnd);
+            rf_win::window::set_rounded_no_border(hwnd);
         } else {
             rf_win::window::set_small_corners(hwnd);
         }

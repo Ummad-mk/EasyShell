@@ -86,6 +86,23 @@ fn backup_path() -> Option<PathBuf> {
 }
 
 fn desktop_dir() -> Option<PathBuf> {
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::{FOLDERID_Desktop, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
+    unsafe {
+        if let Ok(ptr) = SHGetKnownFolderPath(&FOLDERID_Desktop, KF_FLAG_DEFAULT, None) {
+            let mut len = 0usize;
+            while *ptr.0.add(len) != 0 {
+                len += 1;
+            }
+            let slice = std::slice::from_raw_parts(ptr.0, len);
+            let s = String::from_utf16_lossy(slice);
+            CoTaskMemFree(Some(ptr.0 as *const _));
+            let p = PathBuf::from(s);
+            if p.is_dir() {
+                return Some(p);
+            }
+        }
+    }
     if let Some(profile) = std::env::var_os("USERPROFILE") {
         let p = PathBuf::from(profile).join("Desktop");
         if p.is_dir() {
@@ -181,21 +198,21 @@ fn palette_for(style: GlassFolderStyle, accent_rgb: (u8, u8, u8)) -> Palette {
             border_alpha: 0.56,
         },
         GlassFolderStyle::LiquidClear => Palette {
-            back_top: [0.22, 0.30, 0.44],
-            back_bot: [0.11, 0.16, 0.25],
-            back_alpha: 0.70,
-            sheet: [0.80, 0.90, 1.0],
-            sheet_alpha: 0.44,
-            front_top: [0.52, 0.66, 0.84],
-            front_bot: [0.18, 0.26, 0.38],
-            front_alpha_top: 0.56,
-            front_alpha_bot: 0.78,
-            rim_rgb: [0.88, 0.96, 1.0],
-            rim_alpha: 0.94,
-            sheen_alpha: 0.42,
-            shadow_alpha: 0.42,
-            border_rgb: [0.86, 0.94, 1.0],
-            border_alpha: 0.68,
+            back_top: [0.34, 0.48, 0.68],
+            back_bot: [0.16, 0.24, 0.36],
+            back_alpha: 0.48,
+            sheet: [0.90, 0.96, 1.0],
+            sheet_alpha: 0.36,
+            front_top: [0.74, 0.88, 1.0],
+            front_bot: [0.28, 0.42, 0.60],
+            front_alpha_top: 0.38,
+            front_alpha_bot: 0.58,
+            rim_rgb: [0.94, 0.98, 1.0],
+            rim_alpha: 0.96,
+            sheen_alpha: 0.48,
+            shadow_alpha: 0.32,
+            border_rgb: [0.92, 0.97, 1.0],
+            border_alpha: 0.78,
         },
         GlassFolderStyle::MidnightGlass => Palette {
             back_top: [0.16, 0.20, 0.28],
@@ -253,9 +270,9 @@ pub fn render_folder_image(size: u32, style: GlassFolderStyle, accent_rgb: (u8, 
                 blend_over(&mut px, [0.0, 0.02, 0.06, a_shadow * a_shadow * pal.shadow_alpha]);
             }
 
-            // 2. Back plate + folder tab (smooth union)
+            // 2. Back plate + folder tab (flush left edge at 0.075 so there is zero notch under the tab)
             let d_back_body = sd_round_box(u, v, 0.50, 0.54, 0.425, 0.285, 0.075);
-            let d_tab = sd_round_box(u, v, 0.255, 0.245, 0.165, 0.080, 0.055);
+            let d_tab = sd_round_box(u, v, 0.240, 0.255, 0.165, 0.090, 0.058);
             let d_back = d_back_body.min(d_tab);
             let a_back = smooth_alpha(d_back, aa);
             if a_back > 0.0 {
@@ -378,9 +395,10 @@ pub fn encode_ico(style: GlassFolderStyle, accent_rgb: (u8, u8, u8)) -> Result<V
 pub fn ensure_icon_file(style: GlassFolderStyle, accent_rgb: (u8, u8, u8)) -> Result<PathBuf, String> {
     let dir = icons_dir().ok_or_else(|| "LOCALAPPDATA not set".to_string())?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("create glass_icons failed: {e}"))?;
+    // Revision tag avoids Explorer serving stale iconcache thumbnails from earlier builds.
     let name = match style {
-        GlassFolderStyle::AdaptiveAccent => format!("{}_{:02x}{:02x}{:02x}.ico", style.slug(), accent_rgb.0, accent_rgb.1, accent_rgb.2),
-        _ => format!("{}.ico", style.slug()),
+        GlassFolderStyle::AdaptiveAccent => format!("{}_{:02x}{:02x}{:02x}_v2.ico", style.slug(), accent_rgb.0, accent_rgb.1, accent_rgb.2),
+        _ => format!("{}_v2.ico", style.slug()),
     };
     let path = dir.join(name);
     let bytes = encode_ico(style, accent_rgb)?;
@@ -403,9 +421,23 @@ fn save_backup(path: &Path, store: &BackupStore) -> Result<(), String> {
     std::fs::write(path, json).map_err(|e| e.to_string())
 }
 
-fn notify_shell_icons_changed() {
-    use windows::Win32::UI::Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify};
+fn notify_shell_icons_changed(dir: Option<&Path>) {
+    use std::os::windows::process::CommandExt;
+    use windows::Win32::UI::Shell::{SHCNE_ASSOCCHANGED, SHCNE_UPDATEDIR, SHCNF_IDLIST, SHCNF_PATHW, SHChangeNotify};
+    if let Some(d) = dir {
+        let w = crate::wide::wide(d);
+        unsafe { SHChangeNotify(SHCNE_UPDATEDIR, SHCNF_PATHW, Some(w.as_ptr() as *const _), None) };
+    }
     unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
+    let _ = std::process::Command::new("ie4uinit.exe")
+        .arg("-show")
+        .creation_flags(0x0800_0000)
+        .spawn();
+}
+
+/// Whether Desktop glass folders are currently applied (a backup manifest exists).
+pub fn is_active() -> bool {
+    backup_path().is_some_and(|p| p.is_file())
 }
 
 /// Applies `style` to all direct folders inside `target_dir`, backing up prior icons in `backup_file`.
@@ -468,7 +500,7 @@ pub fn apply_desktop_folders(style: GlassFolderStyle, accent_rgb: (u8, u8, u8)) 
     let bpath = backup_path().ok_or_else(|| "LOCALAPPDATA not set".to_string())?;
     let ico = ensure_icon_file(style, accent_rgb)?;
     let count = apply_to_dir_with_backup(&desktop, &ico, &bpath)?;
-    notify_shell_icons_changed();
+    notify_shell_icons_changed(Some(&desktop));
     Ok(count)
 }
 
@@ -476,7 +508,7 @@ pub fn apply_desktop_folders(style: GlassFolderStyle, accent_rgb: (u8, u8, u8)) 
 pub fn restore_desktop_folders() -> Result<usize, String> {
     let bpath = backup_path().ok_or_else(|| "LOCALAPPDATA not set".to_string())?;
     let count = restore_from_backup(&bpath)?;
-    notify_shell_icons_changed();
+    notify_shell_icons_changed(desktop_dir().as_deref());
     Ok(count)
 }
 

@@ -22,6 +22,7 @@ use crate::settings::{MacWidgetId, WidgetSize};
 
 const DETAIL_W: f32 = 432.0;
 const DETAIL_RADIUS: f32 = 24.0;
+const DETAIL_MARGIN: f32 = 4.0;
 
 struct DetailHost {
     handle: WindowHandle<WidgetDetailView>,
@@ -60,6 +61,7 @@ pub fn open_for(id: MacWidgetId, near_rect: Option<Rect>, cx: &mut App) {
     let dh = height_for(id);
     let w_px = (dw * scale).round() as i32;
     let h_px = (dh * scale).round() as i32;
+    let m_px = (DETAIL_MARGIN * scale).round().max(1.0) as i32;
 
     // Position neatly beside/below the clicked widget when known, clamped inside work area.
     let (mut x_px, mut y_px) = if let Some(r) = near_rect {
@@ -77,13 +79,13 @@ pub fn open_for(id: MacWidgetId, near_rect: Option<Rect>, cx: &mut App) {
     };
     x_px = x_px.clamp(work.left + 12, (work.right - w_px - 12).max(work.left + 12));
     y_px = y_px.clamp(work.top + 12, (work.bottom - h_px - 12).max(work.top + 12));
-    let rect = Rect::from_xywh(x_px, y_px, w_px.max(1), h_px.max(1));
+    let rect = Rect::from_xywh(x_px - m_px, y_px - m_px, (w_px + m_px * 2).max(1), (h_px + m_px * 2).max(1));
 
     let dark = host::is_dark(cx);
     let opts = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::new(
             point(px(rect.left as f32 / scale), px(rect.top as f32 / scale)),
-            size(px(dw), px(dh)),
+            size(px(dw + DETAIL_MARGIN * 2.0), px(dh + DETAIL_MARGIN * 2.0)),
         ))),
         display_id: cx.primary_display().map(|d| d.id()),
         titlebar: None,
@@ -99,17 +101,19 @@ pub fn open_for(id: MacWidgetId, near_rect: Option<Rect>, cx: &mut App) {
 
     let Ok(handle) = cx.open_window(opts, move |window, cx| {
         let hwnd = crate::look::window::hwnd_of(window);
-        cx.new(|cx| WidgetDetailView::new(id, hwnd, dark, scale, dw, dh, cx))
+        cx.new(|cx| WidgetDetailView::new(id, hwnd, dark, scale, dw, dh, m_px, cx))
     }) else {
         return;
     };
     let hwnd = handle.update(cx, |v, _, _| v.hwnd).unwrap_or(0);
     cx.set_global(DetailHost { handle, id, _hwnd: hwnd });
     if hwnd != 0 {
+        let m_f = m_px as f32;
         let w_f = (dw * scale).round().max(1.0);
         let h_f = (dh * scale).round().max(1.0);
-        let parts = hit::parts([0.0, 0.0, w_f, h_f], DETAIL_RADIUS * scale, &[], w_f as i32, h_f as i32);
+        let parts = hit::parts([m_f, m_f, w_f, h_f], DETAIL_RADIUS * scale, &[], rect.width(), rect.height());
         host::on_message_loop(cx, move || {
+            let _ = island::make_frameless_popup(hwnd);
             let _ = island::place(hwnd, rect);
             hit::set_region(hwnd, &parts);
             island::set_visible(hwnd, true);
@@ -127,10 +131,11 @@ struct WidgetDetailView {
 }
 
 impl WidgetDetailView {
-    fn new(id: MacWidgetId, hwnd: isize, dark: bool, scale: f32, dw: f32, dh: f32, cx: &mut Context<Self>) -> Self {
+    fn new(id: MacWidgetId, hwnd: isize, dark: bool, scale: f32, dw: f32, dh: f32, m_px: i32, cx: &mut Context<Self>) -> Self {
         let popup = if hwnd != 0 && !rf_win::power_lifecycle::is_energy_saver() {
             grow::set_frameless(hwnd, true);
-            let shape = [0.0, 0.0, (dw * scale).round().max(1.0), (dh * scale).round().max(1.0)];
+            let m_f = m_px as f32;
+            let shape = [m_f, m_f, (dw * scale).round().max(1.0), (dh * scale).round().max(1.0)];
             Some(PopupGlass::start_dock_panel_shaped(hwnd, dark, shape, DETAIL_RADIUS * scale))
         } else {
             None
@@ -213,7 +218,7 @@ impl Render for WidgetDetailView {
             _ => div().text_xs().text_color(muted).child("Live widget preview").into_any_element(),
         };
 
-        v_flex()
+        let shell = v_flex()
             .id("widget-detail-shell")
             .size_full()
             .p(px(16.0))
@@ -221,8 +226,7 @@ impl Render for WidgetDetailView {
             .rounded(px(DETAIL_RADIUS))
             .overflow_hidden()
             .bg(bg)
-            .border_1()
-            .border_color(border)
+            .when(fallback, |d| d.border_1().border_color(border))
             .text_color(fg)
             .child(
                 h_flex()
@@ -266,7 +270,8 @@ impl Render for WidgetDetailView {
                             .child(Icon::new(L::X).size(px(12.5)).text_color(muted)),
                     ),
             )
-            .child(super::motion::enter_tab_flex(body, ("wd-body", self.id.index()), 6.0))
+            .child(super::motion::enter_tab_flex(body, ("wd-body", self.id.index()), 6.0));
+        div().size_full().p(px(DETAIL_MARGIN)).child(shell)
     }
 }
 
@@ -711,7 +716,7 @@ fn render_system_detail(
 
 fn render_network_detail(
     feed: &MacWidgetFeed,
-    fg: Hsla,
+    _fg: Hsla,
     muted: Hsla,
     chip_bg: Hsla,
     chip_border: Hsla,

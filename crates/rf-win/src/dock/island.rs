@@ -51,9 +51,15 @@ fn previous_proc(hwnd: isize) -> Option<isize> {
 
 /// The island-styled windows whose frame was put away ([`make_popup`]): the client area of each is its whole window.
 static FRAMELESS: std::sync::Mutex<Vec<isize>> = std::sync::Mutex::new(Vec::new());
+/// Interactive frameless popups (`make_frameless_popup`) that still keep normal mouse/keyboard activation.
+static INTERACTIVE: std::sync::Mutex<Vec<isize>> = std::sync::Mutex::new(Vec::new());
 
 fn is_frameless(hwnd: isize) -> bool {
     FRAMELESS.lock().unwrap_or_else(|p| p.into_inner()).contains(&hwnd)
+}
+
+fn is_interactive(hwnd: isize) -> bool {
+    INTERACTIVE.lock().unwrap_or_else(|p| p.into_inner()).contains(&hwnd)
 }
 
 /// The rectangle each dock window's CLIENT area was last placed at (device px, screen coordinates, `right` and `bottom` exclusive):
@@ -92,7 +98,9 @@ pub fn frameless_reply(msg: u32, frameless: bool) -> Option<isize> {
 }
 
 unsafe extern "system" fn island_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    if let Some(reply) = island_reply(msg) {
+    if !is_interactive(hwnd.0 as isize)
+        && let Some(reply) = island_reply(msg)
+    {
         return LRESULT(reply);
     }
     if msg == WM_GETMINMAXINFO && lp.0 != 0 {
@@ -136,6 +144,7 @@ unsafe extern "system" fn island_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
     if msg == WM_NCDESTROY {
         PREVIOUS.lock().unwrap_or_else(|p| p.into_inner()).retain(|(h, _)| *h != hwnd.0 as isize);
         FRAMELESS.lock().unwrap_or_else(|p| p.into_inner()).retain(|h| *h != hwnd.0 as isize);
+        INTERACTIVE.lock().unwrap_or_else(|p| p.into_inner()).retain(|h| *h != hwnd.0 as isize);
         DESKTOP_WIDGETS.lock().unwrap_or_else(|p| p.into_inner()).retain(|h| *h != hwnd.0 as isize);
         forget(hwnd.0 as isize);
         crate::stayup::forget(hwnd.0 as isize);
@@ -176,13 +185,21 @@ fn answer_mouse_activation(h: HWND) {
 }
 
 fn configure_island(hwnd: isize, topmost: bool, frameless: bool) -> anyhow::Result<()> {
+    configure_island_opts(hwnd, topmost, frameless, false)
+}
+
+fn configure_island_opts(hwnd: isize, topmost: bool, frameless: bool, allow_activate: bool) -> anyhow::Result<()> {
     let h = hwnd_of(hwnd);
     if !crate::window::exists(hwnd) {
         anyhow::bail!("{hwnd:#x} is not a window");
     }
     unsafe {
         let ex = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
-        let new = island_ex_style(ex);
+        let new = if allow_activate {
+            (ex & !WS_EX_APPWINDOW.0) | WS_EX_TOOLWINDOW.0
+        } else {
+            island_ex_style(ex)
+        };
         if new != ex {
             // Windows only takes a changed TOOLWINDOW / APPWINDOW into account for the taskbar when the window is hidden and shown again
             let was_visible = IsWindowVisible(h).as_bool();
@@ -209,6 +226,12 @@ fn configure_island(hwnd: isize, topmost: bool, frameless: bool) -> anyhow::Resu
         set(DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE);
         set(DWMWA_NCRENDERING_POLICY, DWMNCRP_DISABLED.0 as u32);
         set(DWMWA_EXCLUDED_FROM_PEEK, 1);
+        if allow_activate {
+            let mut list = INTERACTIVE.lock().unwrap_or_else(|p| p.into_inner());
+            if !list.contains(&hwnd) {
+                list.push(hwnd);
+            }
+        }
         answer_mouse_activation(h);
         let mut flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
         if frameless {
@@ -267,6 +290,12 @@ pub fn is_cursor_over_hwnd(hwnd: isize) -> bool {
 /// what the app draws, what the glass covers, what DWM rounds and shadows and what a DWM thumbnail's destination is measured from.
 pub fn make_popup(hwnd: isize) -> anyhow::Result<()> {
     configure_island(hwnd, true, true)
+}
+
+/// Like [`make_popup`] (strips the invisible non-client resize frame, system borders, and `CS_DROPSHADOW`),
+/// while preserving standard activation/focus behavior for interactive glass popups.
+pub fn make_frameless_popup(hwnd: isize) -> anyhow::Result<()> {
+    configure_island_opts(hwnd, true, true, true)
 }
 
 /// Moves and sizes the island so that its CLIENT AREA is `r` (device px, screen coordinates) and keeps it on top, without activating

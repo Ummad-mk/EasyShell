@@ -199,13 +199,23 @@ fn set_size(id: MacWidgetId, size: WidgetSize, cx: &mut App) {
     });
 }
 
+const WIDGET_MARGIN: f32 = 4.0;
+
+fn win_rect_and_shape(visual: Rect, scale: f32) -> (Rect, [f32; 4]) {
+    let m = (WIDGET_MARGIN * scale).round().max(1.0) as i32;
+    let w = visual.width().max(1);
+    let h = visual.height().max(1);
+    let win = Rect::from_xywh(visual.left - m, visual.top - m, w + m * 2, h + m * 2);
+    (win, [m as f32, m as f32, w as f32, h as f32])
+}
+
 /// A click on a card opens focused details for *that* widget (never dumping straight into EasyStats).
 fn clicked(id: MacWidgetId, cx: &mut App) {
     let home = host::MonId::HOME;
     let near = cx
         .try_global::<WidgetsHost>()
         .and_then(|h| h.slots.iter().find(|s| s.id == id))
-        .and_then(|s| island::rect(s.hwnd).or(Some(s.rect)));
+        .map(|s| s.rect);
     match id {
         MacWidgetId::DigitalClock | MacWidgetId::MonthCalendar | MacWidgetId::WorldClock => super::panel::toggle_calendar_on(home, cx),
         MacWidgetId::ScreenTime
@@ -285,6 +295,7 @@ fn sync(cx: &mut App) {
             .find(|s| s.id == id)
             .map(|s| (s.handle, s.hwnd, s.size, s.rect));
 
+        let (win_rect, shape) = win_rect_and_shape(rect, scale);
         match existing {
             Some((handle, slot_hwnd, old_sz, old_rect)) => {
                 let size_changed = (old_sz.0 - sz.0).abs() > 0.5 || (old_sz.1 - sz.1).abs() > 0.5;
@@ -299,18 +310,16 @@ fn sync(cx: &mut App) {
                     v.size = sz;
                     if size_changed && v.hwnd != 0 {
                         let r_log = widget_radius_for(cfg.surface_style);
-                        let w_px = (sz.0 * scale).round().max(1.0);
-                        let h_px = (sz.1 * scale).round().max(1.0);
                         let hwnd_v = v.hwnd;
                         let opts = rf_win::glass::GlassOptions {
                             dark: host::is_dark(cx),
                             radius_px: Some(r_log * scale),
                             cut_corners: true,
-                            shape: Some([0.0, 0.0, w_px, h_px]),
+                            shape: Some(shape),
                             shadow: None,
                         };
                         rf_win::glass::set_options(hwnd_v, opts);
-                        let parts = hit::parts([0.0, 0.0, w_px, h_px], r_log * scale, &[], w_px as i32, h_px as i32);
+                        let parts = hit::parts(shape, r_log * scale, &[], win_rect.width(), win_rect.height());
                         host::on_message_loop(cx, move || {
                             hit::set_region(hwnd_v, &parts);
                         });
@@ -319,12 +328,12 @@ fn sync(cx: &mut App) {
                 });
                 if (size_changed || pos_changed) && slot_hwnd != 0 {
                     host::on_message_loop(cx, move || {
-                        island::place_desktop(slot_hwnd, rect);
+                        island::place_desktop(slot_hwnd, win_rect);
                     });
                 }
             }
             None => {
-                let (lx, ly, lw, lh) = plan::logical(rect, scale);
+                let (lx, ly, lw, lh) = plan::logical(win_rect, scale);
                 let opts = WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(Bounds::new(point(px(lx), px(ly)), size(px(lw), px(lh))))),
                     window_min_size: Some(size(px(1.0), px(1.0))),
@@ -357,7 +366,7 @@ fn sync(cx: &mut App) {
                     let hwnd = handle.update(cx, |v, _, _| v.hwnd).unwrap_or(0);
                     if hwnd != 0 {
                         host::on_message_loop(cx, move || {
-                            island::show_desktop(hwnd, rect);
+                            island::show_desktop(hwnd, win_rect);
                         });
                     }
                     cx.update_global::<WidgetsHost, _>(|h, _| {
@@ -533,15 +542,17 @@ fn attach_shaped_widget_glass(hwnd: isize, sz: (f32, f32), dark: bool, cx: &App)
     let scale = host::home_work(cx).map_or(1.0, |(s, _)| s);
     let style = cx.try_global::<crate::settings::Settings>().map_or(crate::settings::WidgetThemeStyle::Glass, |s| s.dock_widgets.surface_style);
     let r_log = widget_radius_for(style);
+    let m_f = (WIDGET_MARGIN * scale).round().max(1.0);
     let w_px = (sz.0 * scale).round().max(1.0);
     let h_px = (sz.1 * scale).round().max(1.0);
+    let shape = [m_f, m_f, w_px, h_px];
     grow::set_frameless(hwnd, true);
-    let parts = hit::parts([0.0, 0.0, w_px, h_px], r_log * scale, &[], w_px as i32, h_px as i32);
+    let parts = hit::parts(shape, r_log * scale, &[], (w_px + m_f * 2.0) as i32, (h_px + m_f * 2.0) as i32);
     hit::set_region(hwnd, &parts);
     if rf_win::power_lifecycle::is_energy_saver() {
         return None;
     }
-    Some(PopupGlass::start_dock_panel_shaped(hwnd, dark, [0.0, 0.0, w_px, h_px], r_log * scale))
+    Some(PopupGlass::start_dock_panel_shaped(hwnd, dark, shape, r_log * scale))
 }
 
 impl WidgetView {
@@ -608,17 +619,19 @@ impl WidgetView {
                         let r_log = widget_radius_for(style);
                         for slot in &h.slots {
                             if slot.hwnd != 0 {
+                                let m_f = (WIDGET_MARGIN * scale).round().max(1.0);
                                 let w_px = (slot.size.0 * scale).round().max(1.0);
                                 let h_px = (slot.size.1 * scale).round().max(1.0);
+                                let shape = [m_f, m_f, w_px, h_px];
                                 let sh = slot.hwnd;
                                 rf_win::glass::set_options(sh, rf_win::glass::GlassOptions {
                                     dark,
                                     radius_px: Some(r_log * scale),
                                     cut_corners: true,
-                                    shape: Some([0.0, 0.0, w_px, h_px]),
+                                    shape: Some(shape),
                                     shadow: None,
                                 });
-                                let parts = hit::parts([0.0, 0.0, w_px, h_px], r_log * scale, &[], w_px as i32, h_px as i32);
+                                let parts = hit::parts(shape, r_log * scale, &[], (w_px + m_f * 2.0) as i32, (h_px + m_f * 2.0) as i32);
                                 host::on_message_loop(cx, move || {
                                     hit::set_region(sh, &parts);
                                 });
@@ -643,7 +656,10 @@ impl WidgetView {
         let Some((scale, work)) = host::home_work(cx) else { return };
         let cfg = cx.try_global::<crate::settings::Settings>().map(|s| s.dock_widgets).unwrap_or_default();
         let fallback = placement(&cfg, self.id, self.size, (scale, work), &monitors::displays());
-        let (sx, sy) = island::rect(self.hwnd).map_or((fallback.left, fallback.top), |r| (r.left, r.top));
+        let (sx, sy) = cx
+            .try_global::<WidgetsHost>()
+            .and_then(|h| h.slots.iter().find(|s| s.id == self.id))
+            .map_or((fallback.left, fallback.top), |s| (s.rect.left, s.rect.top));
         self.drag = Some(DragState { start_cursor: c0, start_win_xy: (sx, sy) });
         // Release the HyperGlass backdrop while dragging so no stale blurred frame lags behind.
         self._glass_watch = None;
@@ -657,14 +673,15 @@ impl WidgetView {
         let id = self.id;
         // Raise once cleanly onto the top of the desktop layer so the dragged widget doesn't slide under sibling widgets.
         if hwnd != 0 {
-            let start_rect = Rect::from_xywh(sx, sy, (sz.0 * scale).round() as i32, (sz.1 * scale).round() as i32);
+            let start_visual = Rect::from_xywh(sx, sy, (sz.0 * scale).round() as i32, (sz.1 * scale).round() as i32);
+            let start_win = win_rect_and_shape(start_visual, scale).0;
             host::on_message_loop(cx, move || {
-                island::place_desktop(hwnd, start_rect);
+                island::place_desktop(hwnd, start_win);
             });
         }
         let sibling_rects: Vec<Rect> = cx
             .try_global::<WidgetsHost>()
-            .map(|h| h.slots.iter().filter(|s| s.id != id).filter_map(|s| island::rect(s.hwnd)).collect())
+            .map(|h| h.slots.iter().filter(|s| s.id != id).map(|s| s.rect).collect())
             .unwrap_or_default();
         cx.spawn(async move |this, cx| {
             let mut prev_screen = (sx, sy);
@@ -727,8 +744,9 @@ impl WidgetView {
                         let rect = clamp_widget_rect(bounds, snapped.left, snapped.top, w_px, h_px);
                         if (rect.left, rect.top) != prev_screen && hwnd != 0 {
                             prev_screen = (rect.left, rect.top);
+                            let win_pos = win_rect_and_shape(rect, sc).0;
                             host::on_message_loop(cx, move || {
-                                island::move_desktop(hwnd, rect.left, rect.top);
+                                island::move_desktop(hwnd, win_pos.left, win_pos.top);
                             });
                         }
                     }
@@ -762,7 +780,7 @@ impl Render for WidgetView {
         let active_drag = self.drag.is_some();
         let card_r = widget_radius_for(
             cx.try_global::<crate::settings::Settings>()
-                .map_or(crate::settings::WidgetThemeStyle::FollowTheme, |s| s.dock_widgets.surface_style),
+                .map_or(crate::settings::WidgetThemeStyle::Glass, |s| s.dock_widgets.surface_style),
         );
         if self.removing.is_some() {
             return div()
@@ -798,26 +816,31 @@ impl Render for WidgetView {
                 .into_any_element();
         }
         div()
-            .id(("mac-desktop-widget", id.index()))
-            .relative()
             .size_full()
-            .rounded(px(card_r))
-            .map(|d| if active_drag { d.cursor_grabbing() } else { d.cursor_pointer() })
-            .on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| {
-                cx.stop_propagation();
-                me.begin_drag(cx);
-                cx.notify();
-            }))
-            .on_mouse_down(MouseButton::Right, cx.listener(|me, ev: &MouseDownEvent, window, cx| {
-                cx.stop_propagation();
-                me.menu(ev.position, window, cx);
-            }))
-            .child(super::motion::enter_widget(
-                render_widget(id, cx.try_global::<crate::settings::Settings>().map_or(id.sizes()[0], |s| s.dock_widgets.size_of(id)), &feed),
-                SharedString::from(format!("mac-wd-enter-{}", id.index())),
-            ))
-            // (only while it is being moved: nothing covers the card otherwise)
-            .when(active_drag, |d| d.child(div().absolute().inset_0().rounded(px(20.0)).border_2().border_color(rgba(0x38BDF8C8))))
+            .p(px(WIDGET_MARGIN))
+            .child(
+                div()
+                    .id(("mac-desktop-widget", id.index()))
+                    .relative()
+                    .size_full()
+                    .rounded(px(card_r))
+                    .map(|d| if active_drag { d.cursor_grabbing() } else { d.cursor_pointer() })
+                    .on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| {
+                        cx.stop_propagation();
+                        me.begin_drag(cx);
+                        cx.notify();
+                    }))
+                    .on_mouse_down(MouseButton::Right, cx.listener(|me, ev: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        me.menu(ev.position, window, cx);
+                    }))
+                    .child(super::motion::enter_widget(
+                        render_widget(id, cx.try_global::<crate::settings::Settings>().map_or(id.sizes()[0], |s| s.dock_widgets.size_of(id)), &feed),
+                        SharedString::from(format!("mac-wd-enter-{}", id.index())),
+                    ))
+                    // (only while it is being moved: nothing covers the card otherwise)
+                    .when(active_drag, |d| d.child(div().absolute().inset_0().rounded(px(20.0)).border_2().border_color(rgba(0x38BDF8C8)))),
+            )
             .into_any_element()
     }
 }

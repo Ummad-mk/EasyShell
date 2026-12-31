@@ -340,6 +340,114 @@ fn fetch_via_gh(username: Option<&str>, ym: &str, now_unix: u64) -> Result<GitHu
     parse_graphql_contributions(&stdout, ym, now_unix).ok_or_else(|| "Unexpected GitHub GraphQL response".into())
 }
 
+fn extract_attr<'a>(tag: &'a str, key: &str) -> Option<&'a str> {
+    let needle = format!("{key}=\"");
+    let idx = tag.find(&needle)?;
+    let rest = &tag[idx + needle.len()..];
+    let end = rest.find('"')?;
+    Some(&rest[..end])
+}
+
+/// Parses GitHub's official `https://github.com/users/<user>/contributions` HTML fragment.
+pub fn parse_github_contributions_html(
+    html: &str,
+    username: &str,
+    current_ym: &str,
+    now_unix: u64,
+) -> Option<GitHubActivity> {
+    use std::collections::HashMap;
+
+    let mut counts_by_id: HashMap<String, u32> = HashMap::new();
+    let mut scan = html;
+    while let Some(start) = scan.find("<tool-tip ") {
+        let rest = &scan[start..];
+        let Some(tag_end) = rest.find('>') else {
+            break;
+        };
+        let Some(close) = rest[tag_end + 1..].find("</tool-tip>") else {
+            break;
+        };
+        let tag = &rest[..tag_end];
+        let text = rest[tag_end + 1..tag_end + 1 + close].trim();
+        if let Some(id) = extract_attr(tag, "for") {
+            let count = text
+                .split_whitespace()
+                .next()
+                .and_then(|tok| tok.replace(',', "").parse::<u32>().ok())
+                .unwrap_or(0);
+            counts_by_id.insert(id.to_string(), count);
+        }
+        scan = &rest[tag_end + 1 + close..];
+    }
+
+    let mut all_days: Vec<GitHubDay> = Vec::new();
+    let mut td_scan = html;
+    while let Some(start) = td_scan.find("<td ") {
+        let rest = &td_scan[start..];
+        let Some(tag_end) = rest.find('>') else {
+            break;
+        };
+        let tag = &rest[..tag_end];
+        if let Some(date) = extract_attr(tag, "data-date") {
+            let level = extract_attr(tag, "data-level")
+                .and_then(|s| s.parse::<u8>().ok())
+                .unwrap_or(0)
+                .min(4);
+            let id = extract_attr(tag, "id");
+            let count = id
+                .and_then(|k| counts_by_id.get(k).copied())
+                .unwrap_or_else(|| if level > 0 { level as u32 } else { 0 });
+            all_days.push(GitHubDay { date: date.to_string(), count, level });
+        }
+        td_scan = &rest[tag_end + 1..];
+    }
+
+    if all_days.is_empty() {
+        return None;
+    }
+    all_days.sort_by(|a, b| a.date.cmp(&b.date));
+    let month_commits: u32 = all_days
+        .iter()
+        .filter(|d| d.date.starts_with(current_ym))
+        .map(|d| d.count)
+        .fold(0u32, u32::saturating_add);
+    let total_sum: u32 = all_days.iter().map(|d| d.count).fold(0u32, u32::saturating_add);
+    let streak_days = compute_streak(&all_days);
+    let start = all_days.len().saturating_sub(GRID_DAYS);
+    let grid = all_days.split_off(start);
+
+    Some(GitHubActivity {
+        username: username.to_string(),
+        month_label: month_label_from_ym(current_ym),
+        month_commits,
+        total_year_commits: total_sum,
+        streak_days,
+        days: grid,
+        updated_unix: now_unix,
+    })
+}
+
+fn fetch_via_github_html(clean: &str, ym: &str, now_unix: u64) -> Result<GitHubActivity, String> {
+    let url = format!("https://github.com/users/{clean}/contributions");
+    let out = silent_cmd("curl.exe")
+        .args(["-sSL", "--max-time", "10", "-w", "\n%{http_code}", &url])
+        .output()
+        .map_err(|e| format!("Network request failed: {e}"))?;
+    let raw = String::from_utf8_lossy(&out.stdout);
+    let (body, code) = match raw.rsplit_once('\n') {
+        Some((b, c)) => (b, c.trim()),
+        None => (raw.as_ref(), ""),
+    };
+    if code == "404" {
+        return Err(format!("GitHub user '@{clean}' not found — check spelling"));
+    }
+    if !out.status.success() || (!code.is_empty() && !code.starts_with('2')) {
+        return Err(format!("Could not fetch contributions for @{clean}"));
+    }
+    parse_github_contributions_html(body, clean, ym, now_unix)
+        .ok_or_else(|| format!("No contribution data found for @{clean}"))
+}
+
 fn fetch_via_public_api(username: &str, ym: &str, now_unix: u64) -> Result<GitHubActivity, String> {
     let clean: String = username
         .trim()
@@ -351,16 +459,26 @@ fn fetch_via_public_api(username: &str, ym: &str, now_unix: u64) -> Result<GitHu
         return Err("Enter a GitHub username in EasySpace Hub".into());
     }
     let url = format!("https://github-contributions-api.jogruber.de/v4/{clean}?y=last");
-    let out = silent_cmd("curl.exe")
-        .args(["-fsSL", "--max-time", "8", &url])
+    if let Ok(out) = silent_cmd("curl.exe")
+        .args(["-sSL", "--max-time", "8", "-w", "\n%{http_code}", &url])
         .output()
-        .map_err(|e| format!("Network request failed: {e}"))?;
-    if !out.status.success() {
-        return Err(format!("Could not fetch contributions for @{clean}"));
+    {
+        let raw = String::from_utf8_lossy(&out.stdout);
+        let (body, code) = match raw.rsplit_once('\n') {
+            Some((b, c)) => (b, c.trim()),
+            None => (raw.as_ref(), ""),
+        };
+        if out.status.success() && code.starts_with('2') {
+            if let Some(act) = parse_public_contributions(body, &clean, ym, now_unix) {
+                return Ok(act);
+            }
+        }
+        if code == "404" {
+            // Double-check directly against GitHub in case Jogruber cache missed, otherwise surface typo clearly.
+            return fetch_via_github_html(&clean, ym, now_unix);
+        }
     }
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    parse_public_contributions(&stdout, &clean, ym, now_unix)
-        .ok_or_else(|| format!("No contribution data found for @{clean}"))
+    fetch_via_github_html(&clean, ym, now_unix)
 }
 
 /// Fetches GitHub activity strictly off the UI thread.
@@ -456,5 +574,24 @@ mod tests {
         assert_eq!(act.total_year_commits, 250);
         // Trailing zero (today not committed yet) preserves yesterday's streak of 2.
         assert_eq!(act.streak_days, 2);
+    }
+
+    #[test]
+    fn parses_github_official_html_table_out_of_order() {
+        let html = r#"
+            <table>
+              <td data-date="2026-12-31" id="contribution-day-0-1" data-level="4"></td>
+              <tool-tip for="contribution-day-0-1">18 contributions on December 31st.</tool-tip>
+              <td data-date="2026-12-30" id="contribution-day-0-0" data-level="2"></td>
+              <tool-tip for="contribution-day-0-0">5 contributions on December 30th.</tool-tip>
+            </table>
+        "#;
+        let act = parse_github_contributions_html(html, "Ummad-mk", "2026-12", 55).unwrap();
+        assert_eq!(act.username, "Ummad-mk");
+        assert_eq!(act.month_commits, 23);
+        assert_eq!(act.total_year_commits, 23);
+        assert_eq!(act.streak_days, 2);
+        assert_eq!(act.days[0].date, "2026-12-30");
+        assert_eq!(act.days[1].date, "2026-12-31");
     }
 }
