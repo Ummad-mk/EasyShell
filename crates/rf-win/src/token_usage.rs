@@ -1,0 +1,662 @@
+//! Local-first, multi-app & multi-account AI token usage tracker for **EasyIsland**.
+//!
+//! Design:
+//! - Supports multiple apps (`ClaudeCode`, `CodexCli`, `GeminiCli`, `Antigravity`, `Cursor`, APIs, `Custom`)
+//!   AND multiple labeled accounts per app (e.g., `Claude Code · Personal`, `Claude Code · Work`).
+//! - Zero network calls by default: parses local JSONL session logs (Claude Code, Codex CLI) and
+//!   a drop-in local hook file (`%LOCALAPPDATA%\EasyShell\token_usage_hook.jsonl`) so any app or
+//!   script can report token usage safely.
+//! - Stores zero plaintext API keys in `token_usage.json`.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProviderKind {
+    ClaudeCode,
+    CodexCli,
+    GeminiCli,
+    Antigravity,
+    Cursor,
+    OpenAiApi,
+    AnthropicApi,
+    GoogleApi,
+    #[default]
+    Custom,
+}
+
+impl ProviderKind {
+    pub const ALL: [Self; 9] = [
+        Self::ClaudeCode,
+        Self::CodexCli,
+        Self::GeminiCli,
+        Self::Antigravity,
+        Self::Cursor,
+        Self::OpenAiApi,
+        Self::AnthropicApi,
+        Self::GoogleApi,
+        Self::Custom,
+    ];
+
+    pub const fn display_name(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "Claude Code",
+            Self::CodexCli => "Codex CLI",
+            Self::GeminiCli => "Gemini CLI",
+            Self::Antigravity => "Antigravity",
+            Self::Cursor => "Cursor",
+            Self::OpenAiApi => "OpenAI API",
+            Self::AnthropicApi => "Anthropic API",
+            Self::GoogleApi => "Google AI",
+            Self::Custom => "Custom",
+        }
+    }
+
+    pub const fn short_label(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "Claude",
+            Self::CodexCli => "Codex",
+            Self::GeminiCli => "Gemini",
+            Self::Antigravity => "AGY",
+            Self::Cursor => "Cursor",
+            Self::OpenAiApi => "OpenAI",
+            Self::AnthropicApi => "Anth",
+            Self::GoogleApi => "Google",
+            Self::Custom => "AI",
+        }
+    }
+
+    pub fn from_tag(tag: &str) -> Self {
+        match tag.trim().to_ascii_lowercase().as_str() {
+            "claude" | "claude_code" | "claude-code" => Self::ClaudeCode,
+            "codex" | "codex_cli" | "codex-cli" => Self::CodexCli,
+            "gemini" | "gemini_cli" | "gemini-cli" => Self::GeminiCli,
+            "antigravity" | "agy" => Self::Antigravity,
+            "cursor" => Self::Cursor,
+            "openai" | "openai_api" => Self::OpenAiApi,
+            "anthropic" | "anthropic_api" => Self::AnthropicApi,
+            "google" | "google_api" => Self::GoogleApi,
+            _ => Self::Custom,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum AccountSource {
+    LocalLog { path: String },
+    JsonHook { path: String },
+    ApiEndpoint { url: String },
+    Manual,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsageAccount {
+    pub id: String,
+    pub provider: ProviderKind,
+    /// User-chosen label to distinguish multiple accounts of the same app (e.g., "Work", "Personal").
+    pub label: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    pub source: AccountSource,
+    #[serde(default)]
+    pub daily_budget_tokens: Option<u64>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsageRecord {
+    pub id: String,
+    pub account_id: String,
+    pub provider: ProviderKind,
+    pub account_label: String,
+    #[serde(default)]
+    pub model: String,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    #[serde(default)]
+    pub cache_read_tokens: u64,
+    #[serde(default)]
+    pub cache_write_tokens: u64,
+    pub timestamp_unix: u64,
+}
+
+impl UsageRecord {
+    pub fn total_tokens(&self) -> u64 {
+        self.input_tokens
+            .saturating_add(self.output_tokens)
+            .saturating_add(self.cache_read_tokens)
+            .saturating_add(self.cache_write_tokens)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AccountTotal {
+    pub account_id: String,
+    pub provider: ProviderKind,
+    pub label: String,
+    pub today_tokens: u64,
+    pub week_tokens: u64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_tokens: u64,
+    pub daily_budget_tokens: Option<u64>,
+}
+
+impl AccountTotal {
+    pub fn budget_fraction(&self) -> Option<f32> {
+        let b = self.daily_budget_tokens.filter(|&b| b > 0)?;
+        Some((self.today_tokens as f64 / b as f64).clamp(0.0, 1.5) as f32)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct UsageSummary {
+    pub today_total: u64,
+    pub week_total: u64,
+    pub accounts: Vec<AccountTotal>,
+    pub active_app_count: usize,
+    pub top_provider: Option<ProviderKind>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct TokenUsageStore {
+    #[serde(default)]
+    pub accounts: Vec<UsageAccount>,
+    #[serde(default)]
+    pub records: Vec<UsageRecord>,
+}
+
+const MAX_RECORDS: usize = 5_000;
+
+impl TokenUsageStore {
+    pub fn add_account(&mut self, account: UsageAccount) -> bool {
+        if self.accounts.iter().any(|a| a.id == account.id) {
+            return false;
+        }
+        self.accounts.push(account);
+        true
+    }
+
+    pub fn remove_account(&mut self, account_id: &str) -> bool {
+        let before = self.accounts.len();
+        self.accounts.retain(|a| a.id != account_id);
+        self.records.retain(|r| r.account_id != account_id);
+        self.accounts.len() != before
+    }
+
+    /// Inserts a usage record, deduplicating by `record.id`.
+    pub fn record(&mut self, rec: UsageRecord) -> bool {
+        if rec.id.trim().is_empty() || rec.total_tokens() == 0 {
+            return false;
+        }
+        if self.records.iter().any(|r| r.id == rec.id) {
+            return false;
+        }
+        self.records.push(rec);
+        if self.records.len() > MAX_RECORDS {
+            let excess = self.records.len() - MAX_RECORDS;
+            self.records.drain(0..excess);
+        }
+        true
+    }
+
+    /// Summarizes token usage per account (separating multiple accounts of the same app).
+    pub fn summarize(&self, now_unix: u64) -> UsageSummary {
+        let day_start = now_unix.saturating_sub(86_400);
+        let week_start = now_unix.saturating_sub(7 * 86_400);
+        let mut by_account: HashMap<String, AccountTotal> = HashMap::new();
+        let mut by_provider: HashMap<ProviderKind, u64> = HashMap::new();
+
+        for acc in &self.accounts {
+            if !acc.enabled {
+                continue;
+            }
+            by_account.insert(
+                acc.id.clone(),
+                AccountTotal {
+                    account_id: acc.id.clone(),
+                    provider: acc.provider,
+                    label: acc.label.clone(),
+                    daily_budget_tokens: acc.daily_budget_tokens,
+                    ..Default::default()
+                },
+            );
+        }
+
+        let mut today_total = 0u64;
+        let mut week_total = 0u64;
+        for rec in &self.records {
+            if rec.timestamp_unix < week_start {
+                continue;
+            }
+            let total = rec.total_tokens();
+            let entry = by_account.entry(rec.account_id.clone()).or_insert_with(|| AccountTotal {
+                account_id: rec.account_id.clone(),
+                provider: rec.provider,
+                label: rec.account_label.clone(),
+                ..Default::default()
+            });
+            entry.week_tokens = entry.week_tokens.saturating_add(total);
+            week_total = week_total.saturating_add(total);
+            if rec.timestamp_unix >= day_start {
+                entry.today_tokens = entry.today_tokens.saturating_add(total);
+                entry.input_tokens = entry.input_tokens.saturating_add(rec.input_tokens);
+                entry.output_tokens = entry.output_tokens.saturating_add(rec.output_tokens);
+                entry.cache_tokens = entry
+                    .cache_tokens
+                    .saturating_add(rec.cache_read_tokens)
+                    .saturating_add(rec.cache_write_tokens);
+                today_total = today_total.saturating_add(total);
+                *by_provider.entry(rec.provider).or_insert(0) += total;
+            }
+        }
+
+        let mut accounts: Vec<AccountTotal> = by_account.into_values().collect();
+        accounts.sort_by(|a, b| b.today_tokens.cmp(&a.today_tokens).then_with(|| b.week_tokens.cmp(&a.week_tokens)));
+        let active_app_count = by_provider.len();
+        let top_provider = by_provider.into_iter().max_by_key(|(_, n)| *n).map(|(p, _)| p);
+
+        UsageSummary {
+            today_total,
+            week_total,
+            accounts,
+            active_app_count,
+            top_provider,
+        }
+    }
+
+    pub fn save_to_path(&self, path: &Path) -> std::io::Result<()> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let json = serde_json::to_vec_pretty(self)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+        let tmp = path.with_extension("json.tmp");
+        std::fs::write(&tmp, json)?;
+        std::fs::rename(&tmp, path)
+    }
+
+    pub fn load_from_path(path: &Path) -> std::io::Result<Self> {
+        let bytes = std::fs::read(path)?;
+        serde_json::from_slice(&bytes)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+    }
+}
+
+/// Parses a single Claude Code JSONL session line containing `message.usage`.
+pub fn parse_claude_jsonl_line(line: &str, account_id: &str, account_label: &str, fallback_ts: u64) -> Option<UsageRecord> {
+    let v: serde_json::Value = serde_json::from_str(line).ok()?;
+    let usage = v.get("message").and_then(|m| m.get("usage")).or_else(|| v.get("usage"))?;
+    let input = usage.get("input_tokens").and_then(|x| x.as_u64()).unwrap_or(0);
+    let output = usage.get("output_tokens").and_then(|x| x.as_u64()).unwrap_or(0);
+    let cache_read = usage.get("cache_read_input_tokens").and_then(|x| x.as_u64()).unwrap_or(0);
+    let cache_write = usage.get("cache_creation_input_tokens").and_then(|x| x.as_u64()).unwrap_or(0);
+    if input + output + cache_read + cache_write == 0 {
+        return None;
+    }
+    let model = v
+        .get("message")
+        .and_then(|m| m.get("model"))
+        .and_then(|x| x.as_str())
+        .unwrap_or("claude")
+        .to_string();
+    let msg_id = v
+        .get("uuid")
+        .or_else(|| v.get("requestId"))
+        .or_else(|| v.get("message").and_then(|m| m.get("id")))
+        .and_then(|x| x.as_str())
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("{fallback_ts}-{input}-{output}"));
+    let ts = v
+        .get("timestamp_unix")
+        .and_then(|x| x.as_u64())
+        .or_else(|| {
+            v.get("timestamp")
+                .and_then(|x| x.as_str())
+                .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+                .map(|dt| dt.timestamp().max(0) as u64)
+        })
+        .unwrap_or(fallback_ts);
+    Some(UsageRecord {
+        id: format!("claude:{account_id}:{msg_id}"),
+        account_id: account_id.to_string(),
+        provider: ProviderKind::ClaudeCode,
+        account_label: account_label.to_string(),
+        model,
+        input_tokens: input,
+        output_tokens: output,
+        cache_read_tokens: cache_read,
+        cache_write_tokens: cache_write,
+        timestamp_unix: ts,
+    })
+}
+
+/// Parses a single OpenAI Codex CLI JSONL line (`token_usage_record` or `event_msg/token_count`).
+pub fn parse_codex_jsonl_line(line: &str, account_id: &str, account_label: &str, fallback_ts: u64) -> Option<UsageRecord> {
+    let v: serde_json::Value = serde_json::from_str(line).ok()?;
+    let payload = v.get("payload");
+    let usage = payload
+        .and_then(|p| p.get("usage"))
+        .or_else(|| payload.and_then(|p| p.get("info")).and_then(|i| i.get("last_token_usage")))
+        .or_else(|| v.get("usage"))?;
+    let input = usage.get("input_tokens").and_then(|x| x.as_u64()).unwrap_or(0);
+    let output = usage.get("output_tokens").and_then(|x| x.as_u64()).unwrap_or(0);
+    let cache_read = usage.get("cached_input_tokens").and_then(|x| x.as_u64()).unwrap_or(0);
+    let cache_write = usage.get("cache_write_input_tokens").and_then(|x| x.as_u64()).unwrap_or(0);
+    if input + output + cache_read + cache_write == 0 {
+        return None;
+    }
+    let model = payload
+        .and_then(|p| p.get("model"))
+        .or_else(|| v.get("model"))
+        .and_then(|x| x.as_str())
+        .unwrap_or("codex")
+        .to_string();
+    let ts = v
+        .get("timestamp_unix")
+        .and_then(|x| x.as_u64())
+        .or_else(|| {
+            v.get("timestamp")
+                .and_then(|x| x.as_str())
+                .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+                .map(|dt| dt.timestamp().max(0) as u64)
+        })
+        .unwrap_or(fallback_ts);
+    let id = payload
+        .and_then(|p| p.get("response_id"))
+        .or_else(|| v.get("id"))
+        .and_then(|x| x.as_str())
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("{ts}-{input}-{output}"));
+    Some(UsageRecord {
+        id: format!("codex:{account_id}:{id}"),
+        account_id: account_id.to_string(),
+        provider: ProviderKind::CodexCli,
+        account_label: account_label.to_string(),
+        model,
+        input_tokens: input,
+        output_tokens: output,
+        cache_read_tokens: cache_read,
+        cache_write_tokens: cache_write,
+        timestamp_unix: ts,
+    })
+}
+
+/// Extracts optional live rate-limit usage percent (`0..=100`) from a Codex `token_count` event line.
+pub fn parse_codex_rate_limit_percent(line: &str) -> Option<f32> {
+    let v: serde_json::Value = serde_json::from_str(line).ok()?;
+    let pct = v
+        .get("payload")?
+        .get("rate_limits")?
+        .get("primary")?
+        .get("used_percent")?
+        .as_f64()?;
+    Some((pct as f32).clamp(0.0, 100.0))
+}
+
+/// Parses a generic local hook JSONL line emitted by any app or script:
+/// `{"provider":"gemini_cli","account":"Work","model":"gemini-2.5-pro","input_tokens":500,"output_tokens":200,"timestamp_unix":123,"id":"evt-1"}`
+pub fn parse_hook_jsonl_line(line: &str, fallback_ts: u64) -> Option<UsageRecord> {
+    let v: serde_json::Value = serde_json::from_str(line).ok()?;
+    let provider_tag = v.get("provider").and_then(|x| x.as_str()).unwrap_or("custom");
+    let provider = ProviderKind::from_tag(provider_tag);
+    let account_label = v
+        .get("account")
+        .and_then(|x| x.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("Default")
+        .to_string();
+    let input = v.get("input_tokens").and_then(|x| x.as_u64()).unwrap_or(0);
+    let output = v.get("output_tokens").and_then(|x| x.as_u64()).unwrap_or(0);
+    let cache_read = v.get("cache_read_tokens").and_then(|x| x.as_u64()).unwrap_or(0);
+    let cache_write = v.get("cache_write_tokens").and_then(|x| x.as_u64()).unwrap_or(0);
+    if input + output + cache_read + cache_write == 0 {
+        return None;
+    }
+    let ts = v.get("timestamp_unix").and_then(|x| x.as_u64()).unwrap_or(fallback_ts);
+    let account_id = format!("{}:{}", provider.short_label().to_ascii_lowercase(), account_label.to_ascii_lowercase().replace(' ', "_"));
+    let id = v
+        .get("id")
+        .and_then(|x| x.as_str())
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("hook:{account_id}:{ts}:{input}:{output}"));
+    Some(UsageRecord {
+        id,
+        account_id,
+        provider,
+        account_label,
+        model: v.get("model").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+        input_tokens: input,
+        output_tokens: output,
+        cache_read_tokens: cache_read,
+        cache_write_tokens: cache_write,
+        timestamp_unix: ts,
+    })
+}
+
+pub fn default_store_path() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .map(|p| p.join("EasyShell").join("token_usage.json"))
+}
+
+pub fn default_hook_path() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .map(|p| p.join("EasyShell").join("token_usage_hook.jsonl"))
+}
+
+/// Discovers standard local AI CLI log directories on this machine (including env overrides).
+pub fn discover_local_accounts() -> Vec<UsageAccount> {
+    let mut out = Vec::new();
+    let home = std::env::var_os("USERPROFILE").map(PathBuf::from);
+    if let Some(ref home) = home {
+        let claude_root = std::env::var_os("CLAUDE_CONFIG_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(".claude"));
+        let claude = claude_root.join("projects");
+        if claude.is_dir() {
+            out.push(UsageAccount {
+                id: "claude_code:default".into(),
+                provider: ProviderKind::ClaudeCode,
+                label: "Default".into(),
+                enabled: true,
+                source: AccountSource::LocalLog { path: claude.to_string_lossy().into_owned() },
+                daily_budget_tokens: None,
+            });
+        }
+        let codex_root = std::env::var_os("CODEX_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(".codex"));
+        let codex = codex_root.join("sessions");
+        if codex.is_dir() {
+            out.push(UsageAccount {
+                id: "codex_cli:default".into(),
+                provider: ProviderKind::CodexCli,
+                label: "Default".into(),
+                enabled: true,
+                source: AccountSource::LocalLog { path: codex.to_string_lossy().into_owned() },
+                daily_budget_tokens: None,
+            });
+        }
+        let gemini_root = std::env::var_os("GEMINI_CLI_HOME")
+            .or_else(|| std::env::var_os("GEMINI_HOME"))
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(".gemini"));
+        let gemini = gemini_root.join("tmp");
+        if gemini.is_dir() {
+            out.push(UsageAccount {
+                id: "gemini_cli:default".into(),
+                provider: ProviderKind::GeminiCli,
+                label: "Default".into(),
+                enabled: true,
+                source: AccountSource::LocalLog { path: gemini.to_string_lossy().into_owned() },
+                daily_budget_tokens: None,
+            });
+        }
+    }
+    if let Some(hook) = default_hook_path() {
+        out.push(UsageAccount {
+            id: "hook:local".into(),
+            provider: ProviderKind::Custom,
+            label: "Local Hook".into(),
+            enabled: true,
+            source: AccountSource::JsonHook { path: hook.to_string_lossy().into_owned() },
+            daily_budget_tokens: None,
+        });
+    }
+    out
+}
+
+/// Reads the persisted store (or initializes with discovered local accounts) and ingests any hook lines.
+/// Call off the UI thread.
+pub fn load_and_summarize() -> UsageSummary {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let mut store = default_store_path()
+        .and_then(|p| TokenUsageStore::load_from_path(&p).ok())
+        .unwrap_or_default();
+    if store.accounts.is_empty() {
+        store.accounts = discover_local_accounts();
+    }
+    let mut changed = false;
+    if let Some(hook_path) = default_hook_path()
+        && let Ok(text) = std::fs::read_to_string(&hook_path)
+    {
+        for line in text.lines() {
+            if let Some(rec) = parse_hook_jsonl_line(line, now)
+                && store.record(rec)
+            {
+                changed = true;
+            }
+        }
+    }
+    if changed
+        && let Some(path) = default_store_path()
+    {
+        let _ = store.save_to_path(&path);
+    }
+    store.summarize(now)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn separates_multiple_accounts_of_same_app_and_computes_budget() {
+        let mut s = TokenUsageStore::default();
+        s.add_account(UsageAccount {
+            id: "claude:personal".into(),
+            provider: ProviderKind::ClaudeCode,
+            label: "Personal".into(),
+            enabled: true,
+            source: AccountSource::Manual,
+            daily_budget_tokens: Some(10_000),
+        });
+        s.add_account(UsageAccount {
+            id: "claude:work".into(),
+            provider: ProviderKind::ClaudeCode,
+            label: "Work".into(),
+            enabled: true,
+            source: AccountSource::Manual,
+            daily_budget_tokens: Some(100_000),
+        });
+        assert!(s.record(UsageRecord {
+            id: "r1".into(),
+            account_id: "claude:personal".into(),
+            provider: ProviderKind::ClaudeCode,
+            account_label: "Personal".into(),
+            model: "sonnet".into(),
+            input_tokens: 3_000,
+            output_tokens: 2_000,
+            cache_read_tokens: 0,
+            cache_write_tokens: 0,
+            timestamp_unix: 100_000,
+        }));
+        assert!(s.record(UsageRecord {
+            id: "r2".into(),
+            account_id: "claude:work".into(),
+            provider: ProviderKind::ClaudeCode,
+            account_label: "Work".into(),
+            model: "opus".into(),
+            input_tokens: 20_000,
+            output_tokens: 5_000,
+            cache_read_tokens: 10_000,
+            cache_write_tokens: 0,
+            timestamp_unix: 100_050,
+        }));
+        // Duplicate ID ignored.
+        assert!(!s.record(UsageRecord {
+            id: "r2".into(),
+            account_id: "claude:work".into(),
+            provider: ProviderKind::ClaudeCode,
+            account_label: "Work".into(),
+            model: "opus".into(),
+            input_tokens: 999,
+            output_tokens: 0,
+            cache_read_tokens: 0,
+            cache_write_tokens: 0,
+            timestamp_unix: 100_051,
+        }));
+
+        let sum = s.summarize(100_100);
+        assert_eq!(sum.today_total, 40_000);
+        assert_eq!(sum.active_app_count, 1);
+        assert_eq!(sum.accounts.len(), 2);
+        assert_eq!(sum.accounts[0].label, "Work");
+        assert_eq!(sum.accounts[0].today_tokens, 35_000);
+        assert_eq!(sum.accounts[1].label, "Personal");
+        assert_eq!(sum.accounts[1].budget_fraction(), Some(0.5));
+    }
+
+    #[test]
+    fn parses_claude_codex_and_hook_jsonl_lines() {
+        let claude = r#"{"uuid":"u1","timestamp":"2026-12-31T05:00:00Z","message":{"model":"claude-sonnet-4","usage":{"input_tokens":120,"output_tokens":80,"cache_read_input_tokens":50}}}"#;
+        let rec = parse_claude_jsonl_line(claude, "acc1", "Work", 1).unwrap();
+        assert_eq!(rec.provider, ProviderKind::ClaudeCode);
+        assert_eq!(rec.total_tokens(), 250);
+
+        let codex = r#"{"id":"c1","timestamp_unix":500,"payload":{"response_id":"resp-1","model":"gpt-5-codex","usage":{"input_tokens":300,"output_tokens":100,"cached_input_tokens":20,"cache_write_input_tokens":10}}}"#;
+        let rec = parse_codex_jsonl_line(codex, "acc2", "Team", 1).unwrap();
+        assert_eq!(rec.provider, ProviderKind::CodexCli);
+        assert_eq!(rec.model, "gpt-5-codex");
+        assert_eq!(rec.total_tokens(), 430);
+
+        let rl = r#"{"type":"event_msg","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":42.5,"window_minutes":300}}}}"#;
+        assert_eq!(parse_codex_rate_limit_percent(rl), Some(42.5));
+
+        let hook = r#"{"provider":"gemini_cli","account":"Dev","model":"gemini-2.5-pro","input_tokens":1000,"output_tokens":500,"timestamp_unix":900,"id":"h1"}"#;
+        let rec = parse_hook_jsonl_line(hook, 1).unwrap();
+        assert_eq!(rec.provider, ProviderKind::GeminiCli);
+        assert_eq!(rec.account_label, "Dev");
+        assert_eq!(rec.total_tokens(), 1500);
+    }
+
+    #[test]
+    fn store_roundtrips_json() {
+        let dir = std::env::temp_dir().join(format!("easyshell_usage_test_{}", std::process::id()));
+        let path = dir.join("token_usage.json");
+        let mut s = TokenUsageStore::default();
+        s.add_account(UsageAccount {
+            id: "agy:main".into(),
+            provider: ProviderKind::Antigravity,
+            label: "Main".into(),
+            enabled: true,
+            source: AccountSource::Manual,
+            daily_budget_tokens: Some(50_000),
+        });
+        s.save_to_path(&path).unwrap();
+        let back = TokenUsageStore::load_from_path(&path).unwrap();
+        assert_eq!(back.accounts.len(), 1);
+        assert_eq!(back.accounts[0].provider, ProviderKind::Antigravity);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
