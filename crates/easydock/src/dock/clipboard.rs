@@ -728,6 +728,7 @@ impl Render for ClipView {
                                     .text_color(if self.filter_pins_only { accent } else { secondary })
                                     .cursor_pointer()
                                     .hover(move |s| s.bg(hover))
+                                    .active(|s| s.opacity(0.72))
                                     .on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| {
                                         cx.stop_propagation();
                                         me.filter_pins_only = !me.filter_pins_only;
@@ -748,6 +749,7 @@ impl Render for ClipView {
                                     .text_color(secondary)
                                     .cursor_pointer()
                                     .hover(move |s| s.bg(hover))
+                                    .active(|s| s.opacity(0.72))
                                     .on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| {
                                         cx.stop_propagation();
                                         clipboard::clear_unpinned();

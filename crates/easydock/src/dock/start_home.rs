@@ -405,6 +405,7 @@ impl StartView {
                             .cursor_pointer()
                             .when(selected, |d| d.bg(sel_fill).child(theme::selection_pill(&theme)))
                             .when(!selected, |d| d.hover(move |s| s.bg(hover)))
+                            .active(|s| s.opacity(0.76))
                             .child(div().size(px(32.)).flex_shrink_0().flex().items_center().justify_center().child(icon))
                             .child(
                                 v_flex()
@@ -449,6 +450,21 @@ impl StartView {
                 mac::MacTab::Apps => self.render_mac_apps(pal, theme, cx),
                 mac::MacTab::Actions => self.render_mac_actions(pal, theme, cx),
             };
+            let animated_body = if crate::settings::animations() {
+                let anim = Animation::new(Duration::from_millis(190)).with_easing(ease_out_quint());
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .overflow_hidden()
+                    .child(body)
+                    .with_animation(SharedString::from(format!("start-mac-body-{}", self.mac_tab as usize)), anim, |el, t| {
+                        el.relative().top(px((1.0 - t) * 6.0)).opacity(0.3 + 0.7 * t)
+                    })
+                    .into_any_element()
+            } else {
+                body
+            };
             return v_flex()
                 .size_full()
                 .min_h_0()
@@ -456,7 +472,7 @@ impl StartView {
                 .px(px(PAD))
                 .when(folder_open, |d| d.opacity(0.08))
                 .child(tabs)
-                .child(body)
+                .child(animated_body)
                 .into_any_element();
         }
         v_flex()

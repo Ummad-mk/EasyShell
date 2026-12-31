@@ -42,15 +42,19 @@ pub fn buttons(dark: bool) -> (Hsla, Hsla) {
     (rgba(rest).into(), rgba(over).into())
 }
 
-/// The opening movement (6.1): the contents come up a few px and fade in, once for each opening. With animations off they are
-/// there at once.
+/// The opening movement (6.1): critically damped Apple-design settle — the contents rise gently
+/// and fade in once per opening. With animations off they appear instantaneously.
 pub fn appear<V: Card>(content: impl Styled + IntoElement + 'static, cx: &App) -> AnyElement {
     if !crate::settings::animations() {
         return content.into_any_element();
     }
     let n = cx.try_global::<Host<V>>().map_or(0, |h| h.opens);
-    let rise = Animation::new(Duration::from_millis(160)).with_easing(ease_out_quint());
-    content.with_animation(("card-appear", n), rise, |el, t| el.relative().top(px((1.0 - t) * 6.0)).opacity(t)).into_any_element()
+    let rise = Animation::new(Duration::from_millis(200)).with_easing(ease_out_quint());
+    content
+        .with_animation(("card-appear", n), rise, |el, t| {
+            el.relative().top(px((1.0 - t) * 8.0)).opacity(0.25 + 0.75 * t)
+        })
+        .into_any_element()
 }
 
 impl<V: 'static> Global for Host<V> {}

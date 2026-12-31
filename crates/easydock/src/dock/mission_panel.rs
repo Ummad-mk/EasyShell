@@ -299,6 +299,7 @@ impl Render for MissionView {
                                 .gap(px(6.0))
                                 .items_center()
                                 .cursor_pointer()
+                                .active(|s| s.opacity(0.78))
                                 .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                                     cx.stop_propagation();
                                     spaces::switch_to_index(current_idx, idx);
@@ -358,6 +359,7 @@ impl Render for MissionView {
                             .justify_center()
                             .cursor_pointer()
                             .hover(|s| s.bg(rgba(0xFFFFFF4A)))
+                            .active(|s| s.opacity(0.72))
                             .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                 cx.stop_propagation();
                                 spaces::create_desktop();
@@ -418,6 +420,7 @@ impl Render for MissionView {
                             inset: false,
                         }])
                         .cursor_pointer()
+                        .active(|s| s.opacity(0.84))
                         .on_hover(cx.listener(move |me, on: &bool, _, cx| {
                             if *on {
                                 me.hovered = Some(idx);

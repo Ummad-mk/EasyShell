@@ -1369,6 +1369,7 @@ impl Render for SettingsAppView {
                             .child(div().absolute().left(px(0.)).top(px(9.)).bottom(px(9.)).w(px(3.)).rounded_full().bg(p.accent))
                     })
                     .when(!selected, |d| d.hover(|st| st.bg(p.hover)))
+                    .active(|st| st.opacity(0.76))
                     .child(
                         div()
                             .w(px(28.))
@@ -1771,6 +1772,7 @@ impl Render for SettingsAppView {
                                                 .text_color(if is_sub { p.accent_text } else { p.text_secondary })
                                                 .cursor_pointer()
                                                 .hover(|st| if is_sub { st } else { st.bg(p.hover) })
+                                                .active(|st| st.opacity(0.76))
                                                 .on_click(cx.listener(move |me, _, _, cx| {
                                                     me.category = sub;
                                                     me.scroll.scroll_to_item(0);
@@ -1813,7 +1815,19 @@ impl Render for SettingsAppView {
                                                 })
                                                 .children(search_cards)
                                             })
-                                            .when(!searching, |d| d.children(items)),
+                                            .when(!searching, |d| {
+                                                let body = v_flex().w_full().gap_2p5().children(items);
+                                                if crate::settings::animations() {
+                                                    let anim = Animation::new(std::time::Duration::from_millis(190)).with_easing(ease_out_quint());
+                                                    d.child(body.with_animation(
+                                                        SharedString::from(format!("hub-body-{}", active as usize)),
+                                                        anim,
+                                                        |el, t| el.relative().top(px((1.0 - t) * 7.0)).opacity(0.32 + 0.68 * t),
+                                                    ))
+                                                } else {
+                                                    d.child(body)
+                                                }
+                                            }),
                                     ),
                             ),
                     ),
