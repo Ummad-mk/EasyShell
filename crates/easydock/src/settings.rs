@@ -1015,6 +1015,9 @@ pub struct TopPillSettings {
     /// Show unified Focus/Pomodoro & quick countdown timers in EasyIsland.
     #[serde(default = "default_true")]
     pub island_timers: bool,
+    /// What EasyIsland displays in its relaxed (`Idle`) state when no media/timer/alert is active.
+    #[serde(default)]
+    pub island_idle_pin: rf_win::island_model::IslandIdlePin,
 }
 
 fn default_true() -> bool {
@@ -1173,6 +1176,7 @@ impl Default for TopPillSettings {
             island_notifications: true,
             island_token_usage: true,
             island_timers: true,
+            island_idle_pin: rf_win::island_model::IslandIdlePin::Auto,
         }
     }
 }
@@ -2352,6 +2356,12 @@ pub struct Settings {
     pub dock_edge_panel: EdgePanelSettings,
     /// Settings for the Top-Center hover pill (Search + Tools) when `dock_layout_mode == DockLayoutMode::EdgeAndTopPill`.
     pub dock_top_pill: TopPillSettings,
+    /// Optional pinned AI account ID shown when `dock_top_pill.island_idle_pin == IslandIdlePin::Usage`.
+    #[serde(default)]
+    pub island_idle_account_id: Option<String>,
+    /// Optional GitHub username for EasyIsland's contribution heatmap (falls back to signed-in `gh` CLI).
+    #[serde(default)]
+    pub island_github_username: Option<String>,
     /// Apple HIG spring speed & bounce tuning for dock expand, collapse, and hover magnification.
     pub dock_motion: MotionSettings,
     /// Independent theme for the Dock, Edge Panel, Top Pill, and flyouts (separate from EasyDock Hub's `theme`).
@@ -2986,6 +2996,8 @@ impl Default for Settings {
             dock_layout_mode: DockLayoutMode::Classic,
             dock_edge_panel: EdgePanelSettings::default(),
             dock_top_pill: TopPillSettings::default(),
+            island_idle_account_id: None,
+            island_github_username: None,
             dock_motion: MotionSettings::default(),
             dock_hot_corners: HotCornerSettings::default(),
             dock_start_style: StartStyle::default(),

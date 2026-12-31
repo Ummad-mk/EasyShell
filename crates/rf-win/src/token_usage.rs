@@ -142,13 +142,29 @@ pub struct AccountTotal {
     pub account_id: String,
     pub provider: ProviderKind,
     pub label: String,
+    /// Rolling 5-hour window tokens (`now - 5h`).
+    pub window_5h_tokens: u64,
+    /// Rolling 24-hour window tokens (`now - 24h`).
     pub today_tokens: u64,
+    /// Rolling 7-day window tokens (`now - 7d`).
     pub week_tokens: u64,
+    /// Rolling 30-day window tokens (`now - 30d`).
+    pub month_tokens: u64,
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub cache_tokens: u64,
     pub daily_budget_tokens: Option<u64>,
+    /// Primary (5-hour) rate-limit usage percent when reported by provider logs (e.g. Codex CLI).
     pub rate_limit_percent: Option<f32>,
+    /// Secondary (7-day) rate-limit usage percent when reported by provider logs (e.g. Codex CLI).
+    pub rate_limit_7d_percent: Option<f32>,
+    /// Unix timestamp when the 5-hour window resets (if reported).
+    pub reset_5h_unix: Option<u64>,
+    /// Unix timestamp when the 7-day window resets (if reported).
+    pub reset_7d_unix: Option<u64>,
+    /// Honest local session/conversation count for providers (like Antigravity) whose
+    /// desktop store does not write raw per-message JSONL token counts locally.
+    pub session_count: Option<usize>,
 }
 
 impl AccountTotal {
@@ -160,12 +176,17 @@ impl AccountTotal {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct UsageSummary {
+    pub window_5h_total: u64,
     pub today_total: u64,
     pub week_total: u64,
+    pub month_total: u64,
     pub accounts: Vec<AccountTotal>,
     pub active_app_count: usize,
     pub top_provider: Option<ProviderKind>,
     pub codex_rate_limit_percent: Option<f32>,
+    pub codex_rate_limit_7d_percent: Option<f32>,
+    pub codex_reset_5h_unix: Option<u64>,
+    pub codex_reset_7d_unix: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -210,10 +231,12 @@ impl TokenUsageStore {
         true
     }
 
-    /// Summarizes token usage per account (separating multiple accounts of the same app).
+    /// Summarizes token usage per account (5h, 24h, 7d, 30d rolling windows).
     pub fn summarize(&self, now_unix: u64) -> UsageSummary {
+        let win_5h_start = now_unix.saturating_sub(5 * 3_600);
         let day_start = now_unix.saturating_sub(86_400);
         let week_start = now_unix.saturating_sub(7 * 86_400);
+        let month_start = now_unix.saturating_sub(30 * 86_400);
         let mut by_account: HashMap<String, AccountTotal> = HashMap::new();
         let mut by_provider: HashMap<ProviderKind, u64> = HashMap::new();
 
@@ -233,10 +256,12 @@ impl TokenUsageStore {
             );
         }
 
+        let mut window_5h_total = 0u64;
         let mut today_total = 0u64;
         let mut week_total = 0u64;
+        let mut month_total = 0u64;
         for rec in &self.records {
-            if rec.timestamp_unix < week_start {
+            if rec.timestamp_unix < month_start {
                 continue;
             }
             let total = rec.total_tokens();
@@ -246,8 +271,12 @@ impl TokenUsageStore {
                 label: rec.account_label.clone(),
                 ..Default::default()
             });
-            entry.week_tokens = entry.week_tokens.saturating_add(total);
-            week_total = week_total.saturating_add(total);
+            entry.month_tokens = entry.month_tokens.saturating_add(total);
+            month_total = month_total.saturating_add(total);
+            if rec.timestamp_unix >= week_start {
+                entry.week_tokens = entry.week_tokens.saturating_add(total);
+                week_total = week_total.saturating_add(total);
+            }
             if rec.timestamp_unix >= day_start {
                 entry.today_tokens = entry.today_tokens.saturating_add(total);
                 entry.input_tokens = entry.input_tokens.saturating_add(rec.input_tokens);
@@ -259,6 +288,10 @@ impl TokenUsageStore {
                 today_total = today_total.saturating_add(total);
                 *by_provider.entry(rec.provider).or_insert(0) += total;
             }
+            if rec.timestamp_unix >= win_5h_start {
+                entry.window_5h_tokens = entry.window_5h_tokens.saturating_add(total);
+                window_5h_total = window_5h_total.saturating_add(total);
+            }
         }
 
         let mut accounts: Vec<AccountTotal> = by_account.into_values().collect();
@@ -267,12 +300,17 @@ impl TokenUsageStore {
         let top_provider = by_provider.into_iter().max_by_key(|(_, n)| *n).map(|(p, _)| p);
 
         UsageSummary {
+            window_5h_total,
             today_total,
             week_total,
+            month_total,
             accounts,
             active_app_count,
             top_provider,
             codex_rate_limit_percent: None,
+            codex_rate_limit_7d_percent: None,
+            codex_reset_5h_unix: None,
+            codex_reset_7d_unix: None,
         }
     }
 
@@ -394,15 +432,44 @@ pub fn parse_codex_jsonl_line(line: &str, account_id: &str, account_label: &str,
 }
 
 /// Extracts optional live rate-limit usage percent (`0..=100`) from a Codex `token_count` event line.
-pub fn parse_codex_rate_limit_percent(line: &str) -> Option<f32> {
+/// Parsed rate-limit snapshot from Codex CLI event logs (5h primary + 7d secondary windows).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CodexRateLimits {
+    pub primary_percent: Option<f32>,
+    pub secondary_percent: Option<f32>,
+    pub primary_reset_unix: Option<u64>,
+    pub secondary_reset_unix: Option<u64>,
+}
+
+pub fn parse_codex_rate_limits(line: &str) -> Option<CodexRateLimits> {
     let v: serde_json::Value = serde_json::from_str(line).ok()?;
-    let pct = v
-        .get("payload")?
-        .get("rate_limits")?
-        .get("primary")?
-        .get("used_percent")?
-        .as_f64()?;
-    Some((pct as f32).clamp(0.0, 100.0))
+    let rl = v.get("payload")?.get("rate_limits")?;
+    let primary = rl.get("primary");
+    let secondary = rl.get("secondary");
+    let primary_percent = primary
+        .and_then(|p| p.get("used_percent"))
+        .and_then(|x| x.as_f64())
+        .map(|p| (p as f32).clamp(0.0, 100.0));
+    let secondary_percent = secondary
+        .and_then(|s| s.get("used_percent"))
+        .and_then(|x| x.as_f64())
+        .map(|p| (p as f32).clamp(0.0, 100.0));
+    let primary_reset_unix = primary
+        .and_then(|p| p.get("resets_at"))
+        .and_then(|x| x.as_u64());
+    let secondary_reset_unix = secondary
+        .and_then(|s| s.get("resets_at"))
+        .and_then(|x| x.as_u64());
+    (primary_percent.is_some() || secondary_percent.is_some()).then_some(CodexRateLimits {
+        primary_percent,
+        secondary_percent,
+        primary_reset_unix,
+        secondary_reset_unix,
+    })
+}
+
+pub fn parse_codex_rate_limit_percent(line: &str) -> Option<f32> {
+    parse_codex_rate_limits(line)?.primary_percent
 }
 
 /// Parses a generic local hook JSONL line emitted by any app or script:
@@ -505,6 +572,17 @@ pub fn discover_local_accounts() -> Vec<UsageAccount> {
                 daily_budget_tokens: None,
             });
         }
+        let agy_root = gemini_root.join("antigravity");
+        if agy_root.is_dir() {
+            out.push(UsageAccount {
+                id: "antigravity:local".into(),
+                provider: ProviderKind::Antigravity,
+                label: "Local".into(),
+                enabled: true,
+                source: AccountSource::LocalLog { path: agy_root.to_string_lossy().into_owned() },
+                daily_budget_tokens: None,
+            });
+        }
     }
     if let Some(hook) = default_hook_path() {
         out.push(UsageAccount {
@@ -558,19 +636,19 @@ fn read_tail_utf8(path: &Path, max_bytes: u64) -> Option<String> {
 }
 
 /// Scans a local AI CLI log folder (newest files, bounded tail bytes) into `store`.
-/// Returns `(records_added, latest_codex_rate_limit_percent)`.
+/// Returns `(records_added, latest_codex_rate_limits)`.
 pub fn scan_local_log_dir(
     store: &mut TokenUsageStore,
     account: &UsageAccount,
     dir: &Path,
     now_unix: u64,
-) -> (usize, Option<f32>) {
+) -> (usize, Option<CodexRateLimits>) {
     let mut files = Vec::new();
     collect_jsonl_files(dir, &mut files, 0);
     files.sort_by(|a, b| b.0.cmp(&a.0));
     files.truncate(MAX_LOG_FILES_PER_ACCOUNT);
     let mut added = 0usize;
-    let mut rate_limit: Option<f32> = None;
+    let mut rate_limit: Option<CodexRateLimits> = None;
     for (_, path) in files {
         let Some(text) = read_tail_utf8(&path, MAX_TAIL_BYTES) else {
             continue;
@@ -585,7 +663,7 @@ pub fn scan_local_log_dir(
                     }
                 }
                 ProviderKind::CodexCli => {
-                    if let Some(rl) = parse_codex_rate_limit_percent(line) {
+                    if let Some(rl) = parse_codex_rate_limits(line) {
                         rate_limit = Some(rl);
                     }
                     if let Some(rec) = parse_codex_jsonl_line(line, &account.id, &account.label, now_unix)
@@ -647,18 +725,60 @@ pub fn remove_account_from_store(account_id: &str) -> bool {
     removed
 }
 
+/// Counts local Antigravity conversation sessions under `<root>/brain` or `<root>/conversations`
+/// without fabricating token counts.
+pub fn count_antigravity_sessions(dir: &Path) -> Option<usize> {
+    let brain = dir.join("brain");
+    if brain.is_dir() {
+        let count = std::fs::read_dir(&brain)
+            .ok()?
+            .flatten()
+            .filter(|e| {
+                let p = e.path();
+                p.is_dir()
+                    && e.file_name()
+                        .to_str()
+                        .is_some_and(|n| !n.starts_with('.') && n != "temp")
+            })
+            .count();
+        return Some(count);
+    }
+    let convs = dir.join("conversations");
+    if convs.is_dir() {
+        let count = std::fs::read_dir(&convs)
+            .ok()?
+            .flatten()
+            .filter(|e| e.path().is_file())
+            .count();
+        return Some(count);
+    }
+    None
+}
+
 /// Reads the persisted store (or initializes with discovered local accounts), tails local
-/// Claude Code / Codex CLI logs, and ingests any hook lines. Call off the UI thread.
+/// Claude Code / Codex CLI / Gemini CLI / Antigravity logs, and ingests any hook lines.
+/// Call off the UI thread.
 pub fn load_and_summarize() -> UsageSummary {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let mut store = default_store_path()
         .and_then(|p| TokenUsageStore::load_from_path(&p).ok())
         .unwrap_or_default();
+    let discovered = discover_local_accounts();
     if store.accounts.is_empty() {
-        store.accounts = discover_local_accounts();
+        store.accounts = discovered;
+    } else {
+        // Ensure newly supported local apps (e.g. Antigravity) appear even on existing stores.
+        for acc in discovered {
+            if acc.provider == ProviderKind::Antigravity
+                && !store.accounts.iter().any(|a| a.provider == ProviderKind::Antigravity)
+            {
+                store.accounts.push(acc);
+            }
+        }
     }
     let mut changed = false;
-    let mut codex_rl: Option<f32> = None;
+    let mut codex_rl: Option<CodexRateLimits> = None;
+    let mut agy_sessions: HashMap<String, usize> = HashMap::new();
     let accounts_snapshot = store.accounts.clone();
     for acc in &accounts_snapshot {
         if !acc.enabled {
@@ -667,6 +787,11 @@ pub fn load_and_summarize() -> UsageSummary {
         if let AccountSource::LocalLog { ref path } = acc.source {
             let dir = Path::new(path);
             if dir.is_dir() {
+                if acc.provider == ProviderKind::Antigravity
+                    && let Some(cnt) = count_antigravity_sessions(dir)
+                {
+                    agy_sessions.insert(acc.id.clone(), cnt);
+                }
                 let (added, rl) = scan_local_log_dir(&mut store, acc, dir, now);
                 if added > 0 {
                     changed = true;
@@ -694,12 +819,23 @@ pub fn load_and_summarize() -> UsageSummary {
         let _ = store.save_to_path(&path);
     }
     let mut sum = store.summarize(now);
-    sum.codex_rate_limit_percent = codex_rl;
     if let Some(rl) = codex_rl {
+        sum.codex_rate_limit_percent = rl.primary_percent;
+        sum.codex_rate_limit_7d_percent = rl.secondary_percent;
+        sum.codex_reset_5h_unix = rl.primary_reset_unix;
+        sum.codex_reset_7d_unix = rl.secondary_reset_unix;
         for acc in &mut sum.accounts {
             if acc.provider == ProviderKind::CodexCli {
-                acc.rate_limit_percent = Some(rl);
+                acc.rate_limit_percent = rl.primary_percent;
+                acc.rate_limit_7d_percent = rl.secondary_percent;
+                acc.reset_5h_unix = rl.primary_reset_unix;
+                acc.reset_7d_unix = rl.secondary_reset_unix;
             }
+        }
+    }
+    for acc in &mut sum.accounts {
+        if let Some(&cnt) = agy_sessions.get(&acc.account_id) {
+            acc.session_count = Some(cnt);
         }
     }
     sum
@@ -820,6 +956,18 @@ mod tests {
     }
 
     #[test]
+    fn counts_antigravity_brain_sessions_honestly() {
+        let dir = std::env::temp_dir().join(format!("easyspace_agy_test_{}", std::process::id()));
+        let brain = dir.join("brain");
+        std::fs::create_dir_all(brain.join("conv-1")).unwrap();
+        std::fs::create_dir_all(brain.join("conv-2")).unwrap();
+        std::fs::create_dir_all(brain.join(".hidden")).unwrap();
+        std::fs::create_dir_all(brain.join("temp")).unwrap();
+        assert_eq!(count_antigravity_sessions(&dir), Some(2));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn scans_local_claude_and_codex_log_dirs() {
         let dir = std::env::temp_dir().join(format!("easyshell_usage_scan_{}", std::process::id()));
         let codex_dir = dir.join("codex");
@@ -838,7 +986,7 @@ mod tests {
         };
         let (added, rl) = scan_local_log_dir(&mut store, &acc, &codex_dir, 1010);
         assert_eq!(added, 1);
-        assert_eq!(rl, Some(37.0));
+        assert_eq!(rl.and_then(|r| r.primary_percent), Some(37.0));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

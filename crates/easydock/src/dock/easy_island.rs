@@ -23,13 +23,16 @@ use gpui_kit::assets::IconName as L;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use rf_win::dock::grow;
 use rf_win::dock::island;
 use rf_win::dock::layout::Rect;
 use rf_win::island_model::{
-    IslandForm, IslandSignals, IslandStyle, IslandTab, format_countdown_short, format_duration, format_tokens,
-    resolve_presentation, waveform_bars,
+    IslandForm, IslandIdlePin, IslandSignals, IslandStyle, IslandTab, format_countdown_short, format_duration,
+    format_tokens, resolve_presentation, resolve_presentation_with_pin, waveform_bars,
 };
+use rf_win::github_activity::{self, GitHubActivity};
 use rf_win::system_osd_watch::{self, HardwareOsdState, SystemOsdEvent};
+use rf_win::sysstatus::clipboard::{self, ClipKind};
 use rf_win::sysstatus::media::{self, Transport};
 use rf_win::token_usage::{self, ProviderKind, UsageSummary};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE, VK_LBUTTON, VK_RBUTTON};
@@ -73,6 +76,12 @@ pub enum AlertAction {
     RevealFile(std::path::PathBuf),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SliderKind {
+    Volume,
+    Brightness,
+}
+
 #[derive(Clone, Debug)]
 pub struct IslandAlertItem {
     pub id: u64,
@@ -82,6 +91,7 @@ pub struct IslandAlertItem {
     pub source_app: String,
     pub action: Option<AlertAction>,
     pub fraction: Option<f32>,
+    pub slider_kind: Option<SliderKind>,
     pub accent_hex: u32,
     pub is_notification: bool,
     pub is_critical: bool,
@@ -134,6 +144,9 @@ pub struct IslandState {
     pub stopwatch: StopwatchState,
     pub usage: UsageSummary,
     pub usage_refreshing: bool,
+    pub github: Option<GitHubActivity>,
+    pub github_error: Option<String>,
+    pub github_refreshing: bool,
     pub art: Option<(u64, Arc<RenderImage>)>,
     pub epoch: Instant,
     pub last_form: IslandForm,
@@ -142,6 +155,7 @@ pub struct IslandState {
     next_id: u64,
     _hw_watch: Option<Task<()>>,
     _usage_task: Option<Task<()>>,
+    _github_task: Option<Task<()>>,
     _alert_clear_task: Option<Task<()>>,
     _wave_task: Option<Task<()>>,
 }
@@ -178,20 +192,25 @@ pub fn ensure_init(cx: &mut App) {
         stopwatch: StopwatchState::default(),
         usage: UsageSummary::default(),
         usage_refreshing: false,
+        github: github_activity::load_cache(),
+        github_error: None,
+        github_refreshing: false,
         art: None,
         epoch: Instant::now(),
         last_form: IslandForm::Idle,
-        width_track: SpringTrack::settled((idle.width / 320.0).clamp(0.0, 1.0)),
-        height_track: SpringTrack::settled(((idle.height - 18.0) / 12.0).clamp(0.0, 1.0)),
+        width_track: SpringTrack::settled((idle.width / 348.0).clamp(0.0, 1.0)),
+        height_track: SpringTrack::settled(((idle.height - 18.0) / 16.0).clamp(0.0, 1.0)),
         next_id: 1,
         _hw_watch: None,
         _usage_task: None,
+        _github_task: None,
         _alert_clear_task: None,
         _wave_task: None,
     });
     start_hardware_watcher(cx);
     start_live_tick(cx);
     refresh_token_usage(cx);
+    refresh_github(false, cx);
 }
 
 fn sync_artwork(cx: &mut App) {
@@ -255,17 +274,27 @@ fn start_live_tick(cx: &mut App) {
                 }
                 sync_artwork(cx);
                 let anim_on = crate::settings::animations();
+                let idle_pin = cx
+                    .try_global::<crate::settings::Settings>()
+                    .map_or(IslandIdlePin::Auto, |s| s.dock_top_pill.island_idle_pin);
                 let sig = current_signals(cx);
-                let target_form = resolve_presentation(&sig).form;
+                let target_form = resolve_presentation_with_pin(&sig, idle_pin).form;
+                let slider_active = target_form == IslandForm::Transient
+                    && cx.global::<IslandState>().active_alert.as_ref().is_some_and(|a| a.slider_kind.is_some());
                 let now_ms = now_ms_since(cx.global::<IslandState>().epoch);
                 let mut morphing = false;
                 {
                     let st = cx.global_mut::<IslandState>();
-                    if st.last_form != target_form {
+                    let (target_w, target_h) = if slider_active {
+                        (336.0, 32.0)
+                    } else {
                         let g = target_form.bar_geom();
+                        (g.width, g.height)
+                    };
+                    if st.last_form != target_form || (slider_active && (target_w - 304.0).abs() > 1.0) {
                         let (resp, bounce) = target_form.spring_params();
-                        st.width_track.retarget((g.width / 320.0).clamp(0.0, 1.0), resp, bounce, anim_on, now_ms);
-                        st.height_track.retarget(((g.height - 18.0) / 12.0).clamp(0.0, 1.0), resp, bounce, anim_on, now_ms);
+                        st.width_track.retarget((target_w / 348.0).clamp(0.0, 1.0), resp, bounce, anim_on, now_ms);
+                        st.height_track.retarget(((target_h - 18.0) / 16.0).clamp(0.0, 1.0), resp, bounce, anim_on, now_ms);
                         st.last_form = target_form;
                         morphing = true;
                     }
@@ -289,6 +318,21 @@ fn start_live_tick(cx: &mut App) {
     }
 }
 
+fn screenshots_dir() -> Option<std::path::PathBuf> {
+    let home = std::env::var_os("USERPROFILE").map(std::path::PathBuf::from)?;
+    let p = home.join("Pictures").join("Screenshots");
+    p.is_dir().then_some(p)
+}
+
+fn latest_clipboard_image_id() -> u64 {
+    clipboard::entries()
+        .into_iter()
+        .filter(|e| matches!(e.kind, ClipKind::Image { .. }))
+        .map(|e| e.id)
+        .max()
+        .unwrap_or(0)
+}
+
 fn start_hardware_watcher(cx: &mut App) {
     let task = cx.spawn(async move |cx| {
         let mut hw = HardwareOsdState::default();
@@ -297,6 +341,9 @@ fn start_hardware_watcher(cx: &mut App) {
         if let Some(plugged) = system_osd_watch::read_charger_plugged() {
             let _ = hw.observe_charger(plugged);
         }
+        if let Some(pct) = rf_win::sysstatus::brightness::read_laptop_brightness_percent() {
+            let _ = hw.observe_brightness(pct);
+        }
         let mut tick = 0u64;
         let dl_dir = rf_win::downloads_watch::downloads_dir();
         let mut seen_downloads = std::collections::HashSet::new();
@@ -304,6 +351,13 @@ fn start_hardware_watcher(cx: &mut App) {
             // Seed existing downloads on startup so old files do not trigger alerts.
             let _ = rf_win::downloads_watch::detect_new_downloads(d, &mut seen_downloads, Duration::from_secs(0));
         }
+        let shot_dir = screenshots_dir();
+        let mut seen_shots = std::collections::HashSet::new();
+        if let Some(ref d) = shot_dir {
+            let _ = rf_win::downloads_watch::detect_new_downloads(d, &mut seen_shots, Duration::from_secs(0));
+        }
+        let mut last_clip_img_id = latest_clipboard_image_id();
+        let mut last_osd_hide_on: Option<bool> = None;
         loop {
             if rf_win::power_lifecycle::is_suspended() {
                 rf_win::power_lifecycle::resumed().await;
@@ -313,7 +367,7 @@ fn start_hardware_watcher(cx: &mut App) {
                 cx.background_executor().timer(wait).await;
                 continue;
             }
-            let poll_ms = if rf_win::power_lifecycle::is_energy_saver() { 900 } else { 250 };
+            let poll_ms = if rf_win::power_lifecycle::is_energy_saver() { 900 } else { 220 };
             cx.background_executor().timer(Duration::from_millis(poll_ms)).await;
             if rf_win::power_lifecycle::is_suspended() {
                 continue;
@@ -355,10 +409,69 @@ fn start_hardware_watcher(cx: &mut App) {
                     });
                 }
             }
+            // Detect screenshots copied via Win+Shift+S / Snipping Tool or saved to Pictures\Screenshots.
+            if tick.is_multiple_of(4)
+                && !rf_win::power_lifecycle::in_wake_window(rf_win::power_lifecycle::Wake::Volume.ms())
+            {
+                let clip_entries = clipboard::entries();
+                if let Some(newest_img) = clip_entries.into_iter().find(|e| matches!(e.kind, ClipKind::Image { .. }))
+                    && newest_img.id > last_clip_img_id
+                {
+                    last_clip_img_id = newest_img.id;
+                    let (dims, preview) = match newest_img.kind {
+                        ClipKind::Image { width, height, preview_path, .. } => {
+                            (format!("{width}×{height} · Saved to EasyClip"), preview_path.map(std::path::PathBuf::from))
+                        }
+                        ClipKind::Text => ("Saved to EasyClip".into(), None),
+                    };
+                    let action = preview.map(AlertAction::OpenFile);
+                    let _ = cx.update(|cx| {
+                        push_alert_full(
+                            L::Camera,
+                            "Screenshot captured".into(),
+                            dims,
+                            "Snipping Tool".into(),
+                            action,
+                            None,
+                            SKY,
+                            true,
+                            false,
+                            cx,
+                        );
+                    });
+                }
+                if let Some(ref d) = shot_dir {
+                    let new_shots = rf_win::downloads_watch::detect_new_downloads(d, &mut seen_shots, Duration::from_secs(30));
+                    for shot in new_shots {
+                        let ext = shot.path.extension().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
+                        if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "bmp") {
+                            continue;
+                        }
+                        let _ = cx.update(|cx| {
+                            push_alert_full(
+                                L::Camera,
+                                "Screenshot saved".into(),
+                                shot.file_name,
+                                "Screenshots".into(),
+                                Some(AlertAction::OpenFile(shot.path)),
+                                None,
+                                SKY,
+                                true,
+                                false,
+                                cx,
+                            );
+                        });
+                    }
+                }
+            }
             let enabled = cx.update(|cx| {
                 cx.try_global::<crate::settings::Settings>()
                     .is_none_or(|st| st.dock_top_pill.island_system_osds)
             });
+            if last_osd_hide_on != Some(enabled) {
+                last_osd_hide_on = Some(enabled);
+                rf_win::native_osd_hide::set_enabled(enabled);
+            }
             if !enabled {
                 continue;
             }
@@ -371,7 +484,11 @@ fn start_hardware_watcher(cx: &mut App) {
             {
                 events.push(ev);
             }
-            tick = tick.wrapping_add(1);
+            if let Some(pct) = rf_win::sysstatus::brightness::read_laptop_brightness_percent()
+                && let Some(ev) = hw.observe_brightness(pct)
+            {
+                events.push(ev);
+            }
             if tick.is_multiple_of(8)
                 && let Some(plugged) = system_osd_watch::read_charger_plugged()
                 && let Some(ev) = hw.observe_charger(plugged)
@@ -402,24 +519,22 @@ fn start_hardware_watcher(cx: &mut App) {
                                 false,
                                 cx,
                             ),
-                            SystemOsdEvent::Volume(pct, muted) => push_alert_colored(
-                                if muted { L::VolumeX } else { L::Volume2 },
-                                if muted { "Muted".into() } else { format!("Volume {pct}%") },
-                                String::new(),
-                                Some(if muted { 0.0 } else { pct as f32 / 100.0 }),
+                            SystemOsdEvent::Volume(pct, muted) => push_slider_alert(
+                                if muted || pct == 0 { L::VolumeX } else if pct < 50 { L::Volume1 } else { L::Volume2 },
+                                if muted { "Volume".into() } else { "Volume".into() },
+                                if muted { "MUTED".into() } else { format!("{pct}%") },
+                                if muted { 0.0 } else { pct as f32 / 100.0 },
+                                SliderKind::Volume,
                                 if muted { CORAL } else { SKY },
-                                false,
-                                false,
                                 cx,
                             ),
-                            SystemOsdEvent::Brightness(pct) => push_alert_colored(
+                            SystemOsdEvent::Brightness(pct) => push_slider_alert(
                                 L::Sun,
-                                format!("Brightness {pct}%"),
-                                String::new(),
-                                Some(pct as f32 / 100.0),
+                                "Brightness".into(),
+                                if pct >= 100 { "MAX".into() } else { format!("{pct}%") },
+                                pct as f32 / 100.0,
+                                SliderKind::Brightness,
                                 AMBER,
-                                false,
-                                false,
                                 cx,
                             ),
                         }
@@ -464,6 +579,50 @@ pub fn refresh_token_usage(cx: &mut App) {
     cx.global_mut::<IslandState>()._usage_task = Some(task);
 }
 
+/// Refreshes GitHub contribution activity strictly off the UI thread (deferred past wake).
+pub fn refresh_github(force: bool, cx: &mut App) {
+    if !cx.has_global::<IslandState>() {
+        return;
+    }
+    let user = cx
+        .try_global::<crate::settings::Settings>()
+        .and_then(|s| s.island_github_username.clone());
+    cx.global_mut::<IslandState>().github_refreshing = true;
+    cx.global_mut::<IslandState>().github_error = None;
+    let task = cx.spawn(async move |cx| {
+        if let Some(wait) = rf_win::power_lifecycle::post_wake_remaining(rf_win::power_lifecycle::Wake::Tray.ms()) {
+            cx.background_executor().timer(wait).await;
+        }
+        let res = cx
+            .background_executor()
+            .spawn(async move {
+                if rf_win::power_lifecycle::is_suspended() {
+                    return Err(String::new());
+                }
+                github_activity::fetch_activity(user.as_deref(), force)
+            })
+            .await;
+        let _ = cx.update(|cx| {
+            if cx.has_global::<IslandState>() {
+                let st = cx.global_mut::<IslandState>();
+                st.github_refreshing = false;
+                match res {
+                    Ok(act) => {
+                        st.github = Some(act);
+                        st.github_error = None;
+                    }
+                    Err(err) if !err.is_empty() => {
+                        st.github_error = Some(err);
+                    }
+                    Err(_) => {}
+                }
+                notify_island_surfaces(cx);
+            }
+        });
+    });
+    cx.global_mut::<IslandState>()._github_task = Some(task);
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn push_alert_colored(
     icon: L,
@@ -479,6 +638,31 @@ pub fn push_alert_colored(
 }
 
 #[allow(clippy::too_many_arguments)]
+pub fn push_slider_alert(
+    icon: L,
+    title: String,
+    readout: String,
+    fraction: f32,
+    slider_kind: SliderKind,
+    accent_hex: u32,
+    cx: &mut App,
+) {
+    push_alert_internal(
+        icon,
+        title,
+        readout,
+        String::new(),
+        None,
+        Some(fraction.clamp(0.0, 1.0)),
+        Some(slider_kind),
+        accent_hex,
+        false,
+        false,
+        cx,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn push_alert_full(
     icon: L,
     title: String,
@@ -486,6 +670,35 @@ pub fn push_alert_full(
     source_app: String,
     action: Option<AlertAction>,
     fraction: Option<f32>,
+    accent_hex: u32,
+    is_notification: bool,
+    is_critical: bool,
+    cx: &mut App,
+) {
+    push_alert_internal(
+        icon,
+        title,
+        detail,
+        source_app,
+        action,
+        fraction,
+        None,
+        accent_hex,
+        is_notification,
+        is_critical,
+        cx,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_alert_internal(
+    icon: L,
+    title: String,
+    detail: String,
+    source_app: String,
+    action: Option<AlertAction>,
+    fraction: Option<f32>,
+    slider_kind: Option<SliderKind>,
     accent_hex: u32,
     is_notification: bool,
     is_critical: bool,
@@ -501,7 +714,7 @@ pub fn push_alert_full(
     if is_notification && (!notif_enabled || (dnd && !is_critical)) {
         return;
     }
-    let hold_ms = if is_notification { NOTIF_ALERT_MS } else { DEFAULT_ALERT_MS };
+    let hold_ms = if is_notification { NOTIF_ALERT_MS } else if slider_kind.is_some() { 2_200 } else { DEFAULT_ALERT_MS };
     let st = cx.global_mut::<IslandState>();
     let id = st.next_id;
     st.next_id += 1;
@@ -513,6 +726,7 @@ pub fn push_alert_full(
         source_app,
         action,
         fraction,
+        slider_kind,
         accent_hex,
         is_notification,
         is_critical,
@@ -785,18 +999,34 @@ pub fn render_bar_capsule(mon: MonId, dark: bool, _accent: Hsla, cx: &App) -> An
     let style = cx
         .try_global::<crate::settings::Settings>()
         .map_or(IslandStyle::Adaptive, |s| s.dock_top_pill.island_style);
+    let (idle_pin, pinned_acc_id) = cx
+        .try_global::<crate::settings::Settings>()
+        .map_or((IslandIdlePin::Auto, None), |s| (s.dock_top_pill.island_idle_pin, s.island_idle_account_id.clone()));
     let sig = current_signals(cx);
-    let res = resolve_presentation(&sig);
+    let res = resolve_presentation_with_pin(&sig, idle_pin);
     let target_geom = res.form.bar_geom();
     let (bg, base_border, fg) = capsule_colors(dark, style);
     let st = cx.try_global::<IslandState>();
+    let active_slider = if res.form == IslandForm::Transient {
+        st.and_then(|s| s.active_alert.as_ref()).and_then(|a| a.slider_kind)
+    } else {
+        None
+    };
 
     // Sample interruptible velocity-preserving springs for liquid width/height morphing.
     let (cur_w, cur_h) = if let Some(s) = st {
         let now_ms = now_ms_since(s.epoch);
         let (wn, _, _) = s.width_track.sample(now_ms);
         let (hn, _, _) = s.height_track.sample(now_ms);
-        ((wn * 320.0).clamp(64.0, 320.0), (18.0 + hn * 12.0).clamp(20.0, 28.0))
+        let w = (wn * 348.0).clamp(64.0, 348.0);
+        let h = (18.0 + hn * 16.0).clamp(20.0, 34.0);
+        if active_slider.is_some() {
+            (w.max(324.0), h.max(30.0))
+        } else {
+            (w, h)
+        }
+    } else if active_slider.is_some() {
+        (336.0, 32.0)
     } else {
         (target_geom.width, target_geom.height)
     };
@@ -814,6 +1044,7 @@ pub fn render_bar_capsule(mon: MonId, dark: bool, _accent: Hsla, cx: &App) -> An
             IslandTab::Timer => (AMBER, if style == IslandStyle::ClassicBlack { Hsla { a: 0.30, ..rgb(AMBER).into() } } else { base_border }),
             IslandTab::Media if sig.media_playing => (CORAL, base_border),
             IslandTab::Usage => (0x10A37F, base_border),
+            IslandTab::GitHub => (0x39D353, base_border),
             _ => (SKY, base_border),
         },
     };
@@ -830,56 +1061,168 @@ pub fn render_bar_capsule(mon: MonId, dark: bool, _accent: Hsla, cx: &App) -> An
             .into_any_element(),
 
         IslandForm::Transient => {
-            let (icon, title, detail, frac) = if let Some(a) = st.and_then(|s| s.active_alert.as_ref()) {
-                (a.icon, a.title.clone(), a.detail.clone(), a.fraction)
+            let (icon, title, detail, frac, slider_kind) = if let Some(a) = st.and_then(|s| s.active_alert.as_ref()) {
+                (a.icon, a.title.clone(), a.detail.clone(), a.fraction, a.slider_kind)
             } else {
-                (L::Bell, "Alert".into(), String::new(), None)
+                (L::Bell, "Alert".into(), String::new(), None, None)
             };
-            h_flex()
-                .size_full()
-                .px(px(9.0))
-                .gap(px(7.0))
-                .items_center()
-                .child(Icon::new(icon).size(px(13.0)).text_color(sem).flex_shrink_0())
-                .child(
-                    h_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap(px(5.0))
-                        .items_center()
-                        .child(
-                            div()
-                                .truncate()
-                                .text_size(px(11.5))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(fg)
-                                .child(title),
-                        )
-                        .when(!detail.is_empty() && frac.is_none(), |h| {
-                            h.child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_size(px(10.5))
-                                    .text_color(Hsla { a: 0.68, ..fg })
-                                    .child(detail),
-                            )
-                        }),
-                )
-                .when_some(frac, |h, f| {
-                    h.child(
+            if let (Some(_kind), Some(f)) = (slider_kind, frac) {
+                let pct = f.clamp(0.0, 1.0);
+                let track_w: f32 = 148.0;
+                let track_h: f32 = 8.0;
+                let fill_w = (track_w * pct).max(if pct > 0.0 { 6.0 } else { 0.0 });
+                let thumb_d: f32 = 10.0;
+                let thumb_left = (fill_w - thumb_d * 0.5).clamp(0.0, track_w - thumb_d);
+                let fill_end: Hsla = match _kind {
+                    SliderKind::Brightness => rgb(0xFFD60A).into(),
+                    SliderKind::Volume if semantic_hex == CORAL => rgb(CORAL).into(),
+                    SliderKind::Volume => rgb(0x5AC8FA).into(),
+                };
+                h_flex()
+                    .size_full()
+                    .px(px(7.0))
+                    .gap(px(8.0))
+                    .items_center()
+                    .child(
                         div()
-                            .w(px(58.0))
-                            .h(px(4.5))
+                            .w(px(21.0))
+                            .h(px(21.0))
                             .rounded_full()
-                            .bg(Hsla { a: 0.22, ..fg })
-                            .overflow_hidden()
+                            .bg(Hsla { a: 0.22, ..sem })
+                            .border_1()
+                            .border_color(Hsla { a: 0.42, ..sem })
+                            .flex()
+                            .items_center()
+                            .justify_center()
                             .flex_shrink_0()
-                            .child(div().h_full().w(px(58.0 * f.clamp(0.0, 1.0))).rounded_full().bg(sem)),
+                            .child(Icon::new(icon).size(px(12.0)).text_color(sem)),
                     )
-                })
-                .into_any_element()
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(fg)
+                            .flex_shrink_0()
+                            .child(title),
+                    )
+                    // Precision multi-tick slider track
+                    .child(
+                        div()
+                            .relative()
+                            .w(px(track_w))
+                            .h(px(14.0))
+                            .flex()
+                            .items_center()
+                            .flex_shrink_0()
+                            .child(
+                                div()
+                                    .relative()
+                                    .w(px(track_w))
+                                    .h(px(track_h))
+                                    .rounded_full()
+                                    .bg(Hsla { a: 0.16, ..fg })
+                                    .overflow_hidden()
+                                    // Gradient active fill bar
+                                    .child(
+                                        div()
+                                            .h_full()
+                                            .w(px(fill_w))
+                                            .rounded_full()
+                                            .bg(linear_gradient(
+                                                90.0,
+                                                linear_color_stop(sem, 0.0),
+                                                linear_color_stop(fill_end, 1.0),
+                                            )),
+                                    )
+                                    // Fine ruler ticks at 10% intervals (stronger at 25/50/75%)
+                                    .children([10u32, 20, 25, 30, 40, 50, 60, 70, 75, 80, 90].into_iter().map(move |t| {
+                                        let major = matches!(t, 25 | 50 | 75);
+                                        let x = track_w * (t as f32 / 100.0);
+                                        div()
+                                            .absolute()
+                                            .left(px(x))
+                                            .top(px(if major { 0.0 } else { 2.0 }))
+                                            .w(px(if major { 1.0 } else { 0.75 }))
+                                            .h(px(if major { track_h } else { track_h - 4.0 }))
+                                            .bg(if major { rgba(0x00000048) } else { rgba(0xFFFFFF24) })
+                                    })),
+                            )
+                            // Crisp circular thumb knob
+                            .when(pct > 0.0, |wrap| {
+                                wrap.child(
+                                    div()
+                                        .absolute()
+                                        .left(px(thumb_left))
+                                        .top(px((14.0 - thumb_d) * 0.5))
+                                        .w(px(thumb_d))
+                                        .h(px(thumb_d))
+                                        .rounded_full()
+                                        .bg(rgb(0xFFFFFF))
+                                        .border_1()
+                                        .border_color(Hsla { a: 0.55, ..sem }),
+                                )
+                            }),
+                    )
+                    // Tabular percentage readout
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(34.0))
+                            .flex()
+                            .justify_end()
+                            .text_size(px(11.0))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(sem)
+                            .child(detail),
+                    )
+                    .into_any_element()
+            } else {
+                h_flex()
+                    .size_full()
+                    .px(px(9.0))
+                    .gap(px(7.0))
+                    .items_center()
+                    .child(Icon::new(icon).size(px(13.0)).text_color(sem).flex_shrink_0())
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(5.0))
+                            .items_center()
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(11.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(fg)
+                                    .child(title),
+                            )
+                            .when(!detail.is_empty() && frac.is_none(), |h| {
+                                h.child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_size(px(10.5))
+                                        .text_color(Hsla { a: 0.68, ..fg })
+                                        .child(detail),
+                                )
+                            }),
+                    )
+                    .when_some(frac, |h, f| {
+                        h.child(
+                            div()
+                                .w(px(58.0))
+                                .h(px(4.5))
+                                .rounded_full()
+                                .bg(Hsla { a: 0.22, ..fg })
+                                .overflow_hidden()
+                                .flex_shrink_0()
+                                .child(div().h_full().w(px(58.0 * f.clamp(0.0, 1.0))).rounded_full().bg(sem)),
+                        )
+                    })
+                    .into_any_element()
+            }
         }
 
         _ => match res.primary {
@@ -921,8 +1264,24 @@ pub fn render_bar_capsule(mon: MonId, dark: bool, _accent: Hsla, cx: &App) -> An
                     .into_any_element()
             }
             IslandTab::Usage => {
-                let total = st.map_or(0, |s| s.usage.today_total);
-                let top = st.and_then(|s| s.usage.top_provider).map_or("AI", |p| p.short_label());
+                let pinned = pinned_acc_id
+                    .as_deref()
+                    .and_then(|pid| st.and_then(|s| s.usage.accounts.iter().find(|a| a.account_id == pid)));
+                let (dot_hex, label_txt, right_txt) = if let Some(acc) = pinned {
+                    let rt = if acc.today_tokens == 0
+                        && let Some(cnt) = acc.session_count
+                    {
+                        format!("{cnt} sess")
+                    } else {
+                        format_tokens(acc.today_tokens)
+                    };
+                    (provider_accent(acc.provider), acc.provider.short_label(), rt)
+                } else {
+                    let total = st.map_or(0, |s| s.usage.today_total);
+                    let top = st.and_then(|s| s.usage.top_provider).map_or("AI", |p| p.short_label());
+                    (0x10A37F, top, format_tokens(total))
+                };
+                let dot_c: Hsla = rgb(dot_hex).into();
                 h_flex()
                     .size_full()
                     .px(px(9.0))
@@ -933,16 +1292,61 @@ pub fn render_bar_capsule(mon: MonId, dark: bool, _accent: Hsla, cx: &App) -> An
                         h_flex()
                             .gap(px(5.0))
                             .items_center()
-                            .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(sem))
-                            .child(div().text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(top)),
+                            .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(dot_c))
+                            .child(div().text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(label_txt)),
                     )
                     .child(
                         div()
                             .text_size(px(11.5))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(sem)
-                            .child(format_tokens(total)),
+                            .text_color(dot_c)
+                            .child(right_txt),
                     )
+                    .into_any_element()
+            }
+            IslandTab::GitHub => {
+                let gh_txt = st
+                    .and_then(|s| s.github.as_ref())
+                    .map(|g| format!("{} commits", g.month_commits))
+                    .unwrap_or_else(|| "GitHub".into());
+                let green: Hsla = rgb(0x39D353).into();
+                h_flex()
+                    .size_full()
+                    .px(px(10.0))
+                    .gap(px(6.0))
+                    .items_center()
+                    .justify_center()
+                    .child(div().w(px(6.5)).h(px(6.5)).rounded(px(2.0)).bg(green))
+                    .child(div().text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(gh_txt))
+                    .into_any_element()
+            }
+            IslandTab::Alerts if idle_pin == IslandIdlePin::Clock => {
+                let now = rf_win::dock::clock::local_time();
+                let clock_txt = format!("{:02}:{:02}", now.hour, now.minute);
+                h_flex()
+                    .size_full()
+                    .px(px(10.0))
+                    .gap(px(6.0))
+                    .items_center()
+                    .justify_center()
+                    .child(Icon::new(L::Clock).size(px(11.5)).text_color(sem))
+                    .child(div().text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(clock_txt))
+                    .into_any_element()
+            }
+            IslandTab::Alerts if idle_pin == IslandIdlePin::Weather => {
+                let temp_txt = cx
+                    .try_global::<super::weather_state::WeatherState>()
+                    .and_then(|w| w.observation.as_ref())
+                    .map(|n| format!("{}°", n.temp_c.round() as i32))
+                    .unwrap_or_else(|| "--°".into());
+                h_flex()
+                    .size_full()
+                    .px(px(10.0))
+                    .gap(px(6.0))
+                    .items_center()
+                    .justify_center()
+                    .child(Icon::new(L::CloudSun).size(px(12.0)).text_color(rgb(AMBER)))
+                    .child(div().text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(temp_txt))
                     .into_any_element()
             }
             _ => {
@@ -1016,9 +1420,29 @@ pub fn render_bar_capsule(mon: MonId, dark: bool, _accent: Hsla, cx: &App) -> An
             toggle(mon, cx);
         })
         .on_scroll(move |ev: &ScrollEvent, _, cx| {
+            let dy = f32::from(ev.delta.pixel_delta(px(16.0)).y);
+            if let Some(kind) = active_slider {
+                let step = if dy > 0.0 { 4 } else { -4 };
+                match kind {
+                    SliderKind::Volume => {
+                        if let Some(a) = super::sysstate::audio(cx) {
+                            let cur = rf_win::sysstatus::audio::percent(a.volume) as i32;
+                            let next = (cur + step).clamp(0, 100) as u8;
+                            rf_win::sysstatus::audio::set_volume(next as f32 / 100.0);
+                        }
+                    }
+                    SliderKind::Brightness => {
+                        if let Some(cur) = rf_win::sysstatus::brightness::read_laptop_brightness_percent() {
+                            let next = (cur as i32 + step).clamp(0, 100) as u8;
+                            let _ = rf_win::sysstatus::brightness::set_laptop_brightness_percent(next);
+                        }
+                    }
+                }
+                return;
+            }
             if cx.has_global::<IslandState>() {
                 let st = cx.global_mut::<IslandState>();
-                st.active_tab = if f32::from(ev.delta.pixel_delta(px(16.0)).y) < 0.0 {
+                st.active_tab = if dy < 0.0 {
                     st.active_tab.next()
                 } else {
                     st.active_tab.prev()
@@ -1033,6 +1457,7 @@ pub fn render_bar_capsule(mon: MonId, dark: bool, _accent: Hsla, cx: &App) -> An
             IslandTab::Timer => (L::Clock, AMBER),
             IslandTab::Media => (L::Music, CORAL),
             IslandTab::Usage => (L::Sparkles, 0x10A37F),
+            IslandTab::GitHub => (L::GitCommitHorizontal, 0x39D353),
             IslandTab::Alerts => (L::Bell, SKY),
         };
         h_flex()
@@ -1082,9 +1507,19 @@ fn resize_panel_for_tab(tab: IslandTab, cx: &mut App) {
     if hwnd == 0 {
         return;
     }
-    if let Some((rect, _, _, _)) = panel_rect_for(mon, tab, cx) {
+    if let Some((rect, scale, pw, ph)) = panel_rect_for(mon, tab, cx) {
+        let (_, _, radius) = IslandForm::expanded_panel_geom_for(tab);
+        let dark = host::is_dark(cx);
+        let opts = rf_win::glass::GlassOptions {
+            dark,
+            radius_px: Some(radius * scale),
+            cut_corners: true,
+            shape: Some([0.0, 0.0, (pw * scale).round().max(1.0), (ph * scale).round().max(1.0)]),
+            shadow: None,
+        };
         host::on_message_loop(cx, move || {
             let _ = island::place(hwnd, rect);
+            rf_win::glass::set_options(hwnd, opts);
         });
     }
 }
@@ -1105,6 +1540,8 @@ pub fn open_tab(mon: MonId, tab: IslandTab, cx: &mut App) {
     cx.global_mut::<IslandState>().active_tab = tab;
     if matches!(tab, IslandTab::Usage) {
         refresh_token_usage(cx);
+    } else if matches!(tab, IslandTab::GitHub) {
+        refresh_github(false, cx);
     }
     if is_open(cx) {
         resize_panel_for_tab(tab, cx);
@@ -1133,7 +1570,7 @@ pub fn open_tab(mon: MonId, tab: IslandTab, cx: &mut App) {
     };
     let Ok(handle) = cx.open_window(opts, move |window, cx| {
         let hwnd = crate::look::window::hwnd_of(window);
-        cx.new(|cx| IslandPanelView::new(hwnd, dark, cx))
+        cx.new(|cx| IslandPanelView::new(hwnd, dark, tab, scale, pw, ph, cx))
     }) else {
         return;
     };
@@ -1155,6 +1592,7 @@ pub fn dismiss(cx: &mut App) {
 }
 
 pub fn stop(cx: &mut App) {
+    rf_win::native_osd_hide::stop();
     dismiss(cx);
 }
 
@@ -1167,8 +1605,15 @@ struct IslandPanelView {
 }
 
 impl IslandPanelView {
-    fn new(hwnd: isize, dark: bool, cx: &mut Context<Self>) -> Self {
-        let popup = (hwnd != 0).then(|| PopupGlass::start_dock_panel(hwnd, dark));
+    fn new(hwnd: isize, dark: bool, tab: IslandTab, scale: f32, pw: f32, ph: f32, cx: &mut Context<Self>) -> Self {
+        let popup = if hwnd != 0 {
+            let (_, _, radius) = IslandForm::expanded_panel_geom_for(tab);
+            grow::set_frameless(hwnd, true);
+            let shape = [0.0, 0.0, (pw * scale).round().max(1.0), (ph * scale).round().max(1.0)];
+            Some(PopupGlass::start_dock_panel_shaped(hwnd, dark, shape, radius * scale))
+        } else {
+            None
+        };
         let watch = (hwnd != 0).then(|| glass_watch::watch(cx, |this: &mut Self| this.popup.as_mut()));
         let esc_watch = Some(cx.spawn(async move |_, cx| {
             cx.background_executor().timer(Duration::from_millis(160)).await;
@@ -1231,6 +1676,7 @@ impl Render for IslandPanelView {
             IslandTab::Media => rgb(CORAL).into(),
             IslandTab::Timer => rgb(AMBER).into(),
             IslandTab::Usage => rgb(0x10A37F).into(),
+            IslandTab::GitHub => rgb(0x39D353).into(),
             IslandTab::Alerts => rgb(SKY).into(),
         };
 
@@ -1238,6 +1684,7 @@ impl Render for IslandPanelView {
             IslandTab::Media => render_media_tab(fg, muted, chip_bg, cx),
             IslandTab::Timer => render_timer_tab(fg, muted, chip_bg, cx),
             IslandTab::Usage => render_usage_tab(fg, muted, chip_bg, cx),
+            IslandTab::GitHub => render_github_tab(fg, muted, chip_bg, self.dark || pure_black, cx),
             IslandTab::Alerts => render_alerts_tab(fg, muted, chip_bg, cx),
         };
 
@@ -1286,19 +1733,21 @@ impl Render for IslandPanelView {
                                     IslandTab::Media => L::Music,
                                     IslandTab::Timer => L::Clock,
                                     IslandTab::Usage => L::Sparkles,
+                                    IslandTab::GitHub => L::GitCommitHorizontal,
                                     IslandTab::Alerts => L::Bell,
                                 };
                                 let sel_bg: Hsla = match tab {
                                     IslandTab::Media => rgb(CORAL).into(),
                                     IslandTab::Timer => rgb(AMBER).into(),
                                     IslandTab::Usage => rgb(0x10A37F).into(),
+                                    IslandTab::GitHub => rgb(0x2EA043).into(),
                                     IslandTab::Alerts => rgb(SKY).into(),
                                 };
                                 h_flex()
                                     .id(("ei-tab", tab as usize))
-                                    .px(px(10.0))
+                                    .px(px(8.5))
                                     .py(px(4.5))
-                                    .gap(px(4.5))
+                                    .gap(px(4.0))
                                     .items_center()
                                     .rounded_full()
                                     .bg(if selected { sel_bg } else { transparent_black().into() })
@@ -1314,6 +1763,8 @@ impl Render for IslandPanelView {
                                         }
                                         if matches!(tab, IslandTab::Usage) {
                                             refresh_token_usage(cx);
+                                        } else if matches!(tab, IslandTab::GitHub) {
+                                            refresh_github(false, cx);
                                         }
                                         resize_panel_for_tab(tab, cx);
                                         cx.refresh_windows();
@@ -1679,10 +2130,63 @@ fn render_timer_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, cx: &App) -> AnyElemen
         .into_any_element()
 }
 
+fn format_reset_eta(reset_unix: Option<u64>) -> Option<String> {
+    let ts = reset_unix?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+    let rem = ts.saturating_sub(now);
+    if rem == 0 {
+        return None;
+    }
+    if rem >= 86_400 {
+        Some(format!("{}d {}h", rem / 86_400, (rem % 86_400) / 3_600))
+    } else if rem >= 3_600 {
+        Some(format!("{}h {}m", rem / 3_600, (rem % 3_600) / 60))
+    } else {
+        Some(format!("{}m", (rem / 60).max(1)))
+    }
+}
+
+fn render_window_bar(label: &str, pct: f32, eta: Option<String>, fg: Hsla, muted: Hsla, emerald: Hsla) -> AnyElement {
+    let clamped = (pct / 100.0).clamp(0.0, 1.0);
+    let col: Hsla = if pct > 85.0 { rgb(CORAL).into() } else if pct > 65.0 { rgb(AMBER).into() } else { emerald };
+    v_flex()
+        .flex_1()
+        .min_w_0()
+        .gap(px(3.0))
+        .child(
+            h_flex()
+                .justify_between()
+                .items_center()
+                .child(div().text_size(px(10.0)).text_color(muted).child(label.to_string()))
+                .child(
+                    div()
+                        .text_size(px(10.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(col)
+                        .child(match eta {
+                            Some(e) => format!("{pct:.0}% · {e}"),
+                            None => format!("{pct:.0}% used"),
+                        }),
+                ),
+        )
+        .child(
+            div()
+                .w_full()
+                .h(px(4.5))
+                .rounded_full()
+                .bg(Hsla { a: 0.16, ..fg })
+                .overflow_hidden()
+                .child(div().h_full().w(relative(clamped)).rounded_full().bg(col)),
+        )
+        .into_any_element()
+}
+
 fn render_usage_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, cx: &App) -> AnyElement {
     let sum = cx.try_global::<IslandState>().map(|s| s.usage.clone()).unwrap_or_default();
     let refreshing = cx.try_global::<IslandState>().is_some_and(|s| s.usage_refreshing);
+    let pinned_acc_id = cx.try_global::<crate::settings::Settings>().and_then(|s| s.island_idle_account_id.clone());
     let emerald: Hsla = rgb(0x10A37F).into();
+    let app_word = if sum.active_app_count == 1 { "app" } else { "apps" };
 
     v_flex()
         .id("ei-usage-scroll")
@@ -1691,77 +2195,102 @@ fn render_usage_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, cx: &App) -> AnyElemen
         .overflow_y_scroll()
         .gap(px(8.0))
         .child(
-            h_flex()
+            v_flex()
                 .p(px(12.0))
+                .gap(px(8.0))
                 .rounded(px(16.0))
                 .bg(chip_bg)
-                .items_center()
-                .justify_between()
                 .child(
-                    v_flex()
-                        .gap(px(2.0))
-                        .child(div().text_size(px(11.0)).text_color(muted).child(format!("Today · {} active apps", sum.active_app_count)))
+                    h_flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            v_flex()
+                                .gap(px(2.0))
+                                .child(div().text_size(px(10.5)).text_color(muted).child(format!("Rolling usage · {} active {app_word}", sum.active_app_count)))
+                                .child(
+                                    h_flex()
+                                        .gap(px(8.0))
+                                        .items_end()
+                                        .child(div().text_lg().font_weight(FontWeight::BOLD).text_color(fg).child(format!("{} tok", format_tokens(sum.today_total))))
+                                        .child(div().pb(px(2.0)).text_size(px(10.5)).text_color(muted).child("last 24h")),
+                                ),
+                        )
                         .child(
                             h_flex()
-                                .gap(px(8.0))
-                                .items_end()
-                                .child(div().text_lg().font_weight(FontWeight::BOLD).text_color(fg).child(format!("{} tok", format_tokens(sum.today_total))))
-                                .child(div().pb(px(2.0)).text_xs().text_color(muted).child(format!("{} / 7d", format_tokens(sum.week_total)))),
+                                .gap(px(6.0))
+                                .items_center()
+                                .child(
+                                    div()
+                                        .id("ei-usage-add")
+                                        .px(px(9.0))
+                                        .py(px(4.0))
+                                        .rounded_full()
+                                        .bg(chip_bg)
+                                        .text_size(px(11.0))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(fg)
+                                        .cursor_pointer()
+                                        .active(|s| s.opacity(0.72))
+                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                            cx.stop_propagation();
+                                            let _ = token_usage::add_account_to_store(ProviderKind::ClaudeCode, "Work", Some(100_000));
+                                            refresh_token_usage(cx);
+                                        })
+                                        .child("+ Account"),
+                                )
+                                .child(
+                                    div()
+                                        .id("ei-usage-refresh")
+                                        .px(px(10.0))
+                                        .py(px(4.0))
+                                        .rounded_full()
+                                        .bg(Hsla { a: 0.18, ..emerald })
+                                        .text_size(px(11.0))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(emerald)
+                                        .cursor_pointer()
+                                        .active(|s| s.opacity(0.72))
+                                        .on_mouse_down(MouseButton::Left, |_, _, cx| refresh_token_usage(cx))
+                                        .child(if refreshing { "Syncing…" } else { "Refresh" }),
+                                ),
                         ),
                 )
+                // 5h · 24h · 7d · 30d rolling window pills
                 .child(
                     h_flex()
                         .gap(px(6.0))
-                        .items_center()
-                        .when_some(sum.codex_rate_limit_percent, |h, rl| {
-                            let rl_col: Hsla = if rl > 85.0 { rgb(CORAL).into() } else if rl > 65.0 { rgb(AMBER).into() } else { emerald };
-                            h.child(
-                                div()
-                                    .px(px(8.0))
-                                    .py(px(4.0))
-                                    .rounded_full()
-                                    .bg(Hsla { a: 0.16, ..rl_col })
-                                    .text_size(px(10.5))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rl_col)
-                                    .child(format!("{rl:.0}% limit")),
-                            )
-                        })
-                        .child(
-                            div()
-                                .id("ei-usage-add")
-                                .px(px(9.0))
+                        .children([
+                            ("5h", format_tokens(sum.window_5h_total)),
+                            ("24h", format_tokens(sum.today_total)),
+                            ("7d", format_tokens(sum.week_total)),
+                            ("30d", format_tokens(sum.month_total)),
+                        ].into_iter().map(|(win, val)| {
+                            h_flex()
+                                .flex_1()
+                                .px(px(8.0))
                                 .py(px(4.0))
-                                .rounded_full()
-                                .bg(chip_bg)
-                                .text_size(px(11.0))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(fg)
-                                .cursor_pointer()
-                                .active(|s| s.opacity(0.72))
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                    cx.stop_propagation();
-                                    let _ = token_usage::add_account_to_store(ProviderKind::ClaudeCode, "Work", Some(100_000));
-                                    refresh_token_usage(cx);
-                                })
-                                .child("+ Account"),
-                        )
-                        .child(
-                            div()
-                                .id("ei-usage-refresh")
-                                .px(px(10.0))
-                                .py(px(4.0))
-                                .rounded_full()
-                                .bg(Hsla { a: 0.18, ..emerald })
-                                .text_size(px(11.0))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(emerald)
-                                .cursor_pointer()
-                                .active(|s| s.opacity(0.72))
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| refresh_token_usage(cx))
-                                .child(if refreshing { "Syncing…" } else { "Refresh" }),
-                        ),
-                ),
+                                .rounded(px(9.0))
+                                .bg(Hsla { a: 0.08, ..fg })
+                                .items_center()
+                                .justify_between()
+                                .child(div().text_size(px(9.5)).text_color(muted).child(win))
+                                .child(div().text_size(px(10.5)).font_weight(FontWeight::SEMIBOLD).text_color(fg).child(val))
+                        })),
+                )
+                // Live provider rate-limit bars (5-hour primary & 7-day secondary windows)
+                .when(sum.codex_rate_limit_percent.is_some() || sum.codex_rate_limit_7d_percent.is_some(), |col| {
+                    col.child(
+                        h_flex()
+                            .gap(px(12.0))
+                            .when_some(sum.codex_rate_limit_percent, |h, rl| {
+                                h.child(render_window_bar("5h window", rl, format_reset_eta(sum.codex_reset_5h_unix), fg, muted, emerald))
+                            })
+                            .when_some(sum.codex_rate_limit_7d_percent, |h, rl| {
+                                h.child(render_window_bar("7d window", rl, format_reset_eta(sum.codex_reset_7d_unix), fg, muted, emerald))
+                            }),
+                    )
+                }),
         )
         .when(sum.accounts.is_empty(), |v| {
             v.child(
@@ -1771,7 +2300,7 @@ fn render_usage_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, cx: &App) -> AnyElemen
                     .bg(chip_bg)
                     .text_xs()
                     .text_color(muted)
-                    .child("Auto-detects Claude Code, Codex CLI, Gemini CLI logs and %LOCALAPPDATA%\\EasySpace\\token_usage_hook.jsonl for multi-account tracking."),
+                    .child("Auto-detects Claude Code, Codex CLI, Gemini CLI, Antigravity (~/.gemini/antigravity), and %LOCALAPPDATA%\\EasyShell\\token_usage_hook.jsonl."),
             )
         })
         .children(sum.accounts.into_iter().enumerate().map(|(i, acc)| {
@@ -1809,9 +2338,47 @@ fn render_usage_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, cx: &App) -> AnyElemen
                         )
                         .child(
                             h_flex()
-                                .gap(px(6.0))
+                                .gap(px(5.0))
                                 .items_center()
-                                .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(fg).child(format_tokens(acc.today_tokens)))
+                                .child({
+                                    let value_lbl = if acc.today_tokens == 0
+                                        && let Some(cnt) = acc.session_count
+                                    {
+                                        format!("{cnt} sessions")
+                                    } else {
+                                        format_tokens(acc.today_tokens)
+                                    };
+                                    div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(fg).child(value_lbl)
+                                })
+                                .child({
+                                    let pin_id = acc.account_id.clone();
+                                    let is_pinned = pinned_acc_id.as_deref() == Some(acc.account_id.as_str());
+                                    div()
+                                        .id(("ei-acc-pin", i))
+                                        .w(px(18.0))
+                                        .h(px(18.0))
+                                        .rounded_full()
+                                        .bg(if is_pinned { Hsla { a: 0.22, ..dot } } else { transparent_black().into() })
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .cursor_pointer()
+                                        .hover(|s| s.bg(chip_bg))
+                                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                            cx.stop_propagation();
+                                            let next_pin = if is_pinned { None } else { Some(pin_id.clone()) };
+                                            crate::settings::update(cx, |st| {
+                                                st.island_idle_account_id = next_pin.clone();
+                                                st.dock_top_pill.island_idle_pin = if next_pin.is_some() {
+                                                    IslandIdlePin::Usage
+                                                } else {
+                                                    IslandIdlePin::Auto
+                                                };
+                                            });
+                                            notify_island_surfaces(cx);
+                                        })
+                                        .child(Icon::new(L::Pin).size(px(10.0)).text_color(if is_pinned { dot } else { muted }))
+                                })
                                 .child({
                                     let rm_id = acc.account_id.clone();
                                     div()
@@ -1837,13 +2404,30 @@ fn render_usage_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, cx: &App) -> AnyElemen
                     div()
                         .text_size(px(10.5))
                         .text_color(muted)
-                        .child(format!(
-                            "In {}  ·  Out {}  ·  Cache {}",
-                            format_tokens(acc.input_tokens),
-                            format_tokens(acc.output_tokens),
-                            format_tokens(acc.cache_tokens),
-                        )),
+                        .child(if acc.today_tokens == 0 && acc.session_count.is_some() {
+                            "Local workspace detected · drop JSONL hook lines for token counts".to_string()
+                        } else {
+                            format!(
+                                "5h {}  ·  7d {}  ·  In {}  ·  Out {}",
+                                format_tokens(acc.window_5h_tokens),
+                                format_tokens(acc.week_tokens),
+                                format_tokens(acc.input_tokens),
+                                format_tokens(acc.output_tokens),
+                            )
+                        }),
                 )
+                .when(acc.rate_limit_percent.is_some() || acc.rate_limit_7d_percent.is_some(), |col| {
+                    col.child(
+                        h_flex()
+                            .gap(px(10.0))
+                            .when_some(acc.rate_limit_percent, |h, rl| {
+                                h.child(render_window_bar("5h", rl, format_reset_eta(acc.reset_5h_unix), fg, muted, dot))
+                            })
+                            .when_some(acc.rate_limit_7d_percent, |h, rl| {
+                                h.child(render_window_bar("7d", rl, format_reset_eta(acc.reset_7d_unix), fg, muted, dot))
+                            }),
+                    )
+                })
                 .when(acc.daily_budget_tokens.is_some(), |col| {
                     col.child(
                         div()
@@ -1856,6 +2440,213 @@ fn render_usage_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, cx: &App) -> AnyElemen
                     )
                 })
         }))
+        .into_any_element()
+}
+
+fn gh_level_color(level: u8, dark: bool) -> Hsla {
+    if dark {
+        match level {
+            1 => rgb(0x0E4429).into(),
+            2 => rgb(0x006D32).into(),
+            3 => rgb(0x26A641).into(),
+            4 => rgb(0x39D353).into(),
+            _ => rgba(0xFFFFFF12).into(),
+        }
+    } else {
+        match level {
+            1 => rgb(0x9BE9A8).into(),
+            2 => rgb(0x40C463).into(),
+            3 => rgb(0x30A14E).into(),
+            4 => rgb(0x216E39).into(),
+            _ => rgba(0x0F172A12).into(),
+        }
+    }
+}
+
+fn render_github_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, dark: bool, cx: &App) -> AnyElement {
+    let st = cx.try_global::<IslandState>();
+    let act = st.and_then(|s| s.github.clone());
+    let err = st.and_then(|s| s.github_error.clone());
+    let refreshing = st.is_some_and(|s| s.github_refreshing);
+    let pinned_gh = cx
+        .try_global::<crate::settings::Settings>()
+        .is_some_and(|s| s.dock_top_pill.island_idle_pin == IslandIdlePin::GitHub);
+    let green: Hsla = if dark { rgb(0x39D353).into() } else { rgb(0x216E39).into() };
+
+    let Some(gh) = act else {
+        return v_flex()
+            .flex_1()
+            .justify_center()
+            .items_center()
+            .gap(px(10.0))
+            .p(px(14.0))
+            .rounded(px(16.0))
+            .bg(chip_bg)
+            .child(Icon::new(L::GitCommitHorizontal).size(px(24.0)).text_color(green))
+            .child(
+                div()
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(fg)
+                    .child(if refreshing { "Syncing GitHub contributions…" } else { "Connect GitHub Activity" }),
+            )
+            .child(
+                div()
+                    .text_size(px(10.5))
+                    .text_color(muted)
+                    .child(err.unwrap_or_else(|| "Uses `gh auth login` automatically, or set a username in Settings.".into())),
+            )
+            .child(
+                div()
+                    .id("ei-gh-sync-empty")
+                    .px(px(12.0))
+                    .py(px(5.0))
+                    .rounded_full()
+                    .bg(Hsla { a: 0.20, ..green })
+                    .text_size(px(11.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(green)
+                    .cursor_pointer()
+                    .active(|s| s.opacity(0.72))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                        cx.stop_propagation();
+                        refresh_github(true, cx);
+                    })
+                    .child(if refreshing { "Syncing…" } else { "Sync GitHub" }),
+            )
+            .into_any_element();
+    };
+
+    // Pack chronological days into 12 columns × 7 rows for GitHub's iconic green grid.
+    let cols = 12usize;
+    let rows = 7usize;
+    let pad = (cols * rows).saturating_sub(gh.days.len());
+    let mut padded: Vec<(u8, u32)> = vec![(0, 0); pad];
+    for d in &gh.days {
+        padded.push((d.level, d.count));
+    }
+
+    v_flex()
+        .flex_1()
+        .justify_between()
+        .gap(px(10.0))
+        // Header card: username, month commits, streak badge, Pin & Refresh
+        .child(
+            h_flex()
+                .p(px(12.0))
+                .rounded(px(16.0))
+                .bg(chip_bg)
+                .items_center()
+                .justify_between()
+                .child(
+                    v_flex()
+                        .gap(px(2.0))
+                        .child(
+                            h_flex()
+                                .gap(px(6.0))
+                                .items_center()
+                                .child(div().w(px(7.0)).h(px(7.0)).rounded_full().bg(green))
+                                .child(div().text_size(px(11.0)).text_color(muted).child(format!("@{} · {}", gh.username, gh.month_label))),
+                        )
+                        .child(
+                            h_flex()
+                                .gap(px(8.0))
+                                .items_end()
+                                .child(div().text_lg().font_weight(FontWeight::BOLD).text_color(fg).child(format!("{} commits", gh.month_commits)))
+                                .child(div().pb(px(2.0)).text_size(px(10.5)).text_color(green).child(format!("{}d streak", gh.streak_days))),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .gap(px(5.0))
+                        .items_center()
+                        .child(
+                            div()
+                                .id("ei-gh-pin")
+                                .w(px(24.0))
+                                .h(px(24.0))
+                                .rounded_full()
+                                .bg(if pinned_gh { Hsla { a: 0.22, ..green } } else { chip_bg })
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .active(|s| s.opacity(0.72))
+                                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                    cx.stop_propagation();
+                                    crate::settings::update(cx, |st| {
+                                        st.dock_top_pill.island_idle_pin = if pinned_gh {
+                                            IslandIdlePin::Auto
+                                        } else {
+                                            IslandIdlePin::GitHub
+                                        };
+                                    });
+                                    notify_island_surfaces(cx);
+                                })
+                                .child(Icon::new(L::Pin).size(px(11.5)).text_color(if pinned_gh { green } else { muted })),
+                        )
+                        .child(
+                            div()
+                                .id("ei-gh-refresh")
+                                .px(px(10.0))
+                                .py(px(4.5))
+                                .rounded_full()
+                                .bg(Hsla { a: 0.18, ..green })
+                                .text_size(px(11.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(green)
+                                .cursor_pointer()
+                                .active(|s| s.opacity(0.72))
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                    cx.stop_propagation();
+                                    refresh_github(true, cx);
+                                })
+                                .child(if refreshing { "Syncing…" } else { "Refresh" }),
+                        ),
+                ),
+        )
+        // Green 12×7 contribution heatmap box
+        .child(
+            v_flex()
+                .p(px(12.0))
+                .gap(px(8.0))
+                .rounded(px(16.0))
+                .bg(chip_bg)
+                .child(
+                    h_flex()
+                        .w_full()
+                        .justify_between()
+                        .children((0..cols).map(|c| {
+                            v_flex()
+                                .gap(px(4.0))
+                                .children((0..rows).map(|r| {
+                                    let idx = c * rows + r;
+                                    let (lvl, _) = padded.get(idx).copied().unwrap_or((0, 0));
+                                    div()
+                                        .w(px(26.0))
+                                        .h(px(13.0))
+                                        .rounded(px(3.5))
+                                        .bg(gh_level_color(lvl, dark))
+                                }))
+                        })),
+                )
+                .child(
+                    h_flex()
+                        .justify_between()
+                        .items_center()
+                        .child(div().text_size(px(10.5)).text_color(muted).child(format!("Last 12 weeks · {} total this year", gh.total_year_commits)))
+                        .child(
+                            h_flex()
+                                .gap(px(3.0))
+                                .items_center()
+                                .child(div().text_size(px(9.5)).text_color(muted).child("Less"))
+                                .children([0u8, 1, 2, 3, 4].into_iter().map(|lvl| {
+                                    div().w(px(8.0)).h(px(8.0)).rounded(px(2.0)).bg(gh_level_color(lvl, dark))
+                                }))
+                                .child(div().text_size(px(9.5)).text_color(muted).child("More")),
+                        ),
+                ),
+        )
         .into_any_element()
 }
 

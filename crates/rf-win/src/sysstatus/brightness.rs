@@ -302,6 +302,24 @@ impl Drop for Lcd {
     }
 }
 
+/// Fast single-call reader for a laptop internal display's backlight percentage via `\\.\LCD`.
+/// Returns `None` immediately on desktops or displays without a kernel LCD backlight device
+/// (never touches slow DDC/CI).
+pub fn read_laptop_brightness_percent() -> Option<u8> {
+    let snap = Lcd::open()?.read()?;
+    snap.available.then_some(snap.value.min(100) as u8)
+}
+
+/// Fast single-call writer for a laptop internal display's backlight percentage via `\\.\LCD`.
+/// Returns `true` if the kernel LCD device accepted the write.
+pub fn set_laptop_brightness_percent(percent: u8) -> bool {
+    let Some(lcd) = Lcd::open() else {
+        return false;
+    };
+    lcd.write(u32::from(percent.min(100)));
+    true
+}
+
 /// Reads every display's brightness on a thread of its own and tells `callback` once (one snapshot per display, `available: false`
 /// for one that does not answer), then keeps the displays for [`Screens::set`].
 pub fn open_all(callback: impl Fn(&[BrightnessSnapshot]) + Send + 'static) -> Screens {

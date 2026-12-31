@@ -573,7 +573,17 @@ pub(super) fn rows() -> Vec<Row> {
             ],
             |st, v| st.dock_top_pill.island_style = v,
         ))),
-        row(C::BarAndDock, "sa-island-osd", L::Volume2, "System OSD in EasyIsland", "Volume, Brightness, Caps/Num/Scroll Lock, and Charger alerts", Switch(|s| s.dock_top_pill.island_system_osds, |st, v| st.dock_top_pill.island_system_osds = v)),
+        row(C::BarAndDock, "sa-island-idle-pin", L::Pin, "Relaxed pill shows", "Choose what stays pinned when EasyIsland is idle (media, timers & alerts always override)", Control(|c, _| dropdown(
+            "sa-island-idle-pin",
+            c.p,
+            c.s.dock_top_pill.island_idle_pin,
+            rf_win::island_model::IslandIdlePin::ALL
+                .into_iter()
+                .map(|p| (p, p.label().into()))
+                .collect(),
+            |st, v| st.dock_top_pill.island_idle_pin = v,
+        ))),
+        row(C::BarAndDock, "sa-island-osd", L::Volume2, "System OSD in EasyIsland", "Volume, Brightness, Caps/Num/Scroll Lock, and Charger alerts (hides native Windows slider)", Switch(|s| s.dock_top_pill.island_system_osds, |st, v| st.dock_top_pill.island_system_osds = v)),
         row(C::BarAndDock, "sa-island-notif", L::Bell, "App notifications in EasyIsland", "4s transient banner for incoming toasts (respects Do Not Disturb)", Switch(|s| s.dock_top_pill.island_notifications, |st, v| st.dock_top_pill.island_notifications = v)),
         row(C::BarAndDock, "sa-island-usage", L::Sparkles, "AI token usage tracker", "Track multi-app and multi-account token usage locally", Switch(|s| s.dock_top_pill.island_token_usage, |st, v| st.dock_top_pill.island_token_usage = v)),
         row(C::BarAndDock, "sa-island-timers", L::Clock, "Timers & stopwatch", "Unified Pomodoro focus timer, quick countdowns, and stopwatch", Switch(|s| s.dock_top_pill.island_timers, |st, v| st.dock_top_pill.island_timers = v)),

@@ -30,17 +30,19 @@ pub enum IslandTab {
     Media,
     Timer,
     Usage,
+    GitHub,
     Alerts,
 }
 
 impl IslandTab {
-    pub const ALL: [Self; 4] = [Self::Media, Self::Timer, Self::Usage, Self::Alerts];
+    pub const ALL: [Self; 5] = [Self::Media, Self::Timer, Self::Usage, Self::GitHub, Self::Alerts];
 
     pub const fn label(self) -> &'static str {
         match self {
             Self::Media => "Media",
             Self::Timer => "Timer",
             Self::Usage => "Usage",
+            Self::GitHub => "GitHub",
             Self::Alerts => "Alerts",
         }
     }
@@ -49,7 +51,8 @@ impl IslandTab {
         match self {
             Self::Media => Self::Timer,
             Self::Timer => Self::Usage,
-            Self::Usage => Self::Alerts,
+            Self::Usage => Self::GitHub,
+            Self::GitHub => Self::Alerts,
             Self::Alerts => Self::Media,
         }
     }
@@ -59,7 +62,8 @@ impl IslandTab {
             Self::Media => Self::Alerts,
             Self::Timer => Self::Media,
             Self::Usage => Self::Timer,
-            Self::Alerts => Self::Usage,
+            Self::GitHub => Self::Usage,
+            Self::Alerts => Self::GitHub,
         }
     }
 }
@@ -73,6 +77,55 @@ pub enum IslandStyle {
     Adaptive,
     /// Crisp pure-black iOS Dynamic Island capsule regardless of EasyShell's theme.
     ClassicBlack,
+}
+
+/// Controls what EasyIsland shows when relaxed (no active media, timer, or alert).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IslandIdlePin {
+    /// Automatically shows AI token usage if available, otherwise the minimal dot capsule.
+    #[default]
+    Auto,
+    /// Always shows the clean minimal Dynamic Island dot capsule when idle.
+    Minimal,
+    /// Pins the live clock time in the relaxed pill.
+    Clock,
+    /// Pins the current weather temperature & icon in the relaxed pill.
+    Weather,
+    /// Pins AI token usage (or the user's chosen pinned account) in the relaxed pill.
+    Usage,
+    /// Pins GitHub month commits & green dot in the relaxed pill.
+    GitHub,
+    /// Pins the media widget even when paused.
+    Media,
+    /// Pins the timer widget.
+    Timer,
+}
+
+impl IslandIdlePin {
+    pub const ALL: [Self; 8] = [
+        Self::Auto,
+        Self::Minimal,
+        Self::Clock,
+        Self::Weather,
+        Self::Usage,
+        Self::GitHub,
+        Self::Media,
+        Self::Timer,
+    ];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto",
+            Self::Minimal => "Minimal dot",
+            Self::Clock => "Clock",
+            Self::Weather => "Weather",
+            Self::Usage => "AI usage",
+            Self::GitHub => "GitHub",
+            Self::Media => "Media",
+            Self::Timer => "Timer",
+        }
+    }
 }
 
 /// Priority ordering when multiple events compete for EasyIsland.
@@ -115,10 +168,11 @@ impl IslandForm {
     /// so Media & Timer feel tight and horizontal like Apple's Dynamic Island.
     pub const fn expanded_panel_geom_for(tab: IslandTab) -> (f32, f32, f32) {
         match tab {
-            IslandTab::Media => (408.0, 214.0, 30.0),
-            IslandTab::Timer => (408.0, 186.0, 30.0),
-            IslandTab::Usage => (408.0, 308.0, 28.0),
-            IslandTab::Alerts => (408.0, 294.0, 28.0),
+            IslandTab::Media => (446.0, 214.0, 30.0),
+            IslandTab::Timer => (446.0, 186.0, 30.0),
+            IslandTab::Usage => (446.0, 336.0, 28.0),
+            IslandTab::GitHub => (446.0, 290.0, 28.0),
+            IslandTab::Alerts => (446.0, 294.0, 28.0),
         }
     }
 
@@ -191,6 +245,11 @@ pub struct IslandResolution {
 
 /// Pure resolver deciding which form factor and live activity(ies) EasyIsland displays.
 pub fn resolve_presentation(sig: &IslandSignals) -> IslandResolution {
+    resolve_presentation_with_pin(sig, IslandIdlePin::Auto)
+}
+
+/// Pure resolver honoring the user's relaxed (`Idle`) pin preference.
+pub fn resolve_presentation_with_pin(sig: &IslandSignals, pin: IslandIdlePin) -> IslandResolution {
     let notif_allowed = sig.transient_is_notification && (!sig.dnd_on || sig.transient_is_critical);
 
     if sig.expanded {
@@ -273,13 +332,57 @@ pub fn resolve_presentation(sig: &IslandSignals) -> IslandResolution {
         };
     }
 
-    if sig.has_token_usage {
+    if sig.has_token_usage && pin == IslandIdlePin::Auto {
         return IslandResolution {
             form: IslandForm::Compact,
             primary: IslandTab::Usage,
             secondary: None,
             priority: IslandPriority::Usage,
         };
+    }
+
+    match pin {
+        IslandIdlePin::Usage => {
+            return IslandResolution {
+                form: IslandForm::Compact,
+                primary: IslandTab::Usage,
+                secondary: None,
+                priority: IslandPriority::Usage,
+            };
+        }
+        IslandIdlePin::GitHub => {
+            return IslandResolution {
+                form: IslandForm::Compact,
+                primary: IslandTab::GitHub,
+                secondary: None,
+                priority: IslandPriority::Usage,
+            };
+        }
+        IslandIdlePin::Media if sig.has_media => {
+            return IslandResolution {
+                form: IslandForm::Compact,
+                primary: IslandTab::Media,
+                secondary: None,
+                priority: IslandPriority::Media,
+            };
+        }
+        IslandIdlePin::Timer => {
+            return IslandResolution {
+                form: IslandForm::Compact,
+                primary: IslandTab::Timer,
+                secondary: None,
+                priority: IslandPriority::Timer,
+            };
+        }
+        IslandIdlePin::Clock | IslandIdlePin::Weather => {
+            return IslandResolution {
+                form: IslandForm::Compact,
+                primary: IslandTab::Alerts,
+                secondary: None,
+                priority: IslandPriority::Idle,
+            };
+        }
+        _ => {}
     }
 
     IslandResolution {
@@ -367,5 +470,16 @@ mod tests {
         assert_eq!(waveform_bars(1.0, false), [0.22; 5]);
         assert!(waveform_bars(1.0, true).iter().all(|&h| (0.24..=1.0).contains(&h)));
         assert!(IslandForm::expanded_panel_geom_for(IslandTab::Timer).1 < IslandForm::expanded_panel_geom_for(IslandTab::Usage).1);
+    }
+
+    #[test]
+    fn idle_pin_controls_relaxed_capsule_without_blocking_alerts() {
+        let usage_only = IslandSignals { has_token_usage: true, ..Default::default() };
+        assert_eq!(resolve_presentation_with_pin(&usage_only, IslandIdlePin::Auto).primary, IslandTab::Usage);
+        assert_eq!(resolve_presentation_with_pin(&usage_only, IslandIdlePin::Minimal).form, IslandForm::Idle);
+        assert_eq!(resolve_presentation_with_pin(&usage_only, IslandIdlePin::Clock).form, IslandForm::Compact);
+
+        let osd_over_minimal = IslandSignals { transient_is_osd: true, ..usage_only };
+        assert_eq!(resolve_presentation_with_pin(&osd_over_minimal, IslandIdlePin::Minimal).form, IslandForm::Transient);
     }
 }

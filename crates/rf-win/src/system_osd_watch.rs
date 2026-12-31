@@ -16,13 +16,14 @@ pub enum SystemOsdEvent {
     Charger(bool),
 }
 
-/// Pure edge-detector for lock keys, volume, and charger state.
+/// Pure edge-detector for lock keys, volume, brightness, and charger state.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HardwareOsdState {
     caps: Option<bool>,
     num: Option<bool>,
     scroll: Option<bool>,
     volume: Option<(u8, bool)>,
+    brightness: Option<u8>,
     charger: Option<bool>,
 }
 
@@ -57,6 +58,16 @@ impl HardwareOsdState {
         let prev = self.volume.replace((percent, muted));
         match prev {
             Some(p) if p != (percent, muted) => Some(SystemOsdEvent::Volume(percent, muted)),
+            _ => None,
+        }
+    }
+
+    /// Returns `Some(Brightness)` only when the clamped percentage changes after seeding.
+    pub fn observe_brightness(&mut self, percent: u8) -> Option<SystemOsdEvent> {
+        let pct = percent.min(100);
+        let prev = self.brightness.replace(pct);
+        match prev {
+            Some(p) if p != pct => Some(SystemOsdEvent::Brightness(pct)),
             _ => None,
         }
     }
@@ -120,6 +131,11 @@ mod tests {
         assert_eq!(st.observe_volume(40, false), None);
         assert_eq!(st.observe_volume(46, false), Some(SystemOsdEvent::Volume(46, false)));
         assert_eq!(st.observe_volume(46, true), Some(SystemOsdEvent::Volume(46, true)));
+
+        assert_eq!(st.observe_brightness(50), None);
+        assert_eq!(st.observe_brightness(50), None);
+        assert_eq!(st.observe_brightness(60), Some(SystemOsdEvent::Brightness(60)));
+        assert_eq!(st.observe_brightness(120), Some(SystemOsdEvent::Brightness(100)));
 
         assert_eq!(st.observe_charger(true), None);
         assert_eq!(st.observe_charger(false), Some(SystemOsdEvent::Charger(false)));
