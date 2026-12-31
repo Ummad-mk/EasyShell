@@ -841,4 +841,96 @@ mod tests {
         assert_eq!(rl, Some(37.0));
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn parses_external_balance_schemas_and_burn_rate_pacing() {
+        let deepseek = r#"{"is_available":true,"balance_infos":[{"currency":"USD","total_balance":"18.40"}]}"#;
+        assert_eq!(parse_external_balance_json(deepseek), Some(ExternalBalance { balance: 18.40, currency: "USD".into(), label: "DeepSeek".into() }));
+
+        let openrouter = r#"{"data":{"total_credits":50.0,"total_usage":12.25}}"#;
+        let orb = parse_external_balance_json(openrouter).unwrap();
+        assert!((orb.balance - 37.75).abs() < 1e-4 && orb.currency == "USD" && orb.label == "OpenRouter");
+
+        let agy = r#"{"plan":"Pro","used_percent":62.5,"window_minutes":300}"#;
+        let lim = parse_external_limit_percent(agy).unwrap();
+        assert!((lim.0 - 62.5).abs() < 1e-4 && lim.1 == 300);
+
+        // Burn-rate pacing: 60% used halfway (50%) through the window -> warning (projected 120%).
+        let p = pace_status(60.0, 0.50);
+        assert!(p.over_budget && (p.projected_pct - 120.0).abs() < 0.1);
+        let ok = pace_status(25.0, 0.50);
+        assert!(!ok.over_budget && (ok.projected_pct - 50.0).abs() < 0.1);
+    }
+}
+
+/// Balance read from an external JSON payload (DeepSeek / OpenRouter / generic `{balance, currency}`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExternalBalance {
+    pub balance: f64,
+    pub currency: String,
+    pub label: String,
+}
+
+/// Parses DeepSeek balance API, OpenRouter credits API, or generic `{"balance": ..., "currency": ...}` JSON.
+pub fn parse_external_balance_json(json: &str) -> Option<ExternalBalance> {
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    // DeepSeek: {"balance_infos":[{"currency":"USD","total_balance":"18.40"}]}
+    if let Some(arr) = v.get("balance_infos").and_then(|x| x.as_array()) {
+        let first = arr.first()?;
+        let cur = first.get("currency").and_then(|x| x.as_str()).unwrap_or("USD").to_string();
+        let bal = first
+            .get("total_balance")
+            .and_then(|x| x.as_str().and_then(|s| s.parse::<f64>().ok()).or_else(|| x.as_f64()))?;
+        return Some(ExternalBalance { balance: bal, currency: cur, label: "DeepSeek".into() });
+    }
+    // OpenRouter: {"data":{"total_credits":50.0,"total_usage":12.25}}
+    if let Some(d) = v.get("data").and_then(|x| x.as_object()) {
+        if let (Some(total), Some(used)) = (
+            d.get("total_credits").and_then(|x| x.as_f64()),
+            d.get("total_usage").and_then(|x| x.as_f64()),
+        ) {
+            return Some(ExternalBalance { balance: (total - used).max(0.0), currency: "USD".into(), label: "OpenRouter".into() });
+        }
+    }
+    // Generic: {"balance": 12.40, "currency": "USD", "name": "..."}
+    let bal = v.get("balance").and_then(|x| x.as_f64())?;
+    let cur = v.get("currency").and_then(|x| x.as_str()).unwrap_or("USD").to_string();
+    let label = v.get("name").and_then(|x| x.as_str()).unwrap_or("API").to_string();
+    Some(ExternalBalance { balance: bal, currency: cur, label })
+}
+
+/// Parses `used_percent` + `window_minutes` from generic/Antigravity limit JSON (`agy usage --json`).
+pub fn parse_external_limit_percent(json: &str) -> Option<(f32, u32)> {
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    if let (Some(pct), win) = (
+        v.get("used_percent").and_then(|x| x.as_f64()),
+        v.get("window_minutes").and_then(|x| x.as_u64()).unwrap_or(300) as u32,
+    ) {
+        return Some((pct.clamp(0.0, 100.0) as f32, win));
+    }
+    if let Some(first) = v.get("windows").and_then(|x| x.as_array()).and_then(|a| a.first()) {
+        let used = first.get("used").and_then(|x| x.as_f64())?;
+        let of = first.get("of").and_then(|x| x.as_f64());
+        let pct = match of {
+            Some(cap) if cap > 0.0 => (used / cap) * 100.0,
+            _ => used,
+        };
+        let win = first.get("minutes").and_then(|x| x.as_u64()).unwrap_or(300) as u32;
+        return Some((pct.clamp(0.0, 100.0) as f32, win));
+    }
+    None
+}
+
+/// Burn-rate pacing projection for a rolling usage window.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PaceStatus {
+    pub projected_pct: f32,
+    pub over_budget: bool,
+}
+
+/// Estimates end-of-window usage percentage given `used_pct` (`0..=100`) and elapsed fraction (`0..=1`).
+pub fn pace_status(used_pct: f32, elapsed_fraction: f32) -> PaceStatus {
+    let frac = elapsed_fraction.clamp(0.05, 1.0);
+    let projected = (used_pct.max(0.0) / frac).min(999.0);
+    PaceStatus { projected_pct: projected, over_budget: projected > 100.0 }
 }

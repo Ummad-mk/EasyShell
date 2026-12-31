@@ -182,14 +182,26 @@ pub fn run_dock() {
         let first_run = settings::path().is_some_and(|p| !p.exists());
 
         cx.set_global({
+            let try_mode = std::env::args().any(|a| a == "--try");
             let mut s = settings::Settings::load();
-            // A dock that runs has the switch on, and the file must say so: the Hub reads the file, and a Hub that read "off" told
-            // the dock to stop with the next change of anything. (Saved before `hold_on_as_shell`, whose changes are not for the file.)
-            if !s.dock_enabled {
-                s.dock_enabled = true;
-                s.save();
+            if try_mode {
+                // Safe side-by-side preview mode: leave the Windows taskbar and global hotkeys untouched.
+                log::info!("EasyShell started in --try safe preview mode");
+                s.shell_hide_taskbar = false;
+                s.dock_own_start = false;
+                s.dock_own_control_centre = false;
+                s.dock_own_calendar = false;
+                s.dock_own_notifications = false;
+                s.easy_clip_policy.win_v_replace = false;
+            } else {
+                // A dock that runs has the switch on, and the file must say so: the Hub reads the file, and a Hub that read "off" told
+                // the dock to stop with the next change of anything. (Saved before `hold_on_as_shell`, whose changes are not for the file.)
+                if !s.dock_enabled {
+                    s.dock_enabled = true;
+                    s.save();
+                }
+                dock::parts::hold_on_as_shell(&mut s);
             }
-            dock::parts::hold_on_as_shell(&mut s);
             s
         });
 
