@@ -1,7 +1,7 @@
 #define MyAppName "EasySpace"
 #define MyAppVersion "1.6.2"
 #define MyAppPublisher "EasySpace"
-#define MyAppURL "https://github.com/Ummad-mk/EasyShell"
+#define MyAppURL "https://github.com/Ummad-mk/EasySpace"
 #define MyAppExeName "EasySpace.exe"
 #define MyHubExeName "EasySpaceHub.exe"
 #define MyGuardExeName "easyshell-shellguard.exe"

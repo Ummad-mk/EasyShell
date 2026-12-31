@@ -5,12 +5,12 @@
 
   <p>A customizable Windows desktop shell with an app launcher, system monitors, and everyday tools.</p>
 
-  <a href="https://github.com/Ummad-mk/EasyShell/releases/latest"><img alt="Latest stable release" src="https://img.shields.io/github/v/release/Ummad-mk/EasyShell?label=stable&color=2563eb" /></a>
+  <a href="https://github.com/Ummad-mk/EasySpace/releases/latest"><img alt="Latest stable release" src="https://img.shields.io/github/v/release/Ummad-mk/EasySpace?label=stable&color=2563eb" /></a>
   <img alt="Windows 10 and 11 on x64" src="https://img.shields.io/badge/Windows%2010%20%2F%2011-x64-2563eb" />
   <img alt="Rust 2024" src="https://img.shields.io/badge/Rust-2024-b45309" />
 
   <p>
-    <a href="https://github.com/Ummad-mk/EasyShell/releases/latest"><strong>Download for Windows</strong></a>
+    <a href="https://github.com/Ummad-mk/EasySpace/releases/latest"><strong>Download for Windows</strong></a>
     · <a href="#feature-guide">Feature guide</a>
     · <a href="#troubleshooting">Troubleshooting</a>
     · <a href="#build-from-source">Build from source</a>
@@ -23,7 +23,7 @@ EasySpace runs alongside Windows Explorer. Use **EasyBar** for an always-availab
 
 ## Quick start
 
-1. Download the Windows x64 ZIP from the [latest stable release](https://github.com/Ummad-mk/EasyShell/releases/latest).
+1. Download the Windows x64 ZIP from the [latest stable release](https://github.com/Ummad-mk/EasySpace/releases/latest).
 2. Extract the whole ZIP to a folder you can keep. The three executables work together from that folder.
 3. Run **`EasySpace.exe`**. Open **`EasySpaceHub.exe`** to choose a layout, theme, or preset and customize the items that appear on the bar.
 
@@ -193,6 +193,6 @@ cargo test -p rf-win --lib --locked dock::system
 
 ## Releases and license
 
-See the [release history](https://github.com/Ummad-mk/EasyShell/releases), the [v1.2.0 feature notes](docs/audit-2026-12-26/RELEASE-1.2.0.md), or the [project issue tracker](https://github.com/Ummad-mk/EasyShell/issues).
+See the [release history](https://github.com/Ummad-mk/EasySpace/releases), the [v1.2.0 feature notes](docs/audit-2026-12-26/RELEASE-1.2.0.md), or the [project issue tracker](https://github.com/Ummad-mk/EasyShell/issues).
 
 The Rust workspace declares the MIT license in [`Cargo.toml`](Cargo.toml). Vendored components retain their own license notices.

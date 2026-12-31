@@ -957,8 +957,8 @@ pub(crate) enum Update {
     Failed,
 }
 
-const RELEASES_API: &str = "https://api.github.com/repos/Ummad-mk/EasyShell/releases?per_page=1";
-const RELEASES_PAGE: &str = "https://github.com/Ummad-mk/EasyShell/releases";
+const RELEASES_API: &str = "https://api.github.com/repos/Ummad-mk/EasySpace/releases?per_page=1";
+const RELEASES_PAGE: &str = "https://github.com/Ummad-mk/EasySpace/releases";
 
 /// "v1.0.11-beta" against "1.0.10-beta": by the numbers, one after another.
 fn is_newer(tag: &str, current: &str) -> bool {
