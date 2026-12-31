@@ -213,21 +213,21 @@ mod tests {
 
     #[test]
     fn on_the_users_screen_at_100_percent_the_header_the_content_and_the_row_stand_so() {
-        // the left glass (12, 1340, 342, 1388); the panel, 65 px shorter than 468, 8 px above it; the grown glass (12, 929, 654, 1388)
+        // the left glass (12, 1340, 342, 1388); the panel, 65 px shorter than 560, 8 px above it; the grown glass (12, 837, 772, 1388)
         let (island, panel_rect, grown, unit) = setup(1.0, 1.0, 330.0);
         assert_eq!(island, Rect::new(12, 1340, 342, 1388));
-        assert_eq!(grown, Rect::new(12, 929, 654, 1388));
-        assert_eq!(panel_rect, Rect::new(12, 929, 654, 1332));
+        assert_eq!(grown, Rect::new(12, 837, 772, 1388));
+        assert_eq!(panel_rect, Rect::new(12, 837, 772, 1332));
         let l = layout(island, panel_rect, grown, unit, 1.0, 0.0);
-        assert_eq!(l.head.width, 642.0);
+        assert_eq!(l.head.width, 760.0);
         assert_eq!((l.head.height, l.head.line_y, l.head.centre), (60.0, 59.0, 29.5));
-        // the content: 24 under the header, down to the panel's bottom edge (403 high in the window)
-        assert_eq!(l.content, [0.0, 84.0, 642.0, 403.0 - 84.0]);
-        // the island's row: 8 px of glass under the content, then the row; it ends at the window's bottom edge (459 high)
-        assert_eq!((l.row_top, l.row_height), (411.0, 48.0));
-        assert_eq!(l.row_top + l.row_height, 459.0);
+        // the content: 24 under the header, down to the panel's bottom edge (495 high in the window)
+        assert_eq!(l.content, [0.0, 84.0, 760.0, 495.0 - 84.0]);
+        // the island's row: 8 px of glass under the content, then the row; it ends at the window's bottom edge (551 high)
+        assert_eq!((l.row_top, l.row_height), (503.0, 48.0));
+        assert_eq!(l.row_top + l.row_height, 551.0);
         // the field: padding 8 + logo 32 + gap 8 from the island's left edge, 32 high, centred in the 48 px row
-        assert_eq!(l.field, [48.0, 411.0 + 8.0, 220.0, 32.0]);
+        assert_eq!(l.field, [48.0, 503.0 + 8.0, 220.0, 32.0]);
         assert_eq!(l.field_k, 1.0);
         assert_eq!(l.head.power_menu_top(), 29.5 + 18.0 + 6.0);
     }

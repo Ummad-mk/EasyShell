@@ -4555,7 +4555,7 @@ mod tests {
         assert_eq!(g.placement(Kind::Left).window, Rect::new(8, 976, 346, 1032), "the window is 4 px larger on every side");
         let (start, cc) = panels(&g, work);
         // 8 px above the glass's top edge (980), lined up with its left edge (12)
-        assert_eq!(start, Rect::new(12, 504, 654, 972));
+        assert_eq!(start, Rect::new(12, 412, 772, 972));
         assert_eq!(start.bottom, g.glass(Kind::Left).top - 8);
         // 8 px above the right glass (top 980), its right edge (1908)
         assert_eq!(g.glass(Kind::Right), Rect::new(1628, 980, 1908, 1028));
@@ -4573,8 +4573,8 @@ mod tests {
         assert_eq!(g.glass(Kind::Left), Rect::new(18, 1470, 513, 1542));
         assert_eq!(g.placement(Kind::Left).window, Rect::new(12, 1464, 519, 1548), "the window is 6 px (4 logical) larger on every side");
         let (start, cc) = panels(&g, work);
-        // 12 px (8 logical) above the glass, 963 x 702 (642 x 468 logical)
-        assert_eq!(start, Rect::new(18, 756, 981, 1458));
+        // 12 px (8 logical) above the glass, 1140 x 840 (760 x 560 logical)
+        assert_eq!(start, Rect::new(18, 618, 1158, 1458));
         assert_eq!(start.bottom, g.glass(Kind::Left).top - 12);
         assert_eq!(g.glass(Kind::Right), Rect::new(2442, 1470, 2862, 1542));
         assert_eq!(cc, Rect::new(2322, 858, 2862, 1458));
@@ -4594,7 +4594,7 @@ mod tests {
         assert_eq!(g.placement(Kind::Left).window, Rect::new(8, 1336, 346, 1392));
         let (start, cc) = panels(&g, work);
         // 8 px above the glass's top (1340), lined up with its left edge (12)
-        assert_eq!(start, Rect::new(12, 864, 654, 1332));
+        assert_eq!(start, Rect::new(12, 772, 772, 1332));
         assert_eq!(g.glass(Kind::Right), Rect::new(2268, 1340, 2548, 1388));
         assert_eq!(cc, Rect::new(2188, 932, 2548, 1332), "lined up with the right glass's right edge");
 
@@ -4602,7 +4602,7 @@ mod tests {
         assert_eq!(g.glass(Kind::Left), Rect::new(12, 1388, 342, 1436));
         assert_eq!(g.placement(Kind::Left).window, Rect::new(8, 1384, 346, 1440));
         let (start, cc) = panels(&g, monitor);
-        assert_eq!(start, Rect::new(12, 912, 654, 1380));
+        assert_eq!(start, Rect::new(12, 820, 772, 1380));
         assert_eq!(cc, Rect::new(2188, 980, 2548, 1380));
     }
 

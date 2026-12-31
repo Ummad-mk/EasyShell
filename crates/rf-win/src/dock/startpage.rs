@@ -16,10 +16,10 @@ use super::startlist::Move;
 
 // ---------------------------------------------------------------- measures (logical px)
 
-/// The panel's width.
-pub const PANEL_W: f32 = 642.0;
-/// The panel's height when the screen has the room for it (0.65x compact macOS Spotlight height).
-pub const PANEL_MAX_H: f32 = 468.0;
+/// The panel's width (roomy macOS Spotlight / Launchpad proportion).
+pub const PANEL_W: f32 = 760.0;
+/// The panel's height when the screen has the room for it (shows 3 full crisp icon rows).
+pub const PANEL_MAX_H: f32 = 560.0;
 /// Space left and right of everything.
 pub const SIDE_PAD: f32 = 28.0;
 /// Space above the search field.
@@ -393,7 +393,7 @@ mod tests {
     #[test]
     fn the_compact_panel_fits_a_row_of_pins_and_recommendations() {
         let layout = home_layout(PANEL_MAX_H, 13, 6);
-        assert_eq!((layout.rows, layout.per_page, layout.pages, layout.rec_rows), (1, 6, 3, 1));
+        assert_eq!((layout.rows, layout.per_page, layout.pages, layout.rec_rows), (2, 12, 2, 2));
         assert!(layout.height() <= PANEL_MAX_H);
 
         let spacious = home_layout(720.0, 13, 6);
@@ -404,16 +404,17 @@ mod tests {
     #[test]
     fn more_pins_than_a_page_holds_make_pages() {
         assert_eq!(home_layout(PANEL_MAX_H, 6, 6).pages, 1);
-        assert_eq!(home_layout(PANEL_MAX_H, 7, 6).pages, 2);
-        assert_eq!(home_layout(PANEL_MAX_H, 12, 6).pages, 2);
-        assert_eq!(home_layout(PANEL_MAX_H, 13, 6).pages, 3);
+        assert_eq!(home_layout(PANEL_MAX_H, 12, 6).pages, 1);
+        assert_eq!(home_layout(PANEL_MAX_H, 13, 6).pages, 2);
+        assert_eq!(home_layout(PANEL_MAX_H, 24, 6).pages, 2);
+        assert_eq!(home_layout(PANEL_MAX_H, 25, 6).pages, 3);
         assert_eq!(home_layout(PANEL_MAX_H, 0, 6).pages, 1);
     }
 
     #[test]
     fn with_nothing_recommended_the_grid_takes_the_room() {
         let layout = home_layout(PANEL_MAX_H, 31, 0);
-        assert_eq!((layout.rows, layout.per_page, layout.pages, layout.rec_rows), (3, 18, 2, 0));
+        assert_eq!((layout.rows, layout.per_page, layout.pages, layout.rec_rows), (4, 24, 2, 0));
         assert!(layout.height() <= PANEL_MAX_H);
         assert_eq!(home_layout(720.0, 31, 0).rows, 5);
     }
