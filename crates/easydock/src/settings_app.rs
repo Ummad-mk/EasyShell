@@ -997,6 +997,7 @@ pub struct SettingsAppView {
     active_preset: Option<HubPreset>,
     city_input: Entity<InputState>,
     calendar_input: Entity<InputState>,
+    github_input: Entity<InputState>,
     /// `None` until it has been asked.
     dock_running: Option<bool>,
     last_wake: Option<String>,
@@ -1027,16 +1028,34 @@ impl SettingsAppView {
         })
         .detach();
         let st = cx.global::<Settings>();
-        let (city, calendar) = (st.dock_weather_city.clone(), st.dock_calendar_url.clone());
+        let (city, calendar, gh_user) = (
+            st.dock_weather_city.clone(),
+            st.dock_calendar_url.clone(),
+            st.island_github_username.clone().unwrap_or_default(),
+        );
         let city_input = cx.new(|cx| InputState::new(window, cx).default_value(city).placeholder(t!("Şehir adı")));
         let calendar_input = cx.new(|cx| InputState::new(window, cx).default_value(calendar).placeholder("https://…/basic.ics"));
+        let github_input = cx.new(|cx| InputState::new(window, cx).default_value(gh_user).placeholder("GitHub username (e.g. octocat)"));
         // Enter or leaving the box keeps what was typed
         let mut subs = vec![sub];
-        for (input, set) in [(&city_input, (|st: &mut Settings, v: String| st.dock_weather_city = v) as fn(&mut Settings, String)), (&calendar_input, |st, v| st.dock_calendar_url = v)] {
+        for (idx, (input, set)) in [
+            (&city_input, (|st: &mut Settings, v: String| st.dock_weather_city = v) as fn(&mut Settings, String)),
+            (&calendar_input, |st, v| st.dock_calendar_url = v),
+            (&github_input, |st, v| {
+                let t = v.trim().trim_start_matches('@').to_string();
+                st.island_github_username = if t.is_empty() { None } else { Some(t) };
+            }),
+        ]
+        .into_iter()
+        .enumerate()
+        {
             subs.push(cx.subscribe(input, move |_, state, ev: &InputEvent, cx| {
                 if matches!(ev, InputEvent::PressEnter { .. } | InputEvent::Blur) {
                     let typed = state.read(cx).value().trim().to_string();
                     settings::update(cx, |st| set(st, typed));
+                    if idx == 2 {
+                        crate::dock::easy_island::refresh_github(true, cx);
+                    }
                 }
             }));
         }
@@ -1066,6 +1085,7 @@ impl SettingsAppView {
             active_preset: None,
             city_input,
             calendar_input,
+            github_input,
             dock_running: None,
             last_wake: None,
             last_panic: None,

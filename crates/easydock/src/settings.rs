@@ -2362,6 +2362,9 @@ pub struct Settings {
     /// Optional GitHub username for EasyIsland's contribution heatmap (falls back to signed-in `gh` CLI).
     #[serde(default)]
     pub island_github_username: Option<String>,
+    /// Liquid Glass style used when theming Desktop folders (replaces Windows' yellow icons).
+    #[serde(default)]
+    pub glass_folder_style: rf_win::glass_folders::GlassFolderStyle,
     /// Apple HIG spring speed & bounce tuning for dock expand, collapse, and hover magnification.
     pub dock_motion: MotionSettings,
     /// Independent theme for the Dock, Edge Panel, Top Pill, and flyouts (separate from EasyDock Hub's `theme`).
@@ -2998,6 +3001,7 @@ impl Default for Settings {
             dock_top_pill: TopPillSettings::default(),
             island_idle_account_id: None,
             island_github_username: None,
+            glass_folder_style: rf_win::glass_folders::GlassFolderStyle::FrostedGlass,
             dock_motion: MotionSettings::default(),
             dock_hot_corners: HotCornerSettings::default(),
             dock_start_style: StartStyle::default(),

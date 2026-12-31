@@ -69,6 +69,7 @@ pub mod security;
 pub mod shell_switch;
 pub mod desktop_colour;
 pub mod folder_custom;
+pub mod glass_folders;
 pub mod fileactions;
 pub mod journal;
 pub mod jumplists;

@@ -417,6 +417,68 @@ pub(super) fn rows() -> Vec<Row> {
         row(C::Appearance, "sa-video-reset", L::RotateCcw, "Restore static wallpaper", "", Control(|c, _| {
             button("sa-video-clear", c.p, "Restore", |_, cx| settings::update(cx, |st| st.desktop_video_path.clear()))
         })),
+        row(C::Appearance, "sa-glass-folders-h", L::Folder, "Glass Desktop Folders", "Replace Windows' yellow folder icons with Liquid Glass (reversible, no admin)", Heading),
+        row(C::Appearance, "sa-glass-folder-style", L::Sparkles, "Folder glass style", "Applies to all folders on your Windows Desktop", Control(|c, _| dropdown(
+            "sa-glass-folder-style",
+            c.p,
+            c.s.glass_folder_style,
+            rf_win::glass_folders::GlassFolderStyle::ALL
+                .into_iter()
+                .map(|st| (st, st.label().into()))
+                .collect(),
+            |s, v| s.glass_folder_style = v,
+        ))),
+        row(C::Appearance, "sa-glass-folder-apply", L::Check, "Apply glass icons to Desktop", "Generates crisp 16–256 px icons and backs up originals", Control(|c, _| {
+            let style = c.s.glass_folder_style;
+            button("sa-glass-apply-btn", c.p, "Apply to Desktop", move |_, cx| {
+                let c = rf_win::accent::color();
+                let accent = (((c >> 16) & 0xFF) as u8, ((c >> 8) & 0xFF) as u8, (c & 0xFF) as u8);
+                cx.spawn(async move |cx| {
+                    let res = cx
+                        .background_executor()
+                        .spawn(async move { rf_win::glass_folders::apply_desktop_folders(style, accent) })
+                        .await;
+                    let _ = cx.update(|cx| match res {
+                        Ok(n) => crate::dock::easy_island::push_alert_colored(
+                            L::Folder,
+                            format!("Glass folders applied ({n})"),
+                            style.label().into(),
+                            None,
+                            0x30D158,
+                            true,
+                            false,
+                            cx,
+                        ),
+                        Err(e) => crate::dock::osd::failed("Glass folders failed", e),
+                    });
+                })
+                .detach();
+            })
+        })),
+        row(C::Appearance, "sa-glass-folder-restore", L::RotateCcw, "Restore Windows yellow folders", "Reverts Desktop folders back to their original icons", Control(|c, _| {
+            button("sa-glass-restore-btn", c.p, "Restore Yellow", |_, cx| {
+                cx.spawn(async move |cx| {
+                    let res = cx
+                        .background_executor()
+                        .spawn(async move { rf_win::glass_folders::restore_desktop_folders() })
+                        .await;
+                    let _ = cx.update(|cx| match res {
+                        Ok(n) => crate::dock::easy_island::push_alert_colored(
+                            L::RotateCcw,
+                            format!("Restored {n} folders"),
+                            "Windows default icons".into(),
+                            None,
+                            0x0A84FF,
+                            true,
+                            false,
+                            cx,
+                        ),
+                        Err(e) => crate::dock::osd::failed("Restore failed", e),
+                    });
+                })
+                .detach();
+            })
+        })),
         row(C::Appearance, "sa-motion-h", L::Zap, t!("Hareket"), "", Heading),
         row(C::Appearance, "sa-anim", L::Zap, t!("Animasyonlar"), t!("Tüm hareketler (yay, geçiş)"), Control(|c, _| dropdown("sa-anim", c.p, c.s.animations, vec![(AnimPref::System, t!("Sistem").into()), (AnimPref::On, t!("Açık").into()), (AnimPref::Off, t!("Kapalı").into())], |st, v| st.animations = v))),
         row(C::Appearance, "sa-expand", L::Zap, t!("Açılma süresi"), t!("Panellerin açılma hareketi (yay)"), Block(|c, cx| slider!(c, cx, 18, Zap, t!("Açılma süresi"), t!("Panellerin açılma hareketi (yay)"), format!("{} ms", c.s.dock_motion.expand_ms), 160, 20, 22, dock_motion.expand_ms))),
@@ -586,6 +648,7 @@ pub(super) fn rows() -> Vec<Row> {
         row(C::BarAndDock, "sa-island-osd", L::Volume2, "System OSD in EasyIsland", "Volume, Brightness, Caps/Num/Scroll Lock, and Charger alerts (hides native Windows slider)", Switch(|s| s.dock_top_pill.island_system_osds, |st, v| st.dock_top_pill.island_system_osds = v)),
         row(C::BarAndDock, "sa-island-notif", L::Bell, "App notifications in EasyIsland", "4s transient banner for incoming toasts (respects Do Not Disturb)", Switch(|s| s.dock_top_pill.island_notifications, |st, v| st.dock_top_pill.island_notifications = v)),
         row(C::BarAndDock, "sa-island-usage", L::Sparkles, "AI token usage tracker", "Track multi-app and multi-account token usage locally", Switch(|s| s.dock_top_pill.island_token_usage, |st, v| st.dock_top_pill.island_token_usage = v)),
+        row(C::BarAndDock, "sa-island-github", L::GitCommitHorizontal, "GitHub username", "Used for EasyIsland's green activity grid (press Enter)", Control(|c, _| text_box(&c.hub.github_input, c.p))),
         row(C::BarAndDock, "sa-island-timers", L::Clock, "Timers & stopwatch", "Unified Pomodoro focus timer, quick countdowns, and stopwatch", Switch(|s| s.dock_top_pill.island_timers, |st, v| st.dock_top_pill.island_timers = v)),
         // ------------------------------------------------------------- Dock and edge panel
         row(C::Dock, "sa-dock-size", L::Maximize2, t!("Dock boyutu"), t!("Simgeler ve aralıklar, %50 ile %150 arası"), Control(|c, cx| crate::dock::size_slider::control(c.p, c.s, cx))),
