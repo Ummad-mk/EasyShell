@@ -23,13 +23,13 @@ EasySpace runs alongside Windows Explorer. Use **EasyBar** for an always-availab
 
 ## Quick start
 
-1. Download the installer (**`EasySpace-Setup-v0.8.2-win64.exe`**) or portable ZIP (**`EasySpace-v0.8.2-win64.zip`**) from the [latest stable release](https://github.com/Ummad-mk/EasySpace/releases/latest).
+1. Download the installer (**`EasySpace-Setup-v0.9.0-win64.exe`**) or portable ZIP (**`EasySpace-v0.9.0-win64.zip`**) from the [latest stable release](https://github.com/Ummad-mk/EasySpace/releases/latest).
 2. If using the ZIP, extract the whole archive to a folder you can keep. The three executables work together from that folder.
 3. Run **`EasySpace.exe`** (or **`EasySpace.exe --try`** to preview safely beside the Windows taskbar). Open **`EasySpaceHub.exe`** to choose a layout, theme, or preset and customize the items that appear on the bar.
 
 | File | Purpose |
 | --- | --- |
-| `EasySpace-Setup-v0.8.2-win64.exe` | Inno Setup 6 installer (per-user, optional autostart & desktop shortcut). |
+| `EasySpace-Setup-v0.9.0-win64.exe` | Inno Setup 6 installer (per-user, optional autostart & desktop shortcut). |
 | `EasySpace.exe` | Runs the desktop shell and its panels. |
 | `EasySpaceHub.exe` | Opens the settings app. |
 | `easyshell-shellguard.exe` | Helps restore Explorer’s taskbar and work areas if EasySpace exits unexpectedly. |
@@ -37,10 +37,10 @@ EasySpace runs alongside Windows Explorer. Use **EasyBar** for an always-availab
 
 **Updating an existing installation.** Exit EasySpace normally, extract the new ZIP to a fresh folder, then start EasySpace from that folder. Existing settings and EasyNote data carry over. If you use **Start with Windows**, check the setting in the new Hub so sign-in launches the updated copy.
 
-To verify the v0.8.2 download, run the command below from the folder containing the ZIP and compare the hash with `SHA256SUMS.txt` on the release page.
+To verify the v0.9.0 download, run the command below from the folder containing the ZIP and compare the hash with `SHA256SUMS.txt` on the release page.
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\EasySpace-v0.8.2-win64.zip
+Get-FileHash -Algorithm SHA256 .\EasySpace-v0.9.0-win64.zip
 ```
 
 ## Feature guide
@@ -69,7 +69,7 @@ Get-FileHash -Algorithm SHA256 .\EasySpace-v0.8.2-win64.zip
 
 | Feature | What you can do |
 | --- | --- |
-| **EasyIsland (Dynamic Island)** | Unified Apple-style capsule & 5-tab frameless shaped-glass panel (`Media`, `Timer`, `Usage`, `GitHub`, `Alerts`) with interruptible spring morphing, real SMTC album art & seek bar, live waveform, Apple timer & stopwatch, **AI token usage tracking** (**5h / 24h / 7d / 30d rolling windows**, Codex 5h & 7d rate-limit progress bars with reset timers, Claude Code / Codex CLI / Gemini CLI / **Antigravity** auto-detection, local JSONL hook support, per-account **relaxed pill pinning**), **GitHub activity connector** (12×7 green contribution heatmap, month commits, active streak, year total via `gh` CLI or public username), **detailed multi-tick Volume & Brightness sliders** (scrollable directly inside the pill, automatically hiding Windows' native OSD flyout), **screenshot capture alerts** (`Win+Shift+S` / `Pictures\Screenshots`), Caps/Num/Scroll Lock & Charger OSDs, completed **Downloads** handoff, on-device multilingual **OTP/2FA** detection with click-to-copy, and right-click per-app hush. |
+| **EasyIsland (Dynamic Island)** | Unified Apple-style capsule & 5-tab frameless shaped-glass panel (`Media`, `Timer`, `Usage`, `GitHub`, `Alerts`) with interruptible spring morphing, real SMTC album art & seek bar, live waveform, Apple timer & stopwatch, **AI token usage tracking** (**5h / 24h / 7d / 30d rolling windows**, Codex 5h & 7d rate-limit progress bars with reset timers, Claude Code / Codex CLI / Gemini CLI / **Antigravity** auto-detection, local JSONL hook support, per-account **relaxed pill pinning**), **GitHub activity connector** (12×7 green contribution heatmap, month commits, active streak, year total via `gh` CLI or public username), **detailed multi-tick Volume & Brightness sliders** (scrollable directly inside the pill, automatically hiding Windows' native OSD flyout), **screenshot capture alerts** (`Win+Shift+S` / `Pictures\Screenshots`), Caps/Num/Scroll Lock & Charger OSDs, completed **Downloads** handoff, on-device multilingual **OTP/2FA** detection with click-to-copy, and app-specific banner routing and mute controls in EasyNotifications. |
 | **Mission Control** | Full-screen macOS-style Exposé overlay with live DWM thumbnails, frosted top Spaces bar with miniature window silhouettes and window counts, **mode selector** (`All` / `App Exposé` / `Desktop`), **instant type-to-filter search**, per-window App Exposé isolate button, close `×`, app/title pill, dynamic re-layout on filter/close, and full keyboard navigation (`←`/`→`/`↑`/`↓`, `Enter`, `Delete`/`Ctrl+W`, `A`, `D`, `1`–`9`, `Esc`). |
 | **EasyNotifications** | Open notification history from the bell or compact notification pill. The pill shows unread status and Do Not Disturb. Right-click the EasyBar bell to toggle Do Not Disturb. |
 | **EasyWidgets** | Open the separate grid button beside the bell. Choose from Clock, Calendar, Batteries, World Clock, a detailed glassy **Screen Time** widget (24-hour frosted chart with guide lines, peak hour, yesterday delta badge, color-coded top 4 apps with `%` share, and 8h focus gauge), and Weather. Frameless shaped **Glass**, **Liquid Glass**, **Clear**, **Tinted**, **Translucent**, and **Acrylic** themes with zero boxy corner overhang (automatically skipped on Energy Saver). |
@@ -77,6 +77,10 @@ Get-FileHash -Algorithm SHA256 .\EasySpace-v0.8.2-win64.zip
 | **EasyControl Centre** | Reach network, Bluetooth, audio, brightness, and other Windows controls. External monitor adjustments require DDC/CI support. |
 | **EasyCalendar and Pomodoro** | Browse the month, add an iCalendar feed, or run a focus timer. |
 | **EasyTray, EasyPrivacy, and EasyOSD** | Access tray icons, see microphone and camera indicators, and get on-screen feedback for EasySpace actions. |
+
+To move an app's banner to EasyIsland, open **EasyNotifications** and choose **Set up Island banners** beside the app. In Windows notification settings, turn off **Show notification banners** for that app and keep **Notification Center** enabled. Return to EasyNotifications and confirm. Use **Mute Island** to pause previews while keeping history, or **Use Windows banners** and turn the Windows banner back on.
+
+In **EasySpace Hub → Bar & Dock**, choose an Island keyboard shortcut and enable **Calendar Up Next** or **Bluetooth audio alerts**. The Calendar card uses your existing EasyCalendar feed. The **Timer** tab shows the next timed event, and the idle pill can show its start time with or without the title.
 
 ### System monitoring and battery
 

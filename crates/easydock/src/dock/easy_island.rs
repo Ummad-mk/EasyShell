@@ -72,9 +72,19 @@ fn now_ms_since(epoch: Instant) -> u64 {
 
 #[derive(Clone, Debug)]
 pub enum AlertAction {
-    CopyOtp(String),
+    CopyOtp { app_id: String, code: String },
     OpenFile(std::path::PathBuf),
     RevealFile(std::path::PathBuf),
+    OpenNotifications(String),
+}
+
+impl AlertAction {
+    fn notification_app(&self) -> Option<&str> {
+        match self {
+            Self::CopyOtp { app_id, .. } | Self::OpenNotifications(app_id) => Some(app_id),
+            Self::OpenFile(_) | Self::RevealFile(_) => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,7 +113,7 @@ pub struct IslandAlertItem {
 pub struct QuickTimer {
     pub label: String,
     pub total_secs: u64,
-    pub remaining_secs: u64,
+    pub remaining: Duration,
     pub running: bool,
     pub ends_at: Instant,
 }
@@ -113,10 +123,33 @@ impl Default for QuickTimer {
         Self {
             label: "Timer".into(),
             total_secs: 5 * 60,
-            remaining_secs: 5 * 60,
+            remaining: Duration::from_secs(5 * 60),
             running: false,
             ends_at: Instant::now(),
         }
+    }
+}
+
+impl QuickTimer {
+    fn resume_at(&mut self, now: Instant) -> Option<Instant> {
+        let deadline = now.checked_add(self.remaining)?;
+        self.ends_at = deadline;
+        self.running = true;
+        Some(deadline)
+    }
+
+    fn pause_at(&mut self, now: Instant) {
+        self.remaining = self.ends_at.saturating_duration_since(now);
+        self.running = false;
+    }
+
+    fn complete(&mut self, deadline: Instant) -> bool {
+        if !self.running || self.ends_at != deadline {
+            return false;
+        }
+        self.running = false;
+        self.remaining = Duration::ZERO;
+        true
     }
 }
 
@@ -141,10 +174,14 @@ pub struct IslandState {
     pub active_tab: IslandTab,
     pub active_alert: Option<IslandAlertItem>,
     pub recent_alerts: VecDeque<IslandAlertItem>,
+    pending_notifications: VecDeque<IslandAlertItem>,
     pub quick_timer: QuickTimer,
     pub stopwatch: StopwatchState,
     pub usage: UsageSummary,
     pub usage_refreshing: bool,
+    usage_updated: Option<i64>,
+    usage_stale: bool,
+    upcoming_event: Option<(chrono::NaiveDateTime, String)>,
     pub github: Option<GitHubActivity>,
     pub github_error: Option<String>,
     pub github_refreshing: bool,
@@ -163,6 +200,8 @@ pub struct IslandState {
     _usage_task: Option<Task<()>>,
     _github_task: Option<Task<()>>,
     _alert_clear_task: Option<Task<()>>,
+    quick_timer_task: Option<Task<()>>,
+    bluetooth_watch: Option<Task<()>>,
     _wave_task: Option<Task<()>>,
 }
 
@@ -172,6 +211,7 @@ struct IslandPanelHost {
     handle: WindowHandle<IslandPanelView>,
     mon: MonId,
     hwnd: isize,
+    previous_window: isize,
 }
 impl Global for IslandPanelHost {}
 
@@ -194,10 +234,14 @@ pub fn ensure_init(cx: &mut App) {
         active_tab: IslandTab::Media,
         active_alert: None,
         recent_alerts: VecDeque::new(),
+        pending_notifications: VecDeque::new(),
         quick_timer: QuickTimer::default(),
         stopwatch: StopwatchState::default(),
         usage: UsageSummary::default(),
         usage_refreshing: false,
+        usage_updated: None,
+        usage_stale: false,
+        upcoming_event: None,
         github: github_activity::load_cache(),
         github_error: None,
         github_refreshing: false,
@@ -216,12 +260,62 @@ pub fn ensure_init(cx: &mut App) {
         _usage_task: None,
         _github_task: None,
         _alert_clear_task: None,
+        quick_timer_task: None,
+        bluetooth_watch: None,
         _wave_task: None,
     });
     start_hardware_watcher(cx);
     start_live_tick(cx);
     refresh_token_usage(cx);
     refresh_github(false, cx);
+    sync_bluetooth(cx);
+    super::island_shortcut::sync(cx);
+}
+
+pub(super) fn sync_bluetooth(cx: &mut App) {
+    let wanted = cx.try_global::<crate::settings::Settings>()
+        .is_some_and(|s| s.dock_top_pill.menu_bar_mode && s.dock_top_pill.island_bluetooth);
+    let Some(state) = cx.try_global::<IslandState>() else { return };
+    if state.bluetooth_watch.is_some() == wanted {
+        return;
+    }
+    if !wanted {
+        cx.global_mut::<IslandState>().bluetooth_watch = None;
+        return;
+    }
+    let task = cx.spawn(async move |cx| {
+        use futures::StreamExt as _;
+        let (tx, mut rx) = futures::channel::mpsc::unbounded();
+        let _subscription = rf_win::sysstatus::bluetooth::subscribe(move |snapshot| {
+            let _ = tx.unbounded_send(snapshot.clone());
+        });
+        let mut previous: Option<Vec<rf_win::sysstatus::bluetooth::Device>> = None;
+        while let Some(snapshot) = rx.next().await {
+            let connected: Vec<_> = snapshot.devices.into_iter().filter(|d| d.audio && d.connected).collect();
+            let Some(old) = previous.replace(connected.clone()) else { continue };
+            if rf_win::power_lifecycle::is_suspended()
+                || rf_win::power_lifecycle::in_wake_window(rf_win::power_lifecycle::Wake::Places.ms()) {
+                continue;
+            }
+            let same_device = |a: &rf_win::sysstatus::bluetooth::Device, b: &rf_win::sysstatus::bluetooth::Device| {
+                match (&a.address, &b.address) {
+                    (Some(a), Some(b)) => a == b,
+                    _ => a.name == b.name,
+                }
+            };
+            cx.update(|cx| {
+                if host::is_fullscreen(cx) { return }
+                for device in connected.iter().filter(|d| !old.iter().any(|a| same_device(a, d))) {
+                    let detail = device.battery.map_or_else(|| "Connected".to_string(), |level| format!("Connected · {level}%"));
+                    push_alert_colored(L::Bluetooth, device.name.clone(), detail, None, SKY, false, false, cx);
+                }
+                for device in old.iter().filter(|d| !connected.iter().any(|a| same_device(a, d))) {
+                    push_alert_colored(L::Bluetooth, device.name.clone(), "Disconnected".into(), None, SKY, false, false, cx);
+                }
+            });
+        }
+    });
+    cx.global_mut::<IslandState>().bluetooth_watch = Some(task);
 }
 
 fn sync_artwork(cx: &mut App) {
@@ -265,9 +359,28 @@ fn notify_island_surfaces(cx: &mut App) {
 /// Keeps the animated waveform, live timer countdown, and spring morph smooth only when active.
 /// Sleeps completely via `power_lifecycle::resumed().await` while suspended (zero wakeups asleep)
 /// and honors post-wake settle + Energy Saver throttling.
+fn island_animations() -> bool {
+    crate::settings::animations() && rf_win::sysparams::client_area_animation()
+}
+
+fn next_calendar_event() -> Option<(chrono::NaiveDateTime, String)> {
+    use chrono::Datelike as _;
+    let now = chrono::Local::now().naive_local();
+    let day = |date: chrono::NaiveDate| rf_win::dock::calendar::Date {
+        year: date.year(), month: date.month() as _, day: date.day() as _,
+    };
+    super::cal_feed::events(day(now.date()), day(now.date() + chrono::Days::new(7)))
+        .into_iter()
+        .filter_map(|event| Some((event.day.and_time(event.time?), event.summary)))
+        .filter(|(start, _)| *start >= now)
+        .min_by_key(|(start, _)| *start)
+}
+
 fn start_live_tick(cx: &mut App) {
     let task = cx.spawn(async move |cx| {
         let mut high_fps = false;
+        let mut last_timer = None;
+        let mut calendar_minute = None;
         loop {
             if rf_win::power_lifecycle::is_suspended() {
                 rf_win::power_lifecycle::resumed().await;
@@ -290,16 +403,34 @@ fn start_live_tick(cx: &mut App) {
             if rf_win::power_lifecycle::is_suspended() {
                 continue;
             }
+            let calendar_on = cx.update(|cx| cx.try_global::<crate::settings::Settings>()
+                .is_some_and(|s| s.dock_top_pill.island_up_next));
+            let minute = rf_win::toasts::now_unix() / 60;
+            if !calendar_on {
+                calendar_minute = None;
+            } else if calendar_minute != Some(minute) {
+                calendar_minute = Some(minute);
+                let next = cx.background_executor().spawn(async { next_calendar_event() }).await;
+                cx.update(|cx| {
+                    if cx.has_global::<IslandState>() && cx.global::<IslandState>().upcoming_event != next {
+                        cx.global_mut::<IslandState>().upcoming_event = next;
+                        notify_island_surfaces(cx);
+                    }
+                });
+            }
             let (needs_redraw, want_60fps) = cx.update(|cx| {
                 if !cx.has_global::<IslandState>() {
                     return (false, false);
                 }
                 sync_artwork(cx);
-                let anim_on = crate::settings::animations();
+                let anim_on = island_animations();
                 let idle_pin = cx
                     .try_global::<crate::settings::Settings>()
                     .map_or(IslandIdlePin::Auto, |s| s.dock_top_pill.island_idle_pin);
                 let sig = current_signals(cx);
+                let upcoming = calendar_on && cx.global::<IslandState>().upcoming_event.is_some();
+                let show_title = cx.try_global::<crate::settings::Settings>()
+                    .is_some_and(|s| s.dock_top_pill.island_up_next_title_in_pill);
                 let res = resolve_presentation_with_pin(&sig, idle_pin);
                 let target_form = res.form;
                 let slider_active = target_form == IslandForm::Transient
@@ -308,7 +439,9 @@ fn start_live_tick(cx: &mut App) {
                 let mut morphing = false;
                 {
                     let st = cx.global_mut::<IslandState>();
-                    let (target_w, target_h) = if slider_active {
+                    let (target_w, target_h) = if upcoming && target_form == IslandForm::Idle {
+                        (if show_title { 190.0 } else { 92.0 }, 20.0)
+                    } else if slider_active {
                         (336.0, 25.0)
                     } else {
                         let g = target_form.bar_geom();
@@ -333,9 +466,10 @@ fn start_live_tick(cx: &mut App) {
                         morphing = true;
                     }
                 }
-                let active_wave = anim_on && !saver && sig.media_playing;
-                let active_timer = sig.has_active_timer;
-                (morphing || active_wave || active_timer, morphing || active_wave)
+                let active_wave = anim_on && !saver && sig.media_playing && !host::is_fullscreen(cx);
+                let timer = active_timer_snapshot(cx).map(|(_, seconds, _, _)| seconds);
+                let timer_changed = std::mem::replace(&mut last_timer, timer) != timer;
+                (morphing || active_wave || timer_changed, morphing || active_wave)
             });
             high_fps = want_60fps;
             if needs_redraw {
@@ -365,6 +499,7 @@ fn latest_clipboard_image_id() -> u64 {
 
 fn start_hardware_watcher(cx: &mut App) {
     let task = cx.spawn(async move |cx| {
+        let side_by_side = std::env::args().any(|arg| arg == "--try");
         let mut hw = HardwareOsdState::default();
         let (c, n, s) = system_osd_watch::read_lock_keys();
         let _ = hw.observe_locks(c, n, s);
@@ -494,32 +629,36 @@ fn start_hardware_watcher(cx: &mut App) {
                     }
                 }
             }
-            let enabled = cx.update(|cx| {
-                cx.try_global::<crate::settings::Settings>()
-                    .is_none_or(|st| st.dock_top_pill.island_system_osds)
+            let (enabled, status_alerts) = cx.update(|cx| {
+                let visible = !side_by_side && !host::is_fullscreen(cx);
+                cx.try_global::<crate::settings::Settings>().map_or((false, false), |st| {
+                    let settings = &st.dock_top_pill;
+                    let visible = visible && settings.menu_bar_mode;
+                    (visible && settings.island_system_osds, visible && settings.island_status_alerts)
+                })
             });
             if last_osd_hide_on != Some(enabled) {
                 last_osd_hide_on = Some(enabled);
                 rf_win::native_osd_hide::set_enabled(enabled);
             }
-            if !enabled {
+            if !enabled && !status_alerts {
                 continue;
             }
             let (c, n, s) = system_osd_watch::read_lock_keys();
-            let mut events = hw.observe_locks(c, n, s);
-            let live_audio = cx.update(|cx| super::sysstate::audio(cx));
+            let mut events = if status_alerts { hw.observe_locks(c, n, s) } else { Vec::new() };
+            let live_audio = enabled.then(|| cx.update(|cx| super::sysstate::audio(cx))).flatten();
             if let Some(a) = live_audio
                 && a.available
                 && let Some(ev) = hw.observe_volume(rf_win::sysstatus::audio::percent(a.volume), a.muted)
             {
                 events.push(ev);
             }
-            if let Some(pct) = rf_win::sysstatus::brightness::read_laptop_brightness_percent()
+            if enabled && let Some(pct) = rf_win::sysstatus::brightness::read_laptop_brightness_percent()
                 && let Some(ev) = hw.observe_brightness(pct)
             {
                 events.push(ev);
             }
-            if tick.is_multiple_of(8)
+            if status_alerts && tick.is_multiple_of(8)
                 && let Some(plugged) = system_osd_watch::read_charger_plugged()
                 && let Some(ev) = hw.observe_charger(plugged)
             {
@@ -583,7 +722,18 @@ pub fn refresh_token_usage(cx: &mut App) {
     if !cx.has_global::<IslandState>() {
         return;
     }
-    cx.global_mut::<IslandState>().usage_refreshing = true;
+    let enabled = cx.try_global::<crate::settings::Settings>()
+        .is_none_or(|s| s.dock_top_pill.island_token_usage);
+    let state = cx.global_mut::<IslandState>();
+    if !enabled {
+        state._usage_task = None;
+        state.usage_refreshing = false;
+        return;
+    }
+    if state.usage_refreshing {
+        return;
+    }
+    state.usage_refreshing = true;
     let task = cx.spawn(async move |cx| {
         if let Some(wait) = rf_win::power_lifecycle::post_wake_remaining(rf_win::power_lifecycle::Wake::Tray.ms()) {
             cx.background_executor().timer(wait).await;
@@ -592,15 +742,19 @@ pub fn refresh_token_usage(cx: &mut App) {
             .background_executor()
             .spawn(async move {
                 if rf_win::power_lifecycle::is_suspended() {
-                    return UsageSummary::default();
+                    return None;
                 }
-                token_usage::load_and_summarize()
+                Some(token_usage::load_and_summarize())
             })
             .await;
         let _ = cx.update(|cx| {
             if cx.has_global::<IslandState>() {
                 let st = cx.global_mut::<IslandState>();
-                st.usage = summary;
+                st.usage_stale = summary.is_none();
+                if let Some(summary) = summary {
+                    st.usage = summary;
+                    st.usage_updated = Some(rf_win::toasts::now_unix());
+                }
                 st.usage_refreshing = false;
                 notify_island_surfaces(cx);
             }
@@ -621,6 +775,9 @@ pub fn refresh_github(force: bool, cx: &mut App) {
         .filter(|s| !s.is_empty());
     let req_id = {
         let st = cx.global_mut::<IslandState>();
+        if let Some(user) = &user && st.github.as_ref().is_some_and(|cached| !cached.username.eq_ignore_ascii_case(user)) {
+            st.github = None;
+        }
         st.github_req_id = st.github_req_id.wrapping_add(1);
         st.github_refreshing = true;
         st.github_error = None;
@@ -751,15 +908,12 @@ fn push_alert_internal(
         ensure_init(cx);
     }
     let dnd = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_dnd);
-    let notif_enabled = cx
-        .try_global::<crate::settings::Settings>()
-        .is_none_or(|s| s.dock_top_pill.island_notifications);
-    if is_notification && (!notif_enabled || (dnd && !is_critical)) {
-        return;
-    }
+    let quiet = is_notification && (dnd || super::right::is_dnd());
+    let is_app_alert = action.as_ref().and_then(AlertAction::notification_app).is_some();
     let hold_ms = if is_notification { NOTIF_ALERT_MS } else if slider_kind.is_some() { 2_200 } else { DEFAULT_ALERT_MS };
-    let anim_on = crate::settings::animations();
+    let anim_on = island_animations();
     let st = cx.global_mut::<IslandState>();
+    let now = Instant::now();
     let id = st.next_id;
     st.next_id += 1;
     let now_ms = now_ms_since(st.epoch);
@@ -779,18 +933,65 @@ fn push_alert_internal(
         accent_hex,
         is_notification,
         is_critical,
-        expires_at: Instant::now() + Duration::from_millis(hold_ms),
+        expires_at: now + Duration::from_millis(hold_ms),
     };
-    st.recent_alerts.push_front(item.clone());
-    st.recent_alerts.truncate(MAX_RECENT_ALERTS);
+    if slider_kind.is_none() && !is_app_alert {
+        st.recent_alerts.push_front(item.clone());
+        st.recent_alerts.truncate(MAX_RECENT_ALERTS);
+    }
+    if quiet {
+        notify_island_surfaces(cx);
+        return;
+    }
+    let lower_priority = st.active_alert.as_ref().is_some_and(|active| {
+        active.expires_at > now
+            && ((active.is_critical && !is_critical)
+                || (slider_kind.is_some() && active.slider_kind.is_none() && active.action.is_some()))
+    });
+    if is_notification && !is_critical && (lower_priority || st.active_alert.as_ref().is_some_and(|a| {
+        a.expires_at > now && a.is_notification
+    })) {
+        let mut pending = item;
+        pending.expires_at = now + Duration::from_secs(20);
+        st.pending_notifications.push_back(pending);
+        if st.pending_notifications.len() > 5 {
+            st.pending_notifications.pop_front();
+        }
+        notify_island_surfaces(cx);
+        return;
+    }
+    if lower_priority {
+        notify_island_surfaces(cx);
+        return;
+    }
+    show_alert(item, cx);
+}
+
+fn show_alert(item: IslandAlertItem, cx: &mut App) {
+    let id = item.id;
+    let hold = item.expires_at.saturating_duration_since(Instant::now());
+    let st = cx.global_mut::<IslandState>();
     st.active_alert = Some(item);
     let clear_task = cx.spawn(async move |cx| {
-        cx.background_executor().timer(Duration::from_millis(hold_ms + 30)).await;
+        cx.background_executor().timer(hold + Duration::from_millis(30)).await;
         let _ = cx.update(|cx| {
             if cx.has_global::<IslandState>()
                 && cx.global::<IslandState>().active_alert.as_ref().is_some_and(|a| a.id == id)
             {
-                cx.global_mut::<IslandState>().active_alert = None;
+                let settings = cx.try_global::<crate::settings::Settings>();
+                let dnd = super::right::is_dnd() || settings.is_some_and(|s| s.dock_dnd);
+                let now = Instant::now();
+                let usable: VecDeque<_> = cx.global::<IslandState>().pending_notifications.iter()
+                    .filter(|alert| alert.expires_at > now && notification_enabled(alert, settings))
+                    .cloned().collect();
+                let st = cx.global_mut::<IslandState>();
+                st.active_alert = None;
+                st.pending_notifications = if dnd { VecDeque::new() } else { usable };
+                if let Some(mut next) = st.pending_notifications.pop_front() {
+                    next.expires_at = now + Duration::from_millis(NOTIF_ALERT_MS);
+                    show_alert(next, cx);
+                    return;
+                }
                 notify_island_surfaces(cx);
             }
         });
@@ -822,10 +1023,8 @@ pub fn push_alert(
     push_alert_colored(icon, title, detail, fraction, hex, is_notification, is_critical, cx);
 }
 
-pub fn push_notification(app: &str, title: &str, body: &str, cx: &mut App) {
-    if is_app_hushed(app) {
-        return;
-    }
+pub fn push_notification(toast: &rf_win::toasts::Toast, count: usize, cx: &mut App) {
+    let (app, title, body) = (toast.app.as_str(), toast.title.as_str(), toast.body.as_str());
     // Auto-detect on-device 2FA/OTP codes without ever persisting them to disk or silently
     // overwriting the user's active clipboard.
     if let Some(code) = rf_win::otp_codes::extract_otp_code(title, body) {
@@ -835,42 +1034,21 @@ pub fn push_notification(app: &str, title: &str, body: &str, cx: &mut App) {
         } else {
             format!("{app} · click to copy")
         };
-        push_alert_full(L::Lock, heading, detail, app.to_string(), Some(AlertAction::CopyOtp(code)), None, EMERALD, true, true, cx);
+        let action = AlertAction::CopyOtp { app_id: toast.app_id.clone(), code };
+        push_alert_full(L::Lock, heading, detail, app.to_string(), Some(action), None, EMERALD, true, true, cx);
         return;
     }
     let heading = if title.trim().is_empty() { app.to_string() } else { title.to_string() };
-    let detail = if body.trim().is_empty() {
+    let detail = if count > 1 {
+        format!("{app} · {count} new notifications")
+    } else if body.trim().is_empty() {
         app.to_string()
     } else if !app.trim().is_empty() && !title.trim().is_empty() {
         format!("{app} · {body}")
     } else {
         body.to_string()
     };
-    push_alert_full(L::Bell, heading, detail, app.to_string(), None, None, SKY, true, false, cx);
-}
-
-fn hushed_apps() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
-    static HUSHED: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::OnceLock::new();
-    HUSHED.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()))
-}
-
-#[allow(dead_code)]
-pub fn hush_app(app: &str) {
-    let key = app.trim().to_ascii_lowercase();
-    if !key.is_empty() {
-        hushed_apps().lock().unwrap_or_else(|e| e.into_inner()).insert(key);
-    }
-}
-
-#[allow(dead_code)]
-pub fn un_hush_app(app: &str) {
-    let key = app.trim().to_ascii_lowercase();
-    hushed_apps().lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
-}
-
-pub fn is_app_hushed(app: &str) -> bool {
-    let key = app.trim().to_ascii_lowercase();
-    !key.is_empty() && hushed_apps().lock().unwrap_or_else(|e| e.into_inner()).contains(&key)
+    push_alert_full(L::Bell, heading, detail, app.to_string(), Some(AlertAction::OpenNotifications(toast.app_id.clone())), None, SKY, true, false, cx);
 }
 
 pub fn active_timer_snapshot(cx: &App) -> Option<(String, u64, u64, bool)> {
@@ -900,41 +1078,27 @@ pub fn quick_timer_start(label: &str, mins: u64, cx: &mut App) {
     st.quick_timer = QuickTimer {
         label: label.to_string(),
         total_secs: secs,
-        remaining_secs: secs,
-        running: true,
-        ends_at: Instant::now() + Duration::from_secs(secs),
+        remaining: Duration::from_secs(secs),
+        ..QuickTimer::default()
     };
-    let end_at = st.quick_timer.ends_at;
-    let lbl = label.to_string();
-    cx.spawn(async move |cx| {
-        loop {
-            let left = end_at.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                break;
-            }
-            cx.background_executor().timer(left.min(Duration::from_secs(1))).await;
-            let still = cx.update(|cx| {
-                cx.try_global::<IslandState>()
-                    .is_some_and(|s| s.quick_timer.running && s.quick_timer.ends_at == end_at)
-            });
-            if !still {
-                return;
-            }
-            let _ = cx.update(notify_island_surfaces);
-        }
+    resume_quick_timer(cx);
+}
+
+fn resume_quick_timer(cx: &mut App) {
+    let timer = &mut cx.global_mut::<IslandState>().quick_timer;
+    let Some(end_at) = timer.resume_at(Instant::now()) else { return };
+    let task = cx.spawn(async move |cx| {
+        cx.background_executor().timer(end_at.saturating_duration_since(Instant::now())).await;
         let _ = cx.update(|cx| {
-            if cx.has_global::<IslandState>() {
-                let s = cx.global_mut::<IslandState>();
-                if s.quick_timer.running && s.quick_timer.ends_at == end_at {
-                    s.quick_timer.running = false;
-                    s.quick_timer.remaining_secs = 0;
-                }
-            }
-            push_alert_colored(L::Clock, format!("{lbl} done"), String::new(), None, AMBER, true, true, cx);
+            if !cx.has_global::<IslandState>() { return }
+            let timer = &mut cx.global_mut::<IslandState>().quick_timer;
+            if !timer.complete(end_at) { return }
+            let label = timer.label.clone();
+            push_alert_colored(L::Clock, format!("{label} done"), String::new(), None, AMBER, false, true, cx);
             rf_win::sound::notify();
         });
-    })
-    .detach();
+    });
+    cx.global_mut::<IslandState>().quick_timer_task = Some(task);
     notify_island_surfaces(cx);
 }
 
@@ -942,17 +1106,10 @@ pub fn quick_timer_toggle(cx: &mut App) {
     ensure_init(cx);
     let st = cx.global_mut::<IslandState>();
     if st.quick_timer.running {
-        st.quick_timer.remaining_secs = st
-            .quick_timer
-            .ends_at
-            .saturating_duration_since(Instant::now())
-            .as_millis()
-            .div_ceil(1000) as u64;
-        st.quick_timer.running = false;
-    } else if st.quick_timer.remaining_secs > 0 {
-        let rem = st.quick_timer.remaining_secs;
-        let lbl = st.quick_timer.label.clone();
-        quick_timer_start(&lbl, rem.div_ceil(60).max(1), cx);
+        st.quick_timer.pause_at(Instant::now());
+        st.quick_timer_task = None;
+    } else if !st.quick_timer.remaining.is_zero() {
+        resume_quick_timer(cx);
         return;
     }
     cx.refresh_windows();
@@ -962,7 +1119,8 @@ pub fn quick_timer_reset(cx: &mut App) {
     if cx.has_global::<IslandState>() {
         let s = cx.global_mut::<IslandState>();
         s.quick_timer.running = false;
-        s.quick_timer.remaining_secs = s.quick_timer.total_secs;
+        s.quick_timer.remaining = Duration::from_secs(s.quick_timer.total_secs);
+        s.quick_timer_task = None;
         cx.refresh_windows();
     }
 }
@@ -989,6 +1147,15 @@ pub fn stopwatch_reset(cx: &mut App) {
     }
 }
 
+fn notification_enabled(alert: &IslandAlertItem, settings: Option<&crate::settings::Settings>) -> bool {
+    let app = alert.action.as_ref().and_then(AlertAction::notification_app);
+    app.is_none_or(|app| settings.is_some_and(|s| {
+        s.dock_top_pill.island_notifications
+            && s.island_notification_apps.contains_key(app)
+            && !s.island_muted_notification_apps.contains(app)
+    }))
+}
+
 pub fn current_signals(cx: &App) -> IslandSignals {
     let media = cx
         .try_global::<super::sysstate::SysState>()
@@ -1003,7 +1170,11 @@ pub fn current_signals(cx: &App) -> IslandSignals {
         .try_global::<crate::settings::Settings>()
         .is_none_or(|s| s.dock_top_pill.island_token_usage)
         && st.is_some_and(|s| s.usage.today_total > 0);
-    let alert = st.and_then(|s| s.active_alert.as_ref()).filter(|a| Instant::now() < a.expires_at);
+    let dnd = dnd_on || super::right::is_dnd();
+    let alert = st.and_then(|s| s.active_alert.as_ref()).filter(|a| {
+        Instant::now() < a.expires_at && (!a.is_notification || !dnd)
+            && notification_enabled(a, cx.try_global::<crate::settings::Settings>())
+    });
     IslandSignals {
         has_media,
         media_playing,
@@ -1012,7 +1183,7 @@ pub fn current_signals(cx: &App) -> IslandSignals {
         transient_is_critical: alert.is_some_and(|a| a.is_critical),
         transient_is_osd: alert.is_some_and(|a| !a.is_notification),
         transient_is_notification: alert.is_some_and(|a| a.is_notification),
-        dnd_on,
+        dnd_on: dnd,
         expanded: is_open(cx),
     }
 }
@@ -1098,8 +1269,24 @@ pub fn render_bar_capsule(mon: MonId, dark: bool, _accent: Hsla, cx: &App) -> An
         },
     };
     let sem: Hsla = rgb(semantic_hex).into();
+    let calendar_settings = cx.try_global::<crate::settings::Settings>().map(|s| &s.dock_top_pill);
+    let up_next = st.and_then(|s| s.upcoming_event.as_ref())
+        .filter(|_| calendar_settings.is_some_and(|s| s.island_up_next));
+    let idle_event = res.form == IslandForm::Idle && up_next.is_some();
 
     let pill_content: AnyElement = match res.form {
+        IslandForm::Idle if let Some((start, title)) = up_next => {
+            let format = if start.date() == chrono::Local::now().date_naive() { "%H:%M" } else { "%a %H:%M" };
+            let mut label = start.format(format).to_string();
+            if calendar_settings.is_some_and(|s| s.island_up_next_title_in_pill) {
+                label.push(' ');
+                label.push_str(title);
+            }
+            h_flex().size_full().items_center().justify_center().gap(px(5.0)).px(px(7.0))
+                .child(Icon::new(L::Calendar).size(px(11.0)).flex_shrink_0())
+                .child(div().truncate().text_size(px(11.0)).text_color(fg).child(label))
+                .into_any_element()
+        }
         IslandForm::Idle => h_flex()
             .size_full()
             .justify_center()
@@ -1115,7 +1302,7 @@ pub fn render_bar_capsule(mon: MonId, dark: bool, _accent: Hsla, cx: &App) -> An
             } else {
                 (0, L::Bell, "Alert".into(), String::new(), None, None)
             };
-            let anim_on = crate::settings::animations();
+            let anim_on = island_animations();
             if let (Some(_kind), Some(f)) = (slider_kind, frac) {
                 let pct = st.map_or_else(|| f.clamp(0.0, 1.0), |s| {
                     let (sv, _, settled) = s.slider_track.sample(now_ms_since(s.epoch));
@@ -1464,6 +1651,9 @@ pub fn render_bar_capsule(mon: MonId, dark: bool, _accent: Hsla, cx: &App) -> An
         },
     };
 
+    let banner_action = cx.try_global::<IslandState>().and_then(|st| st.active_alert.as_ref())
+        .filter(|alert| res.form == IslandForm::Transient && alert.expires_at > Instant::now())
+        .and_then(|alert| alert.action.clone());
     let primary_pill = div()
         .id("easyisland-capsule")
         .relative()
@@ -1479,7 +1669,13 @@ pub fn render_bar_capsule(mon: MonId, dark: bool, _accent: Hsla, cx: &App) -> An
         .active(|s| s.opacity(super::motion::PRESS_OPACITY))
         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
             cx.stop_propagation();
-            toggle(mon, cx);
+            if let Some(ref action) = banner_action {
+                run_alert_action(action, mon, cx);
+            } else if idle_event {
+                open_tab(mon, IslandTab::Timer, cx);
+            } else {
+                toggle(mon, cx);
+            }
         })
         .on_scroll(move |ev: &ScrollEvent, _, cx| {
             let dy = f32::from(ev.delta.pixel_delta(px(16.0)).y);
@@ -1560,9 +1756,11 @@ const PANEL_MARGIN: f32 = 4.0;
 fn panel_rect_for(mon: MonId, tab: IslandTab, cx: &App) -> Option<(Rect, f32, f32, f32, i32)> {
     let (scale, work) = host::work_on(mon, cx)?;
     let (pw, ph, _) = IslandForm::expanded_panel_geom_for(tab);
-    let w_px = (pw * scale).round() as i32;
-    let h_px = (ph * scale).round() as i32;
     let m_px = (PANEL_MARGIN * scale).round().max(1.0) as i32;
+    let gap = (6.0 * scale).round() as i32;
+    let inset = gap + m_px;
+    let w_px = ((pw * scale).round() as i32).min(work.width() - inset * 2).max(1);
+    let h_px = ((ph * scale).round() as i32).min(work.height() - inset * 2).max(1);
     // Anchor strictly below the top bar / EasyBar so expanding never overlaps or clips into the bar
     // (even in `--try` preview mode or Top Pill mode where `work.top` equals `monitor.top`).
     let bar_rect = host::island_window_on(mon, super::host::Kind::Right, cx)
@@ -1572,16 +1770,17 @@ fn panel_rect_for(mon: MonId, tab: IslandTab, cx: &App) -> Option<(Rect, f32, f3
         Some(br) => (br.left + (br.width() - w_px) / 2, br.bottom.max(work.top)),
         None => (work.left + (work.width() - w_px) / 2, work.top),
     };
-    let gap = (6.0 * scale).round() as i32;
-    let x_px = anchor_x.clamp(work.left + gap, (work.right - w_px - gap).max(work.left + gap));
-    let y_px = anchor_top + gap;
+    let left = work.left + inset;
+    let top = work.top + inset;
+    let x_px = anchor_x.clamp(left, (work.right - w_px - inset).max(left));
+    let y_px = (anchor_top + gap).clamp(top, (work.bottom - h_px - inset).max(top));
     // Expand the transparent outer window by `m_px` on every side so `hit::set_region` keeps
     // `EDGE_SLACK` outside the glass outline and never slices HyperGlass's glossy corner glow.
     Some((
         Rect::from_xywh(x_px - m_px, y_px - m_px, (w_px + m_px * 2).max(1), (h_px + m_px * 2).max(1)),
         scale,
-        pw,
-        ph,
+        w_px as f32 / scale,
+        h_px as f32 / scale,
         m_px,
     ))
 }
@@ -1618,7 +1817,7 @@ fn resize_panel_for_tab(tab: IslandTab, cx: &mut App) {
 
 pub fn toggle(mon: MonId, cx: &mut App) {
     ensure_init(cx);
-    if is_open(cx) {
+    if cx.try_global::<IslandPanelHost>().is_some_and(|panel| panel.mon == mon) {
         dismiss(cx);
     } else {
         let sig = current_signals(cx);
@@ -1629,6 +1828,9 @@ pub fn toggle(mon: MonId, cx: &mut App) {
 
 pub fn open_tab(mon: MonId, tab: IslandTab, cx: &mut App) {
     ensure_init(cx);
+    if cx.try_global::<IslandPanelHost>().is_some_and(|panel| panel.mon != mon) {
+        dismiss(cx);
+    }
     cx.global_mut::<IslandState>().active_tab = tab;
     if matches!(tab, IslandTab::Usage) {
         refresh_token_usage(cx);
@@ -1651,10 +1853,12 @@ pub fn open_tab(mon: MonId, tab: IslandTab, cx: &mut App) {
             point(px(rect.left as f32 / scale), px(rect.top as f32 / scale)),
             size(px(win_w), px(win_h)),
         ))),
-        display_id: cx.primary_display().map(|d| d.id()),
+        display_id: host::dock_monitors(cx).into_iter().find(|(id, _)| *id == mon)
+            .map(|(_, monitor)| DisplayId::new(monitor.handle as u64)),
         titlebar: None,
         focus: true,
         show: false,
+        window_min_size: Some(size(px(1.0), px(1.0))),
         kind: WindowKind::PopUp,
         is_movable: false,
         is_resizable: false,
@@ -1662,14 +1866,17 @@ pub fn open_tab(mon: MonId, tab: IslandTab, cx: &mut App) {
         window_background: WindowBackgroundAppearance::Transparent,
         ..Default::default()
     };
+    let previous_window = rf_win::window::foreground();
     let Ok(handle) = cx.open_window(opts, move |window, cx| {
         let hwnd = crate::look::window::hwnd_of(window);
-        cx.new(|cx| IslandPanelView::new(hwnd, dark, tab, scale, pw, ph, m_px, cx))
+        let view = cx.new(|cx| IslandPanelView::new(hwnd, dark, tab, scale, pw, ph, m_px, cx));
+        view.update(cx, |view, cx| window.focus(&view.focus, cx));
+        view
     }) else {
         return;
     };
     let hwnd = handle.update(cx, |v, _, _| v.hwnd).unwrap_or(0);
-    cx.set_global(IslandPanelHost { handle, mon, hwnd });
+    cx.set_global(IslandPanelHost { handle, mon, hwnd, previous_window });
     if hwnd != 0 {
         let (_, _, radius) = IslandForm::expanded_panel_geom_for(tab);
         let m_f = m_px as f32;
@@ -1682,18 +1889,33 @@ pub fn open_tab(mon: MonId, tab: IslandTab, cx: &mut App) {
             hit::set_region(hwnd, &parts);
             island::set_visible(hwnd, true);
         });
+        let _ = handle.update(cx, |_, window, _| window.activate_window());
     }
 }
 
 pub fn dismiss(cx: &mut App) {
-    if let Some(h) = cx.try_global::<IslandPanelHost>().map(|g| g.handle) {
-        let _ = cx.remove_global::<IslandPanelHost>();
-        let _ = h.update(cx, |_, window, _| window.remove_window());
+    if !cx.has_global::<IslandPanelHost>() { return }
+    let host = cx.remove_global::<IslandPanelHost>();
+    let restore_focus = host.previous_window != 0 && rf_win::window::is_foreground(host.hwnd);
+    let _ = host.handle.update(cx, |_, window, _| window.remove_window());
+    if restore_focus {
+        rf_win::window::bring_to_front_quietly(host.previous_window);
+    }
+}
+
+pub(super) fn layout_changed(cx: &mut App) {
+    let Some(panel) = cx.try_global::<IslandPanelHost>() else { return };
+    if host::work_on(panel.mon, cx).is_none() || host::is_fullscreen(cx) {
+        dismiss(cx);
+    } else {
+        let tab = cx.global::<IslandState>().active_tab;
+        resize_panel_for_tab(tab, cx);
     }
 }
 
 pub fn stop(cx: &mut App) {
     rf_win::native_osd_hide::stop();
+    super::island_shortcut::stop(cx);
     dismiss(cx);
 }
 
@@ -1701,6 +1923,7 @@ struct IslandPanelView {
     hwnd: isize,
     dark: bool,
     popup: Option<PopupGlass>,
+    focus: FocusHandle,
     _watch: Option<Task<()>>,
     _esc_watch: Option<Task<()>>,
 }
@@ -1749,7 +1972,7 @@ impl IslandPanelView {
                 }
             }
         }));
-        Self { hwnd, dark, popup, _watch: watch, _esc_watch: esc_watch }
+        Self { hwnd, dark, popup, focus: cx.focus_handle(), _watch: watch, _esc_watch: esc_watch }
     }
 }
 
@@ -1773,7 +1996,8 @@ impl Render for IslandPanelView {
         let chip_bg: Hsla = if self.dark || pure_black { rgba(0xFFFFFF16).into() } else { rgba(0x0F172A0E).into() };
         let active_tab = cx.try_global::<IslandState>().map_or(IslandTab::Media, |s| s.active_tab);
         let (_, _, radius) = IslandForm::expanded_panel_geom_for(active_tab);
-        let anim_on = crate::settings::animations();
+        let anim_on = island_animations();
+        let mon = cx.try_global::<IslandPanelHost>().map_or(MonId::HOME, |h| h.mon);
         let tab_accent: Hsla = match active_tab {
             IslandTab::Media => rgb(CORAL).into(),
             IslandTab::Timer => rgb(AMBER).into(),
@@ -1790,10 +2014,32 @@ impl Render for IslandPanelView {
             IslandTab::Alerts => render_alerts_tab(fg, muted, chip_bg, cx),
         };
 
-        let animated_body = super::motion::enter_tab_flex(body, ("ei-body", active_tab as usize), 5.0);
+        let body = if anim_on {
+            super::motion::enter_tab_flex(body, ("ei-body", active_tab as usize), 5.0).into_any_element()
+        } else {
+            body
+        };
 
         let shell = v_flex()
             .id("easyisland-expanded")
+            .track_focus(&self.focus)
+            .tab_group()
+            .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                let key = &event.keystroke;
+                match key.key.as_str() {
+                    "escape" => cx.defer(dismiss),
+                    "tab" if key.modifiers.control => {
+                        open_tab(mon, if key.modifiers.shift { active_tab.prev() } else { active_tab.next() }, cx);
+                    }
+                    "tab" => {
+                        if key.modifiers.shift { window.focus_prev(cx); } else { window.focus_next(cx); }
+                    }
+                    "left" => open_tab(mon, active_tab.prev(), cx),
+                    "right" => open_tab(mon, active_tab.next(), cx),
+                    _ => return,
+                }
+                cx.stop_propagation();
+            })
             .size_full()
             .p(px(16.0))
             .gap(px(12.0))
@@ -1834,6 +2080,8 @@ impl Render for IslandPanelView {
                                 };
                                 h_flex()
                                     .id(("ei-tab", tab as usize))
+                                    .tab_index(0)
+                                    .focus_visible(|s| s.border_1().border_color(rgb(SKY)))
                                     .px(px(8.5))
                                     .py(px(4.5))
                                     .gap(px(4.0))
@@ -1845,7 +2093,7 @@ impl Render for IslandPanelView {
                                     .text_color(if selected { gpui_kit::white() } else { muted })
                                     .cursor_pointer()
                                     .active(|s| s.opacity(super::motion::PRESS_OPACITY))
-                                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                    .on_click(move |_, _, cx| {
                                         cx.stop_propagation();
                                         if cx.has_global::<IslandState>() {
                                             cx.global_mut::<IslandState>().active_tab = tab;
@@ -1865,6 +2113,8 @@ impl Render for IslandPanelView {
                     .child(
                         div()
                             .id("ei-close")
+                            .tab_index(0)
+                            .focus_visible(|s| s.border_1().border_color(rgb(SKY)))
                             .w(px(26.0))
                             .h(px(26.0))
                             .rounded_full()
@@ -1875,14 +2125,14 @@ impl Render for IslandPanelView {
                             .cursor_pointer()
                             .hover(|s| s.opacity(0.85))
                             .active(|s| s.opacity(super::motion::PRESS_OPACITY))
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                            .on_click(|_, _, cx| {
                                 cx.stop_propagation();
                                 cx.defer(dismiss);
                             })
                             .child(Icon::new(L::X).size(px(12.5)).text_color(muted)),
                     ),
             )
-            .child(animated_body);
+            .child(div().id("ei-panel-body").flex_1().min_h_0().overflow_y_scroll().child(body));
 
         let card = if anim_on {
             shell
@@ -1901,7 +2151,8 @@ impl Render for IslandPanelView {
 
 fn render_media_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, cx: &App) -> AnyElement {
     let media_snap = cx.try_global::<super::sysstate::SysState>().and_then(|s| s.media.as_ref());
-    let Some(s) = media_snap.and_then(|m| m.session.as_ref()).filter(|s| !s.title.trim().is_empty()) else {
+    let players = media_snap.filter(|m| m.players.len() > 1);
+    let Some(s) = media_snap.and_then(|m| m.session.as_ref()) else {
         return v_flex()
             .flex_1()
             .items_center()
@@ -1909,10 +2160,11 @@ fn render_media_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, cx: &App) -> AnyElemen
             .gap(px(6.0))
             .child(Icon::new(L::Music).size(px(26.0)).text_color(muted))
             .child(div().text_xs().text_color(muted).child("Nothing playing"))
+            .when_some(players, |d, players| d.child(render_media_sources(players, fg, muted, chip_bg)))
             .into_any_element();
     };
     let playing = s.playing;
-    let title = s.title.clone();
+    let title = if s.title.trim().is_empty() { s.app.clone() } else { s.title.clone() };
     let artist = if s.artist.trim().is_empty() { s.app.clone() } else { s.artist.clone() };
     let art = cx.try_global::<IslandState>().and_then(|st| st.art.as_ref()).map(|(_, im)| im.clone());
     let phase = cx.try_global::<IslandState>().map_or(0.0, |st| st.epoch.elapsed().as_secs_f32());
@@ -1934,7 +2186,8 @@ fn render_media_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, cx: &App) -> AnyElemen
     v_flex()
         .flex_1()
         .justify_between()
-        .gap(px(12.0))
+        .gap(px(8.0))
+        .when_some(players, |d, players| d.child(render_media_sources(players, fg, muted, chip_bg)))
         // Top row: 52×52 album art + bold title / muted artist + animated coral waveform
         .child(
             h_flex()
@@ -1989,6 +2242,18 @@ fn render_media_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, cx: &App) -> AnyElemen
                         .flex()
                         .items_center()
                         .when(can_seek, |d| d.cursor_pointer())
+                        .when(can_seek, |d| d.tab_index(0)
+                            .focus_visible(|s| s.border_1().border_color(rgb(SKY)))
+                            .on_key_down(move |event: &KeyDownEvent, _, cx| {
+                                let position = (frac * dur_ms as f32) as u64;
+                                let target = match event.keystroke.key.as_str() {
+                                    "left" => position.saturating_sub(5_000),
+                                    "right" => position.saturating_add(5_000).min(dur_ms),
+                                    _ => return,
+                                };
+                                cx.stop_propagation();
+                                super::sysstate::media_seek(target, cx);
+                            }))
                         .on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, window, cx| {
                             if can_seek {
                                 cx.stop_propagation();
@@ -2023,50 +2288,50 @@ fn render_media_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, cx: &App) -> AnyElemen
                         .items_center()
                         .child(
                             div()
-                                .id("ei-media-prev")
+                                .id("ei-media-prev").tab_index(0).focus_visible(|s| s.border_1().border_color(rgb(SKY)))
                                 .w(px(34.0))
                                 .h(px(34.0))
                                 .rounded_full()
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .cursor_pointer()
-                                .active(|s| s.opacity(0.60))
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| super::sysstate::media_transport(Transport::Previous, cx))
+                                .when(s.can_previous, |d| d.cursor_pointer().active(|s| s.opacity(0.60))
+                                    .on_click(|_, _, cx| super::sysstate::media_transport(Transport::Previous, cx)))
+                                .when(!s.can_previous, |d| d.opacity(0.35))
                                 .child(Icon::new(L::SkipBack).size(px(20.0)).text_color(fg)),
                         )
                         .child(
                             div()
-                                .id("ei-media-play")
+                                .id("ei-media-play").tab_index(0).focus_visible(|s| s.border_1().border_color(rgb(SKY)))
                                 .w(px(40.0))
                                 .h(px(40.0))
                                 .rounded_full()
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .cursor_pointer()
-                                .active(|s| s.opacity(0.60))
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| super::sysstate::media_transport(Transport::PlayPause, cx))
+                                .when(s.can_toggle, |d| d.cursor_pointer().active(|s| s.opacity(0.60))
+                                    .on_click(|_, _, cx| super::sysstate::media_transport(Transport::PlayPause, cx)))
+                                .when(!s.can_toggle, |d| d.opacity(0.35))
                                 .child(Icon::new(if playing { L::Pause } else { L::Play }).size(px(24.0)).text_color(fg)),
                         )
                         .child(
                             div()
-                                .id("ei-media-next")
+                                .id("ei-media-next").tab_index(0).focus_visible(|s| s.border_1().border_color(rgb(SKY)))
                                 .w(px(34.0))
                                 .h(px(34.0))
                                 .rounded_full()
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .cursor_pointer()
-                                .active(|s| s.opacity(0.60))
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| super::sysstate::media_transport(Transport::Next, cx))
+                                .when(s.can_next, |d| d.cursor_pointer().active(|s| s.opacity(0.60))
+                                    .on_click(|_, _, cx| super::sysstate::media_transport(Transport::Next, cx)))
+                                .when(!s.can_next, |d| d.opacity(0.35))
                                 .child(Icon::new(L::SkipForward).size(px(20.0)).text_color(fg)),
                         ),
                 )
                 .child(
                     div()
-                        .id("ei-media-output")
+                        .id("ei-media-output").tab_index(0).focus_visible(|s| s.border_1().border_color(rgb(SKY)))
                         .w(px(30.0))
                         .h(px(30.0))
                         .rounded_full()
@@ -2076,7 +2341,7 @@ fn render_media_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, cx: &App) -> AnyElemen
                         .cursor_pointer()
                         .hover(|s| s.bg(chip_bg))
                         .active(|s| s.opacity(0.65))
-                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                        .on_click(move |_, _, cx| {
                             cx.stop_propagation();
                             super::audio_panel::toggle(mon, cx);
                         })
@@ -2086,22 +2351,40 @@ fn render_media_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, cx: &App) -> AnyElemen
         .into_any_element()
 }
 
+fn render_media_sources(snapshot: &media::MediaSnapshot, fg: Hsla, muted: Hsla, chip_bg: Hsla) -> AnyElement {
+    h_flex().gap(px(6.0)).flex_wrap().children(snapshot.players.iter().enumerate().map(|(index, (id, name))| {
+        let selected = id == &snapshot.source_id;
+        let id = id.clone();
+        div().id(("ei-media-source", index)).tab_index(0)
+            .focus_visible(|s| s.border_1().border_color(rgb(SKY)))
+            .px(px(8.0)).py(px(3.0)).rounded_full().text_xs()
+            .text_color(if selected { fg } else { muted })
+            .when(selected, |d| d.bg(chip_bg))
+            .cursor_pointer().child(name.clone())
+            .on_click(move |_, _, cx| super::sysstate::media_pick_source(&id, cx))
+    })).into_any_element()
+}
+
 fn render_timer_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, cx: &App) -> AnyElement {
     let (focus_rem, _focus_tot, focus_run) = super::cal_view::focus_state();
     let qt = cx.try_global::<IslandState>().map(|s| s.quick_timer.clone()).unwrap_or_default();
     let qt_rem = if qt.running {
         qt.ends_at.saturating_duration_since(Instant::now()).as_millis().div_ceil(1000) as u64
     } else {
-        qt.remaining_secs
+        qt.remaining.as_millis().div_ceil(1000) as u64
     };
     let sw_secs = cx.try_global::<IslandState>().map_or(0, |s| s.stopwatch.elapsed_secs());
     let sw_run = cx.try_global::<IslandState>().is_some_and(|s| s.stopwatch.running);
     let amber: Hsla = rgb(AMBER).into();
     let amber_circle: Hsla = rgba(AMBER_BG).into();
+    let mon = cx.try_global::<IslandPanelHost>().map_or(MonId::HOME, |panel| panel.mon);
+    let upcoming = cx.try_global::<IslandState>().and_then(|s| s.upcoming_event.as_ref())
+        .filter(|_| cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_top_pill.island_up_next));
 
     // Primary hero readout prioritizes whichever timer is live.
-    let (hero_label, hero_secs, hero_running, is_qt): (String, u64, bool, bool) = if qt.running {
-        (qt.label.clone(), qt_rem, true, true)
+    let (hero_label, hero_secs, hero_running, is_qt): (String, u64, bool, bool) = if qt.running
+        || (!focus_run && !sw_run && qt_rem != qt.total_secs) {
+        (qt.label.clone(), qt_rem, qt.running, true)
     } else if focus_run {
         ("Focus".into(), focus_rem, true, false)
     } else if sw_run {
@@ -2114,6 +2397,17 @@ fn render_timer_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, cx: &App) -> AnyElemen
         .flex_1()
         .justify_between()
         .gap(px(10.0))
+        .when_some(upcoming, |view, (start, title)| view.child(
+            h_flex().id("ei-up-next").tab_index(0).focus_visible(|s| s.border_1().border_color(rgb(SKY))).items_center().gap(px(8.0)).px(px(8.0)).py(px(5.0))
+                .rounded(px(8.0)).bg(chip_bg).cursor_pointer().text_xs()
+                .child(Icon::new(L::Calendar).size(px(14.0)))
+                .child(div().flex_1().min_w_0().truncate().child(title.clone()))
+                .child(div().text_color(muted).child(start.format("%a %H:%M").to_string()))
+                .on_click(move |_, _, cx| {
+                    dismiss(cx);
+                    super::panel::toggle_calendar_on(mon, cx);
+                })
+        ))
         // Authentic Apple Expanded Timer row: circular Pause/Play + Cancel left, label + large amber digits right
         .child(
             h_flex()
@@ -2126,7 +2420,7 @@ fn render_timer_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, cx: &App) -> AnyElemen
                         .items_center()
                         .child(
                             div()
-                                .id("ei-timer-hero-toggle")
+                                .id("ei-timer-hero-toggle").tab_index(0).focus_visible(|s| s.border_1().border_color(rgb(SKY)))
                                 .w(px(48.0))
                                 .h(px(48.0))
                                 .rounded_full()
@@ -2136,7 +2430,7 @@ fn render_timer_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, cx: &App) -> AnyElemen
                                 .justify_center()
                                 .cursor_pointer()
                                 .active(|s| s.opacity(0.72))
-                                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                .on_click(move |_, _, cx| {
                                     if is_qt {
                                         quick_timer_toggle(cx);
                                     } else if sw_run {
@@ -2150,7 +2444,7 @@ fn render_timer_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, cx: &App) -> AnyElemen
                         )
                         .child(
                             div()
-                                .id("ei-timer-hero-reset")
+                                .id("ei-timer-hero-reset").tab_index(0).focus_visible(|s| s.border_1().border_color(rgb(SKY)))
                                 .w(px(48.0))
                                 .h(px(48.0))
                                 .rounded_full()
@@ -2160,7 +2454,7 @@ fn render_timer_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, cx: &App) -> AnyElemen
                                 .justify_center()
                                 .cursor_pointer()
                                 .active(|s| s.opacity(0.72))
-                                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                .on_click(move |_, _, cx| {
                                     if is_qt {
                                         quick_timer_reset(cx);
                                     } else if sw_run {
@@ -2197,7 +2491,7 @@ fn render_timer_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, cx: &App) -> AnyElemen
                 .justify_between()
                 .children([1u64, 5, 15, 25].into_iter().map(|m| {
                     div()
-                        .id(("ei-qt", m as usize))
+                        .id(("ei-qt", m as usize)).tab_index(0).focus_visible(|s| s.border_1().border_color(rgb(SKY)))
                         .px(px(11.0))
                         .py(px(5.0))
                         .rounded_full()
@@ -2207,12 +2501,12 @@ fn render_timer_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, cx: &App) -> AnyElemen
                         .text_color(fg)
                         .cursor_pointer()
                         .active(|s| s.opacity(0.72))
-                        .on_mouse_down(MouseButton::Left, move |_, _, cx| quick_timer_start(&format!("{m}m"), m, cx))
+                        .on_click(move |_, _, cx| quick_timer_start(&format!("{m}m"), m, cx))
                         .child(format!("{m}m"))
                 }))
                 .child(
                     h_flex()
-                        .id("ei-sw-pill")
+                        .id("ei-sw-pill").tab_index(0).focus_visible(|s| s.border_1().border_color(rgb(SKY)))
                         .px(px(10.0))
                         .py(px(5.0))
                         .gap(px(5.0))
@@ -2224,7 +2518,7 @@ fn render_timer_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, cx: &App) -> AnyElemen
                         .text_color(if sw_run { amber } else { muted })
                         .cursor_pointer()
                         .active(|s| s.opacity(0.72))
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| stopwatch_toggle(cx))
+                        .on_click(|_, _, cx| stopwatch_toggle(cx))
                         .child(Icon::new(L::Clock).size(px(11.0)))
                         .child(format_duration(sw_secs)),
                 ),
@@ -2284,11 +2578,25 @@ fn render_window_bar(label: &str, pct: f32, eta: Option<String>, fg: Hsla, muted
 }
 
 fn render_usage_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, cx: &App) -> AnyElement {
+    if cx.try_global::<crate::settings::Settings>().is_some_and(|s| !s.dock_top_pill.island_token_usage) {
+        return div().text_xs().text_color(muted).child("AI usage tracking is off").into_any_element();
+    }
     let sum = cx.try_global::<IslandState>().map(|s| s.usage.clone()).unwrap_or_default();
     let refreshing = cx.try_global::<IslandState>().is_some_and(|s| s.usage_refreshing);
     let pinned_acc_id = cx.try_global::<crate::settings::Settings>().and_then(|s| s.island_idle_account_id.clone());
     let emerald: Hsla = rgb(0x10A37F).into();
     let app_word = if sum.active_app_count == 1 { "app" } else { "apps" };
+    let status = cx.try_global::<IslandState>().map_or_else(String::new, |s| {
+        let updated = s.usage_updated.and_then(chrono::DateTime::from_timestamp_secs)
+            .map(|time| time.with_timezone(&chrono::Local).format("%b %e, %H:%M").to_string());
+        match (s.usage_stale, updated) {
+            (true, Some(time)) => format!("Refresh interrupted · last read {time}"),
+            (true, None) => "Refresh interrupted".into(),
+            (false, Some(time)) if sum.accounts.is_empty() => format!("No local usage data · checked {time}"),
+            (false, Some(time)) => format!("Updated {time}"),
+            (false, None) => "Waiting for local usage data".into(),
+        }
+    });
 
     v_flex()
         .id("ei-usage-scroll")
@@ -2296,6 +2604,7 @@ fn render_usage_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, cx: &App) -> AnyElemen
         .min_h_0()
         .overflow_y_scroll()
         .gap(px(8.0))
+        .child(div().text_xs().text_color(muted).child(status))
         .child(
             v_flex()
                 .p(px(12.0))
@@ -2324,7 +2633,7 @@ fn render_usage_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, cx: &App) -> AnyElemen
                                 .items_center()
                                 .child(
                                     div()
-                                        .id("ei-usage-add")
+                                        .id("ei-usage-add").tab_index(0).focus_visible(|s| s.border_1().border_color(rgb(SKY)))
                                         .px(px(9.0))
                                         .py(px(4.0))
                                         .rounded_full()
@@ -2334,7 +2643,7 @@ fn render_usage_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, cx: &App) -> AnyElemen
                                         .text_color(fg)
                                         .cursor_pointer()
                                         .active(|s| s.opacity(0.72))
-                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                        .on_click(|_, _, cx| {
                                             cx.stop_propagation();
                                             let _ = token_usage::add_account_to_store(ProviderKind::ClaudeCode, "Work", Some(100_000));
                                             refresh_token_usage(cx);
@@ -2343,7 +2652,7 @@ fn render_usage_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, cx: &App) -> AnyElemen
                                 )
                                 .child(
                                     div()
-                                        .id("ei-usage-refresh")
+                                        .id("ei-usage-refresh").tab_index(0).focus_visible(|s| s.border_1().border_color(rgb(SKY)))
                                         .px(px(10.0))
                                         .py(px(4.0))
                                         .rounded_full()
@@ -2353,7 +2662,7 @@ fn render_usage_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, cx: &App) -> AnyElemen
                                         .text_color(emerald)
                                         .cursor_pointer()
                                         .active(|s| s.opacity(0.72))
-                                        .on_mouse_down(MouseButton::Left, |_, _, cx| refresh_token_usage(cx))
+                                        .on_click(|_, _, cx| refresh_token_usage(cx))
                                         .child(if refreshing { "Syncing…" } else { "Refresh" }),
                                 ),
                         ),
@@ -2456,7 +2765,7 @@ fn render_usage_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, cx: &App) -> AnyElemen
                                     let pin_id = acc.account_id.clone();
                                     let is_pinned = pinned_acc_id.as_deref() == Some(acc.account_id.as_str());
                                     div()
-                                        .id(("ei-acc-pin", i))
+                                        .id(("ei-acc-pin", i)).tab_index(0).focus_visible(|s| s.border_1().border_color(rgb(SKY)))
                                         .w(px(18.0))
                                         .h(px(18.0))
                                         .rounded_full()
@@ -2466,7 +2775,7 @@ fn render_usage_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, cx: &App) -> AnyElemen
                                         .justify_center()
                                         .cursor_pointer()
                                         .hover(|s| s.bg(chip_bg))
-                                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                        .on_click(move |_, _, cx| {
                                             cx.stop_propagation();
                                             let next_pin = if is_pinned { None } else { Some(pin_id.clone()) };
                                             crate::settings::update(cx, |st| {
@@ -2484,7 +2793,7 @@ fn render_usage_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, cx: &App) -> AnyElemen
                                 .child({
                                     let rm_id = acc.account_id.clone();
                                     div()
-                                        .id(("ei-acc-rm", i))
+                                        .id(("ei-acc-rm", i)).tab_index(0).focus_visible(|s| s.border_1().border_color(rgb(SKY)))
                                         .w(px(18.0))
                                         .h(px(18.0))
                                         .rounded_full()
@@ -2493,7 +2802,7 @@ fn render_usage_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, cx: &App) -> AnyElemen
                                         .justify_center()
                                         .cursor_pointer()
                                         .hover(|s| s.bg(chip_bg))
-                                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                        .on_click(move |_, _, cx| {
                                             cx.stop_propagation();
                                             let _ = token_usage::remove_account_from_store(&rm_id);
                                             refresh_token_usage(cx);
@@ -2603,7 +2912,7 @@ fn render_github_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, dark: bool, cx: &App)
                     .gap(px(8.0))
                     .child(
                         div()
-                            .id("ei-gh-open-settings")
+                            .id("ei-gh-open-settings").tab_index(0).focus_visible(|s| s.border_1().border_color(rgb(SKY)))
                             .px(px(12.0))
                             .py(px(5.0))
                             .rounded_full()
@@ -2613,7 +2922,7 @@ fn render_github_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, dark: bool, cx: &App)
                             .text_color(fg)
                             .cursor_pointer()
                             .active(|s| s.opacity(0.72))
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                            .on_click(|_, _, cx| {
                                 cx.stop_propagation();
                                 cx.defer(super::actions::open_dock_settings_app);
                             })
@@ -2621,7 +2930,7 @@ fn render_github_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, dark: bool, cx: &App)
                     )
                     .child(
                         div()
-                            .id("ei-gh-sync-empty")
+                            .id("ei-gh-sync-empty").tab_index(0).focus_visible(|s| s.border_1().border_color(rgb(SKY)))
                             .px(px(12.0))
                             .py(px(5.0))
                             .rounded_full()
@@ -2631,7 +2940,7 @@ fn render_github_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, dark: bool, cx: &App)
                             .text_color(green)
                             .cursor_pointer()
                             .active(|s| s.opacity(0.72))
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                            .on_click(|_, _, cx| {
                                 cx.stop_propagation();
                                 refresh_github(true, cx);
                             })
@@ -2639,6 +2948,16 @@ fn render_github_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, dark: bool, cx: &App)
                     ),
             )
             .into_any_element();
+    };
+    let updated = i64::try_from(gh.updated_unix).ok().and_then(chrono::DateTime::from_timestamp_secs)
+        .map(|time| time.with_timezone(&chrono::Local).format("%b %e, %H:%M").to_string());
+    let stale = !gh.is_fresh(rf_win::toasts::now_unix().max(0) as u64);
+    let status = match (err.as_deref(), updated) {
+        (Some(_), Some(time)) => format!("Sync failed · last updated {time}"),
+        (Some(_), None) => "Sync failed".into(),
+        (None, Some(time)) if stale => format!("Cached · updated {time}"),
+        (None, Some(time)) => format!("Updated {time}"),
+        (None, None) => "Update time unavailable".into(),
     };
 
     // Pack chronological days into 12 columns × 7 rows for GitHub's iconic green grid.
@@ -2652,6 +2971,7 @@ fn render_github_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, dark: bool, cx: &App)
 
     v_flex()
         .flex_1()
+        .child(div().text_xs().text_color(muted).child(status))
         .justify_between()
         .gap(px(10.0))
         // Header card: username, month commits, streak badge, Pin & Refresh
@@ -2686,7 +3006,7 @@ fn render_github_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, dark: bool, cx: &App)
                         .items_center()
                         .child(
                             div()
-                                .id("ei-gh-pin")
+                                .id("ei-gh-pin").tab_index(0).focus_visible(|s| s.border_1().border_color(rgb(SKY)))
                                 .w(px(24.0))
                                 .h(px(24.0))
                                 .rounded_full()
@@ -2696,7 +3016,7 @@ fn render_github_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, dark: bool, cx: &App)
                                 .justify_center()
                                 .cursor_pointer()
                                 .active(|s| s.opacity(0.72))
-                                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                .on_click(move |_, _, cx| {
                                     cx.stop_propagation();
                                     crate::settings::update(cx, |st| {
                                         st.dock_top_pill.island_idle_pin = if pinned_gh {
@@ -2711,7 +3031,7 @@ fn render_github_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, dark: bool, cx: &App)
                         )
                         .child(
                             div()
-                                .id("ei-gh-refresh")
+                                .id("ei-gh-refresh").tab_index(0).focus_visible(|s| s.border_1().border_color(rgb(SKY)))
                                 .px(px(10.0))
                                 .py(px(4.5))
                                 .rounded_full()
@@ -2721,7 +3041,7 @@ fn render_github_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, dark: bool, cx: &App)
                                 .text_color(green)
                                 .cursor_pointer()
                                 .active(|s| s.opacity(0.72))
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                .on_click(|_, _, cx| {
                                     cx.stop_propagation();
                                     refresh_github(true, cx);
                                 })
@@ -2774,18 +3094,50 @@ fn render_github_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, dark: bool, cx: &App)
         .into_any_element()
 }
 
+fn run_alert_action(action: &AlertAction, mon: MonId, cx: &mut App) {
+    match action {
+        AlertAction::CopyOtp { code, .. } => {
+            let _ = rf_win::sysstatus::clipboard::copy_text_to_clipboard(code);
+            if let Some(alert) = cx.global_mut::<IslandState>().active_alert.as_mut() {
+                alert.expires_at = Instant::now();
+            }
+            notify_island_surfaces(cx);
+        }
+        AlertAction::OpenFile(path) => {
+            let path = path.clone();
+            std::thread::spawn(move || {
+                let _ = rf_win::sta::call(Duration::from_secs(10), move || rf_win::shell::open(&path));
+            });
+        }
+        AlertAction::RevealFile(path) => {
+            let _ = std::process::Command::new("explorer").arg(format!("/select,{}", path.display())).spawn();
+        }
+        AlertAction::OpenNotifications(app_id) => {
+            dismiss(cx);
+            super::notif_state::show_app(app_id.clone(), cx);
+            super::panel::toggle_notifications_on(mon, cx);
+        }
+    }
+}
+
 fn render_alerts_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, cx: &App) -> AnyElement {
     let alerts: Vec<IslandAlertItem> = cx
         .try_global::<IslandState>()
         .map(|s| s.recent_alerts.iter().cloned().collect())
         .unwrap_or_default();
 
+    let mon = cx.try_global::<IslandPanelHost>().map_or(MonId::HOME, |host| host.mon);
     v_flex()
         .id("ei-alerts-scroll")
         .flex_1()
         .min_h_0()
         .overflow_y_scroll()
         .gap(px(6.0))
+        .child(div().id("ei-notification-history").tab_index(0).focus_visible(|s| s.border_1().border_color(rgb(SKY))).text_xs().cursor_pointer()
+            .on_click(move |_, _, cx| {
+                dismiss(cx);
+                super::panel::toggle_notifications_on(mon, cx);
+            }).child("Open notifications"))
         .when(!alerts.is_empty(), |v| {
             v.child(
                 h_flex()
@@ -2794,7 +3146,7 @@ fn render_alerts_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, cx: &App) -> AnyEleme
                     .child(div().text_size(px(11.0)).text_color(muted).child(format!("{} recent", alerts.len())))
                     .child(
                         div()
-                            .id("ei-alerts-clear")
+                            .id("ei-alerts-clear").tab_index(0).focus_visible(|s| s.border_1().border_color(rgb(SKY)))
                             .px(px(10.0))
                             .py(px(3.0))
                             .rounded_full()
@@ -2804,11 +3156,12 @@ fn render_alerts_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, cx: &App) -> AnyEleme
                             .text_color(muted)
                             .cursor_pointer()
                             .active(|s| s.opacity(0.72))
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                            .on_click(|_, _, cx| {
                                 if cx.has_global::<IslandState>() {
                                     let s = cx.global_mut::<IslandState>();
                                     s.recent_alerts.clear();
                                     s.active_alert = None;
+                                    s.pending_notifications.clear();
                                     cx.refresh_windows();
                                 }
                             })
@@ -2829,11 +3182,15 @@ fn render_alerts_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, cx: &App) -> AnyEleme
             )
         })
         .children(alerts.into_iter().map(|a| {
+            let can_stage = matches!(a.source_app.as_str(), "Downloads" | "Screenshots");
+            let detail = if a.detail.is_empty() { a.source_app } else { a.detail };
             let tint: Hsla = rgb(a.accent_hex).into();
             let action = a.action.clone();
-            let app_for_hush = a.source_app.clone();
             let has_action = action.is_some();
-            let is_otp = matches!(a.action, Some(AlertAction::CopyOtp(_)));
+            let file = match &a.action {
+                Some(AlertAction::OpenFile(path) | AlertAction::RevealFile(path)) if can_stage => Some(path.clone()),
+                _ => None,
+            };
             h_flex()
                 .id(("ei-alert", a.id as usize))
                 .p(px(9.0))
@@ -2841,41 +3198,11 @@ fn render_alerts_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, cx: &App) -> AnyEleme
                 .items_center()
                 .rounded(px(13.0))
                 .bg(chip_bg)
-                .when(has_action, |d| d.cursor_pointer().active(|s| s.opacity(0.76)))
-                .on_mouse_down(MouseButton::Left, move |_, _, _| {
-                    if let Some(ref act) = action {
-                        match act {
-                            AlertAction::CopyOtp(code) => {
-                                let _ = rf_win::sysstatus::clipboard::copy_text_to_clipboard(code);
-                            }
-                            AlertAction::OpenFile(path) => {
-                                let p = path.clone();
-                                std::thread::spawn(move || {
-                                    let _ = rf_win::sta::call(Duration::from_secs(10), move || rf_win::shell::open(&p));
-                                });
-                            }
-                            AlertAction::RevealFile(path) => {
-                                let p = path.clone();
-                                std::thread::spawn(move || {
-                                    let _ = std::process::Command::new("explorer")
-                                        .arg(format!("/select,{}", p.display()))
-                                        .spawn();
-                                });
-                            }
-                        }
-                    }
-                })
-                .when(!app_for_hush.is_empty(), |d| {
-                    let hush_name = app_for_hush.clone();
-                    d.on_mouse_down(MouseButton::Right, move |_, _, cx| {
-                        cx.stop_propagation();
-                        hush_app(&hush_name);
-                        if cx.has_global::<IslandState>() {
-                            let s = cx.global_mut::<IslandState>();
-                            s.recent_alerts.retain(|x| !x.source_app.eq_ignore_ascii_case(&hush_name));
-                            cx.refresh_windows();
-                        }
-                    })
+                .when(has_action, |d| d.cursor_pointer().tab_index(0)
+                    .focus_visible(|s| s.border_1().border_color(rgb(SKY)))
+                    .active(|s| s.opacity(0.76)))
+                .on_click(move |_, _, cx| {
+                    if let Some(ref act) = action { run_alert_action(act, mon, cx); }
                 })
                 .child(
                     div()
@@ -2895,24 +3222,49 @@ fn render_alerts_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, cx: &App) -> AnyEleme
                         .min_w_0()
                         .gap(px(1.0))
                         .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(fg).truncate().child(a.title))
-                        .when(!a.detail.is_empty(), |col| {
-                            col.child(div().text_size(px(11.0)).text_color(muted).truncate().child(a.detail))
+                        .when(!detail.is_empty(), |col| {
+                            col.child(div().text_size(px(11.0)).text_color(muted).truncate().child(detail))
                         }),
                 )
-                .when(is_otp, |h| {
-                    h.child(
-                        div()
-                            .px(px(8.0))
-                            .py(px(3.0))
-                            .rounded_full()
-                            .bg(Hsla { a: 0.22, ..tint })
-                            .text_size(px(10.5))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(tint)
-                            .flex_shrink_0()
-                            .child("Copy"),
-                    )
+                .when_some(file, |row, path| {
+                    row.child(div().id(("ei-stage", a.id as usize)).tab_index(0).focus_visible(|s| s.border_1().border_color(rgb(SKY))).text_xs().cursor_pointer().child("Stage in EasyPocket")
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            let _ = super::drop_pocket::stage(std::slice::from_ref(&path), cx);
+                            dismiss(cx);
+                            if !super::drop_pocket::is_open_on(mon, cx) {
+                                super::drop_pocket::toggle(mon, cx);
+                            }
+                        }))
                 })
         }))
         .into_any_element()
+}
+
+#[cfg(test)]
+mod timer_tests {
+    use super::{Duration, Instant, QuickTimer};
+
+    #[test]
+    fn resume_preserves_duration_and_rejects_an_obsolete_completion() {
+        let start = Instant::now();
+        let mut timer = QuickTimer {
+            total_secs: 60,
+            remaining: Duration::from_secs(60),
+            ..QuickTimer::default()
+        };
+        let first = timer.resume_at(start).unwrap();
+        timer.pause_at(start + Duration::from_millis(37_250));
+        assert_eq!(timer.remaining, Duration::from_millis(22_750));
+        assert!(!timer.complete(first));
+
+        let resumed_at = start + Duration::from_secs(90);
+        let second = timer.resume_at(resumed_at).unwrap();
+        assert_eq!(second - resumed_at, Duration::from_millis(22_750));
+        assert_eq!(timer.total_secs, 60);
+        assert!(!timer.complete(first));
+        assert!(timer.complete(second));
+        assert!(!timer.complete(second));
+        assert!(timer.remaining.is_zero());
+    }
 }

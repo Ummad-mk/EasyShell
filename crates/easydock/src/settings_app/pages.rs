@@ -654,11 +654,20 @@ pub(super) fn rows() -> Vec<Row> {
                 .collect(),
             |st, v| st.dock_top_pill.island_idle_pin = v,
         ))),
-        row(C::BarAndDock, "sa-island-osd", L::Volume2, "System OSD in EasyIsland", "Volume, Brightness, Caps/Num/Scroll Lock, and Charger alerts (hides native Windows slider)", Switch(|s| s.dock_top_pill.island_system_osds, |st, v| st.dock_top_pill.island_system_osds = v)),
-        row(C::BarAndDock, "sa-island-notif", L::Bell, "App notifications in EasyIsland", "4s transient banner for incoming toasts (respects Do Not Disturb)", Switch(|s| s.dock_top_pill.island_notifications, |st, v| st.dock_top_pill.island_notifications = v)),
+        row(C::BarAndDock, "sa-island-osd", L::Volume2, "Volume and brightness in EasyIsland", "Use Island sliders in place of the Windows flyouts", Switch(|s| s.dock_top_pill.island_system_osds, |st, v| st.dock_top_pill.island_system_osds = v)),
+        row(C::BarAndDock, "sa-island-status-alerts", L::BatteryCharging, "Keyboard and charger alerts", "Show Caps Lock, Num Lock, Scroll Lock, and charging changes", Switch(|s| s.dock_top_pill.island_status_alerts, |st, v| st.dock_top_pill.island_status_alerts = v)),
         row(C::BarAndDock, "sa-island-usage", L::Sparkles, "AI token usage tracker", "Track multi-app and multi-account token usage locally", Switch(|s| s.dock_top_pill.island_token_usage, |st, v| st.dock_top_pill.island_token_usage = v)),
         row(C::BarAndDock, "sa-island-github", L::GitCommitHorizontal, "GitHub username", "Used for EasyIsland's green activity grid (press Enter)", Control(|c, _| text_box(&c.hub.github_input, c.p))),
         row(C::BarAndDock, "sa-island-timers", L::Clock, "Timers & stopwatch", "Unified Pomodoro focus timer, quick countdowns, and stopwatch", Switch(|s| s.dock_top_pill.island_timers, |st, v| st.dock_top_pill.island_timers = v)),
+        row(C::BarAndDock, "sa-island-up-next", L::Calendar, "Calendar Up Next", "Show the next timed EasyCalendar event in EasyIsland", Switch(|s| s.dock_top_pill.island_up_next, |st, v| st.dock_top_pill.island_up_next = v)),
+        row(C::BarAndDock, "sa-island-event-title", L::Calendar, "Event title in the pill", "Show the event title alongside its start time when EasyIsland is idle", Switch(|s| s.dock_top_pill.island_up_next_title_in_pill, |st, v| st.dock_top_pill.island_up_next_title_in_pill = v)),
+        row(C::BarAndDock, "sa-island-bluetooth", L::Bluetooth, "Bluetooth audio alerts", "Show headset connections, disconnections, and battery levels when available", Switch(|s| s.dock_top_pill.island_bluetooth, |st, v| st.dock_top_pill.island_bluetooth = v)),
+        row(C::BarAndDock, "sa-island-shortcut", L::Keyboard, "Open EasyIsland shortcut", "Open EasyIsland on the monitor under the pointer", Control(|c, _| {
+            use crate::dock::island_shortcut::Shortcut;
+            dropdown("sa-island-shortcut", c.p, c.s.dock_top_pill.island_shortcut,
+                vec![(Shortcut::Off, "Off".into()), (Shortcut::CtrlAltI, "Ctrl+Alt+I".into()), (Shortcut::CtrlShiftF12, "Ctrl+Shift+F12".into())],
+                |s, shortcut| s.dock_top_pill.island_shortcut = shortcut)
+        })),
         // ------------------------------------------------------------- Dock and edge panel
         row(C::Dock, "sa-dock-size", L::Maximize2, t!("Dock boyutu"), t!("Simgeler ve aralıklar, %50 ile %150 arası"), Control(|c, cx| crate::dock::size_slider::control(c.p, c.s, cx))),
         row(C::Dock, "sa-classic-pos", L::PanelBottom, t!("Klasik dock kenarı"), "", Control(|c, _| dropdown("sa-classic-pos", c.p, c.s.dock_position, vec![(DockPosition::Bottom, t!("Alt").into()), (DockPosition::Right, t!("Sağ").into())], |st, v| st.dock_position = v))),
@@ -731,6 +740,34 @@ pub(super) fn rows() -> Vec<Row> {
         row(C::Corners, "sa-hc-bl", L::ArrowDownLeft, t!("Sol alt köşe"), "", Control(|c, _| dropdown("sa-hc-bl", c.p, c.s.dock_hot_corners.bottom_left, corner_options(), |st, v| st.dock_hot_corners.bottom_left = v))),
         row(C::Corners, "sa-hc-br", L::ArrowDownRight, t!("Sağ alt köşe"), "", Control(|c, _| dropdown("sa-hc-br", c.p, c.s.dock_hot_corners.bottom_right, corner_options(), |st, v| st.dock_hot_corners.bottom_right = v))),
         // ------------------------------------------------------------- Notifications and sound
+        row(C::Notifications, "sa-island-notif", L::Bell, "EasyIsland app banners", "Turn off Windows banners for the app and keep Notification Center enabled, then select Use Island banners in EasyNotifications", Switch(|s| s.dock_top_pill.island_notifications, |st, v| st.dock_top_pill.island_notifications = v)),
+        row(C::Notifications, "sa-island-notif-win", L::Bell, "Windows banner settings", "Manage Windows banners and notification history by app", Control(|c, _| button("sa-island-notif-win", c.p, "Open settings", |_, _| crate::dock::open_windows_notification_settings()))),
+        row(C::Notifications, "sa-island-notif-apps", L::Bell, "Apps using EasyIsland banners", "", Block(|c, _| {
+            let apps = &c.s.island_notification_apps;
+            v_flex().gap(px(8.0))
+                .when(apps.is_empty(), |view| view.child(div().text_sm().child("Windows displays app banners by default.")))
+                .children(apps.iter().map(|(id, name)| {
+                    let mute_id = id.clone();
+                    let windows_id = id.clone();
+                    let muted = c.s.island_muted_notification_apps.contains(id);
+                    h_flex().id(SharedString::from(format!("sa-island-notif-app-{id}"))).gap(px(8.0)).items_center().flex_wrap()
+                        .child(div().flex_1().text_sm().child(name.clone()))
+                        .child(button("sa-island-notif-mute", c.p, if muted { "Unmute" } else { "Mute" }, move |_, cx| {
+                            settings::update(cx, |s| {
+                                if muted {
+                                    s.island_muted_notification_apps.remove(&mute_id);
+                                } else {
+                                    s.island_muted_notification_apps.insert(mute_id.clone());
+                                }
+                            });
+                        }))
+                        .child(button("sa-island-notif-native", c.p, "Use Windows banners", move |_, cx| {
+                            settings::update(cx, |s| { s.island_notification_apps.remove(&windows_id); });
+                            crate::dock::open_windows_notification_settings();
+                        }))
+                }))
+                .into_any_element()
+        })),
         row(C::Notifications, "sa-dnd", L::BellOff, t!("Rahatsız etme"), t!("Bildirim rozetlerini susturur"), Switch(|s| s.dock_dnd, |st, v| st.dock_dnd = v)),
         row(C::Notifications, "sa-mixer-mute", L::VolumeX, t!("Uygulama başına susturma"), t!("Denetim merkezindeki ses karıştırıcı"), Switch(|s| s.dock_mixer_mute, |st, v| st.dock_mixer_mute = v)),
         row(C::Notifications, "sa-scroll-vol", L::Volume2, t!("Simge üzerinde kaydırınca ses"), "", Switch(|s| s.dock_scroll_volume, |st, v| st.dock_scroll_volume = v)),

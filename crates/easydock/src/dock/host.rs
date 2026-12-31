@@ -2201,6 +2201,7 @@ fn on_system_event(ev: SystemEvent, cx: &mut App) {
             }
             apply_visibility(MonId::HOME, cx);
             look_for_fullscreen(cx);
+            super::easy_island::layout_changed(cx);
         }
         SystemEvent::FullscreenHint => {
             look_for_fullscreen(cx);
@@ -2213,6 +2214,7 @@ fn on_system_event(ev: SystemEvent, cx: &mut App) {
         }
         SystemEvent::Suspending => {
             log::info!("dock: OS suspend received — pausing glass & animations");
+            super::easy_island::dismiss(cx);
             super::band_backdrop::refresh(cx);
         }
         SystemEvent::Resumed => {
@@ -2338,6 +2340,7 @@ fn layout_pass(cx: &mut App) {
     // the tray strip's room is a quarter of the new work area
     super::tray_strip::layout_changed(cx);
     request_layout(cx);
+    super::easy_island::layout_changed(cx);
     // the desktop's windows follow the monitors, once they have been quiet (see shell::cover)
     crate::shell::cover::layout_changed(cx);
     // the work areas the host sets itself with no shell follow the bands and the monitors (see shell::live)
@@ -3487,6 +3490,8 @@ fn apply_reloaded(fresh: Option<Settings>, stamp: Option<SystemTime>, cx: &mut A
     }
     // the bell's badge follows its setting
     super::notif_state::sync(cx);
+    super::easy_island::sync_bluetooth(cx);
+    super::island_shortcut::sync(cx);
     // (read by every island's next look at its backdrop)
     super::backdrop::set_adaptive(cx.global::<Settings>().dock_adaptive_tone);
     // the published calendar's events follow its address (fetched again only when it changed)

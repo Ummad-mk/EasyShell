@@ -9,13 +9,13 @@
 //! observation of the research and is not guaranteed by Windows; if the folder cannot be watched ([`Dot::hinted`] is false) the dot is only as
 //! fresh as the last time the panel was open, and the panel says what it saw when it closes ([`Dot::set`]).
 //!
-//! Only a COUNT is kept: the notifications read for it are dropped on the spot, with their texts.
+//! The count-only probe avoids reading text. The snapshot adapter lets the dock reuse these signals for Island previews.
 
 use std::path::PathBuf;
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
-use super::{Access, HintTimer};
+use super::{Access, HintTimer, Snapshot};
 use crate::sysstatus::{Subscription, init_mta};
 use crate::watch::DirWatch;
 
@@ -70,6 +70,17 @@ impl Dot {
 /// Starts the worker: one read now, then one per hint. `callback` runs on the worker's thread, only when the count differs from the
 /// one told before.
 pub fn start(callback: impl Fn(DotCount) + Send + 'static) -> Dot {
+    start_worker(callback, None)
+}
+
+/// Observe each snapshot from the same worker and debounce used by the bell.
+pub fn start_snapshots(callback: impl FnMut(Instant, Snapshot) -> bool + Send + 'static) -> Dot {
+    start_worker(|_| {}, Some(Box::new(callback)))
+}
+
+type SnapshotCallback = Box<dyn FnMut(Instant, Snapshot) -> bool + Send>;
+
+fn start_worker(callback: impl Fn(DotCount) + Send + 'static, mut snapshots: Option<SnapshotCallback>) -> Dot {
     let (tx, rx) = channel::<Msg>();
     let hint_tx = tx.clone();
     // (the debounce here is the folder watcher's own; the worker settles again on top of it)
@@ -91,11 +102,17 @@ pub fn start(callback: impl Fn(DotCount) + Send + 'static) -> Dot {
                 *last = Some(c);
             }
         };
-        let read = |last_read: &mut Option<Instant>| {
-            *last_read = Some(Instant::now());
-            super::listener::count_now().map(|(access, count)| DotCount { access, count })
+        let mut read = |last_read: &mut Option<Instant>| {
+            let now = Instant::now();
+            *last_read = Some(now);
+            if let Some(observe) = &mut snapshots {
+                let snapshot = super::listener::snapshot_now()?;
+                let count = DotCount { access: snapshot.access, count: snapshot.toasts.len() };
+                return Some((count, observe(now, snapshot)));
+            }
+            super::listener::count_now().map(|(access, count)| (DotCount { access, count }, false))
         };
-        if let Some(c) = read(&mut last_read) {
+        if let Some((c, _)) = read(&mut last_read) {
             tell(c, &mut last);
         }
         // (the timer only decides WHEN; every wait below is the time it asks for, so a second hint inside the wait cannot shorten it)
@@ -119,10 +136,12 @@ pub fn start(callback: impl Fn(DotCount) + Send + 'static) -> Dot {
                 Some(Msg::Pause(p)) => timer.set_paused(p, Instant::now()),
                 None => {
                     let before = last;
-                    if let Some(c) = read(&mut last_read) {
+                    let mut changed = false;
+                    if let Some((c, observed)) = read(&mut last_read) {
+                        changed = observed;
                         tell(c, &mut last);
                     }
-                    if timer.read_done(last != before) {
+                    if timer.read_done(changed || last != before) {
                         log::info!("notifications: the folder keeps changing but the count does not; the dot's reads slow down to one a minute (issue 824)");
                     }
                 }

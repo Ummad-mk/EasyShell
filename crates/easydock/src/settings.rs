@@ -1003,10 +1003,12 @@ pub struct TopPillSettings {
     /// EasyIsland visual style: Adaptive (matches active EasyShell theme) or ClassicBlack (iOS pure black).
     #[serde(default)]
     pub island_style: rf_win::island_model::IslandStyle,
-    /// Capture hardware/system events (Volume, Brightness, Caps/Num/Scroll Lock, Charger) in EasyIsland.
+    /// Replace the Windows volume and brightness flyouts with EasyIsland.
     #[serde(default = "default_true")]
     pub island_system_osds: bool,
-    /// Show transient banners for incoming notifications from any app inside EasyIsland (respects DND).
+    #[serde(default = "default_true")]
+    pub island_status_alerts: bool,
+    /// Allow Island banners for apps explicitly routed there.
     #[serde(default = "default_true")]
     pub island_notifications: bool,
     /// Show AI token usage across multiple apps and accounts in EasyIsland.
@@ -1018,6 +1020,14 @@ pub struct TopPillSettings {
     /// What EasyIsland displays in its relaxed (`Idle`) state when no media/timer/alert is active.
     #[serde(default)]
     pub island_idle_pin: rf_win::island_model::IslandIdlePin,
+    #[serde(default)]
+    pub island_up_next: bool,
+    #[serde(default)]
+    pub island_up_next_title_in_pill: bool,
+    #[serde(default)]
+    pub island_bluetooth: bool,
+    #[serde(default)]
+    pub island_shortcut: crate::dock::island_shortcut::Shortcut,
 }
 
 fn default_true() -> bool {
@@ -1173,10 +1183,15 @@ impl Default for TopPillSettings {
             bar_show_widgets: true,
             island_style: rf_win::island_model::IslandStyle::Adaptive,
             island_system_osds: true,
+            island_status_alerts: true,
             island_notifications: true,
             island_token_usage: true,
             island_timers: true,
             island_idle_pin: rf_win::island_model::IslandIdlePin::Auto,
+            island_up_next: false,
+            island_up_next_title_in_pill: false,
+            island_bluetooth: false,
+            island_shortcut: Default::default(),
         }
     }
 }
@@ -2362,6 +2377,11 @@ pub struct Settings {
     /// Optional GitHub username for EasyIsland's contribution heatmap (falls back to signed-in `gh` CLI).
     #[serde(default)]
     pub island_github_username: Option<String>,
+    /// App IDs whose Windows banners the user has turned off in favor of Island previews.
+    #[serde(default)]
+    pub island_notification_apps: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    pub island_muted_notification_apps: std::collections::BTreeSet<String>,
     /// Liquid Glass style used when theming Desktop folders (replaces Windows' yellow icons).
     #[serde(default)]
     pub glass_folder_style: rf_win::glass_folders::GlassFolderStyle,
@@ -3001,6 +3021,8 @@ impl Default for Settings {
             dock_top_pill: TopPillSettings::default(),
             island_idle_account_id: None,
             island_github_username: None,
+            island_notification_apps: Default::default(),
+            island_muted_notification_apps: Default::default(),
             glass_folder_style: rf_win::glass_folders::GlassFolderStyle::FrostedGlass,
             dock_motion: MotionSettings::default(),
             dock_hot_corners: HotCornerSettings::default(),

@@ -88,6 +88,8 @@ mod middle;
 pub(crate) mod motion;
 mod notif_model;
 mod notif_state;
+pub(crate) mod island_shortcut;
+pub(crate) use notif_state::open_windows_settings as open_windows_notification_settings;
 mod notif_view;
 mod now_playing;
 mod np_model;

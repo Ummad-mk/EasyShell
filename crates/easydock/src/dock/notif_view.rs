@@ -81,6 +81,7 @@ pub struct NotifView {
     /// What the last reading found (the user's texts: dropped when the panel is hidden).
     snapshot: Option<Snapshot>,
     groups: Vec<Group>,
+    confirm_island_route: Option<String>,
     /// The ids in the order they are drawn.
     order: Vec<u32>,
     /// The notification the keyboard is on.
@@ -142,6 +143,7 @@ impl NotifView {
             _tasks: Vec::new(),
             snapshot: None,
             groups: Vec::new(),
+            confirm_island_route: None,
             order: Vec::new(),
             cursor: None,
             expanded: Default::default(),
@@ -380,12 +382,23 @@ impl NotifView {
         let groups = toasts::group(&snap.toasts);
         let order = toasts::draw_order(&snap.toasts, &groups);
         self.cursor = toasts::keep_cursor(&self.order, self.cursor, &order);
-        notif_state::told_by_panel(snap.access, snap.toasts.len(), cx);
+        notif_state::told_by_panel(&snap, cx);
         // (a notification that left and is no longer listed is done with)
         self.leaving.retain(|(id, _)| snap.toasts.iter().any(|t| t.id == *id));
         self.groups = groups;
         self.order = order;
         self.snapshot = Some(snap);
+        if let Some(app) = notif_state::take_requested_app(cx)
+            && let Some(group) = self.groups.iter().find(|g| g.app_id == app)
+            && let Some(snapshot) = &self.snapshot
+            && let Some(item) = group.items.first()
+        {
+            let id = snapshot.toasts[*item].id;
+            self.cursor = Some(id);
+            if let Some(child) = notif_model::child_index(&self.groups, &snapshot.toasts, id) {
+                self.scroll.scroll_to_item(child);
+            }
+        }
         self.refit(cx);
         cx.notify();
     }
@@ -649,6 +662,14 @@ impl NotifView {
         for (gi, g) in groups.iter().enumerate() {
             let name = if g.app.trim().is_empty() { notif_model::unknown_app(words).to_string() } else { g.app.clone() };
             let picture = self.picture(&g.app_id, &name, look, cx);
+            let app_id = g.app_id.clone();
+            let app_name = name.clone();
+            let island_banner = cx.try_global::<crate::settings::Settings>()
+                .is_some_and(|s| s.island_notification_apps.contains_key(&app_id));
+            let confirming = self.confirm_island_route.as_deref() == Some(&app_id);
+            let muted = cx.try_global::<crate::settings::Settings>()
+                .is_some_and(|s| s.island_muted_notification_apps.contains(&app_id));
+            let mute_id = app_id.clone();
             // (a program's heading goes with the last of its notifications)
             let heading = g.items.iter().map(|&i| self.leave_state(snap.toasts[i].id, at).0).fold(0.0f32, f32::max);
             column = column.child(
@@ -665,6 +686,40 @@ impl NotifView {
                     .child(picture)
                     .child(div().flex_1().min_w_0().truncate().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(secondary).child(name))
                     .child(div().flex_shrink_0().text_xs().text_color(secondary).child(g.items.len().to_string()))
+                    .when(island_banner, |d| d.child(
+                        div().id(("notif-island-mute", gi)).text_xs().text_color(secondary).cursor_pointer()
+                            .child(if muted { "Unmute Island" } else { "Mute Island" })
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                crate::settings::update(cx, |s| {
+                                    if muted {
+                                        s.island_muted_notification_apps.remove(&mute_id);
+                                    } else {
+                                        s.island_muted_notification_apps.insert(mute_id.clone());
+                                    }
+                                });
+                                cx.notify();
+                            }))
+                    ))
+                    .when(!app_id.is_empty(), |d| d.child(
+                        div().id(("notif-island-route", gi)).text_xs().text_color(secondary).cursor_pointer()
+                            .child(if island_banner { "Use Windows banners" } else if confirming { "Confirm Windows banners are off" } else { "Set up Island banners" })
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                if island_banner {
+                                    crate::settings::update(cx, |s| { s.island_notification_apps.remove(&app_id); });
+                                    super::notif_state::open_windows_settings();
+                                } else if confirming {
+                                    crate::settings::update(cx, |s| {
+                                        s.dock_top_pill.island_notifications = true;
+                                        s.island_notification_apps.insert(app_id.clone(), app_name.clone());
+                                    });
+                                    view.confirm_island_route = None;
+                                } else {
+                                    view.confirm_island_route = Some(app_id.clone());
+                                    super::notif_state::open_windows_settings();
+                                }
+                                cx.notify();
+                            }))
+                    ))
                     .when(removable, |d| {
                         let ids: Vec<u32> = g.items.iter().map(|&i| snap.toasts[i].id).collect();
                         let x = panel_parts::round_button(("notif-app-x", gi), L::X, 22.0, look, None, Some(t!("Bu programın bildirimlerini kaldır")), true)

@@ -228,23 +228,11 @@ pub fn count_now() -> Option<(Access, usize)> {
     Some((access, list.Size().ok()? as usize))
 }
 
-/// Reads the single newest notification (by creation timestamp, falling back to id) off the UI thread.
-/// Never prompts for permission and never logs or persists notification content.
-pub fn latest_toast() -> Option<Toast> {
+/// Reads the current list on a worker without prompting for access.
+pub(super) fn snapshot_now() -> Option<Snapshot> {
     if let Some(f) = fake_from_env() {
-        let s = fake_snapshot(f, &fake_toasts(now_unix()));
-        return s.toasts.into_iter().max_by_key(|t| (t.created, t.id));
+        return Some(fake_snapshot(f, &fake_toasts(now_unix())));
     }
     init_mta();
-    let l = UserNotificationListener::Current().ok()?;
-    let access = access_of(raw_access(&l));
-    if !access.may_read() {
-        return None;
-    }
-    let list = l.GetNotificationsAsync(NotificationKinds::Toast).ok()?.join().ok()?;
-    let n = list.Size().ok()?;
-    (0..n)
-        .filter_map(|i| list.GetAt(i).ok())
-        .filter_map(|item| read_toast(&item))
-        .max_by_key(|t| (t.created, t.id))
+    read(UserNotificationListener::Current().ok().as_ref())
 }
