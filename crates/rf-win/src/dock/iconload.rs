@@ -180,9 +180,180 @@ fn shell_ask(need: u32) -> u32 {
     if need > SHELL_OK_PX { 256 } else { need }
 }
 
+/// Returns `true` when `raw` looks like a Windows `SHIL_JUMBO` fallback canvas (a small centered
+/// glyph trapped inside a large empty/translucent square enclosed by a thin border frame). Pure.
+pub fn is_boxed_shell_icon(raw: &Bgra) -> bool {
+    trim_boxed_shell_icon(raw).is_some()
+}
+
+/// Detects and strips the empty border box around legacy Windows shell fallback icons (such as
+/// 7-Zip File Manager or About Java in `SHIL_JUMBO` 256×256 responses), returning a tightly cropped
+/// square around the real glyph with clean padding. Returns `None` for normal full-bleed icons
+/// and opaque rounded-square app logos (e.g. TRAE, Chrome, Antigravity). Pure.
+pub fn trim_boxed_shell_icon(raw: &Bgra) -> Option<Bgra> {
+    let (w, h) = (raw.width as usize, raw.height as usize);
+    if w < 48 || h < 48 || w != h || raw.data.len() < w * h * 4 {
+        return None;
+    }
+    let px = |x: usize, y: usize| -> [u8; 4] {
+        let o = (y * w + x) * 4;
+        [raw.data[o], raw.data[o + 1], raw.data[o + 2], raw.data[o + 3]]
+    };
+    let diff = |a: [u8; 4], b: [u8; 4]| -> u8 {
+        a[0].abs_diff(b[0])
+            .max(a[1].abs_diff(b[1]))
+            .max(a[2].abs_diff(b[2]))
+            .max(a[3].abs_diff(b[3]))
+    };
+
+    // Sample the inner moat band (14%..20% inset from each edge). Normal icons fill this area with
+    // artwork; boxed fallback icons leave it almost completely transparent or uniformly faint.
+    let m0 = (w * 14 / 100).max(4);
+    let m1 = (w * 20 / 100).max(m0 + 2);
+    if m1 * 2 >= w {
+        return None;
+    }
+    let step = (w / 48).max(1);
+    let mut samples: Vec<[u8; 4]> = Vec::new();
+    for y in [m0, m1, h - 1 - m0, h - 1 - m1] {
+        for x in (m0..=w - 1 - m0).step_by(step) {
+            samples.push(px(x, y));
+        }
+    }
+    for x in [m0, m1, w - 1 - m0, w - 1 - m1] {
+        for y in (m0..=h - 1 - m0).step_by(step) {
+            samples.push(px(x, y));
+        }
+    }
+    if samples.is_empty() {
+        return None;
+    }
+    let trans_count = samples.iter().filter(|p| p[3] < 24).count();
+    let transparent_moat = trans_count * 100 >= samples.len() * 92;
+    let bg = if transparent_moat {
+        [0, 0, 0, 0]
+    } else {
+        samples.sort_by_key(|p| (p[3] as u32, p[0] as u32 + p[1] as u32 + p[2] as u32));
+        samples[samples.len() / 2]
+    };
+    // Never trim opaque rounded-square app icons (e.g. a small glyph on a solid white squircle).
+    if !transparent_moat && bg[3] >= 200 {
+        return None;
+    }
+    let is_bg = |p: [u8; 4]| -> bool {
+        if transparent_moat { p[3] < 24 } else { diff(p, bg) <= 22 }
+    };
+    let bg_matches = samples.iter().filter(|&&p| is_bg(p)).count();
+    if bg_matches * 100 < samples.len() * 94 {
+        return None;
+    }
+
+    // Check for a thin visible border frame along all four sides within the outer 0..=8% ring.
+    let ring = (w * 8 / 100).max(3).min(w / 4);
+    let side_has_frame = |side: usize| -> bool {
+        let mut hits = 0usize;
+        let span = w - 2 * ring;
+        for i in ring..w - ring {
+            let found = (0..ring).any(|d| {
+                let p = match side {
+                    0 => px(i, d),
+                    1 => px(i, h - 1 - d),
+                    2 => px(d, i),
+                    _ => px(w - 1 - d, i),
+                };
+                !is_bg(p) && p[3] >= 24
+            });
+            if found {
+                hits += 1;
+            }
+        }
+        span > 0 && hits * 100 >= span * 75
+    };
+    let has_frame = (0..4).all(side_has_frame);
+
+    // Find tight bounding box of the real glyph inside the moat.
+    let inner_pad = m0;
+    let (mut min_x, mut min_y, mut max_x, mut max_y) = (w, h, 0usize, 0usize);
+    let mut fg_count = 0usize;
+    for y in inner_pad..h - inner_pad {
+        for x in inner_pad..w - inner_pad {
+            let p = px(x, y);
+            if !is_bg(p) {
+                fg_count += 1;
+                min_x = min_x.min(x);
+                min_y = min_y.min(y);
+                max_x = max_x.max(x);
+                max_y = max_y.max(y);
+            }
+        }
+    }
+    if fg_count < 16 || min_x > max_x || min_y > max_y {
+        return None;
+    }
+    let gw = max_x - min_x + 1;
+    let gh = max_y - min_y + 1;
+    let gmax = gw.max(gh);
+
+    if has_frame {
+        if gmax * 100 > w * 62 {
+            return None;
+        }
+    } else if gmax * 100 > w * 40 {
+        return None;
+    }
+
+    // Require the glyph to be roughly centered inside the canvas.
+    let cx = (min_x + max_x) as f32 / 2.0;
+    let cy = (min_y + max_y) as f32 / 2.0;
+    let half = w as f32 / 2.0;
+    if (cx - half).abs() > w as f32 * 0.22 || (cy - half).abs() > h as f32 * 0.22 {
+        return None;
+    }
+
+    // Crop to a centered square around the glyph with ~8% clean breathing room, inside the moat.
+    let pad = (gmax as f32 * 0.08).round() as usize;
+    let side = (gmax + pad * 2).min(w.saturating_sub(inner_pad * 2)).max(1);
+    let sx0 = ((cx - side as f32 / 2.0).round() as isize)
+        .clamp(inner_pad as isize, (w - inner_pad - side) as isize) as usize;
+    let sy0 = ((cy - side as f32 / 2.0).round() as isize)
+        .clamp(inner_pad as isize, (h - inner_pad - side) as isize) as usize;
+
+    let mut data = Vec::with_capacity(side * side * 4);
+    for y in sy0..sy0 + side {
+        for x in sx0..sx0 + side {
+            let mut p = px(x, y);
+            if !transparent_moat && diff(p, bg) <= 18 {
+                p = [0, 0, 0, 0];
+            }
+            data.extend_from_slice(&p);
+        }
+    }
+    Some(Bgra { width: side as u32, height: side as u32, data })
+}
+
 /// The best picture one source has for an icon that needs `need` px, as it is stored (not resampled).
 pub fn fetch(src: &IconSource, need: u32) -> anyhow::Result<(Bgra, Used)> {
-    let shell = |used: Used| super::icons::raw_icon(src, shell_ask(need)).map(|b| (b, used));
+    let shell = |used: Used| {
+        let mut b = super::icons::raw_icon(src, shell_ask(need))?;
+        if used == Used::Shell && need > SHELL_OK_PX && is_boxed_shell_icon(&b) {
+            // Legacy apps often have no 256×256 frame, so Windows wraps a tiny 16–48 px icon
+            // inside a 256×256 thin-bordered SHIL_JUMBO box. Prefer the shell's unboxed 48 px
+            // icon if clean; otherwise strip the border and moat ourselves.
+            if let Ok(small) = super::icons::raw_icon(src, SHELL_OK_PX) {
+                if !is_boxed_shell_icon(&small) {
+                    return Ok((small, used));
+                }
+            }
+            if let Some(trimmed) = trim_boxed_shell_icon(&b) {
+                b = trimmed;
+            }
+        } else if used == Used::Shell {
+            if let Some(trimmed) = trim_boxed_shell_icon(&b) {
+                b = trimmed;
+            }
+        }
+        Ok((b, used))
+    };
     match src {
         IconSource::Packaged(id) => match package_logo(id, need) {
             Some(logo) => Ok((logo.bgra, Used::PackageAsset)),
@@ -793,5 +964,52 @@ mod tests {
         assert!(package_dir("No.Such.Package_0000000000000").is_none());
         assert!(package_logo("No.Such.Package_0000000000000!App", 69).is_none());
         assert!(package_assets("not a package id").is_none());
+    }
+
+    #[test]
+    fn trims_shil_jumbo_boxed_fallback_icon_and_keeps_normal_icons() {
+        // Build a synthetic 256×256 SHIL_JUMBO fallback: thin 1px gray border box, transparent moat,
+        // and a tiny 40×40 centered opaque glyph (just like 7-Zip File Manager / About Java).
+        let w = 256usize;
+        let mut data = vec![0u8; w * w * 4];
+        let set = |d: &mut [u8], x: usize, y: usize, p: [u8; 4]| {
+            let o = (y * w + x) * 4;
+            d[o..o + 4].copy_from_slice(&p);
+        };
+        for i in 2..w - 2 {
+            set(&mut data, i, 2, [140, 140, 140, 220]);
+            set(&mut data, i, w - 3, [140, 140, 140, 220]);
+            set(&mut data, 2, i, [140, 140, 140, 220]);
+            set(&mut data, w - 3, i, [140, 140, 140, 220]);
+        }
+        for y in 108..148 {
+            for x in 108..148 {
+                set(&mut data, x, y, [255, 255, 255, 255]);
+            }
+        }
+        let boxed = Bgra { width: w as u32, height: w as u32, data };
+        let trimmed = trim_boxed_shell_icon(&boxed).expect("should trim SHIL_JUMBO boxed icon");
+        assert!(trimmed.width <= 52 && trimmed.width >= 40, "got {}", trimmed.width);
+        assert_eq!(trimmed.width, trimmed.height);
+
+        // Opaque white rounded-square app icon (like TRAE) must NOT be trimmed.
+        let mut squircle = vec![255u8; w * w * 4];
+        for y in 108..148 {
+            for x in 108..148 {
+                set(&mut squircle, x, y, [20, 20, 20, 255]);
+            }
+        }
+        let opaque = Bgra { width: w as u32, height: w as u32, data: squircle };
+        assert!(trim_boxed_shell_icon(&opaque).is_none(), "opaque app squircle must stay untouched");
+
+        // Normal full-bleed icon occupying 85% of the canvas must NOT be trimmed.
+        let mut full = vec![0u8; w * w * 4];
+        for y in 20..236 {
+            for x in 20..236 {
+                set(&mut full, x, y, [10, 132, 255, 255]);
+            }
+        }
+        let normal = Bgra { width: w as u32, height: w as u32, data: full };
+        assert!(trim_boxed_shell_icon(&normal).is_none(), "normal icon must stay untouched");
     }
 }
