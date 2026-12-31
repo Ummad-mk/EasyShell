@@ -2248,19 +2248,48 @@ fn on_system_event(ev: SystemEvent, cx: &mut App) {
                 }
                 let _ = cx.update(|cx| {
                     let start = Instant::now();
-                    let now_ms = cx.try_global::<Host>().map_or(0, |h| h.now_ms());
-                    if let Some(host) = cx.try_global::<Host>() {
-                        for p in host.docks.iter().flat_map(|d| &d.placed) {
-                            p.glass.borrow_mut().force_resume_now(now_ms);
+                    let saver = rf_win::power_lifecycle::is_energy_saver();
+                    if !saver {
+                        let now_ms = cx.try_global::<Host>().map_or(0, |h| h.now_ms());
+                        if let Some(host) = cx.try_global::<Host>() {
+                            for p in host.docks.iter().flat_map(|d| &d.placed) {
+                                p.glass.borrow_mut().force_resume_now(now_ms);
+                            }
                         }
+                        super::band_backdrop::refresh(cx);
                     }
-                    super::band_backdrop::refresh(cx);
                     crate::shell::cover::refresh_dock_windows(cx);
-                    cx.refresh_windows();
+                    let (lefts, middles, rights) = cx.try_global::<Host>().map_or_else(
+                        || (Vec::new(), Vec::new(), Vec::new()),
+                        |h| {
+                            let mut l = Vec::new();
+                            let mut m = Vec::new();
+                            let mut r = Vec::new();
+                            for d in &h.docks {
+                                if let Some(x) = &d.left { l.push(x.clone()); }
+                                if let Some(x) = &d.middle { m.push(x.clone()); }
+                                if let Some(x) = &d.right { r.push(x.clone()); }
+                            }
+                            (l, m, r)
+                        },
+                    );
+                    for l in lefts {
+                        l.update(cx, |_, cx| cx.notify());
+                    }
+                    for m in middles {
+                        m.update(cx, |_, cx| cx.notify());
+                    }
+                    for r in rights {
+                        r.update(cx, |_, cx| cx.notify());
+                    }
                     let runtime = start.elapsed();
                     let since_wake = wake_start.elapsed();
                     cx.global_mut::<WakeTimings>().glass = Some((since_wake, runtime));
-                    log::info!("dock: wake {resume_seq} glass completed at {} ms ({} ms on UI thread)", since_wake.as_millis(), runtime.as_millis());
+                    log::info!(
+                        "dock: wake {resume_seq} glass completed at {} ms ({} ms on UI thread, saver={saver})",
+                        since_wake.as_millis(),
+                        runtime.as_millis()
+                    );
                 });
             })
             .detach();
