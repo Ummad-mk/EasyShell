@@ -23,12 +23,13 @@ EasySpace runs alongside Windows Explorer. Use **EasyBar** for an always-availab
 
 ## Quick start
 
-1. Download the Windows x64 ZIP from the [latest stable release](https://github.com/Ummad-mk/EasySpace/releases/latest).
-2. Extract the whole ZIP to a folder you can keep. The three executables work together from that folder.
-3. Run **`EasySpace.exe`**. Open **`EasySpaceHub.exe`** to choose a layout, theme, or preset and customize the items that appear on the bar.
+1. Download the installer (**`EasySpace-Setup-v0.7.0-win64.exe`**) or portable ZIP (**`EasySpace-v0.7.0-win64.zip`**) from the [latest stable release](https://github.com/Ummad-mk/EasySpace/releases/latest).
+2. If using the ZIP, extract the whole archive to a folder you can keep. The three executables work together from that folder.
+3. Run **`EasySpace.exe`** (or **`EasySpace.exe --try`** to preview safely beside the Windows taskbar). Open **`EasySpaceHub.exe`** to choose a layout, theme, or preset and customize the items that appear on the bar.
 
 | File | Purpose |
 | --- | --- |
+| `EasySpace-Setup-v0.7.0-win64.exe` | Inno Setup 6 installer (per-user, optional autostart & desktop shortcut). |
 | `EasySpace.exe` | Runs the desktop shell and its panels. |
 | `EasySpaceHub.exe` | Opens the settings app. |
 | `easyshell-shellguard.exe` | Helps restore Explorer’s taskbar and work areas if EasySpace exits unexpectedly. |
@@ -36,10 +37,10 @@ EasySpace runs alongside Windows Explorer. Use **EasyBar** for an always-availab
 
 **Updating an existing installation.** Exit EasySpace normally, extract the new ZIP to a fresh folder, then start EasySpace from that folder. Existing settings and EasyNote data carry over. If you use **Start with Windows**, check the setting in the new Hub so sign-in launches the updated copy.
 
-To verify the v1.6.2 download, run the command below from the folder containing the ZIP and compare the hash with `SHA256SUMS.txt` on the release page.
+To verify the v0.7.0 download, run the command below from the folder containing the ZIP and compare the hash with `SHA256SUMS.txt` on the release page.
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\EasySpace-v1.6.2-win64.zip
+Get-FileHash -Algorithm SHA256 .\EasySpace-v0.7.0-win64.zip
 ```
 
 ## Feature guide
@@ -52,7 +53,7 @@ Get-FileHash -Algorithm SHA256 .\EasySpace-v1.6.2-win64.zip
 | **EasyPill** | Keep a compact clock and status capsule on screen. Expand it on hover to reach launchers, tray icons, and quick settings. |
 | **EasyEdge** | Launch pinned apps from the left or right edge. Adjust the trigger size and hover delay, reorder pins, and preview open windows. |
 | **Classic dock** | Use separate launcher, apps, and status sections in a floating dock. Configure magnification, auto-hide, and maximized-window behavior. |
-| **EasyStart and EasySearch** | Launch apps from a pinned grid or category view, search, and run quick actions. Choose **macOS (Launchpad)** or **Windows 11** in the Hub’s Start settings. |
+| **EasyStart and EasySearch** | Launch apps from a 3-mode macOS switcher (`1 Launchpad` · `2 Applications` · `3 Actions`) with category filters, inline date math (`today + 30`, `2026-12-25 - today`), quick timers (`timer 10`, `timer 45s`), and high-res icon loading (strips empty `SHIL_JUMBO` boxes & preserves crisp `256 px` frames). |
 | **EasySpaces and Hot Corners** | Switch virtual desktops or assign screen corners to actions such as Show Desktop, Task View, EasyNote, or EasySnip. Add a modifier to avoid accidental triggers. |
 | **Window controls** | Open the foreground app’s window controls from EasyBar to tile a window or keep it on top. |
 
@@ -62,14 +63,16 @@ Get-FileHash -Algorithm SHA256 .\EasySpace-v1.6.2-win64.zip
 - **Checklists.** Use **+ Task** or `Ctrl+T` to add a checkbox and type beside it. Press `Enter` to add the next task. Use **Delete task** to remove one row or **Remove checkbox** to keep its text as a regular line. The latest row action can be undone before the next edit to that note.
 - **EasyPocket.** Stage files temporarily, then drag a single file or use **Drag All** to copy them into another folder. The source files stay where they are. Closing the panel keeps staged items available.
 - **EasySnip.** Capture a screen region, copy it, or save it as a PNG. The capture tools include text extraction through Windows OCR and an eyedropper that copies a hex color.
-- **EasyClip.** Privacy-safe clipboard history with local persistence, screenshot previews, click-to-paste (keeps history order intact when pasting multiple items), and **`Ctrl+Space`** Quick Look preview that follows mouse hover or arrow keys. Replaces `Win+V` when enabled.
+- **EasyClip.** Privacy-safe clipboard history sealed on disk with **Windows DPAPI** (`CryptProtectData`), screenshot previews, built-in **Image OCR (`Copy Text`)** directly inside screenshot rows and Quick Look, scannable **QR codes** in Quick Look for copied URLs, hex color swatches with 1-click `rgb(...)` / `hsl(...)` copy, **`Ctrl+Tab`** type filters (`All` / `Images` / `Text` / `Files`), click-to-paste (preserving history order when pasting multiple items), **`Ctrl+Space`** live Quick Look preview synced to mouse hover and arrow keys, and optional **EasyConnect** cross-device clipboard sync. Replaces `Win+V` when enabled.
 
 ### Notifications, widgets, and media
 
 | Feature | What you can do |
 | --- | --- |
+| **EasyIsland (Dynamic Island)** | Unified Apple-style capsule & 4-tab expanded panel (`Media`, `Timer`, `Usage`, `Alerts`) with interruptible spring morphing, real SMTC album art & seek bar, live waveform, Apple timer & stopwatch, multi-account AI token tracking (Claude Code, Codex CLI, Gemini, Antigravity, DeepSeek/OpenRouter/agy parsers & burn-rate pacing), hardware OSDs (Volume, Brightness, Caps/Num/Scroll Lock, Charger), completed **Downloads** handoff, on-device multilingual **OTP/2FA** detection with click-to-copy, and right-click per-app hush. |
+| **Mission Control** | Full-screen macOS-style Exposé overlay with live DWM thumbnails, frosted top Spaces bar with miniature window silhouettes inside the active Space thumbnail, double-layer shadows, hover-only soft sky ring, close `×`, title pill, and full keyboard navigation (`←`/`→`/`↑`/`↓`, `Enter`, `Delete`/`Ctrl+W`, `1`–`9`, `Esc`). |
 | **EasyNotifications** | Open notification history from the bell or compact notification pill. The pill shows unread status and Do Not Disturb. Right-click the EasyBar bell to toggle Do Not Disturb. |
-| **EasyWidgets** | Open the separate grid button beside the bell. Choose from Clock, Calendar, Batteries, World Clock, Screen Time, and Weather. Pin widgets to the desktop or leave them in the Widgets panel. |
+| **EasyWidgets** | Open the separate grid button beside the bell. Choose from Clock, Calendar, Batteries, World Clock, Screen Time, and Weather. Real wallpaper-tinted HyperGlass widgets (automatically skipped on Energy Saver). |
 | **EasyPlay** | View active media and switch tracks from EasyBar. Open the larger panel for artwork, seeking, playback controls, output selection, and a spectrum display. |
 | **EasyControl Centre** | Reach network, Bluetooth, audio, brightness, and other Windows controls. External monitor adjustments require DDC/CI support. |
 | **EasyCalendar and Pomodoro** | Browse the month, add an iCalendar feed, or run a focus timer. |
@@ -121,7 +124,10 @@ To set a video background, open **EasySpace Hub → Appearance → Video wallpap
 | Hold `Alt` while dragging a widget | Place it without snapping. |
 | Right-click the **EasyBar bell** | Toggle Do Not Disturb. |
 | `Win+V` | Open **EasyClip** clipboard history (when replacement is enabled). |
-| `Ctrl+Space` in EasyClip | Toggle Quick Look preview for the hovered or selected item. |
+| `Ctrl+Space` in EasyClip | Toggle Quick Look preview (images with OCR, URLs as QR codes, hex colors with RGB/HSL). |
+| `Ctrl+Tab` in EasyClip | Cycle type filter (`All` → `Images` → `Text` → `Files`). |
+| `EasySpace.exe --try` | Safe side-by-side preview mode (leaves taskbar & global hotkeys untouched). |
+| `←/→/↑/↓`, `Enter`, `Del`/`Ctrl+W`, `1–9` | Navigate windows, activate, close, or switch Desktops in **Mission Control**. |
 | `Esc` in **EasySnip** | Cancel capture. |
 
 ## Troubleshooting
@@ -193,6 +199,6 @@ cargo test -p rf-win --lib --locked dock::system
 
 ## Releases and license
 
-See the [release history](https://github.com/Ummad-mk/EasySpace/releases), the [v1.2.0 feature notes](docs/audit-2026-12-26/RELEASE-1.2.0.md), or the [project issue tracker](https://github.com/Ummad-mk/EasyShell/issues).
+See the [release history](https://github.com/Ummad-mk/EasySpace/releases) or the [project issue tracker](https://github.com/Ummad-mk/EasySpace/issues).
 
 The Rust workspace declares the MIT license in [`Cargo.toml`](Cargo.toml). Vendored components retain their own license notices.
