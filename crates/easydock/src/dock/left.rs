@@ -541,6 +541,7 @@ impl Render for LeftIsland {
             .items_center()
             .justify_center()
             .cursor_pointer()
+            .active(|s| s.opacity(super::motion::PRESS_OPACITY))
             .child(start_button::logo(frames, k, scale_factor, pal.mix, crate::seasonal::on(cx)))
             .child(canvas(|_, _, _| (), move |bounds, _, window, _| pointer_probe(me, bounds, window)).absolute().size_full())
             .on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| me.logo_press(cx)))

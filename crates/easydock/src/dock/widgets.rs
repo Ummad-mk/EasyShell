@@ -702,6 +702,7 @@ impl Render for WidgetView {
                         .rounded(px(8.0))
                         .bg(rgba(0xFFFFFF2E))
                         .cursor_pointer()
+                        .active(|s| s.opacity(super::motion::PRESS_OPACITY))
                         .text_size(px(12.5))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(rgb(0xFFFFFF))
@@ -729,7 +730,10 @@ impl Render for WidgetView {
                 cx.stop_propagation();
                 me.menu(ev.position, window, cx);
             }))
-            .child(render_widget(id, cx.try_global::<crate::settings::Settings>().map_or(id.sizes()[0], |s| s.dock_widgets.size_of(id)), &feed))
+            .child(super::motion::enter_widget(
+                render_widget(id, cx.try_global::<crate::settings::Settings>().map_or(id.sizes()[0], |s| s.dock_widgets.size_of(id)), &feed),
+                SharedString::from(format!("mac-wd-enter-{}", id.index())),
+            ))
             // (only while it is being moved: nothing covers the card otherwise)
             .when(active_drag, |d| d.child(div().absolute().inset_0().rounded(px(20.0)).border_2().border_color(rgba(0x38BDF8C8))))
             .into_any_element()
