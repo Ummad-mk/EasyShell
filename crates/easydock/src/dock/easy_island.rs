@@ -219,11 +219,33 @@ fn sync_artwork(cx: &mut App) {
     }
 }
 
+/// Notifies only EasyIsland's own right-island bar capsules and expanded panel (never every window in GPUI).
+fn notify_island_surfaces(cx: &mut App) {
+    for right in host::right_islands(cx) {
+        right.update(cx, |_, cx| cx.notify());
+    }
+    if let Some(h) = cx.try_global::<IslandPanelHost>().map(|p| p.handle) {
+        let _ = h.update(cx, |_, _, cx| cx.notify());
+    }
+}
+
 /// Keeps the animated waveform, live timer countdown, and spring morph smooth only when active.
+/// Sleeps completely via `power_lifecycle::resumed().await` while suspended (zero wakeups asleep)
+/// and honors post-wake settle + Energy Saver throttling.
 fn start_live_tick(cx: &mut App) {
     let task = cx.spawn(async move |cx| {
         loop {
-            cx.background_executor().timer(Duration::from_millis(85)).await;
+            if rf_win::power_lifecycle::is_suspended() {
+                rf_win::power_lifecycle::resumed().await;
+                continue;
+            }
+            if let Some(wait) = rf_win::power_lifecycle::post_wake_remaining(rf_win::power_lifecycle::Wake::Bar.ms()) {
+                cx.background_executor().timer(wait).await;
+                continue;
+            }
+            let saver = rf_win::power_lifecycle::is_energy_saver();
+            let tick_ms = if saver { 1000 } else { 85 };
+            cx.background_executor().timer(Duration::from_millis(tick_ms)).await;
             if rf_win::power_lifecycle::is_suspended() {
                 continue;
             }
@@ -253,12 +275,12 @@ fn start_live_tick(cx: &mut App) {
                         morphing = true;
                     }
                 }
-                let active_wave = anim_on && sig.media_playing;
+                let active_wave = anim_on && !saver && sig.media_playing;
                 let active_timer = sig.has_active_timer;
                 morphing || active_wave || active_timer
             });
             if needs_redraw {
-                let _ = cx.update(|cx| cx.refresh_windows());
+                let _ = cx.update(notify_island_surfaces);
             }
         }
     });
@@ -283,13 +305,23 @@ fn start_hardware_watcher(cx: &mut App) {
             let _ = rf_win::downloads_watch::detect_new_downloads(d, &mut seen_downloads, Duration::from_secs(0));
         }
         loop {
-            cx.background_executor().timer(Duration::from_millis(180)).await;
+            if rf_win::power_lifecycle::is_suspended() {
+                rf_win::power_lifecycle::resumed().await;
+                continue;
+            }
+            if let Some(wait) = rf_win::power_lifecycle::post_wake_remaining(rf_win::power_lifecycle::Wake::Volume.ms()) {
+                cx.background_executor().timer(wait).await;
+                continue;
+            }
+            let poll_ms = if rf_win::power_lifecycle::is_energy_saver() { 900 } else { 250 };
+            cx.background_executor().timer(Duration::from_millis(poll_ms)).await;
             if rf_win::power_lifecycle::is_suspended() {
                 continue;
             }
             tick = tick.wrapping_add(1);
-            // Poll completed downloads every ~2.5s off the UI thread.
-            if tick.is_multiple_of(14)
+            // Poll completed downloads off the UI thread, deferred well past wake (8s+, matching Smooth).
+            if tick.is_multiple_of(12)
+                && !rf_win::power_lifecycle::in_wake_window(rf_win::power_lifecycle::Wake::Tray.ms())
                 && let Some(ref d) = dl_dir
             {
                 let new_dls = rf_win::downloads_watch::detect_new_downloads(d, &mut seen_downloads, Duration::from_secs(120));
@@ -401,13 +433,16 @@ fn start_hardware_watcher(cx: &mut App) {
     }
 }
 
-/// Refreshes local AI token usage strictly off the UI thread.
+/// Refreshes local AI token usage strictly off the UI thread (deferred past wake settle window).
 pub fn refresh_token_usage(cx: &mut App) {
     if !cx.has_global::<IslandState>() {
         return;
     }
     cx.global_mut::<IslandState>().usage_refreshing = true;
     let task = cx.spawn(async move |cx| {
+        if let Some(wait) = rf_win::power_lifecycle::post_wake_remaining(rf_win::power_lifecycle::Wake::Tray.ms()) {
+            cx.background_executor().timer(wait).await;
+        }
         let summary = cx
             .background_executor()
             .spawn(async move {
@@ -422,7 +457,7 @@ pub fn refresh_token_usage(cx: &mut App) {
                 let st = cx.global_mut::<IslandState>();
                 st.usage = summary;
                 st.usage_refreshing = false;
-                cx.refresh_windows();
+                notify_island_surfaces(cx);
             }
         });
     });
@@ -622,7 +657,7 @@ pub fn quick_timer_start(label: &str, mins: u64, cx: &mut App) {
             if !still {
                 return;
             }
-            let _ = cx.update(|cx| cx.refresh_windows());
+            let _ = cx.update(notify_island_surfaces);
         }
         let _ = cx.update(|cx| {
             if cx.has_global::<IslandState>() {
@@ -637,7 +672,7 @@ pub fn quick_timer_start(label: &str, mins: u64, cx: &mut App) {
         });
     })
     .detach();
-    cx.refresh_windows();
+    notify_island_surfaces(cx);
 }
 
 pub fn quick_timer_toggle(cx: &mut App) {
