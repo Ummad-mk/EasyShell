@@ -456,6 +456,21 @@ pub fn push_alert(
 }
 
 pub fn push_notification(app: &str, title: &str, body: &str, cx: &mut App) {
+    if is_app_hushed(app) {
+        return;
+    }
+    // Auto-detect on-device 2FA/OTP codes without ever persisting them to disk or silently
+    // overwriting the user's active clipboard.
+    if let Some(code) = rf_win::otp_codes::extract_otp_code(title, body) {
+        let heading = format!("Code: {code}");
+        let detail = if app.trim().is_empty() {
+            "Verification code detected".to_string()
+        } else {
+            format!("{app} · verification code detected")
+        };
+        push_alert_colored(L::Lock, heading, detail, None, EMERALD, true, true, cx);
+        return;
+    }
     let heading = if title.trim().is_empty() { app.to_string() } else { title.to_string() };
     let detail = if body.trim().is_empty() {
         app.to_string()
@@ -465,6 +480,30 @@ pub fn push_notification(app: &str, title: &str, body: &str, cx: &mut App) {
         body.to_string()
     };
     push_alert_colored(L::Bell, heading, detail, None, SKY, true, false, cx);
+}
+
+fn hushed_apps() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
+    static HUSHED: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::OnceLock::new();
+    HUSHED.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()))
+}
+
+#[allow(dead_code)]
+pub fn hush_app(app: &str) {
+    let key = app.trim().to_ascii_lowercase();
+    if !key.is_empty() {
+        hushed_apps().lock().unwrap_or_else(|e| e.into_inner()).insert(key);
+    }
+}
+
+#[allow(dead_code)]
+pub fn un_hush_app(app: &str) {
+    let key = app.trim().to_ascii_lowercase();
+    hushed_apps().lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
+}
+
+pub fn is_app_hushed(app: &str) -> bool {
+    let key = app.trim().to_ascii_lowercase();
+    !key.is_empty() && hushed_apps().lock().unwrap_or_else(|e| e.into_inner()).contains(&key)
 }
 
 pub fn active_timer_snapshot(cx: &App) -> Option<(String, u64, u64, bool)> {
