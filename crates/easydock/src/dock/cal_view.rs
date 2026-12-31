@@ -521,6 +521,7 @@ impl CalView {
                         .items_center()
                         .justify_center()
                         .cursor_pointer()
+                        .active(|s| s.opacity(super::motion::PRESS_OPACITY))
                         .child(
                             div()
                                 .size(px(CELL_H - 4.0))
@@ -556,7 +557,7 @@ impl CalView {
             }
             rows = rows.child(line);
         }
-        rows.into_any_element()
+        super::motion::enter_tab(rows, SharedString::from(format!("cal-grid-{}-{}", self.model.chosen.year, self.model.chosen.month)), 5.0)
     }
 
     /// The chosen day's events (only with a calendar's address): "Tüm gün" or the time, the title, the place in grey.

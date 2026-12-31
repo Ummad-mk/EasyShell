@@ -889,6 +889,7 @@ impl Render for NotifView {
                                     .text_xs()
                                     .text_color(if in_d { look.on_accent } else { look.pal.text().hsla() })
                                     .cursor_pointer()
+                                    .active(|s| s.opacity(super::motion::PRESS_OPACITY))
                                     .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                                         cx.stop_propagation();
                                         crate::settings::update(cx, |st| st.dock_widgets.set_drawer(id, !in_d));
@@ -905,6 +906,7 @@ impl Render for NotifView {
                                     .text_xs()
                                     .text_color(if on_d { look.on_accent } else { look.pal.text().hsla() })
                                     .cursor_pointer()
+                                    .active(|s| s.opacity(super::motion::PRESS_OPACITY))
                                     .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                                         cx.stop_propagation();
                                         set_on_desktop(id, !on_d, cx);
@@ -969,7 +971,11 @@ impl Render for NotifView {
             .min_h_0()
             .overflow_y_scroll()
             .overflow_x_hidden()
-            .child(if self.widgets_only { widgets_stack } else { notif_section });
+            .child(if self.widgets_only {
+                super::motion::enter_tab(widgets_stack, SharedString::from(format!("nc-wd-mode-{}", self.edit_widgets as u8)), 5.0)
+            } else {
+                notif_section
+            });
 
         let edit_btn_bg = if self.edit_widgets { look.accent } else { look.pal.field_fill().hsla() };
         let edit_btn_fg = if self.edit_widgets { look.on_accent } else { look.pal.text().hsla() };
@@ -987,6 +993,7 @@ impl Render for NotifView {
                     .rounded_full()
                     .bg(edit_btn_bg)
                     .cursor_pointer()
+                    .active(|s| s.opacity(super::motion::PRESS_OPACITY))
                     .text_xs()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(edit_btn_fg)
@@ -1006,6 +1013,7 @@ impl Render for NotifView {
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
+                    .active(|s| s.opacity(super::motion::PRESS_OPACITY))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| {
                         cx.defer(|cx| super::panel::close(CloseCause::Escape, cx));
                     })

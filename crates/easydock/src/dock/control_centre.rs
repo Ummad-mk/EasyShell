@@ -1284,8 +1284,8 @@ impl CcView {
             .cursor_pointer()
             .when_some(focus, |d, f| d.track_focus(f).focus_visible(move |s| s.border_color(ring)))
             .when_some(tip, |d, tip| d.tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip).build(w, cx)))
-            .when(lit, |d| d.bg(look.accent))
-            .when(!lit, |d| d.bg(look.pal.field_fill().hsla()).hover(move |s| s.bg(hover)).active(move |s| s.bg(pressed)))
+            .when(lit, |d| d.bg(look.accent).active(|s| s.opacity(super::motion::PRESS_OPACITY)))
+            .when(!lit, |d| d.bg(look.pal.field_fill().hsla()).hover(move |s| s.bg(hover)).active(move |s| s.bg(pressed).opacity(super::motion::PRESS_CARD_OPACITY)))
             .child(Icon::new(icon).size(px(size * 0.45)).text_color(glyph))
     }
 
@@ -1339,6 +1339,7 @@ impl CcView {
             .track_focus(&focus)
             .focus_visible(move |s| s.border_color(ring))
             .hover(move |s| s.bg(pressed))
+            .active(|s| s.opacity(super::motion::PRESS_CARD_OPACITY))
             .child(button.cursor_pointer())
             .child(
                 v_flex()
@@ -2087,7 +2088,11 @@ impl CcView {
             .flex_col()
             .overflow_hidden()
             .child(head)
-            .child(v_flex().id(("cc-detail", kind as usize)).flex_1().min_h_0().overflow_y_scroll().children(rows))
+            .child(super::motion::enter_tab_flex(
+                v_flex().id(("cc-detail", kind as usize)).flex_1().min_h_0().overflow_y_scroll().children(rows),
+                SharedString::from(format!("cc-detail-anim-{}", kind as usize)),
+                5.0,
+            ))
             .into_any_element()
     }
 
