@@ -111,12 +111,12 @@ pub(crate) fn dock_target_exe(current: &std::path::Path) -> std::path::PathBuf {
         .file_stem()
         .and_then(|s| s.to_str())
         .is_some_and(|s| {
-            s.eq_ignore_ascii_case("easyshellhub")
+            s.eq_ignore_ascii_case("easyspacehub") || s.eq_ignore_ascii_case("easyshellhub")
                 || s.eq_ignore_ascii_case("easydockhub")
                 || s.eq_ignore_ascii_case("cool-dock-settings")
         });
     if is_hub {
-        for candidate in ["EasyShell.exe", "EasyDock.exe"] {
+        for candidate in ["EasySpace.exe", "EasyShell.exe", "EasyDock.exe"] {
             let sibling = current.with_file_name(candidate);
             if sibling.is_file() {
                 return sibling;
@@ -163,7 +163,7 @@ pub fn launch_or_restart_dock() {
             }
         }
         if let Err(e) = start_process() {
-            log::warn!("dock: cannot launch EasyShell.exe: {e}");
+            log::warn!("dock: cannot launch EasySpace.exe: {e}");
         }
     });
 }

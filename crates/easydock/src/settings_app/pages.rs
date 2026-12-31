@@ -147,7 +147,7 @@ fn reset_row(c: &Ctx, _: &mut App) -> AnyElement {
     card(
         c.p,
         L::RotateCcw,
-        t!("EasyShell ayarlarını sıfırla"),
+        t!("EasySpace ayarlarını sıfırla"),
         Some(t!("Tema, düzen, araçlar, köşeler ve hareket varsayılana döner. Hava durumu şehri, takvim bağlantısı ve sabitlenenler kalır.")),
         h_flex().gap_2().child(reset).children(undo).into_any_element(),
     )
@@ -169,7 +169,7 @@ fn setup(c: &Ctx, cx: &mut App) -> AnyElement {
         .rounded(px(12.))
         .border_1()
         .border_color(c.p.accent)
-        .child(div().text_sm().font_weight(FontWeight::BOLD).text_color(c.p.text).child(t!("EasyShell'i kurun")))
+        .child(div().text_sm().font_weight(FontWeight::BOLD).text_color(c.p.text).child(t!("EasySpace'i kurun")))
         .child(div().text_xs().text_color(c.p.text_secondary).child(t!("Düzen, tema, hava durumu şehri, başlangıç ve kısayollar. Hepsi sonradan değiştirilebilir.")))
         .children(cards)
         .child(h_flex().justify_end().child(button("sa-setup-done", c.p, t!("Bitti"), |_, cx| settings::update(cx, |st| st.setup_done = true))))
@@ -376,7 +376,7 @@ pub(super) fn rows() -> Vec<Row> {
     use Body::{Block, Control, Heading, Switch};
     let mut v = vec![
         // ------------------------------------------------------------- Home
-        row(C::Home, "sa-setup", L::Sparkles, t!("EasyShell'i kurun"), t!("İlk kurulum: düzen, tema, şehir, başlangıç, kısayollar"), Block(setup)),
+        row(C::Home, "sa-setup", L::Sparkles, t!("EasySpace'i kurun"), t!("İlk kurulum: düzen, tema, şehir, başlangıç, kısayollar"), Block(setup)),
         row(C::Home, "sa-state", L::Activity, t!("Kabuğun durumu"), t!("Dock, son uyanma, son çökme ve kalan kurulum"), Block(state_of_the_shell)),
         row(C::Home, "sa-preview", L::Monitor, t!("Canlı önizleme"), t!("Masaüstünün küçük bir görünümü"), Block(|c, _| interactive_mini_desktop_preview(c.p, c.s, c.view.clone()))),
         row(C::Home, "sa-presets-h", L::Sparkles, t!("Hazır düzenler"), "", Heading),
@@ -563,7 +563,7 @@ pub(super) fn rows() -> Vec<Row> {
                 )
                 .into_any_element()
         })),
-        row(C::BarAndDock, "sa-island-style", L::Palette, "Island style", "Adaptive matches your EasyShell theme; Classic Black is pure iOS black", Control(|c, _| dropdown(
+        row(C::BarAndDock, "sa-island-style", L::Palette, "Island style", "Adaptive matches your EasySpace theme; Classic Black is pure iOS black", Control(|c, _| dropdown(
             "sa-island-style",
             c.p,
             c.s.dock_top_pill.island_style,
@@ -673,7 +673,7 @@ pub(super) fn rows() -> Vec<Row> {
                 let _ = v.update(cx, |me, cx| me.toggle_startup(cx));
             })
         })),
-        row(C::System, "sa-dock-enabled", L::Power, t!("EasyShell açık"), t!("Dock sürecini başlatır veya durdurur"), Switch(|s| s.dock_enabled, |st, v| {
+        row(C::System, "sa-dock-enabled", L::Power, t!("EasySpace açık"), t!("Dock sürecini başlatır veya durdurur"), Switch(|s| s.dock_enabled, |st, v| {
             st.dock_enabled = v;
             if !v {
                 std::thread::spawn(|| {
@@ -682,9 +682,9 @@ pub(super) fn rows() -> Vec<Row> {
                 });
             }
         })),
-        row(C::System, "sa-safe-wake", L::Power, "Safe Wake", "Close EasyShell for sleep and reopen it after Windows unlocks and Explorer responds.", Switch(|s| s.shell_safe_wake, |st, v| st.shell_safe_wake = v)),
+        row(C::System, "sa-safe-wake", L::Power, "Safe Wake", "Close EasySpace for sleep and reopen it after Windows unlocks and Explorer responds.", Switch(|s| s.shell_safe_wake, |st, v| st.shell_safe_wake = v)),
         row(C::System, "sa-hide-tb", L::EyeOff, t!("Windows görev çubuğunu gizle"), "", Switch(|s| s.shell_hide_taskbar, |st, v| st.shell_hide_taskbar = v)),
-        row(C::System, "sa-tray-host", L::ChevronUp, t!("Bildirim alanını EasyShell göstersin"), "", Switch(|s| s.shell_tray_host, |st, v| st.shell_tray_host = v)),
+        row(C::System, "sa-tray-host", L::ChevronUp, t!("Bildirim alanını EasySpace göstersin"), "", Switch(|s| s.shell_tray_host, |st, v| st.shell_tray_host = v)),
         row(C::System, "sa-restore-tb", L::RotateCcw, t!("Görev çubuğunu geri getir"), t!("Görev çubuğunu hemen gösterir"), Control(|c, _| button("sa-restore-taskbar-btn", c.p, t!("Geri getir"), |_, _| crate::shell::taskbar_hide::emergency_restore_now()))),
         row(C::System, "sa-wake-diagnostics", L::Activity, "Diagnose next wake", "Record Windows thread waits locally for one wake. Administrator approval is required.", Control(|c, _| {
             button("sa-diagnose-wake-btn", c.p, "Arm recorder", |_, _| crate::shell::wake_diagnostics::arm())
@@ -694,7 +694,7 @@ pub(super) fn rows() -> Vec<Row> {
         })),
         row(C::System, "sa-files", L::FileText, t!("Ayarları taşı"), t!("Ayarları dosyaya yaz veya dosyadan al. Takvim bağlantısı dosyaya yazılmaz."), Control(files_row)),
         row(C::System, "sa-update", L::Download, t!("Güncellemeler"), t!("Yalnız düğmeye basınca GitHub'a bakar"), Control(update_row)),
-        row(C::System, "sa-reset", L::RotateCcw, t!("EasyShell ayarlarını sıfırla"), t!("Varsayılanlar, geri alınabilir"), Block(reset_row)),
+        row(C::System, "sa-reset", L::RotateCcw, t!("EasySpace ayarlarını sıfırla"), t!("Varsayılanlar, geri alınabilir"), Block(reset_row)),
     ];
     // every part of the bar can be searched for; on its page they are the strip of chips
     for (id, _, icon, label, desc, _, get, set) in bar_core_items() {

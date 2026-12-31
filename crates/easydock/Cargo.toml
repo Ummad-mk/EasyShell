@@ -6,11 +6,11 @@ license.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "EasyShell"
+name = "EasySpace"
 path = "src/main.rs"
 
 [[bin]]
-name = "EasyShellHub"
+name = "EasySpaceHub"
 path = "src/hub_bin.rs"
 
 [dependencies]

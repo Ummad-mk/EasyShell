@@ -646,7 +646,7 @@ pub fn render(
     let heat_limit_str = format_temp(HEAT_LIMIT_C, st.fahrenheit, true);
     let unsupported = (!c.supported).then(|| {
         let how = c.vendor.charge_tip();
-        format!("Bypass, Top Up and Heat Guard need charge control, which EasyShell has on Lenovo only. {}.", how.trim_end_matches('.'))
+        format!("Bypass, Top Up and Heat Guard need charge control, which EasySpace has on Lenovo only. {}.", how.trim_end_matches('.'))
     });
 
     let flow_sub: String = if !b.present {

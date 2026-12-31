@@ -8,7 +8,7 @@ pub fn arm() {
     std::thread::spawn(|| {
         let guard = rf_win::taskbar_hide::guard_next_to_exe();
         if !guard.file_name().is_some_and(rf_win::taskbar_hide::is_guard_filename) {
-            show_error("Extract easyshell-shellguard.exe next to EasyShell and the Hub.");
+            show_error("Extract easyshell-shellguard.exe next to EasySpace and the Hub.");
             return;
         }
         let path: Vec<u16> = guard.as_os_str().encode_wide().chain([0]).collect();
@@ -45,6 +45,6 @@ pub fn open_reports() {
 fn show_error(text: &str) {
     let message: Vec<u16> = text.encode_utf16().chain([0]).collect();
     unsafe {
-        MessageBoxW(None, PCWSTR(message.as_ptr()), w!("EasyShell wake diagnostics"), MB_ICONERROR);
+        MessageBoxW(None, PCWSTR(message.as_ptr()), w!("EasySpace wake diagnostics"), MB_ICONERROR);
     }
 }

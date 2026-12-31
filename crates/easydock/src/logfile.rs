@@ -83,7 +83,7 @@ pub fn init(name: &str) {
         builder.target(env_logger::Target::Pipe(Box::new(Tee::open(dir.join(name), MAX_BYTES))));
     }
     if builder.try_init().is_ok() {
-        log::info!("EasyShell {} started (process {})", env!("CARGO_PKG_VERSION"), std::process::id());
+        log::info!("EasySpace {} started (process {})", env!("CARGO_PKG_VERSION"), std::process::id());
     }
 }
 
@@ -132,7 +132,7 @@ pub fn last_seen() -> (Option<String>, Option<String>) {
 fn report(log: &str, version: &str, windows: &str, profile: &str) -> String {
     let pick = |needle: &str| last_line(log, needle).map_or_else(|| "not in the log".to_string(), |l| anonymise(l.trim(), profile));
     format!(
-        "EasyShell {version}\nWindows: {windows}\nGraphics: {}\nLast exit: {}\nLast panic: {}\nLast wake: {}\n",
+        "EasySpace {version}\nWindows: {windows}\nGraphics: {}\nLast exit: {}\nLast panic: {}\nLast wake: {}\n",
         pick("Using GPU:"),
         pick("shell host exits:"),
         pick("panic:"),

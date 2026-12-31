@@ -142,7 +142,7 @@ pub fn run_dock() {
             return;
         }
         if let Ok(exe) = std::env::current_exe() {
-            for candidate in ["EasyShellHub.exe", "EasyDockHub.exe"] {
+            for candidate in ["EasySpaceHub.exe", "EasyShellHub.exe", "EasyDockHub.exe"] {
                 let hub_exe = exe.with_file_name(candidate);
                 if hub_exe.is_file() && std::process::Command::new(&hub_exe).spawn().is_ok() {
                     return;
@@ -186,7 +186,7 @@ pub fn run_dock() {
             let mut s = settings::Settings::load();
             if try_mode {
                 // Safe side-by-side preview mode: leave the Windows taskbar and global hotkeys untouched.
-                log::info!("EasyShell started in --try safe preview mode");
+                log::info!("EasySpace started in --try safe preview mode");
                 s.shell_hide_taskbar = false;
                 s.dock_own_start = false;
                 s.dock_own_control_centre = false;

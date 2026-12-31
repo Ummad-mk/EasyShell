@@ -1,7 +1,7 @@
 <div align="center">
-  <img src="assests/EasyShell.png" alt="EasyShell logo" width="88" />
+  <img src="assests/EasyShell.png" alt="EasySpace logo" width="88" />
 
-  <h1>EasyShell</h1>
+  <h1>EasySpace</h1>
 
   <p>A customizable Windows desktop shell with an app launcher, system monitors, and everyday tools.</p>
 
@@ -19,27 +19,27 @@
 
 ![EasyBar at the top of the Windows desktop, with app controls, media playback, and system status](assests/screenshots/Pasted%20image%202026-12-23%20222228.png)
 
-EasyShell runs alongside Windows Explorer. Use **EasyBar** for an always-available menu bar, **EasyPill** for a compact launcher and status display, or the **Classic dock** for a floating app dock. **EasyShell Hub** brings layout, appearance, startup, and system integration settings together. You can keep the Windows taskbar visible.
+EasySpace runs alongside Windows Explorer. Use **EasyBar** for an always-available menu bar, **EasyPill** for a compact launcher and status display, or the **Classic dock** for a floating app dock. **EasySpace Hub** brings layout, appearance, startup, and system integration settings together. You can keep the Windows taskbar visible.
 
 ## Quick start
 
 1. Download the Windows x64 ZIP from the [latest stable release](https://github.com/Ummad-mk/EasyShell/releases/latest).
 2. Extract the whole ZIP to a folder you can keep. The three executables work together from that folder.
-3. Run **`EasyShell.exe`**. Open **`EasyShellHub.exe`** to choose a layout, theme, or preset and customize the items that appear on the bar.
+3. Run **`EasySpace.exe`**. Open **`EasySpaceHub.exe`** to choose a layout, theme, or preset and customize the items that appear on the bar.
 
 | File | Purpose |
 | --- | --- |
-| `EasyShell.exe` | Runs the desktop shell and its panels. |
-| `EasyShellHub.exe` | Opens the settings app. |
-| `easyshell-shellguard.exe` | Helps restore Explorer’s taskbar and work areas if EasyShell exits unexpectedly. |
+| `EasySpace.exe` | Runs the desktop shell and its panels. |
+| `EasySpaceHub.exe` | Opens the settings app. |
+| `easyshell-shellguard.exe` | Helps restore Explorer’s taskbar and work areas if EasySpace exits unexpectedly. |
 | `RELEASE-NOTES.md` | Describes the release and its verification status. |
 
-**Updating an existing installation.** Exit EasyShell normally, extract the new ZIP to a fresh folder, then start EasyShell from that folder. Existing settings and EasyNote data carry over. If you use **Start with Windows**, check the setting in the new Hub so sign-in launches the updated copy.
+**Updating an existing installation.** Exit EasySpace normally, extract the new ZIP to a fresh folder, then start EasySpace from that folder. Existing settings and EasyNote data carry over. If you use **Start with Windows**, check the setting in the new Hub so sign-in launches the updated copy.
 
 To verify the v1.6.2 download, run the command below from the folder containing the ZIP and compare the hash with `SHA256SUMS.txt` on the release page.
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\EasyShell-v1.6.2-win64.zip
+Get-FileHash -Algorithm SHA256 .\EasySpace-v1.6.2-win64.zip
 ```
 
 ## Feature guide
@@ -73,11 +73,11 @@ Get-FileHash -Algorithm SHA256 .\EasyShell-v1.6.2-win64.zip
 | **EasyPlay** | View active media and switch tracks from EasyBar. Open the larger panel for artwork, seeking, playback controls, output selection, and a spectrum display. |
 | **EasyControl Centre** | Reach network, Bluetooth, audio, brightness, and other Windows controls. External monitor adjustments require DDC/CI support. |
 | **EasyCalendar and Pomodoro** | Browse the month, add an iCalendar feed, or run a focus timer. |
-| **EasyTray, EasyPrivacy, and EasyOSD** | Access tray icons, see microphone and camera indicators, and get on-screen feedback for EasyShell actions. |
+| **EasyTray, EasyPrivacy, and EasyOSD** | Access tray icons, see microphone and camera indicators, and get on-screen feedback for EasySpace actions. |
 
 ### System monitoring and battery
 
-- **EasyStats** shows CPU and memory activity, committed memory, GPU usage, disk and network activity, and available sensors. Use the **CPU** or **Memory** tab to search processes. The overview includes the most recent EasyShell layout and glass recovery timings after wake.
+- **EasyStats** shows CPU and memory activity, committed memory, GPU usage, disk and network activity, and available sensors. Use the **CPU** or **Memory** tab to search processes. The overview includes the most recent EasySpace layout and glass recovery timings after wake.
 - **EasyBattery** is the **Battery** tab in EasyStats. It shows charging status, battery health information, available battery, CPU, and GPU temperatures, and an **Apps using energy** list ranked by recent CPU activity. That ranking uses CPU activity as an estimate of which apps are busy.
 - **Conservation, Bypass, and Top Up** depend on a supported Lenovo charge controller. **Heat Guard** also requires a battery temperature reading. **Top Up** can override Heat Guard. Temperature, cycle count, and other hardware readings vary by device.
 - **EasyPower** cycles Windows power modes. **EasyAwake** keeps the display and system awake for a set time or until toggled off. **EasyWeather** provides current conditions and a forecast through Open-Meteo.
@@ -86,16 +86,16 @@ Get-FileHash -Algorithm SHA256 .\EasyShell-v1.6.2-win64.zip
 
 The eight themes are **System**, **Light**, **Dark**, **Black (OLED)**, **Translucent**, **Acrylic**, **Emperor**, and **Emperor Dark**. Adjust surface opacity, bar and dock size, corner radius, hover behavior, and animation. Use the Hub’s settings search to find individual controls.
 
-To set a video background, open **EasyShell Hub → Appearance → Video wallpaper** and choose a local **MP4** or **M4V**. Playback loops silently and pauses during sleep, Energy Saver, and fullscreen use. Use **Pause video wallpaper** to pause manually or **Restore static wallpaper** to return to your regular background. Video playback depends on Windows decoding support for the selected file.
+To set a video background, open **EasySpace Hub → Appearance → Video wallpaper** and choose a local **MP4** or **M4V**. Playback loops silently and pauses during sleep, Energy Saver, and fullscreen use. Use **Pause video wallpaper** to pause manually or **Restore static wallpaper** to return to your regular background. Video playback depends on Windows decoding support for the selected file.
 
 ## Screenshots and demos
 
 <details>
-<summary>Browse the EasyShell interface</summary>
+<summary>Browse the EasySpace interface</summary>
 
-| EasyStart | EasyShell Hub |
+| EasyStart | EasySpace Hub |
 | --- | --- |
-| ![EasyStart pinned apps grid](assests/screenshots/Pasted%20image%202026-12-25%20200833.png) | ![EasyShell Hub workspace preview and presets](assests/screenshots/Pasted%20image%202026-12-23%20222555.png) |
+| ![EasyStart pinned apps grid](assests/screenshots/Pasted%20image%202026-12-25%20200833.png) | ![EasySpace Hub workspace preview and presets](assests/screenshots/Pasted%20image%202026-12-23%20222555.png) |
 
 | EasyStats | EasyBattery |
 | --- | --- |
@@ -113,7 +113,7 @@ To set a video background, open **EasyShell Hub → Appearance → Video wallpap
 
 | Control | Action |
 | --- | --- |
-| `Win+1` through `Win+9` | Launch or switch to pinned apps when the EasyShell shortcut is enabled. |
+| `Win+1` through `Win+9` | Launch or switch to pinned apps when the EasySpace shortcut is enabled. |
 | `Ctrl+F` in EasyNote | Open note search and filters. |
 | `Ctrl+T` in EasyNote | Add a task beside a checkbox. |
 | Scroll over **Volume** | Adjust system volume. |
@@ -126,37 +126,37 @@ To set a video background, open **EasyShell Hub → Appearance → Video wallpap
 
 ## Troubleshooting
 
-### Exit a frozen EasyShell
+### Exit a frozen EasySpace
 
-While EasyShell is hiding the Windows taskbar, press **Ctrl+Alt+Shift+E** using the left Alt key. Shell Guard requests an ordinary exit first. If EasyShell remains frozen after two seconds, the guard ends it and restores the taskbar. Open EasyShell again when you are ready.
+While EasySpace is hiding the Windows taskbar, press **Ctrl+Alt+Shift+E** using the left Alt key. Shell Guard requests an ordinary exit first. If EasySpace remains frozen after two seconds, the guard ends it and restores the taskbar. Open EasySpace again when you are ready.
 
 ### Restore the Windows taskbar
 
-Use **EasyShell Hub → System → Restore the Windows taskbar**. If the Hub is unavailable, run this from the release folder.
+Use **EasySpace Hub → System → Restore the Windows taskbar**. If the Hub is unavailable, run this from the release folder.
 
 ```powershell
 .\easyshell-shellguard.exe --restore-taskbar
 ```
 
-In the same settings area, **Hide the Windows taskbar** controls the taskbar’s visibility and **EasyShell shows the tray icons** controls EasyShell’s tray integration.
+In the same settings area, **Hide the Windows taskbar** controls the taskbar’s visibility and **EasySpace shows the tray icons** controls EasySpace’s tray integration.
 
 ### Slow desktop after sleep
 
-**Safe Wake** is enabled by default when EasyShell runs alongside Windows Explorer. It gently closes EasyShell for sleep or when the locked display goes off. After Windows unlocks and Explorer responds, a small companion launches EasyShell again. Change it in **EasyShell Hub → System → Safe Wake**. **Start with Windows** still controls launch at a fresh sign-in after boot. See the [v1.3.1 release notes](docs/wake-diagnostics/RELEASE-1.3.1.md).
+**Safe Wake** is enabled by default when EasySpace runs alongside Windows Explorer. It gently closes EasySpace for sleep or when the locked display goes off. After Windows unlocks and Explorer responds, a small companion launches EasySpace again. Change it in **EasySpace Hub → System → Safe Wake**. **Start with Windows** still controls launch at a fresh sign-in after boot. See the [v1.3.1 release notes](docs/wake-diagnostics/RELEASE-1.3.1.md).
 
 v1.2.1 limits how long the tray relay waits for Explorer, pauses forwarding after a failed send, and coalesces display changes during wake. The release passed targeted regression tests. The full Modern Standby stall on the affected laptop still needs live verification. For the test results and investigation, see the [v1.2.1 release notes](docs/audit-2026-12-27/RELEASE-1.2.1.md) and the [wake audit](docs/audit-2026-12-27/WAKE-HANG.md).
 
 #### Record a wake
 
-1. In **EasyShell Hub → System → Diagnose next wake**, select **Arm recorder** and approve Windows' administrator prompt. Open **Wake reports** and check that the newest `timeline.txt` says the recorder is armed.
-2. Save your work, put the laptop to sleep, and wake it the same way that triggers the problem. The recorder samples EasyShell and Explorer separately and saves after three minutes. If you use **Ctrl+Alt+Shift+E** while EasyShell is hiding the taskbar, the recorder can save the trace as the guard brings the taskbar back.
+1. In **EasySpace Hub → System → Diagnose next wake**, select **Arm recorder** and approve Windows' administrator prompt. Open **Wake reports** and check that the newest `timeline.txt` says the recorder is armed.
+2. Save your work, put the laptop to sleep, and wake it the same way that triggers the problem. The recorder samples EasySpace and Explorer separately and saves after three minutes. If you use **Ctrl+Alt+Shift+E** while EasySpace is hiding the taskbar, the recorder can save the trace as the guard brings the taskbar back.
 3. Open **Wake reports** again. The trace is in `wake.etl` beside `timeline.txt`. These files stay local. The trace can include process names and file paths, so review it before sharing.
 
-For a comparison, close EasyShell normally, then arm a new recording from the Hub and repeat under the same power and wake conditions. See the [v1.3.0 release notes and test steps](docs/wake-diagnostics/RELEASE-1.3.0.md).
+For a comparison, close EasySpace normally, then arm a new recording from the Hub and repeat under the same power and wake conditions. See the [v1.3.0 release notes and test steps](docs/wake-diagnostics/RELEASE-1.3.0.md).
 
 If you report a wake issue, include the release version, Windows build, wake method, AC or battery state, and the approximate local time. Relevant sections of `%LOCALAPPDATA%\EasyDock\rustyfiles.log` show power transitions and Explorer communication errors. Review log excerpts for personal information before sharing them.
 
-### Where EasyShell stores data
+### Where EasySpace stores data
 
 | Path | Contents |
 | --- | --- |
@@ -185,7 +185,7 @@ cargo test -p rf-win --lib --locked dock::system
 
 | Component | Responsibility |
 | --- | --- |
-| [`crates/easydock`](crates/easydock) | EasyShell and EasyShell Hub, built with Rust and GPUI. |
+| [`crates/easydock`](crates/easydock) | EasySpace and EasySpace Hub, built with Rust and GPUI. |
 | [`crates/rf-win`](crates/rf-win) | Windows shell, appbar, media, telemetry, and power integration. |
 | [`crates/rf-glass`](crates/rf-glass) | Glass rendering and capture with Direct3D 11 and DirectComposition. |
 | [`crates/rf-shellguard`](crates/rf-shellguard) | Out-of-process taskbar and work-area recovery. |

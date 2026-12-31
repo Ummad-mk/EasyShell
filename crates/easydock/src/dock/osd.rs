@@ -1,6 +1,6 @@
-//! Unified rounded-capsule OSD pill displaying EasyShell's own actions
+//! Unified rounded-capsule OSD pill displaying EasySpace's own actions
 //! (EasyPower Mode, EasyAwake, Do Not Disturb, EasySnip, EasyPocket, EasySpaces)
-//! without stealing focus or blocking mouse input. Supports all 8 EasyShell themes.
+//! without stealing focus or blocking mouse input. Supports all 8 EasySpace themes.
 //! System hardware OSDs (Volume, Brightness, Caps/Num/Scroll/Fn Lock) are intentionally left to Windows.
 
 use std::sync::{Mutex, OnceLock};
@@ -110,7 +110,7 @@ fn signal_osd() {
     }
 }
 
-/// Pushes an OSD pill notification for every EasyShell and system event
+/// Pushes an OSD pill notification for every EasySpace and system event
 /// (Volume, Brightness, Caps/Num/Scroll/Fn Lock, Power Mode, Awake, DND, Snip, etc.).
 pub fn show(kind: OsdKind) {
     let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed).wrapping_add(1);

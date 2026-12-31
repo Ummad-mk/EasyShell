@@ -1,8 +1,8 @@
-//! **EasyIsland**: EasyShell's Apple Dynamic Island-inspired unified capsule & expanded panel.
+//! **EasyIsland**: EasySpace's Apple Dynamic Island-inspired unified capsule & expanded panel.
 //!
 //! Built with Apple HIG craft (`apple-design`):
 //! - Interruptible, velocity-preserving `SpringTrack` width/height morphing (critically damped by default,
-//!   honoring EasyShell's reduced-motion setting).
+//!   honoring EasySpace's reduced-motion setting).
 //! - Quiet minimal `Idle` resting pill (no cluttered self-name label).
 //! - Real SMTC album artwork (`RenderImage` with proper `drop_image` cleanup) + 5-bar animated waveform.
 //! - True Apple `Split` mode (attached pill + detached circular bubble with `8 px` gap).
@@ -1771,7 +1771,7 @@ fn render_usage_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, cx: &App) -> AnyElemen
                     .bg(chip_bg)
                     .text_xs()
                     .text_color(muted)
-                    .child("Auto-detects Claude Code, Codex CLI, Gemini CLI logs and %LOCALAPPDATA%\\EasyShell\\token_usage_hook.jsonl for multi-account tracking."),
+                    .child("Auto-detects Claude Code, Codex CLI, Gemini CLI logs and %LOCALAPPDATA%\\EasySpace\\token_usage_hook.jsonl for multi-account tracking."),
             )
         })
         .children(sum.accounts.into_iter().enumerate().map(|(i, acc)| {

@@ -1285,7 +1285,7 @@ const BUTTON_NAMES: &[(&str, &str)] = &[
     ("easybar-media-prev", "Önceki parça"),
     ("easybar-media-play", "Oynat veya duraklat"),
     ("easybar-media-next", "Sonraki parça"),
-    ("menubar-brand-btn", "EasyShell ayarları"),
+    ("menubar-brand-btn", "EasySpace ayarları"),
     ("menubar-fg-app", "Pencere menüsü"),
     ("menubar-snap-l", "Sola yasla"),
     ("menubar-snap-r", "Sağa yasla"),
@@ -2491,7 +2491,7 @@ impl Render for RightIsland {
                 }
                 let title = rf_win::dock::winops::window_title(hwnd);
                 let t = title.trim();
-                if t.is_empty() || t == "EasyShell" || t == "EasyShell Hub" {
+                if t.is_empty() || t == "EasySpace" || t == "EasySpace Hub" || t == "EasyShell" || t == "EasyShell Hub" {
                     None
                 } else {
                     Some((hwnd, t.to_string()))
@@ -2546,7 +2546,7 @@ impl Render for RightIsland {
                             cx.stop_propagation();
                             super::actions::open_dock_settings_app(cx);
                         })
-                        .child("EasyShell")
+                        .child("EasySpace")
                 }))
                 .when_some(fg_app, |d, (hwnd, title)| {
                     d.child(

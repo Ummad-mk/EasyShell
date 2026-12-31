@@ -1,4 +1,4 @@
-//! Shared Apple-design motion primitives for EasyShell surfaces.
+//! Shared Apple-design motion primitives for EasySpace surfaces.
 //!
 //! Principles (WWDC *Designing Fluid Interfaces*):
 //! - Critically damped curves (`ease_out_quint`, no gratuitous bounce) for panels, sheets, tabs, and popovers.

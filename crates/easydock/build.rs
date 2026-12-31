@@ -41,7 +41,7 @@ fn emit_bin_rc(bin: &str, product: &str, description: &str, filename: &str) {
     };
 
     let rc = format!(
-        "{ico_line}1 VERSIONINFO\nFILEVERSION {commas}\nPRODUCTVERSION {commas}\nFILEOS 0x40004\nFILETYPE 0x1\nBEGIN\n  BLOCK \"StringFileInfo\"\n  BEGIN\n    BLOCK \"040904B0\"\n    BEGIN\n      VALUE \"CompanyName\", \"EasyShell\"\n      VALUE \"FileDescription\", \"{description}\"\n      VALUE \"ProductName\", \"{product}\"\n      VALUE \"FileVersion\", \"{ver}\"\n      VALUE \"ProductVersion\", \"{ver}\"\n      VALUE \"OriginalFilename\", \"{filename}\"\n      VALUE \"LegalCopyright\", \"MIT License\"\n    END\n  END\n  BLOCK \"VarFileInfo\"\n  BEGIN\n    VALUE \"Translation\", 0x0409, 0x04B0\n  END\nEND\n"
+        "{ico_line}1 VERSIONINFO\nFILEVERSION {commas}\nPRODUCTVERSION {commas}\nFILEOS 0x40004\nFILETYPE 0x1\nBEGIN\n  BLOCK \"StringFileInfo\"\n  BEGIN\n    BLOCK \"040904B0\"\n    BEGIN\n      VALUE \"CompanyName\", \"EasySpace\"\n      VALUE \"FileDescription\", \"{description}\"\n      VALUE \"ProductName\", \"{product}\"\n      VALUE \"FileVersion\", \"{ver}\"\n      VALUE \"ProductVersion\", \"{ver}\"\n      VALUE \"OriginalFilename\", \"{filename}\"\n      VALUE \"LegalCopyright\", \"MIT License\"\n    END\n  END\n  BLOCK \"VarFileInfo\"\n  BEGIN\n    VALUE \"Translation\", 0x0409, 0x04B0\n  END\nEND\n"
     );
     let rc_path = out.join(format!("{bin}.rc"));
     std::fs::write(&rc_path, rc).expect("write rc");
@@ -53,16 +53,16 @@ fn emit_bin_rc(bin: &str, product: &str, description: &str, filename: &str) {
 #[cfg(windows)]
 fn app_resources() {
     emit_bin_rc(
-        "EasyShell",
-        "EasyShell",
-        "EasyShell - Modern Dock, Menu Bar & EasyStats for Windows",
-        "EasyShell.exe",
+        "EasySpace",
+        "EasySpace",
+        "EasySpace - Modern Dock, Menu Bar & EasyStats for Windows",
+        "EasySpace.exe",
     );
     emit_bin_rc(
-        "EasyShellHub",
-        "EasyShell Hub",
-        "EasyShell Hub - Settings & Control Center",
-        "EasyShellHub.exe",
+        "EasySpaceHub",
+        "EasySpace Hub",
+        "EasySpace Hub - Settings & Control Center",
+        "EasySpaceHub.exe",
     );
 }
 

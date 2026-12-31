@@ -1,4 +1,4 @@
-//! EasyShell Hub (`EasyShellHub.exe`): User-first cockpit for presets, interactive live bar/desktop previews,
+//! EasySpace Hub (`EasySpaceHub.exe`): User-first cockpit for presets, interactive live bar/desktop previews,
 //! Mac Sonoma/Sequoia widgets, safe restore points, and power telemetry.
 
 use std::rc::Rc;
@@ -411,7 +411,7 @@ fn bar_core_items() -> Vec<(
 )> {
     vec![
         ("sa-bar-c-start", "EasyStart", L::LayoutGrid, t!("EasyStart ızgarası"), t!("EasyBar'ın solunda EasyStart menü düğmesini göster."), "easybar start grid left", |t| t.bar_show_start, |s, v| s.dock_top_pill.bar_show_start = v),
-        ("sa-bar-c-brand", "EasyHub", L::AppWindow, "EasyShell Hub", t!("EasyBar'da kalın EasyShell Hub kısayolunu göster."), "easybar easyshell brand title left", |t| t.bar_show_brand, |s, v| s.dock_top_pill.bar_show_brand = v),
+        ("sa-bar-c-brand", "EasyHub", L::AppWindow, "EasySpace Hub", t!("EasyBar'da kalın EasyShell Hub kısayolunu göster."), "easybar easyshell brand title left", |t| t.bar_show_brand, |s, v| s.dock_top_pill.bar_show_brand = v),
         ("sa-bar-c-search", "EasySearch", L::Search, t!("EasySearch düğmesi"), t!("EasyBar'ın solunda hızlı EasySearch düğmesini göster."), "easybar search button left easysearch", |t| t.bar_show_search, |s, v| s.dock_top_pill.bar_show_search = v),
         ("sa-bar-app", "EasyApp", L::AppWindow, t!("EasyApp başlığı"), t!("Etkin uygulamanın adını ve hızlı pencere yerleştirme menüsünü göster."), "easybar active app name window menu", |t| t.bar_show_app_name, |s, v| s.dock_top_pill.bar_show_app_name = v),
         ("sa-bar-media", "EasyPlay", L::Music, t!("EasyPlay medya"), t!("Yalnız bir şey çalarken ortada EasyPlay hapı ve kartı."), "easybar now playing media easyplay", |t| t.bar_show_media, |s, v| s.dock_top_pill.bar_show_media = v),
@@ -1117,7 +1117,7 @@ impl SettingsAppView {
 
     fn export_settings(&mut self, cx: &mut Context<Self>) {
         let home = std::env::var_os("USERPROFILE").map(std::path::PathBuf::from).unwrap_or_default();
-        let asked = cx.prompt_for_new_path(&home, Some("easyshell-settings.toml"));
+        let asked = cx.prompt_for_new_path(&home, Some("easyspace-settings.toml"));
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(path))) = asked.await else { return };
             let _ = this.update(cx, |me, cx| {
@@ -1226,7 +1226,7 @@ pub fn open_window(cx: &mut App) {
     let opts = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {
-            title: Some("EasyShell Hub".into()),
+            title: Some("EasySpace Hub".into()),
             appears_transparent: true,
             ..Default::default()
         }),
@@ -1496,7 +1496,7 @@ impl Render for SettingsAppView {
                         .gap_2()
                         .items_center()
                         .children(logo_small.or_else(|| Some(Icon::new(L::PanelBottom).size(px(14.)).text_color(p.accent).into_any_element())))
-                        .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("EasyShell Hub")),
+                        .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("EasySpace Hub")),
                 ),
             )
             .when(settings::save_failed(), |d| {
@@ -1542,7 +1542,7 @@ impl Render for SettingsAppView {
                                         v_flex()
                                             .min_w_0()
                                             .gap_0p5()
-                                            .child(div().text_sm().font_weight(FontWeight::BOLD).text_color(p.text).child("EasyShell"))
+                                            .child(div().text_sm().font_weight(FontWeight::BOLD).text_color(p.text).child("EasySpace"))
                                             .child(
                                                 h_flex()
                                                     .gap_1p5()
@@ -1705,7 +1705,7 @@ impl Render for SettingsAppView {
                                                     }
                                                 }))
                                             })
-                                            .child(status_chip("sa-q-shell", L::Power, "EasyShell", dock_on).on_click(move |_, _, cx| {
+                                            .child(status_chip("sa-q-shell", L::Power, "EasySpace", dock_on).on_click(move |_, _, cx| {
                                                 let next = !dock_on;
                                                 settings::update(cx, |st| st.dock_enabled = next);
                                                 if !next {

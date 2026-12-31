@@ -544,7 +544,7 @@ const ACTIONS: [(QuickAction, L, u32, &str, &str); 12] = [
     (QuickAction::Lock, L::Lock, 0xFF453A, "Lock Screen", "Lock Windows workstation immediately"),
     (QuickAction::SleepDisplay, L::MoonStar, 0xFF375F, "Sleep Display", "Turn off connected monitors now"),
     (QuickAction::Settings, L::Settings, 0x8E8E93, "System Settings", "Open Windows Settings"),
-    (QuickAction::Hub, L::Sparkles, 0xD4AF37, "EasyShell Hub", "Customize bar, dock, widgets & themes"),
+    (QuickAction::Hub, L::Sparkles, 0xD4AF37, "EasySpace Hub", "Customize bar, dock, widgets & themes"),
 ];
 
 /// Where an arrow takes the cursor among `n` tiles, `cols` to a row. From the field (`None`) Up and Down go to the first; Up from

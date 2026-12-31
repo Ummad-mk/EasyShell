@@ -1,4 +1,4 @@
-﻿//! EasyStats Menus & EasyBattery — macOS iStat Menus + AlDente-inspired performance,
+//! EasyStats Menus & EasyBattery — macOS iStat Menus + AlDente-inspired performance,
 //! sensor, memory, Lenovo Conservation/Bypass Charging, 40°C Heat Protection, Top Up
 //! force charging, and EasyAwake dialog anchored below the Top-Center Pill.
 //!
@@ -1301,7 +1301,7 @@ fn render_cpu_tab(s: &Snapshot, process_query: &str, hist: &VecDeque<(u8, u8)>, 
                         .child(ring_gauge(62.0, 4.4, vec![(gpu_tmp_frac, CYAN_RGB)], track, gpu_tmp_str, Some("TMP".into()), fg, 12.0, 8.0))
                         .child(ring_gauge(62.0, 4.4, vec![(fourth_frac, CYAN_RGB)], track, fourth_val, Some(fourth_lbl.into()), fg, 11.5, 8.0)),
                 )
-                .when(s.gpu_total_gb > 0.0, |d| d.child(kv_row("EasyShell VRAM budget", format!("{:.1} / {:.1} GB", s.gpu_used_gb, s.gpu_total_gb), fg))),
+                .when(s.gpu_total_gb > 0.0, |d| d.child(kv_row("EasySpace VRAM budget", format!("{:.1} / {:.1} GB", s.gpu_used_gb, s.gpu_total_gb), fg))),
         )
         .child(section_divider(sep))
         .child(

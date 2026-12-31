@@ -1,9 +1,9 @@
-#define MyAppName "EasyShell"
+#define MyAppName "EasySpace"
 #define MyAppVersion "1.6.2"
-#define MyAppPublisher "EasyShell"
+#define MyAppPublisher "EasySpace"
 #define MyAppURL "https://github.com/Ummad-mk/EasyShell"
-#define MyAppExeName "EasyShell.exe"
-#define MyHubExeName "EasyShellHub.exe"
+#define MyAppExeName "EasySpace.exe"
+#define MyHubExeName "EasySpaceHub.exe"
 #define MyGuardExeName "easyshell-shellguard.exe"
 #define ReleaseDir "..\releases\1.6.2-stable"
 
@@ -21,7 +21,7 @@ DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 OutputDir={#ReleaseDir}
-OutputBaseFilename=EasyShell-Setup-v{#MyAppVersion}-win64
+OutputBaseFilename=EasySpace-Setup-v{#MyAppVersion}-win64
 SetupIconFile=..\assests\EasyShell.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 Compression=lzma2/max
@@ -51,7 +51,7 @@ Name: "{group}\{#MyAppName} Hub"; Filename: "{app}\{#MyHubExeName}"; IconFilenam
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Registry]
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "EasyShell"; ValueData: """{app}\{#MyAppExeName}"""; Flags: uninsdeletevalue; Tasks: autostart
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "EasySpace"; ValueData: """{app}\{#MyAppExeName}"""; Flags: uninsdeletevalue; Tasks: autostart
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent

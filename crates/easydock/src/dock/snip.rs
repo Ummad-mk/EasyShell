@@ -421,7 +421,7 @@ fn arrow(strokes: [((i32, i32), (i32, i32)); 3], width: f32, scale: f32) -> impl
 
 fn screenshot_save_path() -> PathBuf {
     let base = dirs::picture_dir().unwrap_or_else(|| PathBuf::from(r"C:\Users\Public\Pictures")).join("Screenshots");
-    let ts = chrono::Local::now().format("EasyShell-%Y%m%d-%H%M%S.png").to_string();
+    let ts = chrono::Local::now().format("EasySpace-%Y%m%d-%H%M%S.png").to_string();
     base.join(ts)
 }
 
