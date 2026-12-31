@@ -150,8 +150,12 @@ pub struct IslandState {
     pub art: Option<(u64, Arc<RenderImage>)>,
     pub epoch: Instant,
     pub last_form: IslandForm,
+    pub last_target_w: f32,
+    pub last_target_h: f32,
     pub width_track: SpringTrack,
     pub height_track: SpringTrack,
+    pub slider_track: SpringTrack,
+    pub split_track: SpringTrack,
     next_id: u64,
     _hw_watch: Option<Task<()>>,
     _usage_task: Option<Task<()>>,
@@ -198,8 +202,12 @@ pub fn ensure_init(cx: &mut App) {
         art: None,
         epoch: Instant::now(),
         last_form: IslandForm::Idle,
+        last_target_w: idle.width,
+        last_target_h: idle.height,
         width_track: SpringTrack::settled((idle.width / 348.0).clamp(0.0, 1.0)),
         height_track: SpringTrack::settled(((idle.height - 18.0) / 16.0).clamp(0.0, 1.0)),
+        slider_track: SpringTrack::settled(0.0),
+        split_track: SpringTrack::settled(0.0),
         next_id: 1,
         _hw_watch: None,
         _usage_task: None,
@@ -253,6 +261,7 @@ fn notify_island_surfaces(cx: &mut App) {
 /// and honors post-wake settle + Energy Saver throttling.
 fn start_live_tick(cx: &mut App) {
     let task = cx.spawn(async move |cx| {
+        let mut high_fps = false;
         loop {
             if rf_win::power_lifecycle::is_suspended() {
                 rf_win::power_lifecycle::resumed().await;
@@ -263,14 +272,21 @@ fn start_live_tick(cx: &mut App) {
                 continue;
             }
             let saver = rf_win::power_lifecycle::is_energy_saver();
-            let tick_ms = if saver { 1000 } else { 85 };
+            // Run at ~60 FPS (16 ms) while springs or waveforms are actively moving; relax when settled.
+            let tick_ms = if saver {
+                1000
+            } else if high_fps {
+                16
+            } else {
+                120
+            };
             cx.background_executor().timer(Duration::from_millis(tick_ms)).await;
             if rf_win::power_lifecycle::is_suspended() {
                 continue;
             }
-            let needs_redraw = cx.update(|cx| {
+            let (needs_redraw, want_60fps) = cx.update(|cx| {
                 if !cx.has_global::<IslandState>() {
-                    return false;
+                    return (false, false);
                 }
                 sync_artwork(cx);
                 let anim_on = crate::settings::animations();
@@ -278,7 +294,8 @@ fn start_live_tick(cx: &mut App) {
                     .try_global::<crate::settings::Settings>()
                     .map_or(IslandIdlePin::Auto, |s| s.dock_top_pill.island_idle_pin);
                 let sig = current_signals(cx);
-                let target_form = resolve_presentation_with_pin(&sig, idle_pin).form;
+                let res = resolve_presentation_with_pin(&sig, idle_pin);
+                let target_form = res.form;
                 let slider_active = target_form == IslandForm::Transient
                     && cx.global::<IslandState>().active_alert.as_ref().is_some_and(|a| a.slider_kind.is_some());
                 let now_ms = now_ms_since(cx.global::<IslandState>().epoch);
@@ -291,23 +308,30 @@ fn start_live_tick(cx: &mut App) {
                         let g = target_form.bar_geom();
                         (g.width, g.height)
                     };
-                    if st.last_form != target_form || (slider_active && (target_w - 304.0).abs() > 1.0) {
+                    let geom_changed = (target_w - st.last_target_w).abs() > 0.5 || (target_h - st.last_target_h).abs() > 0.5;
+                    if st.last_form != target_form || geom_changed {
                         let (resp, bounce) = target_form.spring_params();
                         st.width_track.retarget((target_w / 348.0).clamp(0.0, 1.0), resp, bounce, anim_on, now_ms);
                         st.height_track.retarget(((target_h - 18.0) / 16.0).clamp(0.0, 1.0), resp, bounce, anim_on, now_ms);
+                        st.split_track.retarget(if res.secondary.is_some() { 1.0 } else { 0.0 }, 300.0, 0.06, anim_on, now_ms);
                         st.last_form = target_form;
+                        st.last_target_w = target_w;
+                        st.last_target_h = target_h;
                         morphing = true;
                     }
                     let (_, _, ws) = st.width_track.sample(now_ms);
                     let (_, _, hs) = st.height_track.sample(now_ms);
-                    if !ws || !hs {
+                    let (_, _, ss) = st.slider_track.sample(now_ms);
+                    let (_, _, bs) = st.split_track.sample(now_ms);
+                    if !ws || !hs || !ss || !bs {
                         morphing = true;
                     }
                 }
                 let active_wave = anim_on && !saver && sig.media_playing;
                 let active_timer = sig.has_active_timer;
-                morphing || active_wave || active_timer
+                (morphing || active_wave || active_timer, morphing || active_wave)
             });
+            high_fps = want_60fps;
             if needs_redraw {
                 let _ = cx.update(notify_island_surfaces);
             }
@@ -715,9 +739,15 @@ fn push_alert_internal(
         return;
     }
     let hold_ms = if is_notification { NOTIF_ALERT_MS } else if slider_kind.is_some() { 2_200 } else { DEFAULT_ALERT_MS };
+    let anim_on = crate::settings::animations();
     let st = cx.global_mut::<IslandState>();
     let id = st.next_id;
     st.next_id += 1;
+    let now_ms = now_ms_since(st.epoch);
+    if let Some(f) = fraction {
+        // Critically damped 180 ms slider spring preserves velocity when keys are tapped or held.
+        st.slider_track.retarget(f.clamp(0.0, 1.0), 180.0, 0.0, anim_on, now_ms);
+    }
     let item = IslandAlertItem {
         id,
         icon,
@@ -742,12 +772,12 @@ fn push_alert_internal(
                 && cx.global::<IslandState>().active_alert.as_ref().is_some_and(|a| a.id == id)
             {
                 cx.global_mut::<IslandState>().active_alert = None;
-                cx.refresh_windows();
+                notify_island_surfaces(cx);
             }
         });
     });
     cx.global_mut::<IslandState>()._alert_clear_task = Some(clear_task);
-    cx.refresh_windows();
+    notify_island_surfaces(cx);
 }
 
 /// Pushes an alert or transient notification banner into EasyIsland (semantic accent chosen automatically).
@@ -1061,13 +1091,17 @@ pub fn render_bar_capsule(mon: MonId, dark: bool, _accent: Hsla, cx: &App) -> An
             .into_any_element(),
 
         IslandForm::Transient => {
-            let (icon, title, detail, frac, slider_kind) = if let Some(a) = st.and_then(|s| s.active_alert.as_ref()) {
-                (a.icon, a.title.clone(), a.detail.clone(), a.fraction, a.slider_kind)
+            let (alert_id, icon, title, detail, frac, slider_kind) = if let Some(a) = st.and_then(|s| s.active_alert.as_ref()) {
+                (a.id, a.icon, a.title.clone(), a.detail.clone(), a.fraction, a.slider_kind)
             } else {
-                (L::Bell, "Alert".into(), String::new(), None, None)
+                (0, L::Bell, "Alert".into(), String::new(), None, None)
             };
+            let anim_on = crate::settings::animations();
             if let (Some(_kind), Some(f)) = (slider_kind, frac) {
-                let pct = f.clamp(0.0, 1.0);
+                let pct = st.map_or_else(|| f.clamp(0.0, 1.0), |s| {
+                    let (sv, _, settled) = s.slider_track.sample(now_ms_since(s.epoch));
+                    if settled { f.clamp(0.0, 1.0) } else { sv.clamp(0.0, 1.0) }
+                });
                 let track_w: f32 = 148.0;
                 let track_h: f32 = 8.0;
                 let fill_w = (track_w * pct).max(if pct > 0.0 { 6.0 } else { 0.0 });
@@ -1177,7 +1211,7 @@ pub fn render_bar_capsule(mon: MonId, dark: bool, _accent: Hsla, cx: &App) -> An
                     )
                     .into_any_element()
             } else {
-                h_flex()
+                let row = h_flex()
                     .size_full()
                     .px(px(9.0))
                     .gap(px(7.0))
@@ -1220,8 +1254,17 @@ pub fn render_bar_capsule(mon: MonId, dark: bool, _accent: Hsla, cx: &App) -> An
                                 .flex_shrink_0()
                                 .child(div().h_full().w(px(58.0 * f.clamp(0.0, 1.0))).rounded_full().bg(sem)),
                         )
-                    })
+                    });
+                if anim_on {
+                    row.with_animation(
+                        ("ei-alert-pop", alert_id as usize),
+                        Animation::new(Duration::from_millis(165)).with_easing(ease_out_quint()),
+                        |d, t| d.relative().top(px((1.0 - t) * -4.0)).opacity(0.25 + 0.75 * t),
+                    )
                     .into_any_element()
+                } else {
+                    row.into_any_element()
+                }
             }
         }
 
@@ -1414,7 +1457,7 @@ pub fn render_bar_capsule(mon: MonId, dark: bool, _accent: Hsla, cx: &App) -> An
         .border_color(border_col)
         .cursor_pointer()
         .hover(|s| s.opacity(0.95))
-        .active(|s| s.opacity(0.78))
+        .active(|s| s.opacity(super::motion::PRESS_OPACITY))
         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
             cx.stop_propagation();
             toggle(mon, cx);
@@ -1460,15 +1503,18 @@ pub fn render_bar_capsule(mon: MonId, dark: bool, _accent: Hsla, cx: &App) -> An
             IslandTab::GitHub => (L::GitCommitHorizontal, 0x39D353),
             IslandTab::Alerts => (L::Bell, SKY),
         };
+        let split_k = st.map_or(1.0, |s| s.split_track.sample(now_ms_since(s.epoch)).0.clamp(0.0, 1.0));
+        let bub_sz = (target_geom.bubble_size * (0.55 + 0.45 * split_k)).max(12.0);
         h_flex()
-            .gap(px(target_geom.split_gap))
+            .gap(px(target_geom.split_gap * split_k))
             .items_center()
             .child(primary_pill)
             .child(
                 div()
                     .id("easyisland-split-bubble")
-                    .w(px(target_geom.bubble_size))
-                    .h(px(target_geom.bubble_size))
+                    .w(px(bub_sz))
+                    .h(px(bub_sz))
+                    .opacity(0.2 + 0.8 * split_k)
                     .rounded_full()
                     .bg(bg)
                     .border_1()
@@ -1477,7 +1523,7 @@ pub fn render_bar_capsule(mon: MonId, dark: bool, _accent: Hsla, cx: &App) -> An
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
-                    .active(|s| s.opacity(0.72))
+                    .active(|s| s.opacity(super::motion::PRESS_OPACITY))
                     .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                         cx.stop_propagation();
                         open_tab(mon, sec, cx);
@@ -1688,23 +1734,9 @@ impl Render for IslandPanelView {
             IslandTab::Alerts => render_alerts_tab(fg, muted, chip_bg, cx),
         };
 
-        let content = v_flex()
-            .flex_1()
-            .min_h_0()
-            .child(body);
-        let animated_body = if anim_on {
-            content
-                .with_animation(
-                    ("ei-body", active_tab as usize),
-                    Animation::new(Duration::from_millis(220)).with_easing(ease_out_quint()),
-                    |el, t| el.relative().top(px((1.0 - t) * 5.0)).opacity(0.25 + 0.75 * t),
-                )
-                .into_any_element()
-        } else {
-            content.into_any_element()
-        };
+        let animated_body = super::motion::enter_tab_flex(body, ("ei-body", active_tab as usize), 5.0);
 
-        v_flex()
+        let shell = v_flex()
             .id("easyisland-expanded")
             .size_full()
             .p(px(16.0))
@@ -1755,7 +1787,7 @@ impl Render for IslandPanelView {
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(if selected { gpui_kit::white() } else { muted })
                                     .cursor_pointer()
-                                    .active(|s| s.opacity(0.75))
+                                    .active(|s| s.opacity(super::motion::PRESS_OPACITY))
                                     .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                                         cx.stop_propagation();
                                         if cx.has_global::<IslandState>() {
@@ -1785,7 +1817,7 @@ impl Render for IslandPanelView {
                             .justify_center()
                             .cursor_pointer()
                             .hover(|s| s.opacity(0.85))
-                            .active(|s| s.opacity(0.65))
+                            .active(|s| s.opacity(super::motion::PRESS_OPACITY))
                             .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                 cx.stop_propagation();
                                 cx.defer(dismiss);
@@ -1793,7 +1825,19 @@ impl Render for IslandPanelView {
                             .child(Icon::new(L::X).size(px(12.5)).text_color(muted)),
                     ),
             )
-            .child(animated_body)
+            .child(animated_body);
+
+        if anim_on {
+            shell
+                .with_animation(
+                    "ei-panel-open",
+                    Animation::new(Duration::from_millis(super::motion::PANEL_MS)).with_easing(ease_out_quint()),
+                    |d, t| d.relative().top(px((1.0 - t) * -10.0)).opacity(0.35 + 0.65 * t),
+                )
+                .into_any_element()
+        } else {
+            shell.into_any_element()
+        }
     }
 }
 
@@ -2494,25 +2538,47 @@ fn render_github_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, dark: bool, cx: &App)
                 div()
                     .text_size(px(10.5))
                     .text_color(muted)
-                    .child(err.unwrap_or_else(|| "Uses `gh auth login` automatically, or set a username in Settings.".into())),
+                    .child(err.unwrap_or_else(|| "Set your GitHub username in EasySpace Hub → Bar & Dock (no CLI needed).".into())),
             )
             .child(
-                div()
-                    .id("ei-gh-sync-empty")
-                    .px(px(12.0))
-                    .py(px(5.0))
-                    .rounded_full()
-                    .bg(Hsla { a: 0.20, ..green })
-                    .text_size(px(11.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(green)
-                    .cursor_pointer()
-                    .active(|s| s.opacity(0.72))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                        cx.stop_propagation();
-                        refresh_github(true, cx);
-                    })
-                    .child(if refreshing { "Syncing…" } else { "Sync GitHub" }),
+                h_flex()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .id("ei-gh-open-settings")
+                            .px(px(12.0))
+                            .py(px(5.0))
+                            .rounded_full()
+                            .bg(chip_bg)
+                            .text_size(px(11.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(fg)
+                            .cursor_pointer()
+                            .active(|s| s.opacity(0.72))
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                cx.stop_propagation();
+                                cx.defer(super::actions::open_dock_settings_app);
+                            })
+                            .child("Set Username"),
+                    )
+                    .child(
+                        div()
+                            .id("ei-gh-sync-empty")
+                            .px(px(12.0))
+                            .py(px(5.0))
+                            .rounded_full()
+                            .bg(Hsla { a: 0.20, ..green })
+                            .text_size(px(11.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(green)
+                            .cursor_pointer()
+                            .active(|s| s.opacity(0.72))
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                cx.stop_propagation();
+                                refresh_github(true, cx);
+                            })
+                            .child(if refreshing { "Syncing…" } else { "Sync GitHub" }),
+                    ),
             )
             .into_any_element();
     };
