@@ -269,7 +269,57 @@ fn silent_cmd(program: &str) -> Command {
     cmd
 }
 
+/// Locates `gh.exe` even when launched from Explorer without full shell PATH.
+fn find_gh_executable() -> Option<PathBuf> {
+    if let Ok(out) = silent_cmd("where.exe").arg("gh").output()
+        && out.status.success()
+    {
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        if let Some(first) = stdout.lines().map(str::trim).find(|s| !s.is_empty()) {
+            let p = PathBuf::from(first);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    let candidates = [
+        std::env::var_os("ProgramFiles").map(|p| PathBuf::from(p).join("GitHub CLI").join("gh.exe")),
+        std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("Programs").join("GitHub CLI").join("gh.exe")),
+    ];
+    candidates.into_iter().flatten().find(|p| p.is_file())
+}
+
+/// Reads the user's configured GitHub handle from `hosts.yml` (`gh auth login`) or `git config github.user`.
+pub fn detect_github_username() -> Option<String> {
+    let hosts_paths = [
+        std::env::var_os("APPDATA").map(|p| PathBuf::from(p).join("GitHub CLI").join("hosts.yml")),
+        std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join(".config").join("gh").join("hosts.yml")),
+    ];
+    for p in hosts_paths.into_iter().flatten() {
+        if let Ok(text) = std::fs::read_to_string(&p) {
+            for line in text.lines() {
+                if let Some(u) = line.trim().strip_prefix("user:") {
+                    let clean = u.trim().trim_matches(['"', '\'']);
+                    if !clean.is_empty() {
+                        return Some(clean.to_string());
+                    }
+                }
+            }
+        }
+    }
+    if let Ok(out) = silent_cmd("git").args(["config", "--global", "github.user"]).output()
+        && out.status.success()
+    {
+        let u = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if !u.is_empty() {
+            return Some(u);
+        }
+    }
+    None
+}
+
 fn fetch_via_gh(username: Option<&str>, ym: &str, now_unix: u64) -> Result<GitHubActivity, String> {
+    let gh_bin = find_gh_executable().ok_or_else(|| "no_gh".to_string())?;
     let clean = username.map(str::trim).filter(|s| !s.is_empty());
     let query = match clean {
         Some(u) => format!(
@@ -278,10 +328,10 @@ fn fetch_via_gh(username: Option<&str>, ym: &str, now_unix: u64) -> Result<GitHu
         ),
         None => "query { viewer { login contributionsCollection { contributionCalendar { totalContributions weeks { contributionDays { date contributionCount contributionLevel } } } } } }".to_string(),
     };
-    let out = silent_cmd("gh")
+    let out = silent_cmd(&gh_bin.to_string_lossy())
         .args(["api", "graphql", "-f", &format!("query={query}")])
         .output()
-        .map_err(|e| format!("gh CLI unavailable: {e}"))?;
+        .map_err(|_| "no_gh".to_string())?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
         return Err(err.trim().to_string());
@@ -318,29 +368,33 @@ fn fetch_via_public_api(username: &str, ym: &str, now_unix: u64) -> Result<GitHu
 pub fn fetch_activity(username: Option<&str>, force: bool) -> Result<GitHubActivity, String> {
     let now_unix = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let ym = current_year_month();
+    let detected = detect_github_username();
+    let effective_user = username
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or(detected);
+
     if !force
         && let Some(cached) = load_cache()
         && cached.is_fresh(now_unix)
-        && username
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
+        && effective_user
+            .as_deref()
             .is_none_or(|u| u.eq_ignore_ascii_case(&cached.username))
     {
         return Ok(cached);
     }
 
-    let gh_res = fetch_via_gh(username, &ym, now_unix);
+    let gh_res = fetch_via_gh(effective_user.as_deref(), &ym, now_unix);
     let result = match gh_res {
         Ok(act) => Ok(act),
         Err(gh_err) => {
-            if let Some(u) = username.map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some(ref u) = effective_user {
                 fetch_via_public_api(u, &ym, now_unix)
+            } else if gh_err == "no_gh" || gh_err.is_empty() {
+                Err("Set your GitHub username in EasySpace Hub → Bar & Dock (no CLI needed).".into())
             } else {
-                Err(if gh_err.is_empty() {
-                    "Sign in with `gh auth login` or set a GitHub username in EasySpace Hub.".into()
-                } else {
-                    gh_err
-                })
+                Err(gh_err)
             }
         }
     };

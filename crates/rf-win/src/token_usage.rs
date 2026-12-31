@@ -129,10 +129,12 @@ pub struct UsageRecord {
 }
 
 impl UsageRecord {
+    /// Active uncached tokens (uncached input + output + cache writes).
+    /// Cached context re-reads (`cache_read_tokens`) are tracked separately so 100M+ prompt KV cache
+    /// hits do not inflate the active token counter or double-count OpenAI's inclusive `input_tokens`.
     pub fn total_tokens(&self) -> u64 {
         self.input_tokens
             .saturating_add(self.output_tokens)
-            .saturating_add(self.cache_read_tokens)
             .saturating_add(self.cache_write_tokens)
     }
 }
@@ -189,8 +191,12 @@ pub struct UsageSummary {
     pub codex_reset_7d_unix: Option<u64>,
 }
 
+const CURRENT_SCHEMA_VERSION: u32 = 2;
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct TokenUsageStore {
+    #[serde(default)]
+    pub schema_version: u32,
     #[serde(default)]
     pub accounts: Vec<UsageAccount>,
     #[serde(default)]
@@ -380,19 +386,31 @@ pub fn parse_claude_jsonl_line(line: &str, account_id: &str, account_label: &str
     })
 }
 
-/// Parses a single OpenAI Codex CLI JSONL line (`token_usage_record` or `event_msg/token_count`).
+/// Parses a single OpenAI Codex CLI JSONL line (`token_usage_record`).
+///
+/// Notes:
+/// - Skips `event_msg` (`token_count`) summary lines for token accounting because Codex emits them
+///   repeatedly alongside `token_usage_record` for the exact same turn without a `response_id`,
+///   which previously double-counted every turn! (Rate limits are still parsed via `parse_codex_rate_limits`.)
+/// - In OpenAI's API schema, `input_tokens` already includes `cached_input_tokens`; we store only the
+///   uncached new input (`input_tokens - cached_input_tokens`) in `input_tokens` so cached context
+///   re-reads are not conflated with freshly consumed tokens.
 pub fn parse_codex_jsonl_line(line: &str, account_id: &str, account_label: &str, fallback_ts: u64) -> Option<UsageRecord> {
     let v: serde_json::Value = serde_json::from_str(line).ok()?;
+    if v.get("type").and_then(|t| t.as_str()) == Some("event_msg") {
+        return None;
+    }
     let payload = v.get("payload");
     let usage = payload
         .and_then(|p| p.get("usage"))
         .or_else(|| payload.and_then(|p| p.get("info")).and_then(|i| i.get("last_token_usage")))
         .or_else(|| v.get("usage"))?;
-    let input = usage.get("input_tokens").and_then(|x| x.as_u64()).unwrap_or(0);
+    let raw_input = usage.get("input_tokens").and_then(|x| x.as_u64()).unwrap_or(0);
     let output = usage.get("output_tokens").and_then(|x| x.as_u64()).unwrap_or(0);
     let cache_read = usage.get("cached_input_tokens").and_then(|x| x.as_u64()).unwrap_or(0);
     let cache_write = usage.get("cache_write_input_tokens").and_then(|x| x.as_u64()).unwrap_or(0);
-    if input + output + cache_read + cache_write == 0 {
+    let input = raw_input.saturating_sub(cache_read);
+    if raw_input + output + cache_write == 0 {
         return None;
     }
     let model = payload
@@ -763,6 +781,13 @@ pub fn load_and_summarize() -> UsageSummary {
     let mut store = default_store_path()
         .and_then(|p| TokenUsageStore::load_from_path(&p).ok())
         .unwrap_or_default();
+    let mut changed = false;
+    if store.schema_version < CURRENT_SCHEMA_VERSION {
+        // Purge legacy v1 records that double-counted Codex `token_count` events and cached KV reads.
+        store.records.clear();
+        store.schema_version = CURRENT_SCHEMA_VERSION;
+        changed = true;
+    }
     let discovered = discover_local_accounts();
     if store.accounts.is_empty() {
         store.accounts = discovered;
@@ -776,7 +801,6 @@ pub fn load_and_summarize() -> UsageSummary {
             }
         }
     }
-    let mut changed = false;
     let mut codex_rl: Option<CodexRateLimits> = None;
     let mut agy_sessions: HashMap<String, usize> = HashMap::new();
     let accounts_snapshot = store.accounts.clone();
@@ -903,11 +927,13 @@ mod tests {
         }));
 
         let sum = s.summarize(100_100);
-        assert_eq!(sum.today_total, 40_000);
+        // Active uncached tokens: 5,000 (Personal) + 25,000 (Work) = 30,000; 10,000 cache_read is excluded from spent total.
+        assert_eq!(sum.today_total, 30_000);
         assert_eq!(sum.active_app_count, 1);
         assert_eq!(sum.accounts.len(), 2);
         assert_eq!(sum.accounts[0].label, "Work");
-        assert_eq!(sum.accounts[0].today_tokens, 35_000);
+        assert_eq!(sum.accounts[0].today_tokens, 25_000);
+        assert_eq!(sum.accounts[0].cache_tokens, 10_000);
         assert_eq!(sum.accounts[1].label, "Personal");
         assert_eq!(sum.accounts[1].budget_fraction(), Some(0.5));
     }
@@ -917,13 +943,20 @@ mod tests {
         let claude = r#"{"uuid":"u1","timestamp":"2026-12-31T05:00:00Z","message":{"model":"claude-sonnet-4","usage":{"input_tokens":120,"output_tokens":80,"cache_read_input_tokens":50}}}"#;
         let rec = parse_claude_jsonl_line(claude, "acc1", "Work", 1).unwrap();
         assert_eq!(rec.provider, ProviderKind::ClaudeCode);
-        assert_eq!(rec.total_tokens(), 250);
+        assert_eq!(rec.total_tokens(), 200);
+        assert_eq!(rec.cache_read_tokens, 50);
 
         let codex = r#"{"id":"c1","timestamp_unix":500,"payload":{"response_id":"resp-1","model":"gpt-5-codex","usage":{"input_tokens":300,"output_tokens":100,"cached_input_tokens":20,"cache_write_input_tokens":10}}}"#;
         let rec = parse_codex_jsonl_line(codex, "acc2", "Team", 1).unwrap();
         assert_eq!(rec.provider, ProviderKind::CodexCli);
         assert_eq!(rec.model, "gpt-5-codex");
-        assert_eq!(rec.total_tokens(), 430);
+        // Uncached input = 300 - 20 = 280; + 100 output + 10 cache_write = 390 active tokens.
+        assert_eq!(rec.input_tokens, 280);
+        assert_eq!(rec.total_tokens(), 390);
+
+        // `event_msg/token_count` duplicate summaries are skipped for token accounting (handled by `parse_codex_rate_limits`).
+        let dup_event = r#"{"type":"event_msg","timestamp_unix":501,"payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":300,"output_tokens":100,"cached_input_tokens":20}}}}"#;
+        assert!(parse_codex_jsonl_line(dup_event, "acc2", "Team", 1).is_none());
 
         let rl = r#"{"type":"event_msg","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":42.5,"window_minutes":300}}}}"#;
         assert_eq!(parse_codex_rate_limit_percent(rl), Some(42.5));
