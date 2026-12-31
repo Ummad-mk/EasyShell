@@ -310,6 +310,14 @@ fn start_running(cx: &mut App) {
     });
     let slow = cx.spawn(async move |cx| {
         loop {
+            if rf_win::power_lifecycle::is_suspended() {
+                rf_win::power_lifecycle::resumed().await;
+                continue;
+            }
+            if let Some(wait) = rf_win::power_lifecycle::post_wake_remaining(rf_win::power_lifecycle::Wake::Glass.ms()) {
+                cx.background_executor().timer(wait).await;
+                continue;
+            }
             let wait = rf_win::power_lifecycle::tier_duration(
                 Duration::from_secs(5),
                 Duration::from_secs(10),
