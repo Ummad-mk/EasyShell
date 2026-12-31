@@ -814,6 +814,7 @@ impl MenuView {
             .items_center()
             .rounded(px(8.))
             .cursor_pointer()
+            .active(|s| s.opacity(super::motion::PRESS_OPACITY))
             .text_size(px(13.))
             .text_color(text)
             .when(name_row, |d| d.font_weight(FontWeight::SEMIBOLD))

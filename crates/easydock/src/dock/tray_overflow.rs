@@ -252,6 +252,7 @@ impl Render for OverflowView {
                 .cursor_pointer()
                 .when(data.hover == Some(k), |d| d.bg(hover))
                 .when(data.pressed == Some(k), |d| d.bg(press_bg))
+                .active(|s| s.opacity(super::motion::PRESS_OPACITY))
                 .when(data.dragged == Some(k), |d| d.opacity(0.35))
                 .child(tray_strip::overflow_picture(k, ts::OVF_ICON, pal, cx));
             body = body.child(tray_strip::wire(cell, Source::Overflow(k)));
