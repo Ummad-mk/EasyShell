@@ -205,8 +205,23 @@ impl PinFile {
 
     /// Pins an app at the end of the list. False when it already is, or cannot be.
     pub fn pin(&mut self, app: &DockApp) -> bool {
-        if self.is_pinned(app) {
-            return false;
+        self.pin_alive(app, |_| true)
+    }
+
+    /// Pins an app, replacing any stale dead pin (missing `.lnk` or `.exe`) that shares its
+    /// identity so apps moved/reinstalled (like EasyFiles) can always be re-pinned cleanly.
+    pub fn pin_alive(&mut self, app: &DockApp, exists: impl Fn(&Path) -> bool) -> bool {
+        let is_alive = |p: &OwnPin| match &p.launch {
+            LaunchRec::Link { path } | LaunchRec::Exe { path, .. } => exists(path),
+            LaunchRec::Packaged { .. } => true,
+        };
+        if let Some(i) = self.find(app) {
+            if is_alive(&self.pins[i]) {
+                return false;
+            }
+            let Some(fresh) = pin_from_app(app) else { return false };
+            self.pins[i] = fresh;
+            return true;
         }
         match pin_from_app(app) {
             Some(p) => {
@@ -688,6 +703,33 @@ mod tests {
         let shown = f.alive(|p| p.to_string_lossy().contains("Here"));
         assert_eq!(shown.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), vec!["Here", "Store"]);
         assert_eq!(f.pins.len(), 3);
+    }
+
+    #[test]
+    fn pin_alive_replaces_stale_dead_pin_whose_shortcut_is_gone() {
+        let mut f = PinFile { seeded: true, ..PinFile::default() };
+        f.pins.push(OwnPin {
+            name: "EasyFiles".into(),
+            aumid: Some("velopack.easyfiles".into()),
+            exe: Some(r"c:\old\easyfiles.exe".into()),
+            launch: LaunchRec::Link { path: PathBuf::from(r"C:\dead\EasyFiles.lnk") },
+            icon: IconRec::File { path: PathBuf::from(r"C:\old\easyfiles.exe") },
+        });
+        let running = dock_app(
+            "EasyFiles",
+            "velopack.easyfiles",
+            Some(Launch::Exe { path: PathBuf::from(r"C:\Programs\EasyFiles\easyfiles.exe"), args: String::new() }),
+            false,
+        );
+        // Dead pin blocks naive pin(), whereas pin_alive replaces it with the live executable.
+        assert!(f.pin_alive(&running, |p| p.to_string_lossy().contains("Programs")));
+        assert_eq!(f.pins.len(), 1);
+        assert_eq!(
+            f.pins[0].launch,
+            LaunchRec::Exe { path: PathBuf::from(r"C:\Programs\EasyFiles\easyfiles.exe"), args: String::new() }
+        );
+        // Once live, pinning a second time is a no-op.
+        assert!(!f.pin_alive(&running, |p| p.to_string_lossy().contains("Programs")));
     }
 
     #[test]
