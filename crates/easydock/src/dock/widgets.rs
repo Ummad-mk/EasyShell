@@ -7,6 +7,7 @@ use std::time::Duration;
 use gpui_kit::assets::IconName as L;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use rf_win::dock::grow;
 use rf_win::dock::island;
 use rf_win::dock::layout::Rect;
 use rf_win::dock::monitors;
@@ -284,6 +285,19 @@ fn sync(cx: &mut App) {
                 });
                 let _ = handle.update(cx, |v, _, cx| {
                     v.size = sz;
+                    if size_changed && v.hwnd != 0 {
+                        let r_log = widget_radius_for(cfg.surface_style);
+                        let w_px = (sz.0 * scale).round().max(1.0);
+                        let h_px = (sz.1 * scale).round().max(1.0);
+                        let opts = rf_win::glass::GlassOptions {
+                            dark: host::is_dark(cx),
+                            radius_px: Some(r_log * scale),
+                            cut_corners: true,
+                            shape: Some([0.0, 0.0, w_px, h_px]),
+                            shadow: None,
+                        };
+                        rf_win::glass::set_options(v.hwnd, opts);
+                    }
                     cx.notify();
                 });
                 if (size_changed || pos_changed) && slot_hwnd != 0 {
@@ -487,6 +501,27 @@ struct WidgetView {
 /// How long a removed widget offers "Undo".
 const UNDO_FOR: Duration = Duration::from_secs(6);
 
+/// Matches `mac_widgets::surface` corner rounding so HyperGlass clips identically.
+fn widget_radius_for(style: crate::settings::WidgetThemeStyle) -> f32 {
+    match style {
+        crate::settings::WidgetThemeStyle::Clear | crate::settings::WidgetThemeStyle::LiquidGlass => 24.0,
+        _ => 22.0,
+    }
+}
+
+fn attach_shaped_widget_glass(hwnd: isize, sz: (f32, f32), dark: bool, cx: &App) -> Option<PopupGlass> {
+    if hwnd == 0 || rf_win::power_lifecycle::is_energy_saver() {
+        return None;
+    }
+    let scale = host::home_work(cx).map_or(1.0, |(s, _)| s);
+    let style = cx.try_global::<crate::settings::Settings>().map_or(crate::settings::WidgetThemeStyle::FollowTheme, |s| s.dock_widgets.surface_style);
+    let r_log = widget_radius_for(style);
+    let w_px = (sz.0 * scale).round().max(1.0);
+    let h_px = (sz.1 * scale).round().max(1.0);
+    grow::set_frameless(hwnd, true);
+    Some(PopupGlass::start_dock_panel_shaped(hwnd, dark, [0.0, 0.0, w_px, h_px], r_log * scale))
+}
+
 impl WidgetView {
     fn remove_later(&mut self, cx: &mut Context<Self>) {
         let id = self.id;
@@ -501,9 +536,8 @@ impl WidgetView {
     }
 
     fn new(id: MacWidgetId, hwnd: isize, size: (f32, f32), dark: bool, cx: &mut Context<Self>) -> Self {
-        let allow_glass = hwnd != 0 && !rf_win::power_lifecycle::is_energy_saver();
-        let popup = allow_glass.then(|| PopupGlass::start_dock_panel(hwnd, dark));
-        let glass_watch = allow_glass.then(|| glass_watch::watch(cx, |this: &mut Self| this.popup.as_mut()));
+        let popup = attach_shaped_widget_glass(hwnd, size, dark, cx);
+        let glass_watch = popup.is_some().then(|| glass_watch::watch(cx, |this: &mut Self| this.popup.as_mut()));
         Self { id, hwnd, size, drag: None, popup, _glass_watch: glass_watch, removing: None }
     }
 
@@ -546,6 +580,24 @@ impl WidgetView {
                 Item::action(style.label(), MenuIcon::None, move |_, cx| {
                     crate::settings::update(cx, |st| st.dock_widgets.surface_style = style);
                     on_settings(cx);
+                    if let Some(h) = cx.try_global::<WidgetsHost>() {
+                        let scale = host::home_work(cx).map_or(1.0, |(s, _)| s);
+                        let dark = host::is_dark(cx);
+                        let r_log = widget_radius_for(style);
+                        for slot in &h.slots {
+                            if slot.hwnd != 0 {
+                                let w_px = (slot.size.0 * scale).round().max(1.0);
+                                let h_px = (slot.size.1 * scale).round().max(1.0);
+                                rf_win::glass::set_options(slot.hwnd, rf_win::glass::GlassOptions {
+                                    dark,
+                                    radius_px: Some(r_log * scale),
+                                    cut_corners: true,
+                                    shape: Some([0.0, 0.0, w_px, h_px]),
+                                    shadow: None,
+                                });
+                            }
+                        }
+                    }
                     cx.refresh_windows();
                 })
                 .checked(cfg.surface_style == style),
@@ -610,10 +662,8 @@ impl WidgetView {
                         let dark = host::is_dark(cx);
                         let _ = this.update(cx, |v, cx| {
                             v.drag = None;
-                            if v.hwnd != 0 && !rf_win::power_lifecycle::is_energy_saver() {
-                                v.popup = Some(PopupGlass::start_dock_panel(v.hwnd, dark));
-                                v._glass_watch = Some(glass_watch::watch(cx, |this: &mut Self| this.popup.as_mut()));
-                            }
+                            v.popup = attach_shaped_widget_glass(v.hwnd, v.size, dark, cx);
+                            v._glass_watch = v.popup.is_some().then(|| glass_watch::watch(cx, |this: &mut Self| this.popup.as_mut()));
                             cx.notify();
                         });
                         if !moved {
@@ -683,11 +733,15 @@ impl Render for WidgetView {
 
         let id = self.id;
         let active_drag = self.drag.is_some();
+        let card_r = widget_radius_for(
+            cx.try_global::<crate::settings::Settings>()
+                .map_or(crate::settings::WidgetThemeStyle::FollowTheme, |s| s.dock_widgets.surface_style),
+        );
         if self.removing.is_some() {
             return div()
                 .id(("mac-desktop-widget", id.index()))
                 .size_full()
-                .rounded(px(22.0))
+                .rounded(px(card_r))
                 .bg(rgba(0x1C1C1EF2))
                 .flex()
                 .flex_col()
@@ -720,7 +774,7 @@ impl Render for WidgetView {
             .id(("mac-desktop-widget", id.index()))
             .relative()
             .size_full()
-            .rounded(px(22.0))
+            .rounded(px(card_r))
             .map(|d| if active_drag { d.cursor_grabbing() } else { d.cursor_pointer() })
             .on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| {
                 cx.stop_propagation();

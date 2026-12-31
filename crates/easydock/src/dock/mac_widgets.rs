@@ -390,8 +390,12 @@ pub fn mac_card_themed(id: MacWidgetId, feed: &MacWidgetFeed, width: f32, height
                 else { with_alpha(c(0xFFFFFF), (op * 0.50).clamp(0.16, 0.38)) }
             }
             WidgetThemeStyle::Glass => {
-                if feed.dark { with_alpha(c(0x121622), (op * 0.58).clamp(0.18, 0.42)) }
-                else { with_alpha(c(0xFFFFFF), (op * 0.72).clamp(0.24, 0.52)) }
+                if feed.dark { with_alpha(c(0x121622), (op * 0.54).clamp(0.16, 0.40)) }
+                else { with_alpha(c(0xFFFFFF), (op * 0.66).clamp(0.22, 0.48)) }
+            }
+            WidgetThemeStyle::LiquidGlass => {
+                if feed.dark { with_alpha(c(0x0F131E), (op * 0.46).clamp(0.14, 0.36)) }
+                else { with_alpha(c(0xF8FBFF), (op * 0.56).clamp(0.18, 0.44)) }
             }
             WidgetThemeStyle::Translucent => {
                 if feed.dark { with_alpha(c(0x14171F), (op * 0.50).clamp(0.14, 0.38)) }
@@ -410,7 +414,13 @@ pub fn mac_card_themed(id: MacWidgetId, feed: &MacWidgetFeed, width: f32, height
     } else {
         s.bg
     };
-    let shadow = vec![BoxShadow::new(px(0.0), px(8.0), with_alpha(s.shadow_color, s.shadow_alpha)).blur_radius(px(22.0))];
+    // Inside a frameless shaped HyperGlass window, HyperGlass draws the backdrop & corner
+    // clip itself — omitting outer GPUI BoxShadow prevents clipped dark/boxy corners.
+    let shadow = if feed.glass_live {
+        Vec::new()
+    } else {
+        vec![BoxShadow::new(px(0.0), px(8.0), with_alpha(s.shadow_color, s.shadow_alpha)).blur_radius(px(22.0))]
+    };
     div()
         .id(("mac-widget", id.index()))
         .relative()
@@ -788,77 +798,256 @@ fn format_mins(m: u32) -> String {
     }
 }
 
+fn screen_time_accent(name: &str, idx: usize) -> Hsla {
+    let lower = name.to_ascii_lowercase();
+    let hex = if lower.contains("code") || lower.contains("antigravity") || lower.contains("cursor") || lower.contains("trae") || lower.contains("zed") {
+        0x34D399 // emerald for IDEs & dev tools
+    } else if lower.contains("chrome") || lower.contains("edge") || lower.contains("firefox") || lower.contains("arc") || lower.contains("brave") {
+        0x38BDF8 // sky for browsers
+    } else if lower.contains("terminal") || lower.contains("powershell") || lower.contains("cmd") || lower.contains("wsl") {
+        0xFBBF24 // amber for terminals
+    } else if lower.contains("discord") || lower.contains("slack") || lower.contains("teams") || lower.contains("telegram") || lower.contains("whatsapp") {
+        0xA78BFA // violet for comms
+    } else if lower.contains("spotify") || lower.contains("music") || lower.contains("youtube") || lower.contains("vlc") {
+        0xFB7185 // coral for media
+    } else {
+        match idx % 4 {
+            0 => 0x38BDF8,
+            1 => 0x34D399,
+            2 => 0xA78BFA,
+            _ => 0xFBBF24,
+        }
+    };
+    rgb(hex).into()
+}
+
 fn render_screen_time(feed: &MacWidgetFeed) -> AnyElement {
     let s = widget_surface(feed);
     let st = &feed.screen_time;
     let bars = st.hourly_minutes;
+    let total_m = st.total_minutes.max(1);
     let longest = st.top_apps.first().map_or(1, |a| a.minutes.max(1));
-    // (today so far against yesterday up to the same time)
-    let compared = st.delta_vs_yesterday_pct.map(|pct| match pct {
-        0 => t!("Dün bu saatle aynı").to_string(),
-        ..0 => t!("Bu saate göre %{p} az").replace("{p}", &pct.unsigned_abs().to_string()),
-        _ => t!("Bu saate göre %{p} çok").replace("{p}", &pct.to_string()),
+    let (peak_h, peak_m) = bars
+        .iter()
+        .enumerate()
+        .max_by_key(|&(_, m)| *m)
+        .map_or((0usize, 0u8), |(i, &m)| (i, m));
+    let peak_lbl = if peak_m > 0 {
+        format!("Peak {:02}:00 · {}m", peak_h, peak_m)
+    } else {
+        "No peak yet".into()
+    };
+    let goal_mins: f32 = 8.0 * 60.0;
+    let goal_pct = (st.total_minutes as f32 / goal_mins).clamp(0.0, 1.0);
+    let app_count = st.top_apps.len();
+    let chip_bg = if feed.dark { rgba(0xFFFFFF12) } else { rgba(0x0F172A0A) };
+    let chip_border = if feed.dark { rgba(0xFFFFFF1A) } else { rgba(0x0F172A12) };
+    let delta_info = st.delta_vs_yesterday_pct.map(|pct| {
+        if pct < 0 {
+            (format!("↓ {}%", pct.unsigned_abs()), rgb(0x34D399).into())
+        } else if pct > 0 {
+            (format!("↑ {}%", pct), rgb(0xFB7185).into())
+        } else {
+            ("= 0%".to_string(), s.muted)
+        }
     });
+    let grid_line = if feed.dark { rgba(0xFFFFFF14) } else { rgba(0x0F172A10) };
 
     h_flex()
         .size_full()
-        .p(px(16.0))
-        .gap(px(20.0))
-        .items_start()
+        .p(px(14.0))
+        .gap(px(14.0))
+        .items_stretch()
+        // Left glass hero + detailed 24-hour frosted bar chart
         .child(
             v_flex()
-                .w(px(144.0))
+                .w(px(152.0))
                 .flex_shrink_0()
-                .child(caption(&s, t!("Bugünkü ekran süresi")))
-                .child(div().text_size(px(28.0)).line_height(px(36.0)).child(format!("{}h {}m", st.total_minutes / 60, st.total_minutes % 60)))
-                .child(div().h(px(14.0)).mb(px(9.0)).when_some(compared, |d, text| d.child(caption(&s, text))))
+                .justify_between()
                 .child(
-                    div().w_full().h(px(38.0)).child(
-                        canvas(
-                            |_, _, _| {},
-                            move |bounds, _, window, _| {
-                                let h = f32::from(bounds.size.height);
-                                let slot = f32::from(bounds.size.width) / 24.0;
-                                for (i, &mins) in bars.iter().enumerate() {
-                                    let tall = (f32::from(mins.min(60)) / 60.0 * h).max(2.0);
-                                    let at = point(bounds.origin.x + px(i as f32 * slot), bounds.origin.y + px(h - tall));
-                                    let color = if mins > 0 { s.accent } else { s.faint };
-                                    window.paint_quad(fill(Bounds::new(at, size(px(slot - 2.0), px(tall))), color).corner_radii(Corners::all(px(1.5))));
-                                }
-                            },
+                    v_flex()
+                        .gap(px(3.0))
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    h_flex()
+                                        .gap(px(4.5))
+                                        .items_center()
+                                        .child(Icon::new(L::Clock).size(px(11.0)).text_color(s.accent))
+                                        .child(caption(&s, t!("Bugünkü ekran süresi"))),
+                                )
+                                .when_some(delta_info, |h, (txt, col)| {
+                                    h.child(
+                                        div()
+                                            .px(px(5.0))
+                                            .py(px(1.5))
+                                            .rounded_full()
+                                            .bg(with_alpha(col, 0.16))
+                                            .text_size(px(9.5))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(col)
+                                            .child(txt),
+                                    )
+                                }),
                         )
-                        .size_full(),
-                    ),
+                        .child(
+                            div()
+                                .text_size(px(28.0))
+                                .line_height(px(32.0))
+                                .font_weight(FontWeight::BOLD)
+                                .child(format!("{}h {}m", st.total_minutes / 60, st.total_minutes % 60)),
+                        )
+                        .child(
+                            h_flex()
+                                .gap(px(5.0))
+                                .items_center()
+                                .child(div().text_size(px(10.0)).text_color(s.muted).child(peak_lbl)),
+                        ),
                 )
-                // (the second label starts at the middle of the bars: noon)
                 .child(
-                    h_flex()
-                        .w_full()
-                        .mt(px(3.0))
-                        .child(caption(&s, if feed.h24 { "00" } else { "12 AM" }).flex_1())
-                        .child(caption(&s, if feed.h24 { "12" } else { "12 PM" }).flex_1()),
+                    v_flex()
+                        .gap(px(3.0))
+                        .child(
+                            div()
+                                .w_full()
+                                .h(px(46.0))
+                                .child(
+                                    canvas(
+                                        |_, _, _| {},
+                                        move |bounds, _, window, _| {
+                                            let w = f32::from(bounds.size.width);
+                                            let h = f32::from(bounds.size.height);
+                                            // Subtle 30m and 60m horizontal guide lines
+                                            for frac in [0.0_f32, 0.5_f32] {
+                                                let y = bounds.origin.y + px(h * frac);
+                                                window.paint_quad(fill(Bounds::new(point(bounds.origin.x, y), size(px(w), px(1.0))), grid_line));
+                                            }
+                                            let slot = w / 24.0;
+                                            let peak_val = bars.iter().copied().max().unwrap_or(0).max(1);
+                                            for (i, &mins) in bars.iter().enumerate() {
+                                                let ratio = f32::from(mins.min(60)) / 60.0;
+                                                let tall = (ratio * h).max(if mins > 0 { 4.0 } else { 2.0 });
+                                                let at = point(bounds.origin.x + px(i as f32 * slot + 0.5), bounds.origin.y + px(h - tall));
+                                                let color = if mins == 0 {
+                                                    s.faint
+                                                } else if mins == peak_val {
+                                                    s.accent
+                                                } else {
+                                                    with_alpha(s.accent, 0.38 + ratio * 0.52)
+                                                };
+                                                window.paint_quad(fill(Bounds::new(at, size(px((slot - 2.0).max(2.0)), px(tall))), color).corner_radii(Corners::all(px(2.0))));
+                                            }
+                                        },
+                                    )
+                                    .size_full(),
+                                ),
+                        )
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .justify_between()
+                                .children(["00", "06", "12", "18"].into_iter().map(|lbl| {
+                                    div().text_size(px(9.0)).text_color(s.muted).child(lbl)
+                                })),
+                        ),
                 ),
         )
+        // Right frosted breakdown panel: top 4 apps with color dots, % share, bars & 8h focus meter
         .child(
             v_flex()
                 .flex_1()
                 .min_w_0()
-                .when(st.top_apps.is_empty(), |d| d.child(caption(&s, t!("Kullanım verisi toplanıyor"))))
-                .children(st.top_apps.iter().take(3).map(|app| {
-                    let share = (app.minutes as f32 / longest as f32).clamp(0.08, 1.0);
+                .justify_between()
+                .child(
                     v_flex()
-                        .w_full()
-                        .mb(px(8.0))
-                        .child(
-                            h_flex()
+                        .gap(px(5.0))
+                        .when(st.top_apps.is_empty(), |d| {
+                            d.child(
+                                div()
+                                    .p(px(10.0))
+                                    .rounded(px(10.0))
+                                    .bg(chip_bg)
+                                    .border_1()
+                                    .border_color(chip_border)
+                                    .child(caption(&s, t!("Kullanım verisi toplanıyor"))),
+                            )
+                        })
+                        .children(st.top_apps.iter().take(4).enumerate().map(|(idx, app)| {
+                            let share = (app.minutes as f32 / longest as f32).clamp(0.08, 1.0);
+                            let pct_of_day = ((app.minutes as f32 / total_m as f32) * 100.0).round() as u32;
+                            let app_col = screen_time_accent(&app.name, idx);
+                            v_flex()
                                 .w_full()
-                                .gap(px(8.0))
-                                .items_center()
-                                .child(div().flex_1().min_w_0().truncate().text_size(px(13.0)).line_height(px(18.0)).child(app.name.clone()))
-                                .child(caption(&s, format_mins(app.minutes)).flex_shrink_0()),
+                                .px(px(7.0))
+                                .py(px(4.5))
+                                .gap(px(3.0))
+                                .rounded(px(9.0))
+                                .bg(chip_bg)
+                                .border_1()
+                                .border_color(chip_border)
+                                .child(
+                                    h_flex()
+                                        .w_full()
+                                        .gap(px(6.0))
+                                        .items_center()
+                                        .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(app_col).flex_shrink_0())
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .truncate()
+                                                .text_size(px(11.5))
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .child(app.name.clone()),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(9.5))
+                                                .text_color(s.muted)
+                                                .child(format!("{pct_of_day}%")),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(10.5))
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .child(format_mins(app.minutes)),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .h(px(3.5))
+                                        .rounded_full()
+                                        .bg(s.faint)
+                                        .overflow_hidden()
+                                        .child(div().h_full().w(relative(share)).rounded_full().bg(app_col)),
+                                )
+                        })),
+                )
+                // Compact daily 8h activity gauge footer
+                .child(
+                    h_flex()
+                        .gap(px(8.0))
+                        .items_center()
+                        .child(
+                            div()
+                                .text_size(px(9.5))
+                                .text_color(s.muted)
+                                .flex_shrink_0()
+                                .child(format!("{app_count} apps · {:.0}% of 8h", goal_pct * 100.0)),
                         )
-                        .child(div().w_full().mt(px(3.0)).h(px(3.0)).rounded_full().bg(s.faint).child(div().h_full().w(relative(share)).rounded_full().bg(s.accent)))
-                })),
+                        .child(
+                            div()
+                                .flex_1()
+                                .h(px(3.5))
+                                .rounded_full()
+                                .bg(s.faint)
+                                .overflow_hidden()
+                                .child(div().h_full().w(relative(goal_pct)).rounded_full().bg(s.accent)),
+                        ),
+                ),
         )
         .into_any_element()
 }
