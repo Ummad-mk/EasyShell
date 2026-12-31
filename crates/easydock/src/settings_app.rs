@@ -278,6 +278,45 @@ fn app_logo_image() -> Option<std::sync::Arc<gpui::RenderImage>> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HubTab {
+    Overview,
+    LookAndLayout,
+    Features,
+    System,
+}
+
+impl HubTab {
+    const ALL: [HubTab; 4] = [HubTab::Overview, HubTab::LookAndLayout, HubTab::Features, HubTab::System];
+
+    fn title(self) -> &'static str {
+        match self {
+            HubTab::Overview => "Overview",
+            HubTab::LookAndLayout => "Look & Layout",
+            HubTab::Features => "Features",
+            HubTab::System => "System",
+        }
+    }
+
+    fn icon(self) -> L {
+        match self {
+            HubTab::Overview => L::AppWindow,
+            HubTab::LookAndLayout => L::Palette,
+            HubTab::Features => L::Sparkles,
+            HubTab::System => L::Settings,
+        }
+    }
+
+    fn subtabs(self) -> &'static [Category] {
+        match self {
+            HubTab::Overview => &[Category::Home],
+            HubTab::LookAndLayout => &[Category::Appearance, Category::BarAndDock, Category::Dock],
+            HubTab::Features => &[Category::Start, Category::Widgets, Category::Notifications],
+            HubTab::System => &[Category::Corners, Category::Power, Category::System],
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Category {
     Home,
     Appearance,
@@ -305,12 +344,12 @@ impl Category {
         Category::System,
     ];
 
-    fn group(self) -> &'static str {
+    fn tab(self) -> HubTab {
         match self {
-            Category::Home => t!("GENEL"),
-            Category::Appearance | Category::BarAndDock | Category::Dock | Category::Start | Category::Widgets => t!("GÖRÜNÜM"),
-            Category::Corners | Category::Notifications => t!("DAVRANIŞ"),
-            Category::Power | Category::System => t!("GÜÇ VE SİSTEM"),
+            Category::Home => HubTab::Overview,
+            Category::Appearance | Category::BarAndDock | Category::Dock => HubTab::LookAndLayout,
+            Category::Start | Category::Widgets | Category::Notifications => HubTab::Features,
+            Category::Corners | Category::Power | Category::System => HubTab::System,
         }
     }
 
@@ -318,7 +357,7 @@ impl Category {
         match self {
             Category::Home => t!("Ana sayfa"),
             Category::Appearance => t!("Görünüm"),
-            Category::BarAndDock => t!("Çubuk"),
+            Category::BarAndDock => "Bar & EasyIsland",
             Category::Dock => t!("Dock ve kenar paneli"),
             Category::Start => t!("Başlat ve arama"),
             Category::Widgets => t!("Araçlar"),
@@ -333,7 +372,7 @@ impl Category {
         match self {
             Category::Home => t!("Kabuğun durumu ve hazır düzenler"),
             Category::Appearance => t!("Tema, malzeme, dil ve hareket"),
-            Category::BarAndDock => t!("EasyBar ve üstteki hap"),
+            Category::BarAndDock => "EasyBar & Dynamic Island (Media, Timers, Usage, Alerts)",
             Category::Dock => t!("Dock ve kenardaki uygulama paneli"),
             Category::Start => t!("EasyStart ve arama"),
             Category::Widgets => t!("Masaüstü araçları, hava durumu ve takvim"),
@@ -1302,35 +1341,22 @@ impl Render for SettingsAppView {
             }
         };
 
+        let active_tab = active.tab();
+        let subtabs = active_tab.subtabs();
         let mut nav_elements: Vec<AnyElement> = Vec::new();
-        let mut last_group = "";
-        for cat in Category::ALL {
-            let grp = cat.group();
-            if grp != last_group {
-                last_group = grp;
-                nav_elements.push(
-                    div()
-                        .pt(px(if nav_elements.is_empty() { 2.0 } else { 10.0 }))
-                        .pb(px(4.0))
-                        .px_2p5()
-                        .text_size(px(11.0))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(p.text_tertiary)
-                        .child(grp)
-                        .into_any_element(),
-                );
-            }
-            let selected = !searching && cat == active;
+        for tab in HubTab::ALL {
+            let selected = !searching && tab == active_tab;
+            let first_cat = tab.subtabs()[0];
             nav_elements.push(
                 h_flex()
-                    .id(("sa-tab", cat as usize))
+                    .id(("sa-hub-tab", tab as usize))
                     .relative()
                     .w_full()
-                    .h(px(38.))
+                    .h(px(42.))
                     .px_2p5()
                     .gap_2p5()
                     .items_center()
-                    .rounded(px(9.))
+                    .rounded(px(10.))
                     .cursor_pointer()
                     .tab_index(0)
                     .border_1()
@@ -1340,31 +1366,44 @@ impl Render for SettingsAppView {
                         d.bg(p.selection)
                             .border_1()
                             .border_color(p.selection_border)
-                            .child(div().absolute().left(px(0.)).top(px(8.)).bottom(px(8.)).w(px(3.)).rounded_full().bg(p.accent))
+                            .child(div().absolute().left(px(0.)).top(px(9.)).bottom(px(9.)).w(px(3.)).rounded_full().bg(p.accent))
                     })
                     .when(!selected, |d| d.hover(|st| st.bg(p.hover)))
                     .child(
                         div()
-                            .w(px(26.))
-                            .h(px(26.))
-                            .rounded(px(7.))
+                            .w(px(28.))
+                            .h(px(28.))
+                            .rounded(px(8.))
                             .bg(if selected { p.content_bg } else { transparent_black() })
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(Icon::new(cat.icon()).size(px(14.5)).text_color(if selected { p.accent } else { p.text_secondary })),
+                            .child(Icon::new(tab.icon()).size(px(15.5)).text_color(if selected { p.accent } else { p.text_secondary })),
                     )
                     .child(
-                        div()
+                        v_flex()
                             .flex_1()
-                            .text_xs()
-                            .font_weight(if selected { FontWeight::BOLD } else { FontWeight::MEDIUM })
-                            .text_color(if selected { p.text } else { p.text_secondary })
-                            .child(cat.title()),
+                            .min_w_0()
+                            .gap_0p5()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(if selected { FontWeight::BOLD } else { FontWeight::SEMIBOLD })
+                                    .text_color(if selected { p.text } else { p.text_secondary })
+                                    .child(tab.title()),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(10.0))
+                                    .text_color(p.text_tertiary)
+                                    .truncate()
+                                    .child(format!("{} sections", tab.subtabs().len())),
+                            ),
                     )
-                    .when(selected, |d| d.child(div().size(px(5.)).rounded_full().bg(p.accent)))
                     .on_click(cx.listener(move |me, _, window, cx| {
-                        me.category = cat;
+                        if me.category.tab() != tab {
+                            me.category = first_cat;
+                        }
                         if !me.search_query.is_empty() {
                             me.search_query.clear();
                             me.search_input.update(cx, |st, cx| st.set_value("", window, cx));
@@ -1704,6 +1743,44 @@ impl Render for SettingsAppView {
                                             }),
                                     ),
                             )
+                            .when(!searching && subtabs.len() > 1, |col| {
+                                col.child(
+                                    h_flex()
+                                        .w_full()
+                                        .px_6()
+                                        .py_2()
+                                        .gap_1p5()
+                                        .items_center()
+                                        .bg(p.sidebar_bg)
+                                        .border_b_1()
+                                        .border_color(p.divider)
+                                        .children(subtabs.iter().copied().map(|sub| {
+                                            let is_sub = sub == active;
+                                            h_flex()
+                                                .id(("sa-subtab", sub as usize))
+                                                .px_3()
+                                                .py_1p5()
+                                                .gap_1p5()
+                                                .items_center()
+                                                .rounded_full()
+                                                .bg(if is_sub { p.accent } else { p.card_bg })
+                                                .border_1()
+                                                .border_color(if is_sub { p.accent } else { p.border })
+                                                .text_xs()
+                                                .font_weight(if is_sub { FontWeight::BOLD } else { FontWeight::MEDIUM })
+                                                .text_color(if is_sub { p.accent_text } else { p.text_secondary })
+                                                .cursor_pointer()
+                                                .hover(|st| if is_sub { st } else { st.bg(p.hover) })
+                                                .on_click(cx.listener(move |me, _, _, cx| {
+                                                    me.category = sub;
+                                                    me.scroll.scroll_to_item(0);
+                                                    cx.notify();
+                                                }))
+                                                .child(Icon::new(sub.icon()).size(px(12.5)).text_color(if is_sub { p.accent_text } else { p.text_secondary }))
+                                                .child(sub.title())
+                                        })),
+                                )
+                            })
                             .child(
                                 div()
                                     .id("sa-content-scroll")

@@ -453,6 +453,21 @@ pub(super) fn rows() -> Vec<Row> {
         row(C::BarAndDock, "sa-idle-sysmon", L::Gauge, t!("Boştaki hapta EasyStats"), "", Switch(|s| s.dock_top_pill.show_sysmon_in_idle, |st, v| st.dock_top_pill.show_sysmon_in_idle = v)),
         row(C::BarAndDock, "sa-next-event", L::Calendar, t!("Çubukta sıradaki toplantı"), t!("Bir saat içinde başlayan etkinlik tarihin yerinde görünür"), Switch(|s| s.dock_bar_next_event, |st, v| st.dock_bar_next_event = v)),
         row(C::BarAndDock, "sa-show-desk", L::Monitor, t!("Masaüstünü göster şeridi"), t!("Çubuğun ucunda tıklama alanı"), Switch(|s| s.dock_show_desktop, |st, v| st.dock_show_desktop = v)),
+        row(C::BarAndDock, "sa-island-h", L::Sparkles, "EasyIsland (Dynamic Island)", "", Heading),
+        row(C::BarAndDock, "sa-island-style", L::Palette, "Island style", "Adaptive matches your EasyShell theme; Classic Black is pure iOS black", Control(|c, _| dropdown(
+            "sa-island-style",
+            c.p,
+            c.s.dock_top_pill.island_style,
+            vec![
+                (rf_win::island_model::IslandStyle::Adaptive, "Adaptive theme".into()),
+                (rf_win::island_model::IslandStyle::ClassicBlack, "Classic Black (iOS)".into()),
+            ],
+            |st, v| st.dock_top_pill.island_style = v,
+        ))),
+        row(C::BarAndDock, "sa-island-osd", L::Volume2, "System OSD in EasyIsland", "Volume, Brightness, Caps/Num/Scroll Lock, and Charger alerts", Switch(|s| s.dock_top_pill.island_system_osds, |st, v| st.dock_top_pill.island_system_osds = v)),
+        row(C::BarAndDock, "sa-island-notif", L::Bell, "App notifications in EasyIsland", "4s transient banner for incoming toasts (respects Do Not Disturb)", Switch(|s| s.dock_top_pill.island_notifications, |st, v| st.dock_top_pill.island_notifications = v)),
+        row(C::BarAndDock, "sa-island-usage", L::Sparkles, "AI token usage tracker", "Track multi-app and multi-account token usage locally", Switch(|s| s.dock_top_pill.island_token_usage, |st, v| st.dock_top_pill.island_token_usage = v)),
+        row(C::BarAndDock, "sa-island-timers", L::Clock, "Timers & stopwatch", "Unified Pomodoro focus timer, quick countdowns, and stopwatch", Switch(|s| s.dock_top_pill.island_timers, |st, v| st.dock_top_pill.island_timers = v)),
         // ------------------------------------------------------------- Dock and edge panel
         row(C::Dock, "sa-dock-size", L::Maximize2, t!("Dock boyutu"), t!("Simgeler ve aralıklar, %50 ile %150 arası"), Control(|c, cx| crate::dock::size_slider::control(c.p, c.s, cx))),
         row(C::Dock, "sa-classic-pos", L::PanelBottom, t!("Klasik dock kenarı"), "", Control(|c, _| dropdown("sa-classic-pos", c.p, c.s.dock_position, vec![(DockPosition::Bottom, t!("Alt").into()), (DockPosition::Right, t!("Sağ").into())], |st, v| st.dock_position = v))),
