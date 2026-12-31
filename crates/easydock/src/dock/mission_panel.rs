@@ -20,14 +20,51 @@ use rf_win::dock::spaces::{self, SpaceInfo};
 use rf_win::mission;
 use rf_win::switcher::thumbs::{Dwm, Picture, ThumbSet};
 use rf_win::switcher::{ComRoute, Options, SwitchItem};
-use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE};
-use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
+use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, PostMessageW, WM_CLOSE};
 
 use super::host::MonId;
 
-const TOP_BAR_H: f32 = 112.0;
+const TOP_BAR_H: f32 = 114.0;
 const BOTTOM_DOCK_PAD: f32 = 76.0;
+const THUMB_W: f32 = 132.0;
+const THUMB_H: f32 = 74.0;
+
+fn close_window(hwnd: isize) {
+    if hwnd != 0 {
+        unsafe {
+            let _ = PostMessageW(Some(HWND(hwnd as *mut _)), WM_CLOSE, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
+/// Projects open window rects from screen coordinates into miniature silhouettes inside the
+/// active macOS Space thumbnail preview. Pure & unit-tested.
+fn mini_window_rects(
+    rects: &[(f32, f32, f32, f32)],
+    screen_w: f32,
+    screen_h: f32,
+    thumb_w: f32,
+    thumb_h: f32,
+) -> Vec<(f32, f32, f32, f32)> {
+    if screen_w <= 1.0 || screen_h <= 1.0 {
+        return Vec::new();
+    }
+    let sx = thumb_w / screen_w;
+    let sy = thumb_h / screen_h;
+    rects
+        .iter()
+        .take(12)
+        .map(|&(x, y, w, h)| {
+            let mx = (x * sx).clamp(3.0, (thumb_w - 6.0).max(3.0));
+            let my = (y * sy).clamp(3.0, (thumb_h - 6.0).max(3.0));
+            let mw = (w * sx).clamp(10.0, (thumb_w - mx - 3.0).max(6.0));
+            let mh = (h * sy).clamp(7.0, (thumb_h - my - 3.0).max(5.0));
+            (mx, my, mw, mh)
+        })
+        .collect()
+}
 
 struct MissionHost {
     handle: WindowHandle<MissionView>,
@@ -117,7 +154,12 @@ pub fn toggle(_mon: MonId, cx: &mut App) {
         return;
     };
 
-    let hwnd = handle.update(cx, |v, _, _| v.hwnd).unwrap_or(0);
+    let hwnd = handle
+        .update(cx, |v, window, cx| {
+            window.focus(&v.focus, cx);
+            v.hwnd
+        })
+        .unwrap_or(0);
     cx.set_global(MissionHost { handle, _hwnd: hwnd });
 }
 
@@ -137,12 +179,15 @@ pub fn stop(cx: &mut App) {
 
 struct MissionView {
     hwnd: isize,
+    logical_w: f32,
+    logical_h: f32,
     wallpaper_path: Option<PathBuf>,
     items: Vec<SwitchItem>,
     spaces: SpaceInfo,
     display_rects: Vec<(f32, f32, f32, f32)>,
     pictures: Vec<Picture>,
     hovered: Option<usize>,
+    focus: FocusHandle,
     thumbs: Option<ThumbSet<Dwm>>,
     _esc_watch: Option<Task<()>>,
 }
@@ -219,27 +264,98 @@ impl MissionView {
 
         Self {
             hwnd,
+            logical_w,
+            logical_h,
             wallpaper_path,
             items,
             spaces,
             display_rects,
             pictures,
             hovered: None,
+            focus: cx.focus_handle(),
             thumbs,
             _esc_watch: esc_watch,
+        }
+    }
+
+    fn on_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
+        let key = ev.keystroke.key.as_str();
+        let n = self.items.len();
+        match key {
+            "escape" => cx.defer(dismiss),
+            "right" | "down" | "tab" if n > 0 => {
+                self.hovered = Some(match self.hovered {
+                    Some(i) => (i + 1) % n,
+                    None => 0,
+                });
+                cx.notify();
+            }
+            "left" | "up" if n > 0 => {
+                self.hovered = Some(match self.hovered {
+                    Some(0) | None => n - 1,
+                    Some(i) => i - 1,
+                });
+                cx.notify();
+            }
+            "enter" => {
+                if let Some(i) = self.hovered.or((n > 0).then_some(0))
+                    && let Some(item) = self.items.get(i)
+                {
+                    let hwnd = item.hwnd;
+                    let _ = rf_win::switcher::activate::activate(
+                        &mut rf_win::switcher::activate::Win32Ops,
+                        hwnd,
+                    );
+                    cx.defer(dismiss);
+                }
+            }
+            "delete" => self.close_hovered(cx),
+            "w" if ev.keystroke.modifiers.control => self.close_hovered(cx),
+            d if d.len() == 1 && d.as_bytes()[0].is_ascii_digit() => {
+                let idx = (d.as_bytes()[0] - b'0') as usize;
+                if (1..=self.spaces.names.len()).contains(&idx) {
+                    spaces::switch_to_index(self.spaces.index, idx - 1);
+                    cx.defer(dismiss);
+                }
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
+    }
+
+    fn close_hovered(&mut self, cx: &mut Context<Self>) {
+        if let Some(i) = self.hovered
+            && let Some(item) = self.items.get(i)
+        {
+            let hwnd = item.hwnd;
+            close_window(hwnd);
+            self.items.remove(i);
+            if i < self.display_rects.len() {
+                self.display_rects.remove(i);
+            }
+            if i < self.pictures.len() {
+                self.pictures.remove(i);
+            }
+            self.hovered = if self.items.is_empty() {
+                None
+            } else {
+                Some(i.min(self.items.len() - 1))
+            };
+            cx.notify();
         }
     }
 }
 
 impl Render for MissionView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mac_blue: Hsla = rgb(0x0A84FF).into();
+        let soft_blue: Hsla = rgba(0x7CC4FFE6).into();
         let fg: Hsla = rgb(0xFFFFFF).into();
-        let muted: Hsla = rgba(0xFFFFFFCC).into();
-        let bar_bg = rgba(0x1C1C1E5E);
-        let bar_border = rgba(0xFFFFFF38);
-        let plus_bg = rgba(0xFFFFFF2E);
-        let plus_border = rgba(0xFFFFFF4D);
+        let muted: Hsla = rgba(0xFFFFFFD0).into();
+        // Airy frosted macOS Spaces strip (subtle translucent veil + bottom hairline).
+        let bar_bg = rgba(0x141B293E);
+        let bar_border = rgba(0xFFFFFF2E);
+        let plus_bg = rgba(0xFFFFFF26);
+        let plus_border = rgba(0xFFFFFF44);
         let fallback_bg = rgba(0x1A3256FF);
         let hovered = self.hovered;
 
@@ -251,16 +367,19 @@ impl Render for MissionView {
         };
         let can_add = space_names.len() < mission::MAX_SPACES;
         let wallpaper_for_bar = self.wallpaper_path.clone();
+        let mini_rects = mini_window_rects(&self.display_rects, self.logical_w, self.logical_h, THUMB_W, THUMB_H);
 
         let mut root = div()
             .id("mission-fullscreen")
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|me, ev: &KeyDownEvent, _, cx| me.on_key(ev, cx)))
             .relative()
             .size_full()
             .overflow_hidden()
             .bg(fallback_bg)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.defer(dismiss));
 
-        // Full-bleed desktop wallpaper background (no dark veil).
+        // Full-bleed desktop wallpaper background with a gentle atmospheric scrim so floating windows pop cleanly.
         if let Some(wp) = self.wallpaper_path.clone() {
             root = root.child(
                 img(wp)
@@ -270,105 +389,151 @@ impl Render for MissionView {
                     .object_fit(ObjectFit::Cover),
             );
         }
-
-        // Clean frosted macOS Spaces bar: centered wallpaper thumbnails + single far-right circular `+`.
         root = root.child(
             div()
-                .id("mission-topbar")
                 .absolute()
-                .top_0()
-                .left_0()
-                .right_0()
-                .h(px(TOP_BAR_H))
-                .bg(bar_bg)
-                .border_b_1()
-                .border_color(bar_border)
-                .flex()
-                .items_center()
-                .justify_center()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(
-                    h_flex()
-                        .gap(px(16.0))
-                        .items_start()
-                        .children(space_names.into_iter().enumerate().map(|(idx, label)| {
-                            let active = idx == current_idx;
-                            let wp = wallpaper_for_bar.clone();
-                            v_flex()
-                                .id(("mission-space-thumb", idx))
-                                .gap(px(6.0))
-                                .items_center()
-                                .cursor_pointer()
-                                .active(|s| s.opacity(0.78))
-                                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                                    cx.stop_propagation();
-                                    spaces::switch_to_index(current_idx, idx);
-                                    cx.defer(dismiss);
-                                })
-                                .child(
-                                    div()
-                                        .relative()
-                                        .w(px(126.0))
-                                        .h(px(70.0))
-                                        .rounded(px(7.0))
-                                        .overflow_hidden()
-                                        .bg(if active { rgba(0x0A84FF44) } else { rgba(0x1E293B99) })
-                                        .border_2()
-                                        .border_color(if active { mac_blue } else { rgba(0xFFFFFF44).into() })
-                                        .shadow(vec![BoxShadow {
-                                            color: rgba(0x00000055).into(),
-                                            offset: point(px(0.0), px(4.0)),
-                                            blur_radius: px(12.0),
-                                            spread_radius: px(0.0),
-                                            inset: false,
-                                        }])
-                                        .when_some(wp, |d, p| {
-                                            d.child(
-                                                img(p)
-                                                    .absolute()
-                                                    .inset_0()
-                                                    .size_full()
-                                                    .object_fit(ObjectFit::Cover),
-                                            )
-                                        }),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(11.0))
-                                        .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
-                                        .text_color(if active { fg } else { muted })
-                                        .child(label),
-                                )
-                        })),
-                )
-                .when(can_add, |bar| {
-                    bar.child(
-                        div()
-                            .id("mission-new-desktop")
-                            .absolute()
-                            .right(px(28.0))
-                            .top(px((TOP_BAR_H - 36.0) / 2.0))
-                            .w(px(36.0))
-                            .h(px(36.0))
-                            .rounded_full()
-                            .bg(plus_bg)
-                            .border_1()
-                            .border_color(plus_border)
-                            .flex()
+                .inset_0()
+                .bg(linear_gradient(
+                    180.0,
+                    linear_color_stop(rgba(0x0B132428), 0.0),
+                    linear_color_stop(rgba(0x0B132418), 1.0),
+                )),
+        );
+
+        // Clean frosted macOS Spaces bar: centered wallpaper thumbnails + miniature window layout + circular `+`.
+        let top_bar = div()
+            .id("mission-topbar")
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .h(px(TOP_BAR_H))
+            .bg(bar_bg)
+            .border_b_1()
+            .border_color(bar_border)
+            .flex()
+            .items_center()
+            .justify_center()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                h_flex()
+                    .gap(px(18.0))
+                    .items_start()
+                    .children(space_names.into_iter().enumerate().map(|(idx, label)| {
+                        let active = idx == current_idx;
+                        let wp = wallpaper_for_bar.clone();
+                        let minis = if active { mini_rects.clone() } else { Vec::new() };
+                        v_flex()
+                            .id(("mission-space-thumb", idx))
+                            .gap(px(6.0))
                             .items_center()
-                            .justify_center()
                             .cursor_pointer()
-                            .hover(|s| s.bg(rgba(0xFFFFFF4A)))
-                            .active(|s| s.opacity(0.72))
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                            .active(|s| s.opacity(super::motion::PRESS_CARD_OPACITY))
+                            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                                 cx.stop_propagation();
-                                spaces::create_desktop();
+                                spaces::switch_to_index(current_idx, idx);
                                 cx.defer(dismiss);
                             })
-                            .child(Icon::new(L::Plus).size(px(18.0)).text_color(fg)),
-                    )
-                }),
-        );
+                            .child(
+                                div()
+                                    .relative()
+                                    .w(px(THUMB_W))
+                                    .h(px(THUMB_H))
+                                    .rounded(px(8.0))
+                                    .overflow_hidden()
+                                    .bg(if active { rgba(0x3B82F630) } else { rgba(0x1E293B88) })
+                                    .border(px(if active { 2.0 } else { 1.0 }))
+                                    .border_color(if active { soft_blue } else { rgba(0xFFFFFF40).into() })
+                                    .shadow(vec![
+                                        BoxShadow {
+                                            color: rgba(0x00000050).into(),
+                                            offset: point(px(0.0), px(5.0)),
+                                            blur_radius: px(14.0),
+                                            spread_radius: px(0.0),
+                                            inset: false,
+                                        },
+                                        BoxShadow {
+                                            color: rgba(0x00000028).into(),
+                                            offset: point(px(0.0), px(1.0)),
+                                            blur_radius: px(3.0),
+                                            spread_radius: px(0.0),
+                                            inset: false,
+                                        },
+                                    ])
+                                    .when_some(wp, |d, p| {
+                                        d.child(
+                                            img(p)
+                                                .absolute()
+                                                .inset_0()
+                                                .size_full()
+                                                .object_fit(ObjectFit::Cover),
+                                        )
+                                    })
+                                    .children(minis.into_iter().map(|(mx, my, mw, mh)| {
+                                        div()
+                                            .absolute()
+                                            .left(px(mx))
+                                            .top(px(my))
+                                            .w(px(mw))
+                                            .h(px(mh))
+                                            .rounded(px(2.0))
+                                            .bg(rgba(0xFFFFFFCC))
+                                            .border_1()
+                                            .border_color(rgba(0x00000024))
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .px(px(6.0))
+                                    .py(px(1.0))
+                                    .rounded_full()
+                                    .when(active, |d| d.bg(rgba(0x0000002C)))
+                                    .text_size(px(11.0))
+                                    .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
+                                    .text_color(if active { fg } else { muted })
+                                    .child(label),
+                            )
+                    })),
+            )
+            .when(can_add, |bar| {
+                bar.child(
+                    div()
+                        .id("mission-new-desktop")
+                        .absolute()
+                        .right(px(28.0))
+                        .top(px((TOP_BAR_H - 32.0) / 2.0))
+                        .w(px(32.0))
+                        .h(px(32.0))
+                        .rounded_full()
+                        .bg(plus_bg)
+                        .border_1()
+                        .border_color(plus_border)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .hover(|s| s.bg(rgba(0xFFFFFF44)))
+                        .active(|s| s.opacity(super::motion::PRESS_OPACITY))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                            cx.stop_propagation();
+                            spaces::create_desktop();
+                            cx.defer(dismiss);
+                        })
+                        .child(Icon::new(L::Plus).size(px(16.0)).text_color(fg)),
+                )
+            });
+
+        let top_bar_el = if crate::settings::animations() {
+            let anim = Animation::new(Duration::from_millis(220)).with_easing(ease_out_quint());
+            top_bar
+                .with_animation("mission-topbar-enter", anim, |d, t| {
+                    d.top(px((1.0 - t) * -14.0)).opacity(0.35 + 0.65 * t)
+                })
+                .into_any_element()
+        } else {
+            top_bar.into_any_element()
+        };
+        root = root.child(top_bar_el);
 
         // Floating Exposé windows: soft drop shadow, zero permanent borders/labels, hover-only ring & title pill.
         if self.items.is_empty() {
@@ -412,15 +577,24 @@ impl Render for MissionView {
                         .h(px(h))
                         .rounded(px(9.0))
                         .bg(if has_live { transparent_black() } else { rgba(0x1C1C1ECC).into() })
-                        .shadow(vec![BoxShadow {
-                            color: rgba(0x00000080).into(),
-                            offset: point(px(0.0), px(12.0)),
-                            blur_radius: px(28.0),
-                            spread_radius: px(0.0),
-                            inset: false,
-                        }])
+                        .shadow(vec![
+                            BoxShadow {
+                                color: rgba(0x00000072).into(),
+                                offset: point(px(0.0), px(14.0)),
+                                blur_radius: px(32.0),
+                                spread_radius: px(0.0),
+                                inset: false,
+                            },
+                            BoxShadow {
+                                color: rgba(0x00000040).into(),
+                                offset: point(px(0.0), px(2.0)),
+                                blur_radius: px(6.0),
+                                spread_radius: px(0.0),
+                                inset: false,
+                            },
+                        ])
                         .cursor_pointer()
-                        .active(|s| s.opacity(0.84))
+                        .active(|s| s.opacity(super::motion::PRESS_CARD_OPACITY))
                         .on_hover(cx.listener(move |me, on: &bool, _, cx| {
                             if *on {
                                 me.hovered = Some(idx);
@@ -446,7 +620,7 @@ impl Render for MissionView {
                                     v_flex()
                                         .gap(px(6.0))
                                         .items_center()
-                                        .child(Icon::new(L::AppWindow).size(px(28.0)).text_color(mac_blue))
+                                        .child(Icon::new(L::AppWindow).size(px(28.0)).text_color(soft_blue))
                                         .child(
                                             div()
                                                 .text_xs()
@@ -457,7 +631,7 @@ impl Render for MissionView {
                         }),
                 );
 
-                // Hover-only blue focus ring + floating title pill.
+                // Hover-only soft sky focus ring, close button (outside live DWM bounds), and frosted title pill.
                 if is_hovered {
                     root = root
                         .child(
@@ -468,31 +642,62 @@ impl Render for MissionView {
                                 .w(px(w + 6.0))
                                 .h(px(h + 6.0))
                                 .rounded(px(12.0))
-                                .border(px(2.5))
-                                .border_color(mac_blue),
+                                .border(px(2.0))
+                                .border_color(soft_blue),
+                        )
+                        .child(
+                            div()
+                                .id(("mission-win-close", hwnd as usize))
+                                .absolute()
+                                .left(px(x + w - 11.0))
+                                .top(px((y - 12.0).max(TOP_BAR_H + 4.0)))
+                                .w(px(22.0))
+                                .h(px(22.0))
+                                .rounded_full()
+                                .bg(rgba(0x1C1C1EE0))
+                                .border_1()
+                                .border_color(rgba(0xFFFFFF44))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .hover(|s| s.bg(rgba(0xFF453AE8)))
+                                .active(|s| s.opacity(super::motion::PRESS_OPACITY))
+                                .on_mouse_down(MouseButton::Left, cx.listener(move |me, _, _, cx| {
+                                    cx.stop_propagation();
+                                    me.hovered = Some(idx);
+                                    me.close_hovered(cx);
+                                }))
+                                .child(Icon::new(L::X).size(px(11.0)).text_color(fg)),
                         )
                         .child(
                             div()
                                 .absolute()
                                 .left(px(x))
-                                .top(px(y + h + 8.0))
+                                .top(px(y + h + 9.0))
                                 .w(px(w))
                                 .flex()
                                 .justify_center()
                                 .child(
-                                    div()
+                                    h_flex()
                                         .max_w(px(w))
-                                        .px(px(12.0))
+                                        .px(px(11.0))
                                         .py(px(4.0))
+                                        .gap(px(6.0))
+                                        .items_center()
                                         .rounded_full()
-                                        .bg(rgba(0x141418CC))
+                                        .bg(rgba(0x141821CC))
                                         .border_1()
-                                        .border_color(rgba(0xFFFFFF2E))
-                                        .truncate()
-                                        .text_xs()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(fg)
-                                        .child(title),
+                                        .border_color(rgba(0xFFFFFF30))
+                                        .child(Icon::new(L::AppWindow).size(px(11.5)).flex_shrink_0().text_color(soft_blue))
+                                        .child(
+                                            div()
+                                                .truncate()
+                                                .text_xs()
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(fg)
+                                                .child(title),
+                                        ),
                                 ),
                         );
                 }
@@ -500,5 +705,23 @@ impl Render for MissionView {
         }
 
         root
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mini_window_rects;
+
+    #[::core::prelude::v1::test]
+    fn mini_window_rects_scale_and_clamp_inside_space_thumbnail() {
+        let rects = vec![(100.0, 150.0, 800.0, 600.0), (1000.0, 200.0, 700.0, 500.0)];
+        let minis = mini_window_rects(&rects, 1920.0, 1080.0, 132.0, 74.0);
+        assert_eq!(minis.len(), 2);
+        for (mx, my, mw, mh) in minis {
+            assert!(mx >= 3.0 && my >= 3.0);
+            assert!(mw >= 10.0 && mh >= 7.0);
+            assert!(mx + mw <= 132.0 && my + mh <= 74.0);
+        }
+        assert!(mini_window_rects(&rects, 0.0, 1080.0, 132.0, 74.0).is_empty());
     }
 }
