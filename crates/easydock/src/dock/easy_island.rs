@@ -67,11 +67,20 @@ fn now_ms_since(epoch: Instant) -> u64 {
 }
 
 #[derive(Clone, Debug)]
+pub enum AlertAction {
+    CopyOtp(String),
+    OpenFile(std::path::PathBuf),
+    RevealFile(std::path::PathBuf),
+}
+
+#[derive(Clone, Debug)]
 pub struct IslandAlertItem {
     pub id: u64,
     pub icon: L,
     pub title: String,
     pub detail: String,
+    pub source_app: String,
+    pub action: Option<AlertAction>,
     pub fraction: Option<f32>,
     pub accent_hex: u32,
     pub is_notification: bool,
@@ -267,10 +276,52 @@ fn start_hardware_watcher(cx: &mut App) {
             let _ = hw.observe_charger(plugged);
         }
         let mut tick = 0u64;
+        let dl_dir = rf_win::downloads_watch::downloads_dir();
+        let mut seen_downloads = std::collections::HashSet::new();
+        if let Some(ref d) = dl_dir {
+            // Seed existing downloads on startup so old files do not trigger alerts.
+            let _ = rf_win::downloads_watch::detect_new_downloads(d, &mut seen_downloads, Duration::from_secs(0));
+        }
         loop {
             cx.background_executor().timer(Duration::from_millis(180)).await;
             if rf_win::power_lifecycle::is_suspended() {
                 continue;
+            }
+            tick = tick.wrapping_add(1);
+            // Poll completed downloads every ~2.5s off the UI thread.
+            if tick.is_multiple_of(14)
+                && let Some(ref d) = dl_dir
+            {
+                let new_dls = rf_win::downloads_watch::detect_new_downloads(d, &mut seen_downloads, Duration::from_secs(120));
+                if !new_dls.is_empty() {
+                    let _ = cx.update(|cx| {
+                        for dl in new_dls {
+                            let kb = dl.size_bytes.div_ceil(1024);
+                            let action = if dl.is_executable {
+                                AlertAction::RevealFile(dl.path)
+                            } else {
+                                AlertAction::OpenFile(dl.path)
+                            };
+                            let detail = if dl.is_executable {
+                                format!("{kb} KB · click to reveal in folder")
+                            } else {
+                                format!("{kb} KB · click to open")
+                            };
+                            push_alert_full(
+                                L::Download,
+                                dl.file_name,
+                                detail,
+                                "Downloads".into(),
+                                Some(action),
+                                None,
+                                EMERALD,
+                                true,
+                                false,
+                                cx,
+                            );
+                        }
+                    });
+                }
             }
             let enabled = cx.update(|cx| {
                 cx.try_global::<crate::settings::Settings>()
@@ -389,6 +440,22 @@ pub fn push_alert_colored(
     is_critical: bool,
     cx: &mut App,
 ) {
+    push_alert_full(icon, title, detail, String::new(), None, fraction, accent_hex, is_notification, is_critical, cx);
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn push_alert_full(
+    icon: L,
+    title: String,
+    detail: String,
+    source_app: String,
+    action: Option<AlertAction>,
+    fraction: Option<f32>,
+    accent_hex: u32,
+    is_notification: bool,
+    is_critical: bool,
+    cx: &mut App,
+) {
     if !cx.has_global::<IslandState>() {
         ensure_init(cx);
     }
@@ -408,6 +475,8 @@ pub fn push_alert_colored(
         icon,
         title,
         detail,
+        source_app,
+        action,
         fraction,
         accent_hex,
         is_notification,
@@ -464,11 +533,11 @@ pub fn push_notification(app: &str, title: &str, body: &str, cx: &mut App) {
     if let Some(code) = rf_win::otp_codes::extract_otp_code(title, body) {
         let heading = format!("Code: {code}");
         let detail = if app.trim().is_empty() {
-            "Verification code detected".to_string()
+            "Verification code · click to copy".to_string()
         } else {
-            format!("{app} · verification code detected")
+            format!("{app} · click to copy")
         };
-        push_alert_colored(L::Lock, heading, detail, None, EMERALD, true, true, cx);
+        push_alert_full(L::Lock, heading, detail, app.to_string(), Some(AlertAction::CopyOtp(code)), None, EMERALD, true, true, cx);
         return;
     }
     let heading = if title.trim().is_empty() { app.to_string() } else { title.to_string() };
@@ -479,7 +548,7 @@ pub fn push_notification(app: &str, title: &str, body: &str, cx: &mut App) {
     } else {
         body.to_string()
     };
-    push_alert_colored(L::Bell, heading, detail, None, SKY, true, false, cx);
+    push_alert_full(L::Bell, heading, detail, app.to_string(), None, None, SKY, true, false, cx);
 }
 
 fn hushed_apps() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
@@ -1811,6 +1880,10 @@ fn render_alerts_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, cx: &App) -> AnyEleme
         })
         .children(alerts.into_iter().map(|a| {
             let tint: Hsla = rgb(a.accent_hex).into();
+            let action = a.action.clone();
+            let app_for_hush = a.source_app.clone();
+            let has_action = action.is_some();
+            let is_otp = matches!(a.action, Some(AlertAction::CopyOtp(_)));
             h_flex()
                 .id(("ei-alert", a.id as usize))
                 .p(px(9.0))
@@ -1818,6 +1891,42 @@ fn render_alerts_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, cx: &App) -> AnyEleme
                 .items_center()
                 .rounded(px(13.0))
                 .bg(chip_bg)
+                .when(has_action, |d| d.cursor_pointer().active(|s| s.opacity(0.76)))
+                .on_mouse_down(MouseButton::Left, move |_, _, _| {
+                    if let Some(ref act) = action {
+                        match act {
+                            AlertAction::CopyOtp(code) => {
+                                let _ = rf_win::sysstatus::clipboard::copy_text_to_clipboard(code);
+                            }
+                            AlertAction::OpenFile(path) => {
+                                let p = path.clone();
+                                std::thread::spawn(move || {
+                                    let _ = rf_win::sta::call(Duration::from_secs(10), move || rf_win::shell::open(&p));
+                                });
+                            }
+                            AlertAction::RevealFile(path) => {
+                                let p = path.clone();
+                                std::thread::spawn(move || {
+                                    let _ = std::process::Command::new("explorer")
+                                        .arg(format!("/select,{}", p.display()))
+                                        .spawn();
+                                });
+                            }
+                        }
+                    }
+                })
+                .when(!app_for_hush.is_empty(), |d| {
+                    let hush_name = app_for_hush.clone();
+                    d.on_mouse_down(MouseButton::Right, move |_, _, cx| {
+                        cx.stop_propagation();
+                        hush_app(&hush_name);
+                        if cx.has_global::<IslandState>() {
+                            let s = cx.global_mut::<IslandState>();
+                            s.recent_alerts.retain(|x| !x.source_app.eq_ignore_ascii_case(&hush_name));
+                            cx.refresh_windows();
+                        }
+                    })
+                })
                 .child(
                     div()
                         .w(px(28.0))
@@ -1840,6 +1949,20 @@ fn render_alerts_tab(fg: Hsla, muted: Hsla, chip_bg: Hsla, cx: &App) -> AnyEleme
                             col.child(div().text_size(px(11.0)).text_color(muted).truncate().child(a.detail))
                         }),
                 )
+                .when(is_otp, |h| {
+                    h.child(
+                        div()
+                            .px(px(8.0))
+                            .py(px(3.0))
+                            .rounded_full()
+                            .bg(Hsla { a: 0.22, ..tint })
+                            .text_size(px(10.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(tint)
+                            .flex_shrink_0()
+                            .child("Copy"),
+                    )
+                })
         }))
         .into_any_element()
 }
