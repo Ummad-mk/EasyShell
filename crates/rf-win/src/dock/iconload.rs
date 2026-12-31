@@ -141,11 +141,51 @@ fn own_window_icon(srcs: &[IconSource]) -> Option<usize> {
 
 /// Whether the icon a window sets for itself is a different picture from its program's. A window with no icon of its own, or a
 /// program whose icon cannot be read, answers no (the program's frames are used as before).
+///
+/// Compares both at [`COMPARE_PX`] and (when the program carries a high-res frame) at a coarse 8×8 silhouette/colour grid so
+/// anti-aliasing or scaling differences on detailed 3D icons (e.g. EasyFiles, EasySpace) never downgrade a crisp 256 px `.exe`
+/// icon to a blurry 32 px `WM_GETICON` bitmap.
 fn window_icon_differs(program: &Path, window: isize) -> bool {
-    let (Some(own), Some(app)) = (super::icons::window_icon(window, COMPARE_PX), program_frame(program, 0, COMPARE_PX)) else {
+    let Some(own) = super::icons::window_icon(window, COMPARE_PX) else {
         return false;
     };
-    !same_picture(&own, &app)
+    let Some(app) = program_frame(program, 0, 256).or_else(|| program_frame(program, 0, COMPARE_PX)) else {
+        return false;
+    };
+    if same_picture(&own, &app) {
+        return false;
+    }
+    // If the program has a sharp high-res frame and the window only supplies a small icon, check coarse similarity before
+    // allowing a low-res downgrade.
+    let app_hi = app.width.max(app.height) >= 128;
+    let own_lo = own.width.max(own.height) <= 64;
+    if app_hi && own_lo && same_logo_coarse(&own, &app) {
+        return false;
+    }
+    true
+}
+
+/// Coarse 8×8 premultiplied colour/silhouette check so slight scaling, gamma, or anti-aliasing halo differences between a
+/// window's 32 px icon and its program's 256 px icon do not trigger a blurry low-res downgrade. Pure.
+fn same_logo_coarse(a: &Bgra, b: &Bgra) -> bool {
+    let (a, b) = (super::resample::square(a, 8), super::resample::square(b, 8));
+    let mut diff_sum = 0u32;
+    let mut active = 0u32;
+    for (p, q) in a.data.chunks_exact(4).zip(b.data.chunks_exact(4)) {
+        if p[3] < 16 && q[3] < 16 {
+            continue;
+        }
+        active += 1;
+        let da = p[3].abs_diff(q[3]) as u32;
+        let dr = p[2].abs_diff(q[2]) as u32;
+        let dg = p[1].abs_diff(q[1]) as u32;
+        let db = p[0].abs_diff(q[0]) as u32;
+        diff_sum += (da + dr + dg + db) / 4;
+    }
+    if active == 0 {
+        return true;
+    }
+    diff_sum / active <= 28
 }
 
 /// Whether two pictures are the same icon: at [`COMPARE_PX`], all but a few pixels are the same drawing. (Measured: one logo from a
@@ -1011,5 +1051,21 @@ mod tests {
         }
         let normal = Bgra { width: w as u32, height: w as u32, data: full };
         assert!(trim_boxed_shell_icon(&normal).is_none(), "normal icon must stay untouched");
+    }
+
+    #[test]
+    fn coarse_logo_check_keeps_high_res_frame_on_aa_drift_and_rejects_different_logo() {
+        let make = |bgra: [u8; 4], side: u32| -> Bgra {
+            let mut data = Vec::with_capacity((side * side * 4) as usize);
+            for _ in 0..side * side {
+                data.extend_from_slice(&bgra);
+            }
+            Bgra { width: side, height: side, data }
+        };
+        let hi_teal = make([168, 190, 20, 255], 128);
+        let lo_teal_aa = make([154, 178, 34, 255], 32);
+        let lo_red_other = make([40, 40, 220, 255], 32);
+        assert!(same_logo_coarse(&lo_teal_aa, &hi_teal), "slight AA/gamma drift must keep 256 px ProgramFrame");
+        assert!(!same_logo_coarse(&lo_red_other, &hi_teal), "genuinely different window logo must still promote");
     }
 }
