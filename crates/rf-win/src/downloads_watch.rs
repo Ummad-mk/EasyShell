@@ -14,8 +14,32 @@ pub struct CompletedDownload {
     pub is_executable: bool,
 }
 
-const TEMP_EXTS: &[&str] = &["crdownload", "part", "partial", "tmp", "opdownload", "download"];
+const TEMP_EXTS: &[&str] = &["crdownload", "part", "partial", "tmp", "opdownload", "download", "ecpart"];
 const EXEC_EXTS: &[&str] = &["exe", "msi", "msix", "bat", "cmd", "ps1", "vbs", "scr", "hta", "lnk", "reg"];
+
+/// Returns `true` when `path` resides inside an EasyConnect staging directory (`.easyconnect-staging-*`).
+pub fn is_easyconnect_staging(path: &Path) -> bool {
+    path.components().any(|c| {
+        c.as_os_str()
+            .to_str()
+            .is_some_and(|s| s.to_ascii_lowercase().starts_with(".easyconnect-staging-"))
+    })
+}
+
+/// Filters newly completed Downloads entries so files already announced by EasyConnect
+/// (or staged inside `.easyconnect-staging-*`) do not trigger duplicate EasyIsland alerts.
+pub fn filter_completed_against_connect(
+    downloads: Vec<CompletedDownload>,
+    connect_completed_names: &HashSet<String>,
+) -> Vec<CompletedDownload> {
+    downloads
+        .into_iter()
+        .filter(|d| {
+            !is_easyconnect_staging(&d.path)
+                && !connect_completed_names.contains(&d.file_name.to_ascii_lowercase())
+        })
+        .collect()
+}
 
 pub fn is_partial_file(path: &Path) -> bool {
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
@@ -169,5 +193,38 @@ mod tests {
         assert!(recheck2.is_empty());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn suppresses_easyconnect_staging_and_completed_duplicates() {
+        assert!(is_partial_file(Path::new("report.pdf.ecpart")));
+        assert!(is_easyconnect_staging(Path::new(r"C:\Users\A\Downloads\.easyconnect-staging-tx1\report.pdf")));
+        assert!(!is_easyconnect_staging(Path::new(r"C:\Users\A\Downloads\report.pdf")));
+
+        let items = vec![
+            CompletedDownload {
+                path: PathBuf::from(r"C:\Users\A\Downloads\Report.pdf"),
+                file_name: "Report.pdf".into(),
+                size_bytes: 120,
+                is_executable: false,
+            },
+            CompletedDownload {
+                path: PathBuf::from(r"C:\Users\A\Downloads\.easyconnect-staging-tx2\secret.bin"),
+                file_name: "secret.bin".into(),
+                size_bytes: 64,
+                is_executable: false,
+            },
+            CompletedDownload {
+                path: PathBuf::from(r"C:\Users\A\Downloads\BrowserFile.txt"),
+                file_name: "BrowserFile.txt".into(),
+                size_bytes: 10,
+                is_executable: false,
+            },
+        ];
+        let mut connect_done = HashSet::new();
+        connect_done.insert("report.pdf".to_string());
+        let filtered = filter_completed_against_connect(items, &connect_done);
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].file_name, "BrowserFile.txt");
     }
 }

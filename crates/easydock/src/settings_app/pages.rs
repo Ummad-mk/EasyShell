@@ -378,6 +378,21 @@ pub(super) fn rows() -> Vec<Row> {
         // ------------------------------------------------------------- Home
         row(C::Home, "sa-setup", L::Sparkles, t!("EasySpace'i kurun"), t!("İlk kurulum: düzen, tema, şehir, başlangıç, kısayollar"), Block(setup)),
         row(C::Home, "sa-state", L::Activity, t!("Kabuğun durumu"), t!("Dock, son uyanma, son çökme ve kalan kurulum"), Block(state_of_the_shell)),
+        row(C::Home, "sa-suite-files", L::Folder, "EasyFiles", "Open or reveal Downloads in EasyFiles (Explorer fallback when absent)", Control(|c, _| {
+            h_flex()
+                .gap_2()
+                .child(button("sa-open-downloads", c.p, "Open Downloads", |_, _| {
+                    if let Some(dir) = rf_win::easyfiles_launch::default_downloads_dir() {
+                        let _ = rf_win::easyfiles_launch::open_folder(&dir);
+                    }
+                }))
+                .child(button("sa-reveal-downloads", c.p, "Reveal", |_, _| {
+                    if let Some(dir) = rf_win::easyfiles_launch::default_downloads_dir() {
+                        let _ = rf_win::easyfiles_launch::reveal_file(&dir);
+                    }
+                }))
+                .into_any_element()
+        })),
         row(C::Home, "sa-preview", L::Monitor, t!("Canlı önizleme"), t!("Masaüstünün küçük bir görünümü"), Block(|c, _| interactive_mini_desktop_preview(c.p, c.s, c.view.clone()))),
         row(C::Home, "sa-presets-h", L::Sparkles, t!("Hazır düzenler"), "", Heading),
         row(C::Home, "sa-presets", L::Sparkles, t!("Hazır düzenler"), t!("Tek tıkla masaüstü düzeni (preset, minimal, pil)"), Block(preset_cards)),
@@ -704,6 +719,7 @@ pub(super) fn rows() -> Vec<Row> {
         // ------------------------------------------------------------- Start and search
         row(C::Start, "sa-start-style", L::LayoutGrid, t!("Başlat görünümü"), "", Control(|c, _| dropdown("sa-start-style", c.p, c.s.dock_start_style, vec![(crate::settings::StartStyle::MacOS, "macOS (Launchpad)".into()), (crate::settings::StartStyle::Windows, "Windows 11".into())], |st, v| st.dock_start_style = v))),
         row(C::Start, "sa-start-rec", L::Sparkles, t!("Önerilen dosyalar"), t!("Başlat ve aramada son belgeler"), Switch(|s| s.dock_start_recommended, |st, v| st.dock_start_recommended = v)),
+        row(C::Start, "sa-start-preview", L::PanelRight, "Search preview panel", "Show the optional file preview side view with Open and Open location shortcuts", Switch(|s| s.dock_start_preview_pane, |st, v| st.dock_start_preview_pane = v)),
         row(C::Start, "sa-win-key", L::Command, t!("Windows tuşu EasyStart'ı açar"), "", Switch(|s| s.shell_win_key, |st, v| st.shell_win_key = v)),
         // ------------------------------------------------------------- Widgets
         row(C::Widgets, "sa-gallery", L::LayoutGrid, t!("Araç galerisi"), t!("Masaüstü araçları: saat, takvim, pil, hava durumu, müzik, sistem"), Block(widget_gallery)),

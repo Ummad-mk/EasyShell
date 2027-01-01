@@ -21,6 +21,7 @@ pub mod settings_rows;
 pub mod settings_view;
 pub mod shell;
 pub mod shellless;
+pub mod suite_hub;
 pub mod text_menu;
 pub mod theme;
 

@@ -477,6 +477,7 @@ impl RightIsland {
     fn wanted_width(&self, cx: &App) -> f32 {
         let buttons = self.status_buttons(cx).len();
         let awake = plan::awake_block(buttons);
+        let easyconnect = if self.mon.is_home() { EASYCONNECT_BLOCK } else { 0.0 };
         let widgets = if self.mon.is_home() && cx.try_global::<crate::settings::Settings>()
             .is_none_or(|s| s.dock_top_pill.bar_show_widgets)
         {
@@ -486,11 +487,11 @@ impl RightIsland {
         };
         if super::host::vertical(cx) {
             let status = plan::status_block(buttons);
-            return 2.0 * plan::SIDE_PAD + awake + widgets + status + plan::CLOCK_H + self.tray_extra + if self.content.bell { plan::RIGHT_GAP + plan::BUTTON } else { 0.0 } + if self.mon.is_home() && show_desktop_on(cx) { plan::SHOW_DESKTOP_EXTRA } else { 0.0 };
+            return 2.0 * plan::SIDE_PAD + easyconnect + awake + widgets + status + plan::CLOCK_H + self.tray_extra + if self.content.bell { plan::RIGHT_GAP + plan::BUTTON } else { 0.0 } + if self.mon.is_home() && show_desktop_on(cx) { plan::SHOW_DESKTOP_EXTRA } else { 0.0 };
         }
         let split_sysmon = if super::host::top_pill_anim(self.mon, cx).is_some() { 2.0 * (plan::BUTTON + plan::RIGHT_GAP) } else { 0.0 };
         if self.mon.is_home() {
-            plan::right_width_for(&self.lines, buttons) + awake + widgets + self.tray_extra + split_sysmon + if show_desktop_on(cx) { plan::SHOW_DESKTOP_EXTRA } else { 0.0 }
+            plan::right_width_for(&self.lines, buttons) + easyconnect + awake + widgets + self.tray_extra + split_sysmon + if show_desktop_on(cx) { plan::SHOW_DESKTOP_EXTRA } else { 0.0 }
         } else {
             plan::right_width_secondary(plan::clock_width(&self.lines), self.content.bell) + awake + split_sysmon
         }
@@ -682,8 +683,12 @@ impl RightIsland {
             let shape = super::tray_strip::shape(cx);
             let buttons = self.status_buttons(cx).len();
             let mut c = super::empty::right_controls(clock_width, shape, self.tray_extra, buttons);
-            // the coffee button is drawn in front of the status buttons and is not one of these boxes (its own handlers take the click)
-            place_awake(&mut c, shape.map_or(0, |s| s.visible + usize::from(s.chevron)), buttons);
+            // the EasyConnect and coffee buttons are drawn in front of the status buttons (their own handlers take the click)
+            let tray_cells = shape.map_or(0, |s| s.visible + usize::from(s.chevron));
+            for b in c.iter_mut().skip(tray_cells) {
+                b[0] += EASYCONNECT_BLOCK;
+            }
+            place_awake(&mut c, tray_cells, buttons);
             // the "Show desktop" strip after the bell (the last box), the island's full height
             if show_desktop_on(cx)
                 && let Some(bell) = c.last().copied()
@@ -884,6 +889,78 @@ fn paint_awake(cx: &mut App) {
         island.update(cx, |_, cx| cx.notify());
     }
     super::panel::redraw(rf_win::dock::panel::PanelId::CONTROL_CENTRE, cx);
+}
+
+const EASYCONNECT_BLOCK: f32 = plan::BUTTON + plan::RIGHT_GAP;
+
+fn easyconnect_bar_image() -> Option<std::sync::Arc<gpui::RenderImage>> {
+    static ICON: std::sync::OnceLock<Option<std::sync::Arc<gpui::RenderImage>>> = std::sync::OnceLock::new();
+    ICON.get_or_init(|| {
+        let bytes = include_bytes!("../../../../assests/easyconnect-bar.png");
+        let dyn_img = image::load_from_memory(bytes).ok()?;
+        let mut rgba = dyn_img.into_rgba8();
+        for p in rgba.chunks_exact_mut(4) {
+            p.swap(0, 2);
+        }
+        Some(std::sync::Arc::new(gpui::RenderImage::new(vec![image::Frame::new(rgba)])))
+    })
+    .clone()
+}
+
+fn open_easyconnect_hub() {
+    let sibling = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("EasySystem.exe")))
+        .filter(|p| p.is_file());
+    let local_app = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from);
+    let installed = local_app.as_ref().and_then(|d| {
+        let p = d.join("Programs").join("EasySystem").join("hub").join("EasySystem.exe");
+        p.is_file().then_some(p)
+    });
+    if let Some(exe) = sibling.or(installed) {
+        let _ = std::process::Command::new(exe).spawn();
+    } else {
+        log::info!("EasyConnect icon clicked: EasySystem.exe not found beside EasySpace or in Programs\\EasySystem\\hub");
+    }
+}
+
+fn easyconnect_button(pal: Palette, k: f32, vertical: bool, hbind: &super::hover_anim::HoverBind) -> impl IntoElement {
+    let (hover, pressed) = (pal.hover_fill().hsla(), pal.press_plate().hsla());
+    let icon_el = match easyconnect_bar_image() {
+        Some(img_data) => img(ImageSource::Render(img_data))
+            .size(px(20.0 * k))
+            .object_fit(ObjectFit::Contain)
+            .into_any_element(),
+        None => Icon::new(L::Radio)
+            .size(px(STATUS_GLYPH * k))
+            .text_color(pal.text().hsla())
+            .into_any_element(),
+    };
+    hbind
+        .wire(
+            div()
+                .id("dock-easyconnect")
+                .when(!vertical, |d| d.mr(px(plan::RIGHT_GAP * k)))
+                .when(vertical, |d| d.mb(px(plan::RIGHT_GAP * k)))
+                .size(px(plan::BUTTON * k))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(8. * k))
+                .cursor_pointer()
+                .active(move |s| s.bg(pressed)),
+            super::hover_anim::key("dock-easyconnect"),
+            None,
+            hover,
+        )
+        .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new("EasyConnect").build(w, cx))
+        .child(icon_el)
+        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+            cx.stop_propagation();
+            super::tray_tip::press(cx);
+            open_easyconnect_hub();
+        })
 }
 
 /// The keep-awake coffee button. A click holds the screen on for the duration chosen last (indefinitely until one is chosen).
@@ -2679,6 +2756,7 @@ impl Render for RightIsland {
 
         // the New Year's snow on the island's glass (seasonal.rs; the box is exactly the glass), none while the merged bar has it
         let snow = (top_pill.is_none() && crate::seasonal::on(cx) && !self.glass.borrow().merged() && !super::snow_strip::covers(self.mon, cx)).then(|| crate::seasonal::snow_cap(None, rf_win::dock::layout::radius() * k, pal.mix < 0.5));
+        let easyconnect_btn = home.then(|| easyconnect_button(pal, k, vertical, &hbind).into_any_element());
         let awake_btn = if !menu_bar || tp_cfg.bar_show_awake {
             Some(awake_button(pal, bar_emperor, tp_cfg.bar_show_awake_timer, k, vertical, mon, self.glass.clone(), &hbind, cx).into_any_element())
         } else {
@@ -2729,6 +2807,7 @@ impl Render for RightIsland {
                 .children(easybar_quick_utils)
                 .children(sysmon_btn)
                 .children(tray.filter(|_| !menu_bar || tp_cfg.bar_show_tray))
+                .children(easyconnect_btn)
                 .children(awake_btn)
                 .children(status_row.filter(|_| !menu_bar || tp_cfg.bar_show_status_icons))
                 .child(div().when(!vertical, |d| d.ml(px(plan::RIGHT_SEP_GAP * k)).w(px(rf_win::dock::layout::SEPARATOR_WIDTH * k)).h(px(plan::RIGHT_SEP_HEIGHT * k))).when(vertical, |d| d.mt(px(plan::RIGHT_SEP_GAP * k)).h(px(rf_win::dock::layout::SEPARATOR_WIDTH * k)).w(px(plan::RIGHT_SEP_HEIGHT * k))).bg(pal.separator().hsla()))

@@ -244,6 +244,8 @@ pub struct StartView {
     /// The keyboard's place on the mac-style "Applications" or "Actions" tab.
     mac_hi: Option<usize>,
     mac_scroll: ScrollHandle,
+    search_cat: mac::SearchCat,
+    search_sel: usize,
 }
 
 use std::cell::RefCell;
@@ -267,6 +269,9 @@ mod folder;
 // macOS Launchpad + Tahoe Spotlight Applications & Actions views.
 #[path = "start_mac.rs"]
 mod mac;
+// 4th option: ATON-style universal search + optional side preview view.
+#[path = "start_mac_search.rs"]
+mod mac_search;
 
 static WRITER: startpins::OrderedWriter = startpins::OrderedWriter::new();
 
@@ -467,6 +472,8 @@ impl StartView {
             mac_cat: mac::AppCategory::All,
             mac_hi: None,
             mac_scroll: ScrollHandle::new(),
+            search_cat: mac::SearchCat::All,
+            search_sel: 0,
         };
         // (the list of apps, the pins and the user's name are read when the panel opens, `on_open`: the view is made by the first click
         // on the Start button, so there is nothing to warm up before it, and a timer started here would only read it all a second time)
@@ -1275,6 +1282,7 @@ impl StartView {
                     "1" => Some(mac::MacTab::Launchpad),
                     "2" => Some(mac::MacTab::Apps),
                     "3" => Some(mac::MacTab::Actions),
+                    "4" => Some(mac::MacTab::Search),
                     _ => None,
                 };
                 if let Some(tab) = target {
@@ -1429,7 +1437,9 @@ impl StartView {
             }
             "down" | "up" => {
                 cx.stop_propagation();
-                if searching {
+                if self.mac_tab == mac::MacTab::Search && is_mac {
+                    self.search_view_move(key, cx);
+                } else if searching {
                     self.move_selection(key == "up");
                 } else {
                     self.move_cursor(if key == "up" { Move::Up } else { Move::Down }, field_at(cx));
@@ -1450,7 +1460,12 @@ impl StartView {
             // (on a button of the bottom row Enter is the button's: it is clicked by the key's release)
             "enter" if !footer => {
                 cx.stop_propagation();
-                self.activate(if m.control { How::ShowInFolder } else { How::Open }, cx);
+                let how = if m.control { How::ShowInFolder } else { How::Open };
+                if self.mac_tab == mac::MacTab::Search && is_mac {
+                    self.search_view_activate(self.search_sel, how, cx);
+                } else {
+                    self.activate(how, cx);
+                }
             }
             _ => {}
         }
@@ -1587,7 +1602,10 @@ impl Render for StartView {
         let theme = theme_of(pal);
         self.page_button_drawn = page::page_button_shown(searching, self.apps_ready);
 
-        let body = if searching {
+        let is_mac = cx.try_global::<crate::settings::Settings>().is_none_or(|s| s.dock_start_style == crate::settings::StartStyle::MacOS);
+        let body = if searching && is_mac && self.mac_tab == mac::MacTab::Search {
+            self.render_home(pal, theme, window, cx)
+        } else if searching {
             self.render_results(pal, theme, cx)
         } else if self.page == Page::Home {
             self.render_home(pal, theme, window, cx)

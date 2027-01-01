@@ -449,6 +449,7 @@ impl StartView {
                 mac::MacTab::Launchpad => grid.into_any_element(),
                 mac::MacTab::Apps => self.render_mac_apps(pal, theme, cx),
                 mac::MacTab::Actions => self.render_mac_actions(pal, theme, cx),
+                mac::MacTab::Search => self.render_mac_search(pal, theme, cx),
             };
             let animated_body = if crate::settings::animations() {
                 let anim = Animation::new(Duration::from_millis(190)).with_easing(ease_out_quint());

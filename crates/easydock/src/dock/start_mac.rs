@@ -17,6 +17,39 @@ pub(super) enum MacTab {
     Apps,
     /// Authentic macOS Spotlight Quick Actions list.
     Actions,
+    /// 4th option: universal ATON-style Search view with Best Match + optional preview side panel.
+    Search,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub(super) enum SearchCat {
+    #[default]
+    All,
+    Apps,
+    Files,
+    Actions,
+}
+
+impl SearchCat {
+    pub const ALL: [SearchCat; 4] = [SearchCat::All, SearchCat::Apps, SearchCat::Files, SearchCat::Actions];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            SearchCat::All => "All",
+            SearchCat::Apps => "Applications",
+            SearchCat::Files => "Files",
+            SearchCat::Actions => "Actions",
+        }
+    }
+
+    pub fn icon(self) -> L {
+        match self {
+            SearchCat::All => L::LayoutGrid,
+            SearchCat::Apps => L::Grid2x2,
+            SearchCat::Files => L::Folder,
+            SearchCat::Actions => L::Zap,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -100,7 +133,7 @@ pub(super) fn classify_app(name: &str) -> AppCategory {
 }
 
 #[derive(Clone, Copy)]
-enum QuickAction {
+pub(super) enum QuickAction {
     Snip,
     Pocket,
     Note,
@@ -131,10 +164,11 @@ impl StartView {
         let text = pal.text().hsla();
         let secondary = pal.text_secondary().hsla();
 
-        let tabs: [(MacTab, L, &'static str, &'static str); 3] = [
+        let tabs: [(MacTab, L, &'static str, &'static str); 4] = [
             (MacTab::Launchpad, L::LayoutGrid, "Launchpad", "1"),
             (MacTab::Apps, L::Grid2x2, "Applications", "2"),
             (MacTab::Actions, L::Sparkles, "Actions", "3"),
+            (MacTab::Search, L::Search, "Search", "4"),
         ];
 
         let mut bar = h_flex()
@@ -159,10 +193,10 @@ impl StartView {
                 h_flex()
                     .id(("mac-tab", tab as usize))
                     .flex_shrink_0()
-                    .pl(px(10.0))
-                    .pr(px(7.0))
+                    .pl(px(8.5))
+                    .pr(px(6.0))
                     .h(px(28.0))
-                    .gap(px(6.0))
+                    .gap(px(5.0))
                     .rounded_full()
                     .items_center()
                     .cursor_pointer()
@@ -239,6 +273,10 @@ impl StartView {
 
     /// An arrow on such a tab: the cursor moves over what is drawn, and the list follows it.
     pub(super) fn mac_move(&mut self, key: &str, cx: &mut Context<Self>) {
+        if self.mac_tab == MacTab::Search {
+            self.search_view_move(key, cx);
+            return;
+        }
         let (n, cols) = match self.mac_tab {
             MacTab::Apps => (self.mac_shown().count(), page::COLS),
             _ => (ACTIONS.len(), 1),
@@ -259,6 +297,7 @@ impl StartView {
                     self.activate_app(app, how, cx);
                 }
             }
+            MacTab::Search => self.search_view_activate(self.search_sel, how, cx),
             _ => {
                 if let Some(a) = ACTIONS.get(i) {
                     self.run_quick_action(a.0, cx);
@@ -495,7 +534,7 @@ impl StartView {
             .into_any_element()
     }
 
-    fn run_quick_action(&mut self, action: QuickAction, cx: &mut Context<Self>) {
+    pub(super) fn run_quick_action(&mut self, action: QuickAction, cx: &mut Context<Self>) {
         let mon = super::super::host::MonId::HOME;
         super::super::panel::close(CloseCause::Button, cx);
         match action {
@@ -532,7 +571,7 @@ impl StartView {
 }
 
 /// The "Actions" tab's rows.
-const ACTIONS: [(QuickAction, L, u32, &str, &str); 12] = [
+pub(super) const ACTIONS: [(QuickAction, L, u32, &str, &str); 12] = [
     (QuickAction::Snip, L::Scissors, 0x0A84FF, "Capture Screen Region", "EasySnip · Screenshot, OCR & color picker"),
     (QuickAction::Pocket, L::FolderOpen, 0x30D158, "Open EasyPocket Shelf", "Stage files for copy-only drag & drop"),
     (QuickAction::Note, L::StickyNote, 0xFFD60A, "New Quick Note", "EasyNote · Checkboxes & color tags"),
