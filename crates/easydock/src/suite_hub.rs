@@ -8,7 +8,9 @@
 //! - Runs read-only module and IPC discovery strictly off the UI thread with bounded timeouts.
 
 use std::path::PathBuf;
+use std::sync::{Arc, OnceLock};
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use futures::StreamExt;
 use gpui_kit::assets::IconName as L;
@@ -25,10 +27,32 @@ pub const SUITE_HUB_APP: &str = "easysystem-hub";
 const PROBE_TIMEOUT_MS: u32 = 500;
 const SUPPORTED_IPC_VERSION: u32 = 1;
 
+static SUITE_LOGO_PNG: &[u8] = include_bytes!("../../../assests/EasySystem.png");
+
+fn suite_logo_image() -> Option<Arc<gpui_kit::Image>> {
+    static CACHE: OnceLock<Option<Arc<gpui_kit::Image>>> = OnceLock::new();
+    CACHE
+        .get_or_init(|| {
+            Some(Arc::new(gpui_kit::Image::from_bytes(
+                gpui_kit::ImageFormat::Png,
+                SUITE_LOGO_PNG.to_vec(),
+            )))
+        })
+        .clone()
+}
+
+fn suite_root_dir() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let hub_dir = exe.parent()?;
+    hub_dir.parent().map(PathBuf::from)
+}
+
 #[derive(Clone, Debug)]
 struct DiscoverySnapshot {
+    easyspace_exe: Option<PathBuf>,
     easyspace_hub: Option<PathBuf>,
     easyfiles_exe: Option<PathBuf>,
+    easyconnect_ui: Option<PathBuf>,
     agent_pipe: String,
     agent: AgentProbeState,
     pending_offers: Vec<PendingOffer>,
@@ -37,12 +61,31 @@ struct DiscoverySnapshot {
 
 impl DiscoverySnapshot {
     fn gather() -> Self {
+        let root = suite_root_dir();
         let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
-        let easyspace_hub = local.as_ref().and_then(|d| {
-            let p = d.join("Programs").join("EasySpace").join("EasySpaceHub.exe");
-            p.is_file().then_some(p)
-        });
-        let easyfiles_exe = easyfiles_launch::find_easyfiles();
+        let first_file = |candidates: Vec<Option<PathBuf>>| -> Option<PathBuf> {
+            candidates.into_iter().flatten().find(|p| p.is_file())
+        };
+        let easyspace_exe = first_file(vec![
+            root.as_ref().map(|r| r.join("easyspace").join("EasySpace.exe")),
+            local.as_ref().map(|d| d.join("Programs").join("EasySystem").join("easyspace").join("EasySpace.exe")),
+            local.as_ref().map(|d| d.join("Programs").join("EasySpace").join("EasySpace.exe")),
+        ]);
+        let easyspace_hub = first_file(vec![
+            root.as_ref().map(|r| r.join("easyspace").join("EasySpaceHub.exe")),
+            local.as_ref().map(|d| d.join("Programs").join("EasySystem").join("easyspace").join("EasySpaceHub.exe")),
+            local.as_ref().map(|d| d.join("Programs").join("EasySpace").join("EasySpaceHub.exe")),
+        ]);
+        let easyfiles_exe = first_file(vec![
+            root.as_ref().map(|r| r.join("easyfiles").join("easyfiles.exe")),
+            local.as_ref().map(|d| d.join("Programs").join("EasySystem").join("easyfiles").join("easyfiles.exe")),
+            easyfiles_launch::find_easyfiles(),
+        ]);
+        let easyconnect_ui = first_file(vec![
+            root.as_ref().map(|r| r.join("easyconnect").join("easyconnect-ui.exe")),
+            local.as_ref().map(|d| d.join("Programs").join("EasySystem").join("easyconnect").join("easyconnect-ui.exe")),
+            local.as_ref().map(|d| d.join("Programs").join("EasyConnect").join("easyconnect-ui.exe")),
+        ]);
         let agent_pipe = easyconnect_ipc::pipe_name();
         let agent = easyconnect_ipc::probe_status_timeout(&agent_pipe, PROBE_TIMEOUT_MS, SUPPORTED_IPC_VERSION);
         let (pending_offers, peers) = if matches!(agent, AgentProbeState::Ready { .. }) {
@@ -54,8 +97,10 @@ impl DiscoverySnapshot {
             (Vec::new(), Vec::new())
         };
         Self {
+            easyspace_exe,
             easyspace_hub,
             easyfiles_exe,
+            easyconnect_ui,
             agent_pipe,
             agent,
             pending_offers,
@@ -149,17 +194,37 @@ impl SuiteHubView {
         cx.notify();
     }
 
-    fn open_easyspace_hub(&mut self, cx: &mut Context<Self>) {
-        let Some(path) = self.snapshot.as_ref().and_then(|s| s.easyspace_hub.clone()) else {
-            self.last_message = Some("EasySpaceHub.exe is not installed in standard location.".into());
+    fn launch_app(&mut self, path: Option<PathBuf>, name: &'static str, cx: &mut Context<Self>) {
+        let Some(path) = path else {
+            self.last_message = Some(format!("{name} is not installed yet."));
             cx.notify();
             return;
         };
         match std::process::Command::new(&path).spawn() {
-            Ok(_) => self.last_message = Some("Opened EasySpace Hub.".into()),
-            Err(e) => self.last_message = Some(format!("Could not launch EasySpace Hub: {e}")),
+            Ok(_) => self.last_message = Some(format!("Launched {name}.")),
+            Err(e) => self.last_message = Some(format!("Could not launch {name}: {e}")),
         }
         cx.notify();
+    }
+
+    fn open_easyspace(&mut self, cx: &mut Context<Self>) {
+        let path = self.snapshot.as_ref().and_then(|s| s.easyspace_exe.clone());
+        self.launch_app(path, "EasySpace", cx);
+    }
+
+    fn open_easyspace_hub(&mut self, cx: &mut Context<Self>) {
+        let path = self.snapshot.as_ref().and_then(|s| s.easyspace_hub.clone());
+        self.launch_app(path, "EasySpace Hub", cx);
+    }
+
+    fn open_easyfiles(&mut self, cx: &mut Context<Self>) {
+        let path = self.snapshot.as_ref().and_then(|s| s.easyfiles_exe.clone());
+        self.launch_app(path, "EasyFiles", cx);
+    }
+
+    fn open_easyconnect(&mut self, cx: &mut Context<Self>) {
+        let path = self.snapshot.as_ref().and_then(|s| s.easyconnect_ui.clone());
+        self.launch_app(path, "EasyConnect", cx);
     }
 
     fn decide_pending_offer(&mut self, offer_id: String, decision: ConsentDecision, cx: &mut Context<Self>) {
@@ -281,6 +346,7 @@ fn action_btn(id: &'static str, p: &Palette, label: &'static str) -> Stateful<Di
         .text_color(p.text)
         .cursor_pointer()
         .hover(|st| st.bg(p.hover))
+        .active(|st| st.opacity(0.74))
         .child(label)
 }
 
@@ -389,22 +455,48 @@ impl Render for SuiteHubView {
         };
 
         let mut space_actions = Vec::new();
+        if snap.and_then(|s| s.easyspace_exe.as_ref()).is_some() {
+            space_actions.push(
+                action_btn("suite-launch-space", &p, "Launch EasySpace")
+                    .on_click(cx.listener(|me, _, _, cx| me.open_easyspace(cx)))
+                    .into_any_element(),
+            );
+        }
         if space_installed {
             space_actions.push(
-                action_btn("suite-open-space", &p, "Open EasySpace Hub")
+                action_btn("suite-open-space", &p, "Settings Hub")
                     .on_click(cx.listener(|me, _, _, cx| me.open_easyspace_hub(cx)))
                     .into_any_element(),
             );
         }
 
-        let files_actions = vec![
-            action_btn("suite-open-downloads", &p, "Open Downloads")
+        let mut files_actions = Vec::new();
+        if snap.and_then(|s| s.easyfiles_exe.as_ref()).is_some() {
+            files_actions.push(
+                action_btn("suite-launch-files", &p, "Open EasyFiles")
+                    .on_click(cx.listener(|me, _, _, cx| me.open_easyfiles(cx)))
+                    .into_any_element(),
+            );
+        }
+        files_actions.push(
+            action_btn("suite-open-downloads", &p, "Downloads")
                 .on_click(cx.listener(|me, _, _, cx| me.open_downloads(cx)))
                 .into_any_element(),
+        );
+        files_actions.push(
             action_btn("suite-reveal-downloads", &p, "Reveal")
                 .on_click(cx.listener(|me, _, _, cx| me.reveal_downloads(cx)))
                 .into_any_element(),
-        ];
+        );
+
+        let mut conn_actions = Vec::new();
+        if snap.and_then(|s| s.easyconnect_ui.as_ref()).is_some() {
+            conn_actions.push(
+                action_btn("suite-launch-connect", &p, "Open EasyConnect")
+                    .on_click(cx.listener(|me, _, _, cx| me.open_easyconnect(cx)))
+                    .into_any_element(),
+            );
+        }
 
         let offers: Vec<PendingOffer> = snap.map(|s| s.pending_offers.clone()).unwrap_or_default();
         let offer_cards: Vec<AnyElement> = offers
@@ -619,14 +711,22 @@ impl Render for SuiteHubView {
                                     .justify_between()
                                     .items_center()
                                     .child(
-                                        v_flex()
-                                            .gap_0p5()
-                                            .child(div().text_xl().font_weight(FontWeight::BOLD).child("EasySystem"))
+                                        h_flex()
+                                            .gap_3()
+                                            .items_center()
+                                            .when_some(suite_logo_image(), |row, logo| {
+                                                row.child(img(logo).size(px(44.)).rounded(px(11.)))
+                                            })
                                             .child(
-                                                div()
-                                                    .text_xs()
-                                                    .text_color(p.text_secondary)
-                                                    .child("Hub-only preview · closes completely with no background process."),
+                                                v_flex()
+                                                    .gap_0p5()
+                                                    .child(div().text_xl().font_weight(FontWeight::BOLD).child("EasySystem"))
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(p.text_secondary)
+                                                            .child("Unified desktop suite for EasySpace, EasyFiles & EasyConnect"),
+                                                    ),
                                             ),
                                     )
                                     .child(
@@ -636,7 +736,7 @@ impl Render for SuiteHubView {
                             )
                             .child(module_card(&p, L::LayoutGrid, "EasySpace", space_status, space_detail, space_actions))
                             .child(module_card(&p, L::Folder, "EasyFiles", files_status, files_detail, files_actions))
-                            .child(module_card(&p, L::Radio, "EasyConnect", conn_status, conn_detail, Vec::new()))
+                            .child(module_card(&p, L::Radio, "EasyConnect", conn_status, conn_detail, conn_actions))
                             .children(offer_cards)
                             .children(peer_cards)
                             .child(prefs_card)
