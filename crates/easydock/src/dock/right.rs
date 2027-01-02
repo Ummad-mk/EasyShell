@@ -2399,13 +2399,6 @@ impl Render for RightIsland {
                             cx.stop_propagation();
                             super::drop_pocket::toggle(mon, cx);
                         })
-                        // files dragged onto the button are staged without opening the card
-                        .drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(hover))
-                        .on_drop(|paths: &ExternalPaths, _, cx: &mut App| {
-                            if super::drop_pocket::stage(paths.paths(), cx) {
-                                super::osd::show(super::osd::OsdKind::Done(L::FolderOpen, crate::t!("EasyPocket'e eklendi"), true));
-                            }
-                        })
                         .child(Icon::new(L::FolderOpen).size(px(13.5)).text_color(if pocket_open {
                             card_accent
                         } else {
@@ -2824,6 +2817,13 @@ impl Render for RightIsland {
             super::host::island_box(pal, fallback, k)
         };
         root_box
+            .id("easybar-surface")
+            .when(menu_bar, |bar| bar
+                .drag_over::<ExternalPaths>(|s, _, _, _| s.border_2().border_color(rgb(0x22dcca)))
+                .on_drop(|paths: &ExternalPaths, _, cx: &mut App| {
+                    cx.stop_propagation();
+                    super::bar_share::open(paths.paths(), cx);
+                }))
             .relative()
             .when(top_pill.is_some() && !menu_bar, |d| d.rounded_full())
             .when(menu_bar, |d| {
