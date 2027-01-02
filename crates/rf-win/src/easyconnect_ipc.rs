@@ -131,6 +131,8 @@ pub struct TransferQueuedReceipt {
     pub revision: u64,
     #[serde(default)]
     pub deduplicated: bool,
+    #[serde(default)]
+    pub state: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

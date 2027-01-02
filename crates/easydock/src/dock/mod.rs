@@ -102,6 +102,7 @@ mod plan;
 mod popup_win;
 mod reorder;
 mod right;
+mod bar_share;
 pub mod size_pref;
 pub mod status_card;
 pub(crate) mod size_slider;

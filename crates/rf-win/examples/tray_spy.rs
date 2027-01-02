@@ -107,6 +107,7 @@ struct Counts {
     unparsed: u64,
     forwarded: u64,
     refused: u64,
+    skipped: u64,
     timed_out: u64,
     target_gone: u64,
     passed_on_other: u64,
@@ -262,6 +263,7 @@ fn count_outcome(action: Action, outcome: Outcome) {
                 (Action::Refuse { .. }, _) => st.counts.refused += 1,
                 (_, Outcome::Delivered(_) | Outcome::Posted) => st.counts.forwarded += 1,
                 (_, Outcome::TimedOut) => st.counts.timed_out += 1,
+                (_, Outcome::Skipped) => st.counts.skipped += 1,
                 (_, Outcome::TargetGone) => st.counts.target_gone += 1,
             }
         }
@@ -717,8 +719,8 @@ fn main() {
         if let Some(st) = s.borrow_mut().as_mut() {
             let c = &st.counts;
             let line = format!(
-                "summary: {} COPYDATA (appbar {}, notify {}, service {}, rect {}, other kinds {}), {} not understood by the parser, {} forwarded, {} refused, {} timed out, {} target gone, {} other messages passed on",
-                c.messages, c.by_kind[0], c.by_kind[1], c.by_kind[2], c.by_kind[3], c.other_kind, c.unparsed, c.forwarded, c.refused, c.timed_out, c.target_gone, c.passed_on_other
+                "summary: {} COPYDATA (appbar {}, notify {}, service {}, rect {}, other kinds {}), {} not understood by the parser, {} forwarded, {} refused, {} skipped, {} timed out, {} target gone, {} other messages passed on",
+                c.messages, c.by_kind[0], c.by_kind[1], c.by_kind[2], c.by_kind[3], c.other_kind, c.unparsed, c.forwarded, c.refused, c.skipped, c.timed_out, c.target_gone, c.passed_on_other
             );
             let t = st.start.elapsed().as_secs_f64();
             let _ = writeln!(st.log, "[+{t:9.3}s] {line}");

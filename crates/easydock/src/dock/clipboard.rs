@@ -762,39 +762,42 @@ impl ClipView {
         // Poll optional EasyConnect agent strictly off the UI thread; zero impact when absent.
         let ec_entity = cx.entity().downgrade();
         self._ec_task = Some(cx.spawn(async move |_, cx| {
-            let (available, trusted_peers, merged) = cx
-                .background_executor()
-                .spawn(async move {
-                    if rf_win::power_lifecycle::is_suspended() {
-                        return (false, Vec::new(), 0usize);
-                    }
-                    if rf_win::easyconnect_ipc::status().is_err() {
-                        return (false, Vec::new(), 0usize);
-                    }
-                    let peers = rf_win::easyconnect_ipc::list_peers()
-                        .unwrap_or_default()
-                        .into_iter()
-                        .filter(|p| p.trusted)
-                        .collect::<Vec<_>>();
-                    let merged = rf_win::easyconnect_ipc::list_incoming_clipboard()
-                        .map(|items| clipboard::merge_remote_entries(&items))
-                        .unwrap_or(0);
-                    (true, peers, merged)
-                })
-                .await;
-            let _ = cx.update(|cx| {
-                let _ = ec_entity.update(cx, |me, cx| {
-                    let changed = me.ec_available != available || me.ec_peers != trusted_peers || merged > 0;
-                    me.ec_available = available;
-                    me.ec_peers = trusted_peers;
-                    if merged > 0 {
-                        me.refresh_entries();
-                    }
-                    if changed {
-                        cx.notify();
-                    }
+            loop {
+                let (available, trusted_peers, merged) = cx
+                    .background_executor()
+                    .spawn(async move {
+                        if rf_win::power_lifecycle::is_suspended() {
+                            return (false, Vec::new(), 0usize);
+                        }
+                        let Ok(status) = rf_win::easyconnect_ipc::status() else {
+                            return (false, Vec::new(), 0usize);
+                        };
+                        let peers = rf_win::easyconnect_ipc::list_peers()
+                            .unwrap_or_default()
+                            .into_iter()
+                            .filter(|p| p.trusted)
+                            .collect::<Vec<_>>();
+                        let merged = if status.pending_clipboard == 0 { 0 } else { rf_win::easyconnect_ipc::list_incoming_clipboard()
+                            .map(|items| clipboard::merge_remote_entries(&items))
+                            .unwrap_or(0) };
+                        (true, peers, merged)
+                    })
+                    .await;
+                let _ = cx.update(|cx| {
+                    let _ = ec_entity.update(cx, |me, cx| {
+                        let changed = me.ec_available != available || me.ec_peers != trusted_peers || merged > 0;
+                        me.ec_available = available;
+                        me.ec_peers = trusted_peers;
+                        if merged > 0 {
+                            me.refresh_entries();
+                        }
+                        if changed {
+                            cx.notify();
+                        }
+                    });
                 });
-            });
+                cx.background_executor().timer(Duration::from_millis(1200)).await;
+            }
         }));
         self.search.update(cx, |s, cx| {
             s.set_value("", window, cx);
