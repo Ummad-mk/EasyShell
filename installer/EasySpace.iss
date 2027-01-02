@@ -7,6 +7,16 @@
 #define MyGuardExeName "easyshell-shellguard.exe"
 #define ReleaseDir "..\releases\0.9.4-stable"
 
+#if GetVersionNumbersString(AddBackslash(SourcePath) + ReleaseDir + "\" + MyAppExeName) != MyAppVersion + ".0"
+  #error EasySpace.exe does not match the installer version
+#endif
+#if GetVersionNumbersString(AddBackslash(SourcePath) + ReleaseDir + "\" + MyHubExeName) != MyAppVersion + ".0"
+  #error EasySpaceHub.exe does not match the installer version
+#endif
+#if GetVersionNumbersString(AddBackslash(SourcePath) + ReleaseDir + "\" + MyGuardExeName) != MyAppVersion + ".0"
+  #error ShellGuard does not match the installer version
+#endif
+
 [Setup]
 AppId={{8D6B4F1A-7C9E-4A31-9B5E-2F41A6E0C813}
 AppName={#MyAppName}
