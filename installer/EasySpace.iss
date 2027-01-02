@@ -1,11 +1,11 @@
 #define MyAppName "EasySpace"
-#define MyAppVersion "0.9.4"
+#define MyAppVersion "0.9.5"
 #define MyAppPublisher "EasySpace"
 #define MyAppURL "https://github.com/Ummad-mk/EasySpace"
 #define MyAppExeName "EasySpace.exe"
 #define MyHubExeName "EasySpaceHub.exe"
 #define MyGuardExeName "easyshell-shellguard.exe"
-#define ReleaseDir "..\releases\0.9.4-stable"
+#define ReleaseDir "..\releases\0.9.5-stable"
 
 #if GetVersionNumbersString(AddBackslash(SourcePath) + ReleaseDir + "\" + MyAppExeName) != MyAppVersion + ".0"
   #error EasySpace.exe does not match the installer version

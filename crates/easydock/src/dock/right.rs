@@ -2816,10 +2816,15 @@ impl Render for RightIsland {
         } else {
             super::host::island_box(pal, fallback, k)
         };
+        let drag_accent: Hsla = if bar_emperor {
+            rgb(super::look::EMPEROR_GOLD).into()
+        } else {
+            rgb(super::look::effective_accent(cx.global::<super::look::Env>().accent)).into()
+        };
         root_box
             .id("easybar-surface")
             .when(menu_bar, |bar| bar
-                .drag_over::<ExternalPaths>(|s, _, _, _| s.border_2().border_color(rgb(0x22dcca)))
+                .drag_over::<ExternalPaths>(move |s, _, _, _| s.border_2().border_color(drag_accent))
                 .on_drop(|paths: &ExternalPaths, _, cx: &mut App| {
                     cx.stop_propagation();
                     super::bar_share::open(paths.paths(), cx);
