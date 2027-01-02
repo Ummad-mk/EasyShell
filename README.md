@@ -23,13 +23,13 @@ EasySpace runs alongside Windows Explorer. Use **EasyBar** for an always-availab
 
 ## Quick start
 
-1. Download the installer (**`EasySpace-Setup-v0.9.3-win64.exe`**) or portable ZIP (**`EasySpace-v0.9.3-win64.zip`**) from the [latest stable release](https://github.com/Ummad-mk/EasySpace/releases/latest).
+1. Download the installer (**`EasySpace-Setup-v0.9.4-win64.exe`**) or portable ZIP (**`EasySpace-v0.9.4-win64.zip`**) from the [0.9.4 release](https://github.com/Ummad-mk/EasySpace/releases/tag/v0.9.4).
 2. If using the ZIP, extract the whole archive to a folder you can keep. The three executables work together from that folder.
 3. Run **`EasySpace.exe`** (or **`EasySpace.exe --try`** to preview safely beside the Windows taskbar). Open **`EasySpaceHub.exe`** to choose a layout, theme, or preset and customize the items that appear on the bar.
 
 | File | Purpose |
 | --- | --- |
-| `EasySpace-Setup-v0.9.3-win64.exe` | Inno Setup 6 installer (per-user, optional autostart & desktop shortcut). |
+| `EasySpace-Setup-v0.9.4-win64.exe` | Inno Setup 6 installer (per-user, optional autostart & desktop shortcut). |
 | `EasySpace.exe` | Runs the desktop shell and its panels. |
 | `EasySpaceHub.exe` | Opens the settings app. |
 | `easyshell-shellguard.exe` | Helps restore Explorer’s taskbar and work areas if EasySpace exits unexpectedly. |
@@ -37,10 +37,10 @@ EasySpace runs alongside Windows Explorer. Use **EasyBar** for an always-availab
 
 **Updating an existing installation.** Exit EasySpace normally, extract the new ZIP to a fresh folder, then start EasySpace from that folder. Existing settings and EasyNote data carry over. If you use **Start with Windows**, check the setting in the new Hub so sign-in launches the updated copy.
 
-To verify the v0.9.3 download, run the command below from the folder containing the ZIP and compare the hash with `SHA256SUMS.txt` on the release page.
+To verify the v0.9.4 download, run the command below from the folder containing the ZIP and compare the hash with `SHA256SUMS.txt` on the release page.
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\EasySpace-v0.9.3-win64.zip
+Get-FileHash -Algorithm SHA256 .\EasySpace-v0.9.4-win64.zip
 ```
 
 ## Feature guide
