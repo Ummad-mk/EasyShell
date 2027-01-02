@@ -1,4 +1,5 @@
 //! EasyBar file drops use the agent directly. Nothing is sent before a click.
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use rf_win::easyconnect_ipc as ipc;
 use std::path::PathBuf;
@@ -9,7 +10,7 @@ pub(super) fn open(files: &[PathBuf], cx: &mut App) {
         return;
     }
     let files = files.to_vec();
-    let bounds = Bounds::centered(None, size(px(386.), px(326.)), cx);
+    let bounds = Bounds::centered(None, size(px(430.), px(360.)), cx);
     let opts = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {
@@ -118,24 +119,76 @@ impl Picker {
         self.message = format!("Queueing for {}…", peer.name);
         cx.notify();
         let paths = self.paths.clone();
-        let op = format!("{}-{}", self.operation, peer.id);
+        // Use a fresh operation for each attempt after a terminal failure.
+        let op = format!(
+            "{}-{}-{}",
+            self.operation,
+            peer.id,
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        );
+        let request = op.clone();
         let task = cx.background_executor().spawn(async move {
-            ipc::send_local_files(&op, &op, &peer.id, &paths)
-                .or_else(|err| ipc::get_transfer_by_operation(&op, &op).map_err(|_| err))
+            ipc::send_local_files(&request, &request, &peer.id, &paths)
+                .or_else(|err| ipc::get_transfer_by_operation(&request, &request).map_err(|_| err))
         });
         cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |me, cx| {
-                me.busy = false;
-                me.message = match result {
-                    Ok(_) => {
-                        me.sent = true;
-                        format!("Queued for {}", peer.name)
+            let mut status = task.await;
+            let mut checks = 0;
+            loop {
+                let (message, done, retry) = match &status {
+                    Ok(receipt) => match receipt.state.as_deref() {
+                        Some("completed") => (format!("Delivered to {}", peer.name), true, false),
+                        Some("failed" | "denied" | "cancelled") => (
+                            "Transfer ended. Check EasyConnect Activity for details.".into(),
+                            true,
+                            true,
+                        ),
+                        Some("transferring" | "running") => {
+                            (format!("Sending to {}", peer.name), false, false)
+                        }
+                        None => (
+                            "Request accepted. Follow progress in EasyConnect.".into(),
+                            true,
+                            false,
+                        ),
+                        _ => (format!("Waiting for {}", peer.name), false, false),
+                    },
+                    Err(error) if checks == 0 => {
+                        (format!("Couldn’t start the transfer. {error}"), true, true)
                     }
-                    Err(e) => format!("Could not queue files. {e}"),
+                    Err(_) => ("Reconnecting to EasyConnect…".into(), false, false),
                 };
-                cx.notify();
-            });
+                let timed_out = checks >= 360;
+                if this
+                    .update(cx, |me, cx| {
+                        me.busy = !done && !timed_out;
+                        me.sent = !retry;
+                        me.message = if timed_out && !done {
+                            "Follow this transfer in EasyConnect.".into()
+                        } else {
+                            message
+                        };
+                        cx.notify();
+                    })
+                    .is_err()
+                    || done
+                    || timed_out
+                {
+                    break;
+                }
+                checks += 1;
+                cx.background_executor()
+                    .timer(Duration::from_millis(850))
+                    .await;
+                let request = op.clone();
+                status = cx
+                    .background_executor()
+                    .spawn(async move { ipc::get_transfer_by_operation(&request, &request) })
+                    .await;
+            }
         })
         .detach();
     }
@@ -152,7 +205,7 @@ impl Render for Picker {
         if !self.sent && !self.busy {
             for (i, peer) in self.peers.iter().cloned().enumerate() {
                 let label = peer.name.clone();
-                let state = if peer.online { "Connected" } else { "Paired" };
+                let state = if peer.online { "Online" } else { "Paired" };
                 list = list.child(
                     div()
                         .id(("share", i))
@@ -160,11 +213,34 @@ impl Render for Picker {
                         .items_center()
                         .justify_between()
                         .mb(px(7.))
-                        .p(px(12.))
+                        .px(px(14.))
+                        .py(px(12.))
+                        .border_1()
+                        .border_color(rgb(0x31525b))
                         .rounded(px(12.))
                         .bg(rgb(0x19353f))
                         .hover(|s| s.bg(rgb(0x15565c)))
                         .cursor_pointer()
+                        .child(
+                            div()
+                                .mr(px(12.))
+                                .size(px(36.))
+                                .rounded(px(10.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .bg(rgb(0x15565c))
+                                .text_color(rgb(0x90f4e1))
+                                .font_weight(FontWeight::BOLD)
+                                .child(
+                                    label
+                                        .chars()
+                                        .next()
+                                        .unwrap_or('?')
+                                        .to_uppercase()
+                                        .to_string(),
+                                ),
+                        )
                         .child(div().flex_1().truncate().child(label))
                         .child(
                             div()
@@ -180,14 +256,20 @@ impl Render for Picker {
             .size_full()
             .flex()
             .flex_col()
-            .p(px(20.))
+            .p(px(22.))
             .gap(px(12.))
-            .bg(rgb(0x0e1c27))
+            .bg(rgb(0x101e29))
             .text_color(rgb(0xf3fcff))
             .text_size(px(15.))
             .child(
                 div()
-                    .text_size(px(23.))
+                    .text_size(px(12.))
+                    .text_color(rgb(0x83dfd5))
+                    .child("EasyConnect"),
+            )
+            .child(
+                div()
+                    .text_size(px(25.))
                     .font_weight(FontWeight::BOLD)
                     .child(format!("Share {n} file{}", if n == 1 { "" } else { "s" })),
             )
@@ -197,6 +279,28 @@ impl Render for Picker {
                     .text_color(rgb(0xb7ced8))
                     .child(self.message.clone()),
             )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .px(px(12.))
+                    .py(px(9.))
+                    .rounded(px(10.))
+                    .bg(rgb(0x192d3a))
+                    .text_size(px(13.))
+                    .child(div().text_color(rgb(0x70ecde)).child("File"))
+                    .child(
+                        div().flex_1().truncate().child(
+                            self.paths
+                                .first()
+                                .and_then(|p| std::path::Path::new(p).file_name())
+                                .map(|name| name.to_string_lossy().into_owned())
+                                .unwrap_or_default(),
+                        ),
+                    )
+                    .when(n > 1, |row| row.child(format!("+{}", n.saturating_sub(1)))),
+            )
             .child(list)
             .child(
                 div()
@@ -204,8 +308,10 @@ impl Render for Picker {
                     .flex()
                     .justify_center()
                     .py(px(8.))
-                    .rounded_full()
-                    .bg(rgb(0x107f7c))
+                    .rounded(px(10.))
+                    .border_1()
+                    .border_color(rgb(0x31525b))
+                    .hover(|button| button.bg(rgb(0x19353f)))
                     .cursor_pointer()
                     .child(if self.sent || self.busy {
                         "Close"
